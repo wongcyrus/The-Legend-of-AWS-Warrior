@@ -55,8 +55,13 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
 - **Deployment (`setup`)**: Instead of blocking inside Lambda with `time.sleep`, `start_setup_stack_async()` calls `cfn.create_stack()` (<1s) and returns control to the top-level `@durable_execution` loop, which calls `context.wait(Duration.from_seconds(...))` using adaptive intervals (`10s` for polls 1–3, `20s` for polls 4–12, `30s` thereafter, up to `MAX_CFN_DURABLE_POLLS=120` ≈ 50+ min within the 1-hour durable timeout).
   - Lambda suspends completely during `context.wait()` (**$0 GB-seconds billed while waiting**).
   - Each ~0.5s wake-up polls `cfn.describe_stacks()` + `describe_stack_events()` and streams live `RUNNING` progress frames (`[Setup · 1:10] Deploying 'aws-game-...': CREATE_IN_PROGRESS — ...`) to the student's browser.
+  - Transient CloudFormation rate-limiting (`Throttling`, `ThrottlingException`, `RequestLimitExceeded`, `TooManyRequestsException`) returns `status="THROTTLED"` and retries cleanly on the next durable `context.wait()` instead of aborting setup.
   - `SuspendExecution` keeps `WebSocketExecutionGuardTable` active across pauses and releases it only on terminal completion or error.
 - **Undeployment (`cleanup`, `skip`, `reset`, `reset-all`)**: Always **fire-and-forget async `cfn.delete_stack()`** (<1s compute, zero waiting). CloudFormation deletes temporary stacks in the background while the student immediately receives marks or moves to the next task.
+- **Graceful Degradation & Security**:
+  - S3 HTML report upload failures in `TestRunner.run_phase` are caught and logged without crashing grading, so students still receive a clean `FAILED` status.
+  - Disconnected WebSocket clients (`GoneException`) are swallowed safely in `_default_send_ws` without failing durable execution or mark recording.
+  - Rule pack zip extraction (`common/pytest_runner.py:_safe_extract_zip`) blocks zip-slip path traversal (never treats `.` or `..` as wrapper directories and validates every resolved destination path stays inside the extraction root).
 
 ### Stage-by-Stage Recovery Guarantees
 
@@ -147,21 +152,33 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ---
 
-## 3-Layer Testing Suite
+## 3-Layer Testing Suite & Code Coverage (85.5%)
 
-### Layer 1 — Offline Unit + True Durable Replay Matrix ($0, ~0.5s)
-Simulates real AWS Lambda Durable Execution checkpoints, `SuspendExecution` pauses, full handler replays, `ROLLBACK_COMPLETE` self-healing, mid-setup `0s` reset/skip preemption, `DELETE_FAILED` chaos, and `GraderConfigTable` toggles:
+### Layer 1 — Offline Unit, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 32 tests, 85.5% line coverage)
+Runs completely offline with zero AWS credentials:
 ```bash
 pytest src/StatefulGrader/tests -v
 ```
 
-### Layer 2 — Real Headless Chrome Browser E2E ($0, ~5s)
+| Test Module | What It Verifies |
+|---|---|
+| `test_durable_replay_matrix.py` | True AWS Lambda Durable Execution checkpoint replay across multi-wait `SuspendExecution` pauses, `ROLLBACK_COMPLETE` self-healing, `0s` mid-setup `reset`/`skip` preemption, and raw CFN failure + Console URL surfacing |
+| `test_durable_async_cfn_and_recovery.py` | Non-blocking setup/cleanup, `DELETE_FAILED` never blocking marks/skip, `-r2` suffix rotation, Playground unlimited retries & skipped-task restart, stale guard override |
+| `test_fault_injection_and_chaos_pack.py` | Strict production disablement (`ENABLE_FAULT_INJECTION=false` strips `inject_fault`), staging faults (`expired_token`, `ws_disconnect`, `cfn_throttled` durable retry, `report_upload_fail` graceful fallback), and static/zip validation of `qa_chaos_pack` |
+| `test_repositories_runner_and_scripts.py` | All 9 DynamoDB repositories (CRUD, write-once `PassedTestTable`, throttle/guard leases, `GraderConfigTable` windows/allowlists), S3 report upload, `durable_invoker`, S3 zip cache + zip-slip rejection + subprocess pytest exit codes, `manage_grader_config.py` & `upload_game_source.py` CLIs |
+| `test_handlers_and_cfn_edge_cases.py` | Full `cfn_monitor` state matrix, `game_command_handler` actions/timeouts/exceptions, `game_ws_handler` routes/auth/500 guard cleanup, `grader_config_handler` REST validation, `PhaseConfig` |
+| `test_grader_config.py` / `test_ws_and_command_handlers.py` / `test_state_machine_and_manifest.py` / `test_aws_credentials_and_session.py` | Independent C#/Python toggles, admin secret auth, two-turn RPG flow, deterministic Jinja session rendering, isolated Account B subprocess environment |
+
+**Module Line Coverage Snapshot (`3,028 / 3,542` executable lines = `85.5%`)**:
+- `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
+
+### Layer 2 — Real Headless Chrome Browser E2E ($0, ~5s, 8 scenarios)
 Starts a local HTTP + RFC-6455 WebSocket server and drives headless Chrome through **Marks** (dynamic `Play Classic` hiding), **Playground** (single-backend hiding, Lab Pack selector, Reset/Skip over WS), and **AWS Warrior V2** (Set Key picker, `TASK SETUP FAILED` dialog with raw CFN events + Reset/Skip, normal quest Skip):
 ```bash
 node web-game/tests/stateful-browser-integration.mjs
 ```
 
-### Layer 3 — Live AWS Integration Tests
+### Layer 3 — Live AWS & Live CloudFront Verification
 - **Account-A-only** (no 4-hour AWS Academy Account B token required — skips Account B E2E automatically when expired):
   ```bash
   STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
@@ -184,8 +201,46 @@ node web-game/tests/stateful-browser-integration.mjs
   node web-game/tests/live-cloudfront-browser-smoke.mjs
   ```
 
-### Intentional Failure & Fault-Injection Testing
-- **Admin-Only `qa_chaos` Rule Pack (`src/StatefulGrader/qa_chaos_pack/`)**: Four AWS-Academy-safe tasks that trigger real `ROLLBACK_COMPLETE` (`010_setup_fail_rollback`), failed-check HTML report upload (`020_check_fail_report`, including near-miss `wrong_answer.cfn.yaml`), real non-empty-bucket `DELETE_FAILED` (`030_cleanup_delete_failed`), and slow durable `context.wait()` preemption (`040_slow_setup_preempt`). Always upload restricted via `--allowed-emails` or `--disable`; see `qa_chaos_pack/README.md`.
-- **Staging-Only Fault Injector (`common/fault_injection.py`)**: Strictly disabled in production (`ENABLE_FAULT_INJECTION=false` by default in CDK; opt in on a staging stack with `-c enableFaultInjection=true`). Supports WS payload `inject_fault`: `expired_token`, `ws_disconnect`, `cfn_throttled`, and `report_upload_fail`.
+---
+
+## Intentional Failure & Fault-Injection Testing
+
+Two complementary mechanisms let instructors and developers verify failure UX and infrastructure resilience safely without risking production student traffic:
+
+### 1. Admin-Only `qa_chaos` Rule Pack (`src/StatefulGrader/qa_chaos_pack/`)
+A self-contained, AWS-Academy-safe 4-task pack that triggers **real** CloudFormation and pytest failures in Account B (zero backdoor code in production Lambdas):
+
+| Task | Failure Trigger | Verified Behavior |
+|---|---|---|
+| `010_setup_fail_rollback` | `AWS::Logs::MetricFilter` referencing a nonexistent log group → genuine `CREATE_FAILED` → `ROLLBACK_COMPLETE` (~5s, zero IAM/Academy violations) | Streams `RUNNING` events, opens V2 `TASK SETUP FAILED` dialog with raw CFN events + Console URL, verifies **Reset Task** (`-r2`) and **Skip Task** |
+| `020_check_fail_report` | Requires SQS `VisibilityTimeout: 90` (ships near-miss `wrong_answer.cfn.yaml` with `30`) | Uploads HTML pytest report to `TestResultBucket`, logs `FailedTestTable`, returns presigned `report_url`, allows unlimited retries |
+| `030_cleanup_delete_failed` | Creates S3 bucket in `setup.cfn.yaml` and writes `chaos-block-delete.txt` in `test_02_ready.py` so cleanup hits real `DELETE_FAILED` | Passing `check` still awards marks & `COMPLETED` immediately while surfacing cleanup details + Console URL |
+| `040_slow_setup_preempt` | Deploys real S3 + SQS resources (~25–45s) | Exercises live durable `context.wait()` streaming and `0s` mid-setup **Reset Task** / **Skip Task** preemption |
+
+Always upload restricted to admin email(s) or disabled by default (see [`qa_chaos_pack/README.md`](qa_chaos_pack/README.md) for upload and Account B cleanup commands):
+```bash
+python3 src/StatefulGrader/scripts/upload_game_source.py \
+  --source-repo src/StatefulGrader/qa_chaos_pack \
+  --bucket <GameSourceBucketName> \
+  --table <GameSourceTableName> \
+  --config-table <GraderConfigTableName> \
+  --game qa_chaos \
+  --label "QA Chaos Fault Pack (Admin Only)" \
+  --order 99 \
+  --disable \
+  --allowed-emails admin@example.com
+```
+
+### 2. Staging-Only Opt-In Fault Injector (`common/fault_injection.py`)
+For rare infrastructure faults that are hard to trigger reliably on real AWS, `common/fault_injection.py` provides `contextvars`-scoped per-invocation fault injection:
+- **Production Safety**: CDK defaults `ENABLE_FAULT_INJECTION` to `"false"` on both `StatefulGameWebSocketHandlerFunction` and `StatefulGameCommandFunction` (`cdk/app.ts` / `cdk/lib/warrior-stack.ts`). When `"false"` (or unset), `game_ws_handler/app.py` strips `inject_fault` from incoming WS payloads and `fault_injection.py` is a complete no-op.
+- **Staging Activation**: Deploy a disposable staging stack with `-c enableFaultInjection=true` (or set `ENABLE_FAULT_INJECTION=true` in local tests), then send `"inject_fault": "<code >"` in the WebSocket JSON payload:
+
+| `inject_fault` Value | Simulated Infrastructure Fault | Expected Recovery |
+|---|---|---|
+| `expired_token` | `ExpiredAwsSessionError` during Account B credential check | Returns clear `ERROR` telling student to refresh 4-hour AWS Academy credentials |
+| `ws_disconnect` | `GoneException` during API Gateway Management `post_to_connection` | Swallowed cleanly in `_default_send_ws` without failing durable execution or marks |
+| `cfn_throttled` | Transient `Throttling` `ClientError` on first `poll_setup_stack_once` | Returns `status="THROTTLED"` and retries cleanly on the next durable `context.wait()` |
+| `report_upload_fail` | S3 upload failure in `TestRunner.run_phase` | Logs warning and returns clean `FAILED` payload with empty `report_url` instead of crashing |
 
 `test_live_ws_integration.py` defaults to `STATEFUL_GAME=sample` and loads `answer.cfn.yaml` from the deployed `GameSourceBucket/sources/<game>.zip` when no local rule repository is present.
