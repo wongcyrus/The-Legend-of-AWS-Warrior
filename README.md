@@ -9,10 +9,21 @@ The Legend of AWS Warrior is a project assignment with AWS Academy Learner Lab. 
 
 ## Tech Blog
 - **V1 Tech Blog**: [The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)
-- **V2 3-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
+- **V2 Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
   1. [**Part 1 — The Game**](docs/blog/PART1_THE_GAME.md): *Gamifying Cloud Architecture, Oral Interview Prep & 19 Anime × AWS Cloud Arts in a 3D Action RPG*
   2. [**Part 2 — The AWS Design**](docs/blog/PART2_AWS_DESIGN.md): *Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime & Single-Table DynamoDB Architecture*
   3. [**Part 3 — Gen Question**](docs/blog/PART3_GEN_QUESTION.md): *Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins & Live OpenTelemetry Tracing*
+  4. [**Part 4 — Question Quality**](docs/blog/PART4_STRUCTURED_OUTPUT_AND_QUALITY.md): *From Valid JSON to Better Drafts with Strands Structured Output and Source-Backed Review*
+  5. [**Part 5 — Strands Engineering Lessons**](docs/blog/PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md): *Loop State Bloat, Cumulative Cost Misreporting, and Self-Correcting Retries Across Strands JS & Python*
+
+## Related Repositories
+
+| Repository | Visibility | Role |
+| --- | --- | --- |
+| [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | *(this repo)* 3D Action RPG frontend, .NET 8 stateless grader, Python 3.14 Durable Stateful Grader (`src/StatefulGrader`), Strands JS Voice Agent & Question Generator (`src/VoiceAgent`, `src/VoicePractice`), and CDK deployment |
+| [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | Public | Strands Python multi-agent rule builder generating and dual-account verifying 12-file stateful CFN challenges with OTLP tracing, Price List costing, and cross-run `TaskLessonsMemory` |
+| [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | Public 12-file stateful Python sample challenge pack (`conftest.py`, `helper/aws_cfn_helper.py`, `static_tests/`, `tests/sample/`), bundled into `sources/sample.zip` at CDK build time |
+| `aws-game-rule-private` | Private | Generated private assignment packs (`tests/game01/`), `task_ideas_memory.json`, `task_lessons.json`, and runtime telemetry uploaded separately via `src/StatefulGrader/scripts/upload_game_source.py` |
 
 ## Architecture
 

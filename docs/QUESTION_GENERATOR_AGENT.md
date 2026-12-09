@@ -526,3 +526,18 @@ Expanding any span in the Jaeger UI reveals the full GenAI OpenTelemetry attribu
     - `execute_agent_loop_cycle` (`6,544.2ms`) → `chat` (`4,533.0ms`) + `execute_tool verify_and_calibrate_question` (`2,007.5ms`)
       - `3x invoke_agent Strands Agent` (parallel live grading of `goodEn=100`, `goodZhHk=100`, `wrongOutdated=50`)
     - `execute_agent_loop_cycle` (`3,392.1ms`) → `chat` (`3,388.7ms`)
+
+### Hardening Updates ([Part 5 Engineering Postmortem](blog/PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md))
+
+- **Per-step delta usage (`steps[].usage`)**: Tracks cumulative prior usage per `nodeId` (`prevNodeUsage`) across `NodeResultEvent` emissions so looped nodes (`preserveContext: true`) record true single-step tokens rather than cumulative `accumulatedUsage`.
+- **Attempt Ledger & Early Abort (`evaluateCriticOutcome`)**: Sends `priorAttemptLedger` in loop-back `critiqueMessage` payloads and aborts early (`earlyAborted: true`, `shouldRetry: false`) on consecutive identical `(failureStage, critique)` failures.
+- **Partial-Slot Batch Resume (`src/VoicePractice/question-generator.mjs`)**: Resumes `generate` loops from `checkpointForService.length` under `continueOnError` retries instead of regenerating completed slots.
+
+---
+
+## 6. Related Repositories
+
+- [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) *(this repo)*: Strands JS question generator (`src/VoiceAgent`, `src/VoicePractice`), Python 3.14 Stateful WebSocket Grader (`src/StatefulGrader`), and AWS CDK deployment.
+- [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder): Sibling Strands Python multi-agent generator for 12-file stateful CloudFormation challenges.
+- [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample): Public 12-file stateful sample pack bundled by CDK (`sources/sample.zip`).
+- `aws-game-rule-private` *(private)*: Live generated assignment packs (`tests/game01/`).
