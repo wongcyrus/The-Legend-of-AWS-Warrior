@@ -15,6 +15,7 @@ _EXPIRED_TOKENS = (
     "UnrecognizedClientException",
     "AuthFailure",
     "SignatureDoesNotMatch",
+    "voc-cancel-cred",
 )
 
 

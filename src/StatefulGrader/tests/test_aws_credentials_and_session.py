@@ -55,6 +55,25 @@ def test_verify_student_aws_credentials_success_and_expired():
     with pytest.raises(ExpiredAwsSessionError, match="expired"):
         verify_student_aws_credentials(creds, session=ExpiredSession())
 
+    class VocCancelSts:
+        def get_caller_identity(self):
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "AccessDenied",
+                        "Message": "User is not authorized with an explicit deny in a session policy arn:aws:iam::123456789012:policy/voc-cancel-cred",
+                    }
+                },
+                "GetCallerIdentity",
+            )
+
+    class VocCancelSession:
+        def client(self, svc, region_name=None):
+            return VocCancelSts()
+
+    with pytest.raises(ExpiredAwsSessionError, match="expired"):
+        verify_student_aws_credentials(creds, session=VocCancelSession())
+
 
 def test_build_isolated_pytest_env_does_not_mutate_parent(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("AWS_PROFILE", "default")
