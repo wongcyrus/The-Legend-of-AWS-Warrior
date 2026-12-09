@@ -118,7 +118,9 @@ def _list_account_b_game_stacks(acct_b: Dict[str, str]) -> List[str]:
             "UPDATE_COMPLETE",
             "ROLLBACK_IN_PROGRESS",
             "ROLLBACK_COMPLETE",
+            "ROLLBACK_FAILED",
             "DELETE_IN_PROGRESS",
+            "DELETE_FAILED",
         ]
     )
     return [
@@ -198,7 +200,13 @@ def _delete_stack_if_exists(stack_name: str, acct_b: Dict[str, str]) -> None:
             StackName=stack_name, WaiterConfig={"Delay": 5, "MaxAttempts": 60}
         )
     except Exception:
-        pass
+        try:
+            cfn.delete_stack(StackName=stack_name, DeletionMode="FORCE_DELETE_STACK")
+            cfn.get_waiter("stack_delete_complete").wait(
+                StackName=stack_name, WaiterConfig={"Delay": 5, "MaxAttempts": 60}
+            )
+        except Exception:
+            pass
 
 
 def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
@@ -603,3 +611,417 @@ def test_live_multi_backend_and_source_toggles():
         _admin_post({"kind": "BACKEND", "id": "python", "enabled": True})
         _admin_post({"kind": "PYTHON_SOURCE", "id": "game01", "enabled": True})
         _admin_post({"kind": "PYTHON_SOURCE", "id": "game02", "enabled": False, "allowedEmails": []})
+
+
+def _upload_temp_livecheck_pack(
+    *,
+    source_bucket: str,
+    game_source_table: str,
+    grader_config_table: str,
+    game: str = "livecheck",
+) -> str:
+    """Create and upload a tiny real-resource CFN pack (S3 setup + SQS answer) for live durable tests."""
+    import io
+    import zipfile
+
+    sample_repo = Path("/home/developer/Documents/aws-game-rule-sample")
+    conftest_src = (sample_repo / "conftest.py").read_text(encoding="utf-8")
+    helper_init = (sample_repo / "helper" / "__init__.py").read_text(encoding="utf-8")
+    helper_cfn = (sample_repo / "helper" / "aws_cfn_helper.py").read_text(encoding="utf-8")
+
+    t1_session = json.dumps(
+        {
+            "stack_name": "aws-game-{{student_id()}}-lc01-setup",
+            "answer_stack_name": "aws-game-{{student_id()}}-lc01-answer",
+            "setup_bucket_name": "aws-game-lc01-{{student_id()}}-{{random_number(10000, 99999)}}",
+            "queue_name": "aws-game-lc01-q-{{student_id()}}-{{random_number(1000, 9999)}}",
+        },
+        indent=2,
+    )
+    t1_setup_cfn = (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Description: Live durable wait test setup stack with real S3 bucket\n"
+        "Resources:\n"
+        "  PrereqBucket:\n"
+        "    Type: AWS::S3::Bucket\n"
+        "    Properties:\n"
+        "      BucketName: '{{setup_bucket_name}}'\n"
+    )
+    t1_answer_cfn = (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Description: Live durable wait test answer stack with real SQS queue\n"
+        "Resources:\n"
+        "  StudentQueue:\n"
+        "    Type: AWS::SQS::Queue\n"
+        "    Properties:\n"
+        "      QueueName: '{{queue_name}}'\n"
+    )
+    t1_check = (
+        "import boto3\n\n"
+        "def test_check_queue(json_input):\n"
+        "    sqs = boto3.client('sqs', region_name=json_input['aws_region'])\n"
+        "    url = sqs.get_queue_url(QueueName=json_input['queue_name'])['QueueUrl']\n"
+        "    assert json_input['queue_name'] in url\n"
+    )
+
+    t2_session = json.dumps(
+        {
+            "stack_name": "aws-game-{{student_id()}}-lc02-setup",
+            "answer_stack_name": "aws-game-{{student_id()}}-lc02-answer",
+            "setup_queue_name": "aws-game-lc02-pre-{{student_id()}}-{{random_number(1000, 9999)}}",
+            "queue_name": "aws-game-lc02-ans-{{student_id()}}-{{random_number(1000, 9999)}}",
+        },
+        indent=2,
+    )
+    t2_setup_cfn = (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Description: Live second task with real SQS setup stack\n"
+        "Resources:\n"
+        "  SetupQueue:\n"
+        "    Type: AWS::SQS::Queue\n"
+        "    Properties:\n"
+        "      QueueName: '{{setup_queue_name}}'\n"
+    )
+    t2_answer_cfn = (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Resources:\n"
+        "  AnsQueue:\n"
+        "    Type: AWS::SQS::Queue\n"
+        "    Properties:\n"
+        "      QueueName: '{{queue_name}}'\n"
+    )
+
+    files: Dict[str, str] = {
+        "conftest.py": conftest_src,
+        "helper/__init__.py": helper_init,
+        "helper/aws_cfn_helper.py": helper_cfn,
+        f"tests/{game}/010_s3_prereq_live/__init__.py": "",
+        f"tests/{game}/010_s3_prereq_live/session.json": t1_session,
+        f"tests/{game}/010_s3_prereq_live/instruction.md": "Create SQS queue `{{queue_name}}` alongside setup bucket `{{setup_bucket_name}}`.",
+        f"tests/{game}/010_s3_prereq_live/concept.md": "S3 + SQS durable live check.",
+        f"tests/{game}/010_s3_prereq_live/setup.cfn.yaml": t1_setup_cfn,
+        f"tests/{game}/010_s3_prereq_live/answer.cfn.yaml": t1_answer_cfn,
+        f"tests/{game}/010_s3_prereq_live/test_01_setup.py": "from helper.aws_cfn_helper import deploy_setup\ndef test_setup(json_input):\n    deploy_setup(json_input)\n",
+        f"tests/{game}/010_s3_prereq_live/test_02_ready.py": "from helper.aws_cfn_helper import wait_setup_ready\ndef test_ready(json_input):\n    wait_setup_ready(json_input)\n",
+        f"tests/{game}/010_s3_prereq_live/test_03_answer.py": "from helper.aws_cfn_helper import deploy_answer\ndef test_answer(json_input):\n    deploy_answer(json_input)\n",
+        f"tests/{game}/010_s3_prereq_live/test_05_check.py": t1_check,
+        f"tests/{game}/010_s3_prereq_live/test_06_cleanup.py": "from helper.aws_cfn_helper import delete_task_stacks\ndef test_cleanup(json_input):\n    delete_task_stacks(json_input)\n",
+        f"tests/{game}/020_sqs_second_live/__init__.py": "",
+        f"tests/{game}/020_sqs_second_live/session.json": t2_session,
+        f"tests/{game}/020_sqs_second_live/instruction.md": "Create SQS queue `{{queue_name}}`.",
+        f"tests/{game}/020_sqs_second_live/concept.md": "SQS live check.",
+        f"tests/{game}/020_sqs_second_live/setup.cfn.yaml": t2_setup_cfn,
+        f"tests/{game}/020_sqs_second_live/answer.cfn.yaml": t2_answer_cfn,
+        f"tests/{game}/020_sqs_second_live/test_01_setup.py": "from helper.aws_cfn_helper import deploy_setup\ndef test_setup(json_input):\n    deploy_setup(json_input)\n",
+        f"tests/{game}/020_sqs_second_live/test_02_ready.py": "from helper.aws_cfn_helper import wait_setup_ready\ndef test_ready(json_input):\n    wait_setup_ready(json_input)\n",
+        f"tests/{game}/020_sqs_second_live/test_03_answer.py": "from helper.aws_cfn_helper import deploy_answer\ndef test_answer(json_input):\n    deploy_answer(json_input)\n",
+        f"tests/{game}/020_sqs_second_live/test_05_check.py": t1_check,
+        f"tests/{game}/020_sqs_second_live/test_06_cleanup.py": "from helper.aws_cfn_helper import delete_task_stacks\ndef test_cleanup(json_input):\n    delete_task_stacks(json_input)\n",
+    }
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path, content in files.items():
+            zf.writestr(path, content)
+    buf.seek(0)
+
+    key = f"sources/{game}.zip"
+    boto3.client("s3", region_name=_REGION).put_object(Bucket=source_bucket, Key=key, Body=buf.getvalue())
+    s3_uri = f"s3://{source_bucket}/{key}"
+
+    ddb = boto3.resource("dynamodb", region_name=_REGION)
+    ddb.Table(game_source_table).put_item(Item={"game": game, "source": s3_uri})
+    ddb.Table(grader_config_table).put_item(
+        Item={
+            "kind": "PYTHON_SOURCE",
+            "id": game,
+            "enabled": True,
+            "source": s3_uri,
+            "label": "Live Durable Check Pack",
+            "description": "Temporary integration test pack",
+            "order": 99,
+            "startsAt": "",
+            "endsAt": "",
+            "allowedEmails": [],
+        }
+    )
+    return s3_uri
+
+
+def _cleanup_temp_livecheck_pack(
+    *,
+    source_bucket: str,
+    game_source_table: str,
+    grader_config_table: str,
+    game: str = "livecheck",
+) -> None:
+    try:
+        boto3.client("s3", region_name=_REGION).delete_object(Bucket=source_bucket, Key=f"sources/{game}.zip")
+    except Exception:
+        pass
+    ddb = boto3.resource("dynamodb", region_name=_REGION)
+    for table, key in (
+        (game_source_table, {"game": game}),
+        (grader_config_table, {"kind": "PYTHON_SOURCE", "id": game}),
+    ):
+        try:
+            ddb.Table(table).delete_item(Key=key)
+        except Exception:
+            pass
+
+
+def _empty_and_delete_account_b_bucket_and_stacks(acct_b: Dict[str, str], bucket_names: List[str]) -> None:
+    region = acct_b.get("Region") or "us-east-1"
+    sess = boto3.Session(
+        aws_access_key_id=acct_b["AccessKeyId"],
+        aws_secret_access_key=acct_b["SecretAccessKey"],
+        aws_session_token=acct_b["SessionToken"],
+        region_name=region,
+    )
+    s3 = sess.client("s3", region_name=region)
+    for bname in bucket_names:
+        if not bname:
+            continue
+        try:
+            objs = s3.list_objects_v2(Bucket=bname).get("Contents", [])
+            if objs:
+                s3.delete_objects(Bucket=bname, Delete={"Objects": [{"Key": o["Key"]} for o in objs]})
+        except Exception:
+            pass
+    for stack_name in _list_account_b_game_stacks(acct_b):
+        _delete_stack_if_exists(stack_name, acct_b)
+
+
+def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
+    """Real AWS proof of:
+    1. Live AWS Lambda Durable Execution context.wait() suspend/resume with real S3 setup.cfn.yaml
+    2. Live reset + immediate -r2 stack rotation while old stack is DELETE_IN_PROGRESS
+    3. Live real DELETE_FAILED (non-empty S3 bucket) never blocking marks or completion
+    4. Live real ROLLBACK_COMPLETE auto-healing + multi-task Pass -> Skip -> ResetMarks
+    """
+    outputs = _get_stack_outputs(_STACK_NAME, _REGION)
+    acct_b = _load_account_b_config()
+
+    website_url = outputs["WebsiteUrl"].rstrip("/")
+    cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
+    keygen_url = outputs["KeygenApiEndpoint"]
+    source_bucket = outputs["GameSourceBucketName"]
+    game_source_table = outputs["GameSourceTableName"]
+    grader_config_table = outputs["GraderConfigTableName"]
+    task_state_table = outputs["TaskStateTableName"]
+    passed_table = outputs["PassedTestTable"]
+    game = "livecheck"
+
+    if _API_KEY:
+        api_key = _API_KEY
+    else:
+        kg = requests.get(keygen_url, params={"hash": _SECRET_HASH, "email": _TEST_EMAIL}, timeout=30)
+        assert kg.status_code == 200
+        api_key = kg.text.strip().strip('"')
+
+    # Resolve canonical owner email from ApiKeyLookupTable
+    ddb = boto3.resource("dynamodb", region_name=_REGION)
+    lookup = ddb.Table(outputs["ApiKeyLookupTable"]).get_item(Key={"ApiKey": api_key}).get("Item") or {}
+    owner_email = lookup.get("Email") or _TEST_EMAIL
+
+    # Register fresh Account B credentials
+    acct_resp = requests.get(
+        f"{website_url}/Prod/awsaccount",
+        params={
+            "aws_access_key": acct_b["AccessKeyId"],
+            "aws_secret_access_key": acct_b["SecretAccessKey"],
+            "aws_session_token": acct_b["SessionToken"],
+        },
+        headers={"x-api-key": api_key},
+        timeout=30,
+    )
+    assert acct_resp.status_code == 200, acct_resp.text
+
+    _upload_temp_livecheck_pack(
+        source_bucket=source_bucket,
+        game_source_table=game_source_table,
+        grader_config_table=grader_config_table,
+        game=game,
+    )
+
+    acct_b_region = acct_b.get("Region") or "us-east-1"
+    acct_b_sess = boto3.Session(
+        aws_access_key_id=acct_b["AccessKeyId"],
+        aws_secret_access_key=acct_b["SecretAccessKey"],
+        aws_session_token=acct_b["SessionToken"],
+        region_name=acct_b_region,
+    )
+    s3_b = acct_b_sess.client("s3", region_name=acct_b_region)
+    cfn_b = acct_b_sess.client("cloudformation", region_name=acct_b_region)
+    created_buckets: List[str] = []
+
+    try:
+        requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+
+        # 1. LIVE DURABLE context.wait() TEST: setup.cfn.yaml creates a real S3 bucket in Account B!
+        turn1, running1 = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=300,
+            )
+        )
+        assert turn1["status"] == "OK", f"Live durable setup failed: {turn1}"
+        assert turn1["task_id"] == "010_s3_prereq_live"
+        assert turn1["current_phase"] == "check"
+        assert any("CloudFormation" in str(r.get("message", "")) for r in running1), f"Expected live CFN RUNNING frames, got: {running1}"
+
+        st1 = ddb.Table(task_state_table).get_item(
+            Key={"email": owner_email, "gameTask": f"{game}#010_s3_prereq_live"}
+        ).get("Item")
+        assert st1 is not None
+        bucket1 = st1["session_data"]["setup_bucket_name"]
+        stack1 = st1["session_data"]["stack_name"]
+        created_buckets.append(bucket1)
+        # Prove real S3 bucket exists in Account B!
+        s3_b.head_bucket(Bucket=bucket1)
+
+        # 2. LIVE RESET + IMMEDIATE -r2 ROTATION WHILE stack1 IS DELETING!
+        reset_res, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "reset", "apiKey": api_key, "game": game, "task_id": "010_s3_prereq_live"},
+                timeout_seconds=60,
+            )
+        )
+        assert reset_res["status"] == "RESET", reset_res
+
+        time.sleep(3)  # respect talk cooldown
+        turn1_r2, _running_r2 = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=300,
+            )
+        )
+        assert turn1_r2["status"] == "OK", f"Immediate -r2 retry after reset failed: {turn1_r2}"
+        st2 = ddb.Table(task_state_table).get_item(
+            Key={"email": owner_email, "gameTask": f"{game}#010_s3_prereq_live"}
+        ).get("Item")
+        assert st2 is not None
+        assert int(st2.get("reset_count", 0)) == 1
+        stack2 = st2["session_data"]["stack_name"]
+        bucket2 = st2["session_data"]["setup_bucket_name"]
+        created_buckets.append(bucket2)
+        assert stack2.endswith("-r2") and stack2 != stack1
+        s3_b.head_bucket(Bucket=bucket2)
+
+        # 3. LIVE REAL DELETE_FAILED TEST: put object in bucket2 so CFN delete fails, deploy answer, pass check!
+        s3_b.put_object(Bucket=bucket2, Key="block-delete.txt", Body=b"live-delete-failed-test")
+
+        # Deploy student's SQS answer stack directly in Account B
+        ans_stack = st2["session_data"]["answer_stack_name"]
+        q_name = st2["session_data"]["queue_name"]
+        cfn_b.create_stack(
+            StackName=ans_stack,
+            TemplateBody=(
+                "AWSTemplateFormatVersion: '2010-09-09'\n"
+                "Resources:\n"
+                "  StudentQueue:\n"
+                "    Type: AWS::SQS::Queue\n"
+                "    Properties:\n"
+                f"      QueueName: '{q_name}'\n"
+            ),
+        )
+        cfn_b.get_waiter("stack_create_complete").wait(StackName=ans_stack, WaiterConfig={"Delay": 5, "MaxAttempts": 60})
+
+        time.sleep(3)
+        pass_res, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=180,
+            )
+        )
+        # Must COMPLETE and award marks IMMEDIATELY without blocking on DELETE_FAILED!
+        assert pass_res["status"] == "COMPLETED", f"Expected COMPLETED despite non-empty bucket: {pass_res}"
+        assert int(pass_res.get("points_earned", 0)) > 0
+        passed_item = ddb.Table(passed_table).get_item(
+            Key={"User": owner_email, "Test": f"stateful:{game}:010_s3_prereq_live"}
+        ).get("Item")
+        assert passed_item is not None and int(passed_item["Marks"]) > 0
+
+        # Wait briefly and confirm stack2 genuinely hit DELETE_FAILED in Account B (real CFN failure!),
+        # proving complete_task never blocked on it!
+        saw_delete_failed = False
+        for _ in range(12):
+            try:
+                st_desc = cfn_b.describe_stacks(StackName=stack2)["Stacks"][0]["StackStatus"]
+                if st_desc == "DELETE_FAILED":
+                    saw_delete_failed = True
+                    break
+            except Exception:
+                break
+            time.sleep(5)
+        assert saw_delete_failed, f"Expected {stack2} to reach real DELETE_FAILED due to non-empty S3 bucket"
+
+        # 4. LIVE ROLLBACK_COMPLETE SELF-HEALING + MULTI-TASK PROGRESSION (Task 2)!
+        # Pre-create Task 2's deterministic setup stack in ROLLBACK_COMPLETE before student talks!
+        student_prefix = owner_email.split("@")[0].lower()
+        import re as _re
+        student_id = _re.sub(r"[^a-zA-Z0-9_-]+", "", student_prefix) or "std01"
+        t2_stack = _re.sub(r"[^a-zA-Z0-9-]+", "-", f"aws-game-{student_id}-lc02-setup").strip("-")
+        # AWS::IAM::User is denied immediately by AWS Academy SCP -> reaches ROLLBACK_COMPLETE in ~5s!
+        cfn_b.create_stack(
+            StackName=t2_stack,
+            Capabilities=["CAPABILITY_IAM"],
+            TemplateBody=(
+                "AWSTemplateFormatVersion: '2010-09-09'\n"
+                "Resources:\n"
+                "  DeniedUser:\n"
+                "    Type: AWS::IAM::User\n"
+            ),
+        )
+        for _ in range(24):
+            cur = cfn_b.describe_stacks(StackName=t2_stack)["Stacks"][0]["StackStatus"]
+            if cur == "ROLLBACK_COMPLETE":
+                break
+            time.sleep(5)
+        assert cfn_b.describe_stacks(StackName=t2_stack)["Stacks"][0]["StackStatus"] == "ROLLBACK_COMPLETE"
+
+        time.sleep(3)
+        t2_turn1, t2_running = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=300,
+            )
+        )
+        assert t2_turn1["status"] == "OK", f"Expected ROLLBACK_COMPLETE auto-heal to succeed: {t2_turn1}"
+        assert t2_turn1["task_id"] == "020_sqs_second_live"
+        assert t2_turn1["current_phase"] == "check"
+        assert any("ROLLBACK_COMPLETE" in str(r.get("message", "")) or "Deleting" in str(r.get("message", "")) for r in t2_running)
+
+        # Skip Task 2 -> all tasks complete -> POST /Prod/resetmarks clears everything back to Task 1!
+        t2_skip, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "skip", "apiKey": api_key, "game": game, "task_id": "020_sqs_second_live"},
+                timeout_seconds=60,
+            )
+        )
+        assert t2_skip["status"] == "OK"
+        assert "020_sqs_second_live" in t2_skip.get("skipped_tasks", [])
+
+        rm_resp = requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        assert rm_resp.status_code == 200
+        remaining_ts = ddb.Table(task_state_table).query(
+            KeyConditionExpression=boto3.dynamodb.conditions.Key("email").eq(owner_email)
+        ).get("Items", [])
+        assert remaining_ts == []
+    finally:
+        requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        _empty_and_delete_account_b_bucket_and_stacks(acct_b, created_buckets)
+        _cleanup_temp_livecheck_pack(
+            source_bucket=source_bucket,
+            game_source_table=game_source_table,
+            grader_config_table=grader_config_table,
+            game=game,
+        )
+
+    assert _list_account_b_game_stacks(acct_b) == []

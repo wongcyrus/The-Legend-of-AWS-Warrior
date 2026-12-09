@@ -64,7 +64,7 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
 |---|---|---|
 | `NOT_STARTED` | Ready to start on next `talk` or Playground selection | Available via WS & Playground |
 | `setup` (`CREATE_IN_PROGRESS`) | Streams live CFN events via durable `context.wait()`; no 15-min Lambda timeout | **Immediate 0s preemption**: `reset`/`reset-all`/`skip` bypass in-flight lock and durable poll exits cleanly on next wake-up |
-| `setup` / `ready` (`FAILED` / `ROLLBACK_COMPLETE`) | Auto-deletes `ROLLBACK_COMPLETE` before recreating; surfaces raw CloudFormation status, failing resource events & Console URL for student debugging | **Immediate**: V2 opens `#task-dialog` (`TASK SETUP FAILED`) with **Reset task** and **Skip task** buttons; Playground shows **Reset Task** / **Skip Task** |
+| `setup` / `ready` (`FAILED` / `ROLLBACK_COMPLETE` / `ROLLBACK_FAILED`) | Auto-deletes `ROLLBACK_COMPLETE`/`ROLLBACK_FAILED` before recreating; surfaces raw CloudFormation status, failing resource events & Console URL for student debugging | **Immediate**: V2 opens `#task-dialog` (`TASK SETUP FAILED`) with **Reset task** and **Skip task** buttons; Playground shows **Reset Task** / **Skip Task** |
 | `check` (`PENDING` / `FAILED`) | Unlimited retries in exercise mode (V2 and Playground); failed checks upload presigned HTML pytest report | **Immediate** via V2 Task Dialog or Playground buttons |
 | `cleanup` (`DELETE_IN_PROGRESS` / `DELETE_FAILED`) | Non-blocking fire-and-forget; marks & completion are **always** recorded even if cleanup errors or hits `DELETE_FAILED` (raw CFN details & Console link shown to student) | Never blocks progress; `reset` rotates stack suffixes (`-r2`, `-r3`, ...) so immediate retries never hit `AlreadyExistsException` |
 | `COMPLETED` / `SKIPPED` | `POST /Prod/resetmarks` clears `TaskStateTable` alongside `PassedTestTable` & `FailedTestTable` | `reset` / `reset-all` work anytime; clicking a skipped task in Playground resets & starts fresh |
@@ -168,13 +168,20 @@ node web-game/tests/stateful-browser-integration.mjs
   STATEFUL_API_KEY="<student-api-key>" \
   pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
   ```
-- **Full Account-A + Account-B + Admin Toggles** (with fresh 4-hour AWS Academy credentials + `SecretHash`):
+- **Full Account-A + Account-B + Durable `context.wait()` / `-r2` / `DELETE_FAILED` / `ROLLBACK_COMPLETE` + Admin Toggles** (with fresh 4-hour AWS Academy credentials + `SecretHash` or `STATEFUL_API_KEY`):
   ```bash
   STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
   STATEFUL_SECRET_HASH="<SecretHash>" \
   AWS_TEST_CONFIG_PATH="/path/to/awsTestConfig.json" \
   STATEFUL_GAME=sample \
   pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
+  ```
+  Includes `test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing`, which uploads a temporary 2-task pack with a real `AWS::S3::Bucket` in `setup.cfn.yaml` to verify live AWS Lambda Durable Execution `context.wait()` suspend/resume, immediate `-r2` rotation after `reset`, real non-empty-bucket `DELETE_FAILED` non-blocking completion/marks, and real `ROLLBACK_COMPLETE` self-healing (with full Account A & Account B cleanup in `finally`).
+- **Live CloudFront Headless Chrome Smoke Test** (real `/marks`, `/playground`, and `/game-v2.html` against CloudFront + live `wss://.../ws`):
+  ```bash
+  CLOUDFRONT_URL="https://<your-cloudfront-domain>" \
+  STATEFUL_API_KEY="<student-api-key>" \
+  node web-game/tests/live-cloudfront-browser-smoke.mjs
   ```
 
 `test_live_ws_integration.py` defaults to `STATEFUL_GAME=sample` and loads `answer.cfn.yaml` from the deployed `GameSourceBucket/sources/<game>.zip` when no local rule repository is present.
