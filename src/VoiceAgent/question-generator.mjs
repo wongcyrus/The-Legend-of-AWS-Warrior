@@ -990,7 +990,19 @@ Call strands_structured_output LAST with these fields:
       }
       invocationState.cycleCount = (invocationState.cycleCount ?? 0) + 1;
       invocationState.lastFailureStage = invocationState.lastFailureStage ?? classifyFailureStage(invocationState.lastCritique);
-      invocationState.shouldRetry = invocationState.cycleCount < boundedMaxAttempts;
+      const sigKey = `${invocationState.lastFailureStage}:${String(invocationState.lastCritique ?? "").replace(/\s+/g, " ").trim().slice(0, 180)}`;
+      invocationState.failureSignatures ??= [];
+      invocationState.failureSignatures.push(sigKey);
+      invocationState.attemptLedger ??= [];
+      invocationState.attemptLedger.push({
+        cycle: invocationState.cycleCount,
+        failureStage: invocationState.lastFailureStage,
+        critique: String(invocationState.lastCritique ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+      });
+      const repeatedIdenticalFailure = invocationState.failureSignatures.length >= 2 &&
+        invocationState.failureSignatures.at(-1) === invocationState.failureSignatures.at(-2);
+      invocationState.earlyAborted = repeatedIdenticalFailure;
+      invocationState.shouldRetry = !repeatedIdenticalFailure && invocationState.cycleCount < boundedMaxAttempts;
       const targetByStage = {
         localization: "trilingual_localizer",
         rubric: "aws_docs_fact_checker",
@@ -998,9 +1010,11 @@ Call strands_structured_output LAST with these fields:
       };
       const critiqueMessage = JSON.stringify({
         previousAttemptCritique: invocationState.lastCritique,
+        priorAttemptLedger: invocationState.attemptLedger,
         failureStage: invocationState.lastFailureStage,
         targetNode: targetByStage[invocationState.lastFailureStage] ?? "interview_miner",
         cycle: invocationState.cycleCount,
+        earlyAborted: repeatedIdenticalFailure,
       });
       const lastCriticResult = criticResults[criticResults.length - 1];
       if (lastCriticResult && Array.isArray(lastCriticResult.content)) {
@@ -1192,6 +1206,7 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
       const steps = [];
       const handoffs = [];
       const inFlightByNode = new Map();
+      const prevNodeUsage = new Map();
       let stepCounter = 0;
 
       const streamGen = graph.stream(taskPrompt, { invocationState });
@@ -1239,13 +1254,25 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
             agentTraces: [],
           };
           inFlightByNode.delete(event.nodeId);
+          const rawUsage = event.result?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+          const prior = prevNodeUsage.get(event.nodeId) ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+          const stepUsage = {
+            inputTokens: Math.max(0, (rawUsage.inputTokens ?? 0) - prior.inputTokens),
+            outputTokens: Math.max(0, (rawUsage.outputTokens ?? 0) - prior.outputTokens),
+            totalTokens: Math.max(0, (rawUsage.totalTokens ?? 0) - prior.totalTokens),
+          };
+          prevNodeUsage.set(event.nodeId, {
+            inputTokens: rawUsage.inputTokens ?? prior.inputTokens,
+            outputTokens: rawUsage.outputTokens ?? prior.outputTokens,
+            totalTokens: rawUsage.totalTokens ?? prior.totalTokens,
+          });
           steps.push({
             ...current,
             nodeType: event.nodeType,
             status: event.result?.status ?? "COMPLETED",
             error: event.result?.error?.message ?? null,
             duration: event.result?.duration ?? 0,
-            usage: event.result?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+            usage: stepUsage,
           });
         } else if (event.type === "multiAgentHandoffEvent") {
           const isLoopBack = event.source === "calibration_critic" && (event.targets ?? []).length > 0;
@@ -1279,6 +1306,8 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
         usageComplete: modelInvocations.every(record => record.status === "success" && record.usage && record.sdkAttempts === 1) && !grader,
         evidence: toolInvocations.filter(record => record.nodeId === "aws_docs_fact_checker"),
         cycles: (invocationState.cycleCount ?? 0) + 1,
+        earlyAborted: Boolean(invocationState.earlyAborted),
+        attemptLedger: invocationState.attemptLedger ?? [],
         topology,
         steps,
         handoffs,

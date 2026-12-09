@@ -133,7 +133,7 @@ export async function runQuestionBatchJob({
       if (q?.id) existingQuestionsById.set(q.id, q);
     }
     const existingIds = new Set(existingQuestionsById.keys());
-    const generatedForService = [];
+    const generatedForService = [...checkpointForService];
 
     if (mode === "refresh") {
       const targets = existingDbQuestions.length
@@ -169,7 +169,7 @@ export async function runQuestionBatchJob({
         byKey.set(`${serviceId}:${question.id}`, question);
       }
     } else {
-      for (let i = 0; i < countPerService; i++) {
+      for (let i = checkpointForService.length; i < countPerService; i++) {
         const avoidQuestions = [...existingQuestionsById.values()];
         const { question, trace } = await generator.generateOrRefreshQuestion({
           serviceId,

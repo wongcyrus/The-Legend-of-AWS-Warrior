@@ -1516,3 +1516,104 @@ test("fatal parallel batch waits for in-flight work and preserves failed traces 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("Strands JS step usage computes per-step delta on looped nodes and early-aborts identical repeated failures", async () => {
+  const qGood = sampleGeneratedQuestion("rds", "multi-az-failover", 1, null);
+  const qBadMandarin = {
+    ...qGood,
+    prompts: {
+      ...qGood.prompts,
+      "zh-CN": "你嘅資料庫點解要用 Multi-AZ？",
+    },
+  };
+
+  // 1) Looped localizer step usage should report delta (15), not cumulative (25)
+  let locAttempts = 0;
+  const fixedSecondGenerator = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [],
+    maxAttempts: 3,
+    grader: async ({ transcript }) => ({
+      concepts: transcript.includes("synchronous standby")
+        ? [
+            { id: "standby-failover", verdict: "met", evidence: "synchronous standby" },
+            { id: "vs-read-replica", verdict: "met", evidence: "Read Replicas" },
+          ]
+        : [
+            { id: "standby-failover", verdict: "missing", evidence: "" },
+            { id: "vs-read-replica", verdict: "missing", evidence: "" },
+          ],
+      feedback: "Checked.",
+    }),
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("CalibrationCriticAgent")) {
+        locAttempts++;
+        const chosen = locAttempts === 1 ? qBadMandarin : qGood;
+        const resp = structuredResponse(command, { question: chosen, syntheticTranscripts: sampleSyntheticTranscripts });
+        return { ...resp, usage: { inputTokens: 8, outputTokens: 2, totalTokens: 10 } };
+      }
+      if (sys.includes("TrilingualLocalizationAgent")) {
+        const resp = questionNodeResponse(command, qGood);
+        return { ...resp, usage: { inputTokens: 12, outputTokens: 3, totalTokens: 15 } };
+      }
+      const resp = questionNodeResponse(command, qGood);
+      return { ...resp, usage: { inputTokens: 8, outputTokens: 2, totalTokens: 10 } };
+    },
+  });
+  const okRes = await fixedSecondGenerator.generateOrRefreshQuestion({
+    serviceId: "rds", label: "Amazon RDS", passage: "RDS Multi-AZ.",
+  });
+  const localizerSteps = okRes.trace.steps.filter(s => s.nodeId === "trilingual_localizer");
+  assert.equal(localizerSteps.length, 2);
+  assert.equal(localizerSteps[0].usage.totalTokens, 15);
+  assert.equal(localizerSteps[1].usage.totalTokens, 15);
+
+  // 2) Identical consecutive failure signature aborts after cycle 2 (saving cycle 3)
+  let badCriticCalls = 0;
+  const earlyAbortGenerator = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [],
+    maxAttempts: 3,
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("CalibrationCriticAgent")) {
+        badCriticCalls++;
+        return structuredResponse(command, { question: qBadMandarin, syntheticTranscripts: sampleSyntheticTranscripts });
+      }
+      return questionNodeResponse(command, qGood);
+    },
+  });
+  await assert.rejects(
+    () => earlyAbortGenerator.generateOrRefreshQuestion({
+      serviceId: "rds", label: "Amazon RDS", passage: "RDS Multi-AZ.",
+    }),
+    /Failed to generate & calibrate question/
+  );
+  assert.equal(badCriticCalls, 2);
+});
+
+test("runQuestionBatchJob continueOnError retry resumes remaining slots without duplicating already succeeded slots", async () => {
+  const generatedIds = [];
+  let calls = 0;
+  const generator = {
+    async generateOrRefreshQuestion({ serviceId, slotIndex }) {
+      calls++;
+      if (calls === 2) throw new Error("Transient slot 2 failure");
+      const id = `${serviceId}-q-${calls}`;
+      generatedIds.push(id);
+      return {
+        question: sampleGeneratedQuestion(serviceId, id, 1, null),
+        trace: { serviceId, slotIndex, status: "COMPLETED", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } },
+      };
+    },
+  };
+  const summary = await runQuestionBatchJob({
+    services: ["s3"],
+    countPerService: 2,
+    continueOnError: true,
+    generator,
+  });
+  assert.equal(summary.questions.length, 2);
+  assert.equal(generatedIds.length, 2);
+});
