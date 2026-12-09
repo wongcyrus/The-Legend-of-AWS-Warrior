@@ -39,10 +39,35 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
 | Action | Description |
 |---|---|
 | `subscribe` | Authenticates `apiKey` via `ApiKeyLookupTable` and acknowledges connection |
-| `accessible-list` | Lists tasks in `<game>` with completion/in-progress status |
-| `talk` | Advances active task (Turn 1 setup/ready or Turn 2 check/cleanup) |
-| `reset` | Resets & cleans up a single task |
-| `reset-all` | Cleans up and resets all tasks in `<game>` (still allowed even if the pack or Python backend is disabled so students can clean up lab resources) |
+| `status` | Returns current task progress (`NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`) without mutating AWS resources |
+| `accessible-list` | Lists non-completed tasks in `<game>` (including `skipped` tasks so students can revisit them) |
+| `talk` | Advances active task: Turn 1 durable async `setup` + `ready`, Turn 2 `check` + fire-and-forget `cleanup` |
+| `accessible-start` / `accessible-run` | Playground/Exam task runner; unlimited retries in exercise mode, and cleanly resets & restarts previously skipped tasks |
+| `reset` | Fires async `cfn.delete_stack()` on active stacks (<1s), increments `reset_count` (`-r2`, `-r3` suffix rotation), and resets task state immediately |
+| `reset-all` | Fires async `cfn.delete_stack()` only on `IN_PROGRESS` tasks and resets all tasks for `<game>` (still allowed even if the pack or Python backend is disabled) |
+| `skip` | Fires async `cfn.delete_stack()` on active stacks (<1s), marks the task `skipped=True` (0 marks), and advances immediately to the next task |
+
+---
+
+## Cost Optimization & Deadlock-Proof Stage Matrix
+
+### Zero-Wait-Cost Durable Polling (`common/cfn_monitor.py` & `game_command_handler/app.py`)
+- **Deployment (`setup`)**: Instead of blocking inside Lambda with `time.sleep`, `start_setup_stack_async()` calls `cfn.create_stack()` (<1s) and returns control to the top-level `@durable_execution` loop, which calls `context.wait(Duration.from_seconds(...))` using adaptive intervals (`10s` for polls 1–3, `20s` for polls 4–12, `30s` thereafter, up to `MAX_CFN_DURABLE_POLLS=120` ≈ 50+ min within the 1-hour durable timeout).
+  - Lambda suspends completely during `context.wait()` (**$0 GB-seconds billed while waiting**).
+  - Each ~0.5s wake-up polls `cfn.describe_stacks()` + `describe_stack_events()` and streams live `RUNNING` progress frames (`[Setup · 1:10] Deploying 'aws-game-...': CREATE_IN_PROGRESS — ...`) to the student's browser.
+  - `SuspendExecution` keeps `WebSocketExecutionGuardTable` active across pauses and releases it only on terminal completion or error.
+- **Undeployment (`cleanup`, `skip`, `reset`, `reset-all`)**: Always **fire-and-forget async `cfn.delete_stack()`** (<1s compute, zero waiting). CloudFormation deletes temporary stacks in the background while the student immediately receives marks or moves to the next task.
+
+### Stage-by-Stage Recovery Guarantees
+
+| Stage | Behavior on Error / Retry | Skip & Reset Availability |
+|---|---|---|
+| `NOT_STARTED` | Ready to start on next `talk` or Playground selection | Available via WS & Playground |
+| `setup` (`CREATE_IN_PROGRESS`) | Streams live CFN events via durable `context.wait()`; no 15-min Lambda timeout | **Immediate 0s preemption**: `reset`/`reset-all`/`skip` bypass in-flight lock and durable poll exits cleanly on next wake-up |
+| `setup` / `ready` (`FAILED` / `ROLLBACK_COMPLETE`) | Auto-deletes `ROLLBACK_COMPLETE` before recreating; surfaces raw CloudFormation status, failing resource events & Console URL for student debugging | **Immediate**: V2 opens `#task-dialog` (`TASK SETUP FAILED`) with **Reset task** and **Skip task** buttons; Playground shows **Reset Task** / **Skip Task** |
+| `check` (`PENDING` / `FAILED`) | Unlimited retries in exercise mode (V2 and Playground); failed checks upload presigned HTML pytest report | **Immediate** via V2 Task Dialog or Playground buttons |
+| `cleanup` (`DELETE_IN_PROGRESS` / `DELETE_FAILED`) | Non-blocking fire-and-forget; marks & completion are **always** recorded even if cleanup errors or hits `DELETE_FAILED` (raw CFN details & Console link shown to student) | Never blocks progress; `reset` rotates stack suffixes (`-r2`, `-r3`, ...) so immediate retries never hit `AlreadyExistsException` |
+| `COMPLETED` / `SKIPPED` | `POST /Prod/resetmarks` clears `TaskStateTable` alongside `PassedTestTable` & `FailedTestTable` | `reset` / `reset-all` work anytime; clicking a skipped task in Playground resets & starts fresh |
 
 ---
 
