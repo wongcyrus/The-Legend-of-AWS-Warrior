@@ -85,7 +85,7 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
         top_entries = {m.filename.split("/", 1)[0] for m in members}
         if len(top_entries) == 1 and non_dir_parts:
             only_top = next(iter(top_entries))
-            if only_top not in {"tests", "helper"}:
+            if only_top not in {"tests", "helper", ".", ".."}:
                 strip_prefix = f"{only_top}/"
 
         for member in members:
