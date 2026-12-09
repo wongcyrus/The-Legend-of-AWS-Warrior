@@ -301,27 +301,33 @@ class Playground extends Component {
     const validDropdownData = Array.isArray(dropdownData) ? dropdownData : [];
     const pyBackend = this.state.backends.find((b) => b.id === "python");
     const pySources = pyBackend?.sources || [];
+    const showBackendPicker = this.state.backends.length > 1;
+    const showSourcePicker =
+      this.state.selectedBackend === "python" &&
+      (pySources.length > 1 || (showBackendPicker && pySources.length > 0));
 
     return (
       <div>
         <h2>Tasks</h2>
-        {this.state.backends.length > 0 && (
+        {(showBackendPicker || showSourcePicker) && (
           <div style={{ marginBottom: "1rem", display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-            <Dropdown onSelect={this.handleBackendChange}>
-              <Dropdown.Toggle variant="secondary" id="dropdown-backend">
-                Backend:{" "}
-                {(this.state.backends.find((b) => b.id === this.state.selectedBackend)?.label) ||
-                  this.state.selectedBackend}
-              </Dropdown.Toggle>
-              <Dropdown.Menu>
-                {this.state.backends.map((b) => (
-                  <Dropdown.Item key={b.id} eventKey={b.id}>
-                    {b.label || b.id}
-                  </Dropdown.Item>
-                ))}
-              </Dropdown.Menu>
-            </Dropdown>
-            {this.state.selectedBackend === "python" && pySources.length > 0 && (
+            {showBackendPicker && (
+              <Dropdown onSelect={this.handleBackendChange}>
+                <Dropdown.Toggle variant="secondary" id="dropdown-backend">
+                  Backend:{" "}
+                  {(this.state.backends.find((b) => b.id === this.state.selectedBackend)?.label) ||
+                    this.state.selectedBackend}
+                </Dropdown.Toggle>
+                <Dropdown.Menu>
+                  {this.state.backends.map((b) => (
+                    <Dropdown.Item key={b.id} eventKey={b.id}>
+                      {b.label || b.id}
+                    </Dropdown.Item>
+                  ))}
+                </Dropdown.Menu>
+              </Dropdown>
+            )}
+            {showSourcePicker && (
               <Dropdown onSelect={this.handleSourceChange}>
                 <Dropdown.Toggle variant="info" id="dropdown-source">
                   Lab Pack:{" "}

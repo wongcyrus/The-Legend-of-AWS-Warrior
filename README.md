@@ -230,10 +230,11 @@ secret through `SECRET_HASH`; it cannot be read back from this masked parameter.
 - **Production without voice**: omit both `--voice` and `-c voice=true`.
 - **Exam mode**: build with `npm run build -- --exam` and pass `-c mode=exam`
   on synth/diff/deploy (add `--voice` / `-c voice=true` if voice is needed).
-- **Stateful Python WebSocket grader**: add `--stateful` to `npm run build` and
-  `-c stateful=true` on synth/diff/deploy (e.g.
-  `npx cdk deploy -c stackName=CloudProjectMarkerCdkStateful -c stateful=true`).
-  By default, `npm run build -- --stateful` downloads the public sample rule pack
+- **Stateful Python WebSocket grader (enabled by default)**: `npm run build` and
+  `cdk deploy` deploy both the .NET 8 C# stateless grader and the Python 3.14
+  stateful WebSocket grader together so admins can toggle either backend live in
+  `GraderConfigTable` without redeploying.
+  By default, `npm run build` downloads the public sample rule pack
   from `wongcyrus/aws-game-rule-sample` (override with `SAMPLE_RULES_REPO`,
   `SAMPLE_RULES_REF`, `SAMPLE_RULES_URL`, `GITHUB_TOKEN`, or `--sample-dir=/path`),
   packages `sources/sample.zip` as a CDK asset (`prune: false`), and idempotently
@@ -243,6 +244,7 @@ secret through `SECRET_HASH`; it cannot be read back from this masked parameter.
   - `GameSourceTable`: `sample` → `s3://<GameSourceBucket>/sources/sample.zip`
   - Omit the public sample pack on exam/private-only stacks with `--no-sample`
     and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
+  - Deploy C#-only (omit Python WebSocket grader) with `--no-stateful` and `-c stateful=false`.
   - Upload private rule packs with `src/StatefulGrader/scripts/upload_game_source.py`
     and toggle backends, packs, time windows, or email allowlists via
     `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config`,
@@ -266,8 +268,8 @@ All resources are defined natively in `cdk/lib/warrior-stack.ts` and
 
 ### Stateful Python WebSocket Grader & Multi-Backend Configuration
 
-When deployed with `--stateful` / `-c stateful=true`, the stack adds a Python 3.14 stateful CloudFormation grader alongside the .NET 8 stateless grader:
-- **Dual-Backend Selector**: Both **AWS Warrior V2** (`web-game/game-v2.html`) and **Playground / Tasks** (`web-app`) query `GET /Prod/grader-options` dynamically to let students pick between enabled backends (`Classic C# Stateless` vs `Stateful Python CloudFormation`) and accessible Python lab packs.
+Every default CDK deployment deploys both the .NET 8 stateless grader and the Python 3.14 stateful CloudFormation grader together (opt out with `--no-stateful` / `-c stateful=false`):
+- **Dynamic UI Visibility**: **Marks** (`Play Classic` / `Play AWS Warrior V2`), **AWS Warrior V2** (`web-game/game-v2.html`), and **Playground / Tasks** (`web-app`) query `GET /Prod/grader-options`. Disabling `BACKEND#csharp` in DynamoDB immediately hides `Play Classic` on Marks and hides C# from all pickers (and returns `403` server-side) with zero rebuild/redeploy. When only one backend is enabled, the backend selector is hidden automatically.
 - **Independent Toggles & Access Control**: Teachers can enable/disable `BACKEND#csharp`, `BACKEND#python`, or any `PYTHON_SOURCE#<game>` pack independently (with optional UTC `startsAt`/`endsAt` windows and `allowedEmails` allowlists) via `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config` (`x-admin-secret: <SecretHash>`), or the DynamoDB console.
 - **Built-in Sample Pack**: CDK downloads `wongcyrus/aws-game-rule-sample` as a GitHub zip at build time, uploads `sources/sample.zip` (`prune: false`), and idempotently seeds `BACKEND#csharp`, `BACKEND#python`, `PYTHON_SOURCE#sample`, and `GameSourceTable[sample]`.
 

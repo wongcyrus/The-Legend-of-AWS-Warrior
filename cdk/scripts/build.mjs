@@ -7,7 +7,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const output = join(root, 'cdk/.build');
 const exam = process.argv.includes('--exam');
 const voice = process.argv.includes('--voice');
-const stateful = process.argv.includes('--stateful');
+const stateful = !process.argv.includes('--no-stateful');
 const deploySample = stateful && !process.argv.includes('--no-sample');
 const sampleDirArg = process.argv.find(arg => arg.startsWith('--sample-dir='))?.slice('--sample-dir='.length);
 const sampleDirOverride = sampleDirArg || process.env.SAMPLE_RULES_DIR || '';

@@ -2,6 +2,7 @@ import React, { Component } from "react";
 import Table from "react-bootstrap/Table";
 import Button from "react-bootstrap/Button";
 import Aws from "../../lib/Aws";
+import { wsUrl } from "../../Constant";
 
 class Marks extends Component {
   constructor(props) {
@@ -14,11 +15,34 @@ class Marks extends Component {
       loading: true,
       resetting: false,
       resetMessage: "",
+      enabledBackends: null,
     };
   }
   componentDidMount() {
     this.loadMarks();
+    this.loadGraderOptions();
   }
+
+  loadGraderOptions = () => {
+    const shouldCheck = this.props.checkGraderOptions ?? Boolean(wsUrl);
+    if (!shouldCheck) return;
+    const key = localStorage.getItem("api_key");
+    if (!key) return;
+    const optionsUrl = new Aws().getApiUrl("grader-options");
+    if (!optionsUrl) return;
+    fetch(optionsUrl, {
+      headers: { "x-api-key": key },
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.backends)) {
+          this.setState({ enabledBackends: data.backends.map((b) => b.id) });
+        }
+      })
+      .catch(() => {
+        // Keep default buttons visible if grader-options is unavailable.
+      });
+  };
 
   loadMarks = () => {
     if (this.loadingMarks || this.state.resetting) return;
@@ -131,7 +155,9 @@ class Marks extends Component {
   };
 
   render() {
-    const { testResults, theLastFailedTest } = this.state;
+    const { testResults, theLastFailedTest, enabledBackends } = this.state;
+    const showClassic = enabledBackends === null || enabledBackends.includes("csharp");
+    const showV2 = enabledBackends === null || enabledBackends.length > 0;
     return (
       <div>
         <h2>Your Marks</h2>
@@ -143,12 +169,21 @@ class Marks extends Component {
           </a>
         ) : (
           <>
-            <Button variant="outline-primary" onClick={this.handleButtonClick}>
-              Play Classic
-            </Button>
-            <a className="btn btn-primary ms-2" href="game-v2.html" target="_blank" rel="noopener noreferrer">
-              Play AWS Warrior V2
-            </a>
+            {showClassic && (
+              <Button variant="outline-primary" onClick={this.handleButtonClick}>
+                Play Classic
+              </Button>
+            )}
+            {showV2 && (
+              <a
+                className={showClassic ? "btn btn-primary ms-2" : "btn btn-primary"}
+                href="game-v2.html"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Play AWS Warrior V2
+              </a>
+            )}
           </>
         )}
         <Button variant="outline-secondary" className="ms-2" onClick={this.loadMarks}

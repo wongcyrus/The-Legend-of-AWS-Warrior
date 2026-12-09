@@ -6,13 +6,14 @@ This project uses a centralized configuration system to manage environment-speci
 
 Deployments use **AWS CDK** ([`README.md`](README.md#deploying-with-aws-cdk)) with
 explicit CDK context:
-- Default production stack: `CloudProjectMarkerCdk` (`-c mode=prod`, the default)
+- Default production stack: `CloudProjectMarkerCdk` (`-c mode=prod`, deploys both C# + Python WebSocket graders by default)
 - Exam mode stack: `CloudProjectMarkerCdkExam` (`-c mode=exam`)
-- Optional stateful Python grader: `-c stateful=true` (e.g. `-c stackName=CloudProjectMarkerCdkStateful -c stateful=true`)
+- Opt out of Python stateful grader (C#-only): `--no-stateful` and `-c stateful=false`
+- Opt out of built-in public sample pack: `--no-sample` and `-c deploySample=false`
 - Optional voice practice: `-c voice=true`
 - Custom stack name: `-c stackName=MyCustomStack`
 
-Build assets with matching `npm run build -- [--exam] [--voice] [--stateful]` flags.
+Build assets with matching `npm run build -- [--exam] [--voice] [--no-stateful] [--no-sample]` flags.
 The region follows `AWS_REGION`, then the CDK environment, then `us-east-1`.
 Use an AWS CLI profile or `AWS_PROFILE` for account selection.
 
@@ -164,19 +165,21 @@ In exam mode:
 - "Play Classic" and "Play AWS Warrior V2" buttons are hidden on the Marks page.
 - 3D game assets (`web-game/`) are excluded from the website bundle.
 
-### Stateful Python WebSocket Grader (`CloudProjectMarkerCdkStateful`)
+### Stateful Python WebSocket Grader (Enabled by Default)
+Both C# stateless and Python 3.14 stateful WebSocket graders are deployed together by default so admins can toggle either backend live in `GraderConfigTable` without redeploying:
 ```bash
 cd cdk
-npm run build -- --stateful
-npx cdk deploy -c stackName=CloudProjectMarkerCdkStateful -c stateful=true --parameters SecretHash='<your-secret>'
+npm run build
+npx cdk deploy --parameters SecretHash='<your-secret>'
 ```
 On first deploy, CDK automatically:
 - Downloads and packages `wongcyrus/aws-game-rule-sample` into `s3://<GameSourceBucket>/sources/sample.zip` (`prune: false` preserves any separately uploaded private packs).
 - Conditionally seeds `GraderConfigTable` with `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#sample` (plus `GameSourceTable` with `sample`) using `attribute_not_exists(...)` so subsequent `cdk deploy` runs never overwrite manual admin toggles.
 
-To customize or omit the built-in sample pack:
-- Override source repo/ref: `SAMPLE_RULES_REPO=org/repo SAMPLE_RULES_REF=v1.0.0 npm run build -- --stateful` (or `--sample-dir=/local/path`).
-- Omit the public sample pack (e.g. exam/private-only stack): `npm run build -- --stateful --no-sample` and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
+To customize or omit the built-in sample pack or Python grader:
+- Override source repo/ref: `SAMPLE_RULES_REPO=org/repo SAMPLE_RULES_REF=v1.0.0 npm run build` (or `--sample-dir=/local/path`).
+- Omit the public sample pack (e.g. exam/private-only stack): `npm run build -- --no-sample` and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
+- Deploy C#-only (omit Python WebSocket grader): `npm run build -- --no-stateful` and `-c stateful=false`.
 - Upload private packs: `python3 src/StatefulGrader/scripts/upload_game_source.py --source-repo /path/to/private-repo --bucket <GameSourceBucketName> --table <GameSourceTableName> --config-table <GraderConfigTableName> --game game01`.
 - Toggle backends or packs independently: `python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> ...` or `POST /Prod/admin/grader-config` with header `x-admin-secret: <SecretHash>`.
 

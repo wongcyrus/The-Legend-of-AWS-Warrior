@@ -1147,6 +1147,7 @@ class Game {
 
   async refreshGraderModePicker() {
     const picker = document.getElementById?.("grader-mode-picker");
+    const backendGroup = document.getElementById?.("grader-backend-group");
     const backendEl = document.getElementById?.("grader-backend");
     const sourceGroup = document.getElementById?.("grader-source-group");
     const sourceEl = document.getElementById?.("grader-source");
@@ -1166,6 +1167,8 @@ class Game {
       backendEl.appendChild(opt);
     }
     backendEl.value = this.api.backend;
+    const multipleBackends = options.backends.length > 1;
+    if (backendGroup) backendGroup.hidden = !multipleBackends;
 
     const syncSources = () => {
       const chosen = options.backends.find(b => b.id === backendEl.value);
@@ -1180,12 +1183,13 @@ class Game {
       if (sources.length > 0) {
         sourceEl.value = sources.some(s => s.id === this.api.game) ? this.api.game : sources[0].id;
       }
-      if (sourceGroup) sourceGroup.hidden = sources.length === 0;
+      const showSources = sources.length > 1 || (multipleBackends && sources.length > 0);
+      if (sourceGroup) sourceGroup.hidden = !showSources;
+      picker.hidden = !multipleBackends && !showSources;
     };
 
     backendEl.onchange = syncSources;
     syncSources();
-    picker.hidden = false;
   }
 
   async syncProgress() {

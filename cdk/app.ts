@@ -10,7 +10,7 @@ const voice = app.node.tryGetContext('voice') ?? 'false';
 if (voice !== 'true' && voice !== 'false') {
   throw new Error('voice must be true or false');
 }
-const stateful = app.node.tryGetContext('stateful') ?? 'false';
+const stateful = app.node.tryGetContext('stateful') ?? 'true';
 if (stateful !== 'true' && stateful !== 'false') {
   throw new Error('stateful must be true or false');
 }

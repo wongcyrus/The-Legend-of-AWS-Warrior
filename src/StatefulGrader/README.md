@@ -1,8 +1,8 @@
 # Stateful Python WebSocket Grader (`src/StatefulGrader`)
 
-Optional Python 3.14 stateful CloudFormation grading backend deployed side-by-side with the existing .NET 8 stateless grader via AWS CDK (`npm run build -- --stateful` and `-c stateful=true`).
+Python 3.14 stateful CloudFormation grading backend deployed **by default** side-by-side with the .NET 8 stateless grader via AWS CDK (`npm run build` and `cdk deploy`; opt out with `--no-stateful` and `-c stateful=false`).
 
-Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful CloudFormation Lab (Python)**—and pick among enabled Python lab packs—directly from **AWS Warrior V2** (`web-game/v2`) and **Playground / Tasks** (`web-app`).
+Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful CloudFormation Lab (Python)**—and pick among enabled Python lab packs—directly from **AWS Warrior V2** (`web-game/v2`) and **Playground / Tasks** (`web-app`). Disabling `BACKEND#csharp` in `GraderConfigTable` immediately hides **Play Classic** on the Marks page and removes C# from all pickers with zero rebuild or redeploy.
 
 ---
 

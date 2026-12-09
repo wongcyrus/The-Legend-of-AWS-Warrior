@@ -306,3 +306,49 @@ test('reset stays disabled until initial marks requests finish', async () => {
   expect(screen.getByRole('button', { name: 'Loading marks...' })).toBeDisabled();
   expect(window.confirm).not.toHaveBeenCalled();
 });
+
+test('hides Play Classic when csharp backend is disabled in grader-options while keeping V2', async () => {
+  global.fetch
+    .mockResolvedValueOnce({ ok: true, json: async () => [{ test: 'PassingTest', mark: 10, time: '' }] })
+    .mockResolvedValueOnce({ ok: true, json: async () => [] })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ backends: [{ id: 'python', label: 'Stateful Python', sources: [{ id: 'sample' }] }] }),
+    });
+  render(<Marks checkGraderOptions />);
+  await screen.findByText('PassingTest');
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Play Classic' })).not.toBeInTheDocument();
+  });
+  expect(screen.getByRole('link', { name: 'Play AWS Warrior V2' })).toBeInTheDocument();
+});
+
+test('hides both Play Classic and Play AWS Warrior V2 when all backends are disabled', async () => {
+  global.fetch
+    .mockResolvedValueOnce({ ok: true, json: async () => [{ test: 'PassingTest', mark: 10, time: '' }] })
+    .mockResolvedValueOnce({ ok: true, json: async () => [] })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ backends: [] }),
+    });
+  render(<Marks checkGraderOptions />);
+  await screen.findByText('PassingTest');
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Play Classic' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Play AWS Warrior V2' })).not.toBeInTheDocument();
+  });
+});
+
+test('shows both Play Classic and Play AWS Warrior V2 when both backends are enabled', async () => {
+  global.fetch
+    .mockResolvedValueOnce({ ok: true, json: async () => [{ test: 'PassingTest', mark: 10, time: '' }] })
+    .mockResolvedValueOnce({ ok: true, json: async () => [] })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ backends: [{ id: 'csharp' }, { id: 'python', sources: [{ id: 'sample' }] }] }),
+    });
+  render(<Marks checkGraderOptions />);
+  await screen.findByText('PassingTest');
+  expect(screen.getByRole('button', { name: 'Play Classic' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Play AWS Warrior V2' })).toBeInTheDocument();
+});
