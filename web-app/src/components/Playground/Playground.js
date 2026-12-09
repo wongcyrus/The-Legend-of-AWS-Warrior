@@ -90,13 +90,14 @@ class Playground extends Component {
   _loadTasksForSelection = (backend, source) => {
     this.setState({ selectedItem: null, testResult: null, dropdownData: [] });
     if (backend === "python" && this._resolvedWsUrl()) {
-      this.setState({ loading: true, wsStatus: `Loading stateful tasks (${source})...` });
+      const keepStatus = arguments[2] || "";
+      this.setState({ loading: true, wsStatus: keepStatus || `Loading stateful tasks (${source})...` });
       this._sendStatefulWsCommand({ action: "accessible-list", game: source }, 30000)
         .then((data) => {
           this.setState({
             dropdownData: Array.isArray(data.tasks) ? data.tasks : [],
             loading: false,
-            wsStatus: "",
+            wsStatus: keepStatus,
           });
         })
         .catch((error) => {
@@ -296,8 +297,9 @@ class Playground extends Component {
     this.setState({ loading: true, wsStatus: `Resetting ${selectedItem}...` });
     this._sendStatefulWsCommand({ action: "reset", game: selectedSource, task_id: selectedItem }, 60000)
       .then((data) => {
-        this.setState({ loading: false, wsStatus: data.message || "Task reset.", testResult: null });
-        this._loadTasksForSelection(selectedBackend, selectedSource);
+        const msg = data.message || "Task reset.";
+        this.setState({ loading: false, wsStatus: msg, testResult: null });
+        this._loadTasksForSelection(selectedBackend, selectedSource, msg);
       })
       .catch((error) => {
         this.setState({ loading: false, wsStatus: error.message || "Reset failed." });
@@ -313,8 +315,9 @@ class Playground extends Component {
     this.setState({ loading: true, wsStatus: `Skipping ${selectedItem}...` });
     this._sendStatefulWsCommand({ action: "skip", game: selectedSource, task_id: selectedItem }, 60000)
       .then((data) => {
-        this.setState({ loading: false, wsStatus: data.message || "Task skipped.", testResult: null, selectedItem: null });
-        this._loadTasksForSelection(selectedBackend, selectedSource);
+        const msg = data.message || "Task skipped.";
+        this.setState({ loading: false, wsStatus: msg, testResult: null, selectedItem: null });
+        this._loadTasksForSelection(selectedBackend, selectedSource, msg);
       })
       .catch((error) => {
         this.setState({ loading: false, wsStatus: error.message || "Skip failed." });

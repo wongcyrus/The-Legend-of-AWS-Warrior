@@ -47,10 +47,24 @@ def _get_stack_outputs(stack_name: str, region: str) -> Dict[str, str]:
 
 def _load_account_b_config() -> Dict[str, str]:
     path = Path(_AWS_TEST_CONFIG)
-    assert path.exists(), f"Missing Account B credentials file: {path}"
+    if not path.exists():
+        pytest.skip(f"Missing Account B credentials file: {path}")
     data = json.loads(path.read_text(encoding="utf-8"))
     for key in ("AccessKeyId", "SecretAccessKey", "SessionToken"):
-        assert data.get(key), f"Missing {key} in {path}"
+        if not data.get(key):
+            pytest.skip(f"Missing {key} in {path}")
+    # Verify Account B 4-hour Academy session is still active; skip cleanly if expired.
+    try:
+        sts = boto3.client(
+            "sts",
+            aws_access_key_id=data["AccessKeyId"],
+            aws_secret_access_key=data["SecretAccessKey"],
+            aws_session_token=data["SessionToken"],
+            region_name=data.get("Region") or "us-east-1",
+        )
+        sts.get_caller_identity()
+    except Exception as exc:
+        pytest.skip(f"Account B 4-hour AWS Academy session token is expired/invalid ({exc}); refresh to run Account B E2E.")
     return data
 
 
@@ -185,6 +199,68 @@ def _delete_stack_if_exists(stack_name: str, acct_b: Dict[str, str]) -> None:
         )
     except Exception:
         pass
+
+
+def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
+    """Account-A-only live smoke test (no Account B 4-hour Academy token required)."""
+    outputs = _get_stack_outputs(_STACK_NAME, _REGION)
+    website_url = outputs["WebsiteUrl"].rstrip("/")
+    cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
+    keygen_url = outputs["KeygenApiEndpoint"]
+    task_state_table_name = outputs["TaskStateTableName"]
+
+    if _API_KEY:
+        api_key = _API_KEY
+    else:
+        kg = requests.get(keygen_url, params={"hash": _SECRET_HASH, "email": _TEST_EMAIL}, timeout=30)
+        assert kg.status_code == 200
+        api_key = kg.text.strip().strip('"')
+
+    # 1. /Prod/grader-options exposes enabled backends without leaking s3:// URIs.
+    opts_resp = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30)
+    assert opts_resp.status_code == 200, opts_resp.text
+    assert "s3://" not in opts_resp.text
+
+    # 2. CloudFront WebSocket accessible-list lists all 3 sample tasks.
+    lst, _ = asyncio.run(
+        _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": _GAME}, timeout_seconds=60)
+    )
+    assert lst["status"] == "TASK_LIST"
+    task_ids = [t["task_id"] for t in lst.get("tasks", [])]
+    assert "001_sqs_queue_basic" in task_ids
+
+    # 3. WS skip succeeds immediately even without valid Account B credentials.
+    sk, _ = asyncio.run(
+        _ws_command(
+            cf_ws_url,
+            {"action": "skip", "apiKey": api_key, "game": _GAME, "task_id": "001_sqs_queue_basic"},
+            timeout_seconds=60,
+        )
+    )
+    assert sk["status"] == "OK"
+    assert "001_sqs_queue_basic" in sk.get("skipped_tasks", [])
+
+    # 4. WS reset clears the skipped task and increments reset_count.
+    rst, _ = asyncio.run(
+        _ws_command(
+            cf_ws_url,
+            {"action": "reset", "apiKey": api_key, "game": _GAME, "task_id": "001_sqs_queue_basic"},
+            timeout_seconds=60,
+        )
+    )
+    assert rst["status"] == "RESET"
+
+    # 5. POST /Prod/resetmarks clears TaskStateTable for this student too.
+    rm = requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+    assert rm.status_code == 200, rm.text
+    ddb = boto3.resource("dynamodb", region_name=_REGION)
+    key_lookup_table = outputs["ApiKeyLookupTable"]
+    lookup = ddb.Table(key_lookup_table).get_item(Key={"ApiKey": api_key}).get("Item") or {}
+    owner_email = lookup.get("Email") or _TEST_EMAIL
+    rows = ddb.Table(task_state_table_name).query(
+        KeyConditionExpression=boto3.dynamodb.conditions.Key("email").eq(owner_email)
+    ).get("Items", [])
+    assert rows == [], f"Expected TaskStateTable cleared by /Prod/resetmarks, found: {rows}"
 
 
 def test_live_stateful_ws_end_to_end():
@@ -370,9 +446,13 @@ def test_live_stateful_ws_end_to_end():
         assert matched, f"Expected {expected_test_key} in /Prod/getpassedtest, got: {marks_list}"
         assert int(matched[0]["mark"]) == int(passed_item["Marks"])
 
-        # Auto-cleanup inside complete_task() must have removed both setup and answer stacks.
-        remaining = _list_account_b_game_stacks(acct_b)
-        assert remaining == [], f"Lingering game stacks in Account B after COMPLETED: {remaining}"
+        # Fire-and-forget async cleanup was triggered in complete_task(); wait briefly for Account B stacks to drain.
+        for _ in range(24):
+            remaining = _list_account_b_game_stacks(acct_b)
+            if not remaining:
+                break
+            time.sleep(5)
+        assert remaining == [], f"Lingering game stacks in Account B after async cleanup: {remaining}"
         deployed_answer_stack = ""
     finally:
         if deployed_answer_stack:

@@ -147,18 +147,34 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ---
 
-## Testing
+## 3-Layer Testing Suite
 
+### Layer 1 — Offline Unit + True Durable Replay Matrix ($0, ~0.5s)
+Simulates real AWS Lambda Durable Execution checkpoints, `SuspendExecution` pauses, full handler replays, `ROLLBACK_COMPLETE` self-healing, mid-setup `0s` reset/skip preemption, `DELETE_FAILED` chaos, and `GraderConfigTable` toggles:
 ```bash
-# Offline unit tests (no AWS credentials required)
 pytest src/StatefulGrader/tests -v
-
-# Live end-to-end WebSocket + multi-backend integration tests against a deployed stack
-STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
-STATEFUL_SECRET_HASH="<SecretHash>" \
-AWS_TEST_CONFIG_PATH="/path/to/awsTestConfig.json" \
-STATEFUL_GAME=sample \
-pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
 ```
+
+### Layer 2 — Real Headless Chrome Browser E2E ($0, ~5s)
+Starts a local HTTP + RFC-6455 WebSocket server and drives headless Chrome through **Marks** (dynamic `Play Classic` hiding), **Playground** (single-backend hiding, Lab Pack selector, Reset/Skip over WS), and **AWS Warrior V2** (Set Key picker, `TASK SETUP FAILED` dialog with raw CFN events + Reset/Skip, normal quest Skip):
+```bash
+node web-game/tests/stateful-browser-integration.mjs
+```
+
+### Layer 3 — Live AWS Integration Tests
+- **Account-A-only** (no 4-hour AWS Academy Account B token required — skips Account B E2E automatically when expired):
+  ```bash
+  STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
+  STATEFUL_API_KEY="<student-api-key>" \
+  pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
+  ```
+- **Full Account-A + Account-B + Admin Toggles** (with fresh 4-hour AWS Academy credentials + `SecretHash`):
+  ```bash
+  STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
+  STATEFUL_SECRET_HASH="<SecretHash>" \
+  AWS_TEST_CONFIG_PATH="/path/to/awsTestConfig.json" \
+  STATEFUL_GAME=sample \
+  pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
+  ```
 
 `test_live_ws_integration.py` defaults to `STATEFUL_GAME=sample` and loads `answer.cfn.yaml` from the deployed `GameSourceBucket/sources/<game>.zip` when no local rule repository is present.
