@@ -33,6 +33,7 @@ _EXCLUDED_FILE_NAMES = {
     "task_embeddings.json",
     "test_result.txt",
     "no_answer_test_result.txt",
+    "wrong_answer_test_result.txt",
 }
 
 
