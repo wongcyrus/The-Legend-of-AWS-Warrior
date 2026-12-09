@@ -13,6 +13,7 @@ from common.database.repositories import (
     RequestThrottleRepository,
 )
 from common.durable_invoker import invoke_async_command
+from common.fault_injection import resolve_fault
 
 ACTION_COOLDOWN_SECONDS = {
     "talk": 2,
@@ -249,6 +250,10 @@ def handle_event(
         "request_id": request_id,
         "execution_guard_key": execution_guard_key,
     }
+    # Staging-only opt-in fault injection: resolve_fault() is ALWAYS None in production.
+    injected_fault = resolve_fault(body.get("inject_fault"))
+    if injected_fault:
+        payload["inject_fault"] = injected_fault
     try:
         invoke_id = async_invoke(fn_arn, payload)
     except Exception as exc:

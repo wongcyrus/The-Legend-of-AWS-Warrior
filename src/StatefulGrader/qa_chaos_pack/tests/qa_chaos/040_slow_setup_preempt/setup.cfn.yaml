@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Multi-resource setup stack exercising real durable context.wait() streaming and preemption
+Resources:
+  SetupBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: '{{setup_bucket_name}}'
+  SetupQueue:
+    Type: AWS::SQS::Queue
+    DependsOn: SetupBucket
+    Properties:
+      QueueName: '{{setup_queue_name}}'

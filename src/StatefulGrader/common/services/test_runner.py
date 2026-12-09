@@ -1,13 +1,17 @@
 """Runs individual stateful pytest phases in isolated Account B subprocesses."""
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from common.aws_credentials import StudentAwsCredentials, build_isolated_pytest_env
+from common.fault_injection import maybe_inject_fault
 from common.pytest_runner import get_root_path, run_phase_pytest
 from common.s3 import upload_test_report
 from common.status import TestResult
+
+logger = logging.getLogger(__name__)
 
 
 class TestRunner:
@@ -70,12 +74,18 @@ class TestRunner:
 
         report_url = ""
         if result != TestResult.OK and report_file.exists():
-            report_url = upload_test_report(
-                str(report_file),
-                email=email,
-                game=game,
-                task_id=task_id,
-                phase_id=phase_id,
-                s3_client=self.s3_client,
-            )
+            try:
+                if maybe_inject_fault("report_upload_fail"):
+                    raise RuntimeError("Injected S3 test report upload failure")
+                report_url = upload_test_report(
+                    str(report_file),
+                    email=email,
+                    game=game,
+                    task_id=task_id,
+                    phase_id=phase_id,
+                    s3_client=self.s3_client,
+                )
+            except Exception as exc:
+                logger.warning("Failed to upload HTML test report for %s/%s: %s", game, task_id, exc)
+                report_url = ""
         return result, report_url

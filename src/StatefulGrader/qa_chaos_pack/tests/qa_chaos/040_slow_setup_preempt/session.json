@@ -1,0 +1,7 @@
+{
+  "stack_name": "aws-game-{{student_id}}-qa040-setup",
+  "answer_stack_name": "aws-game-{{student_id}}-qa040-answer",
+  "setup_bucket_name": "aws-game-{{student_id}}-qa040-bkt-{{random_number(10000,99999)}}",
+  "setup_queue_name": "aws-game-{{student_id}}-qa040-setupq-{{random_number(100,999)}}",
+  "answer_queue_name": "aws-game-{{student_id}}-qa040-ansq-{{random_number(100,999)}}"
+}

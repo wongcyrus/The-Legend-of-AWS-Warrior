@@ -184,4 +184,8 @@ node web-game/tests/stateful-browser-integration.mjs
   node web-game/tests/live-cloudfront-browser-smoke.mjs
   ```
 
+### Intentional Failure & Fault-Injection Testing
+- **Admin-Only `qa_chaos` Rule Pack (`src/StatefulGrader/qa_chaos_pack/`)**: Four AWS-Academy-safe tasks that trigger real `ROLLBACK_COMPLETE` (`010_setup_fail_rollback`), failed-check HTML report upload (`020_check_fail_report`, including near-miss `wrong_answer.cfn.yaml`), real non-empty-bucket `DELETE_FAILED` (`030_cleanup_delete_failed`), and slow durable `context.wait()` preemption (`040_slow_setup_preempt`). Always upload restricted via `--allowed-emails` or `--disable`; see `qa_chaos_pack/README.md`.
+- **Staging-Only Fault Injector (`common/fault_injection.py`)**: Strictly disabled in production (`ENABLE_FAULT_INJECTION=false` by default in CDK; opt in on a staging stack with `-c enableFaultInjection=true`). Supports WS payload `inject_fault`: `expired_token`, `ws_disconnect`, `cfn_throttled`, and `report_upload_fail`.
+
 `test_live_ws_integration.py` defaults to `STATEFUL_GAME=sample` and loads `answer.cfn.yaml` from the deployed `GameSourceBucket/sources/<game>.zip` when no local rule repository is present.

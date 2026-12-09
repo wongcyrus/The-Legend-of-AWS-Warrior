@@ -1,0 +1,6 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  AnswerQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: '{{answer_queue_name}}'

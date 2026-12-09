@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Intentional AWS-Academy-safe CREATE_FAILED -> ROLLBACK_COMPLETE setup template
+Resources:
+  IntentionalMissingLogGroupFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterPattern: 'ERROR'
+      LogGroupName: '{{missing_log_group}}'
+      MetricTransformations:
+        - MetricNamespace: 'AwsGameQaChaos'
+          MetricName: 'IntentionalSetupFailure'
+          MetricValue: '1'

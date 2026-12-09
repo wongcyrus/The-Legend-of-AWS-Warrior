@@ -1,0 +1,6 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  ChaosQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: '{{queue_name}}'

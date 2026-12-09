@@ -39,6 +39,7 @@ export interface WarriorStackProps extends StackProps {
   readonly voiceEnabled?: boolean;
   readonly statefulGraderEnabled?: boolean;
   readonly deploySampleRules?: boolean;
+  readonly enableFaultInjection?: boolean;
   readonly assetRoot?: string;
 }
 
@@ -188,7 +189,16 @@ export class WarriorStack extends Stack {
       }
     }
     const statefulWsOrigin = props.statefulGraderEnabled
-      ? this.addStatefulGrader(assetRoot, tables, reports, api, keyApi, functions, deploySampleRules)
+      ? this.addStatefulGrader(
+        assetRoot,
+        tables,
+        reports,
+        api,
+        keyApi,
+        functions,
+        deploySampleRules,
+        props.enableFaultInjection ?? false,
+      )
       : undefined;
     const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
       defaultRootObject: 'index.html',
@@ -374,6 +384,7 @@ export class WarriorStack extends Stack {
     keyApi: apigateway.RestApi,
     functions: Record<string, lambda.Function>,
     deploySampleRules = true,
+    enableFaultInjection = false,
   ): origins.HttpOrigin {
     const gameSourceBucket = new s3.Bucket(this, 'GameSourceBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -469,6 +480,7 @@ export class WarriorStack extends Stack {
         GameSourceBucket: gameSourceBucket.bucketName,
         TestResultBucket: reports.bucketName,
         DEFAULT_PHASE_MAX_ATTEMPTS: '3',
+        ENABLE_FAULT_INJECTION: enableFaultInjection ? 'true' : 'false',
       },
     });
     logicalId(commandFn, 'StatefulGameCommandFunction');
@@ -495,6 +507,7 @@ export class WarriorStack extends Stack {
         WebSocketThrottleTable: throttleTable.tableName,
         WebSocketExecutionGuardTable: executionGuardTable.tableName,
         GameCommandFunctionArn: commandLiveAlias.functionArn,
+        ENABLE_FAULT_INJECTION: enableFaultInjection ? 'true' : 'false',
       },
     });
     logicalId(wsFn, 'StatefulGameWebSocketHandlerFunction');

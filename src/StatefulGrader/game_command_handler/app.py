@@ -62,6 +62,7 @@ from common.cfn_monitor import (
     start_setup_stack_async,
 )
 from common.database.repositories import AwsAccountRepository, ExecutionGuardRepository
+from common.fault_injection import active_fault_context, maybe_inject_fault
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
 from common.services.task_service import TaskService, stateful_test_key
@@ -85,6 +86,8 @@ def _default_send_ws(endpoint: str, connection_id: str, payload: Dict[str, Any])
     client = boto3.client("apigatewaymanagementapi", endpoint_url=endpoint)
     data = json.dumps(payload, cls=DecimalEncoder).encode("utf-8")
     try:
+        if maybe_inject_fault("ws_disconnect"):
+            raise RuntimeError("GoneException (injected WebSocket disconnect fault)")
         client.post_to_connection(ConnectionId=connection_id, Data=data)
     except Exception as exc:
         logger.info("WebSocket push skipped/gone for %s: %s", connection_id, exc)
@@ -154,6 +157,11 @@ def _load_verified_creds(
     account_repo: AwsAccountRepository,
     verify_fn: Callable[[StudentAwsCredentials], StudentAwsCredentials],
 ) -> StudentAwsCredentials:
+    if maybe_inject_fault("expired_token"):
+        raise ExpiredAwsSessionError(
+            "Your AWS Academy session credentials have expired (injected ExpiredTokenException). "
+            "Refresh your 4-hour AWS Academy credentials in Account Settings and try again."
+        )
     creds = account_repo.get_credentials(email)
     return verify_fn(creds)
 
@@ -384,6 +392,17 @@ def poll_async_cfn_setup(
     ev_summary = poll["event_summary"]
     failure_summary = poll["failure_summary"]
     console = cfn_console_url(creds.region)
+
+    if status == "THROTTLED":
+        push(
+            _base_payload(
+                state,
+                manifest,
+                status="RUNNING",
+                message=f"[Setup · {elapsed}] Waiting on '{stack_name}': {ev_summary or 'CloudFormation API throttled; retrying...'}",
+            )
+        )
+        return {"done": False, "wait": wait_info}
 
     if mode == "DELETING_PREVIOUS":
         if status == "ABSENT":
@@ -976,49 +995,50 @@ def lambda_handler(event: Dict[str, Any], context: DurableContext) -> Dict[str, 
     guard_repo = ExecutionGuardRepository()
     suspended = False
     payload: Dict[str, Any]
-    try:
-        step_result = context.step(execute_game_command_step(event))
-        poll_idx = 0
-        while not step_result.get("done") and poll_idx < MAX_CFN_DURABLE_POLLS:
-            poll_idx += 1
-            wait_info = step_result["wait"]
-            delay = adaptive_poll_interval_seconds(poll_idx)
-            context.wait(Duration.from_seconds(delay), name=f"cfn_wait_{poll_idx}")
-            step_result = context.step(poll_cfn_setup_step(event, wait_info))
+    with active_fault_context(event.get("inject_fault")):
+        try:
+            step_result = context.step(execute_game_command_step(event))
+            poll_idx = 0
+            while not step_result.get("done") and poll_idx < MAX_CFN_DURABLE_POLLS:
+                poll_idx += 1
+                wait_info = step_result["wait"]
+                delay = adaptive_poll_interval_seconds(poll_idx)
+                context.wait(Duration.from_seconds(delay), name=f"cfn_wait_{poll_idx}")
+                step_result = context.step(poll_cfn_setup_step(event, wait_info))
 
-        if step_result.get("done"):
-            payload = step_result["payload"]
-        else:
-            wait_info = step_result.get("wait") or {}
-            stack_name = wait_info.get("stack_name") or "setup-stack"
-            payload = {
-                "status": "FAILED",
-                "task_id": wait_info.get("task_id"),
-                "message": (
-                    f"CloudFormation stack '{stack_name}' is still deploying after maximum wait window. "
-                    f"Check CloudFormation Console and talk again once CREATE_COMPLETE, or click Reset Task."
-                ),
-            }
-    except SuspendExecution:
-        # Lambda is suspending cleanly during context.wait() ($0 compute billed).
-        # Keep execution_guard_key active until the durable execution finishes!
-        suspended = True
-        raise
-    except Exception as exc:
-        logger.exception("Stateful game command failed")
-        payload = {"status": "ERROR", "message": str(exc)}
-    finally:
-        if execution_guard_key and not suspended:
-            guard_repo.release(execution_guard_key)
+            if step_result.get("done"):
+                payload = step_result["payload"]
+            else:
+                wait_info = step_result.get("wait") or {}
+                stack_name = wait_info.get("stack_name") or "setup-stack"
+                payload = {
+                    "status": "FAILED",
+                    "task_id": wait_info.get("task_id"),
+                    "message": (
+                        f"CloudFormation stack '{stack_name}' is still deploying after maximum wait window. "
+                        f"Check CloudFormation Console and talk again once CREATE_COMPLETE, or click Reset Task."
+                    ),
+                }
+        except SuspendExecution:
+            # Lambda is suspending cleanly during context.wait() ($0 compute billed).
+            # Keep execution_guard_key active until the durable execution finishes!
+            suspended = True
+            raise
+        except Exception as exc:
+            logger.exception("Stateful game command failed")
+            payload = {"status": "ERROR", "message": str(exc)}
+        finally:
+            if execution_guard_key and not suspended:
+                guard_repo.release(execution_guard_key)
 
-    _default_send_ws(
-        endpoint,
-        connection_id,
-        {
-            "type": "game_status",
-            "source_action": action,
-            "request_id": request_id,
-            "data": payload,
-        },
-    )
+        _default_send_ws(
+            endpoint,
+            connection_id,
+            {
+                "type": "game_status",
+                "source_action": action,
+                "request_id": request_id,
+                "data": payload,
+            },
+        )
     return {"statusCode": 200, "body": json.dumps({"status": "OK"}, cls=DecimalEncoder)}

@@ -1,0 +1,6 @@
+{
+  "stack_name": "aws-game-{{student_id}}-qa010-setup",
+  "answer_stack_name": "aws-game-{{student_id}}-qa010-answer",
+  "missing_log_group": "aws-game-qa-chaos-missing-lg-{{student_id}}-{{random_number(100,999)}}",
+  "queue_name": "aws-game-{{student_id}}-qa010-q-{{random_number(100,999)}}"
+}

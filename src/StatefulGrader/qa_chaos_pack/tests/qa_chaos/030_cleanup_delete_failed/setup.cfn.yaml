@@ -1,0 +1,7 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Setup S3 bucket populated during ready so cleanup intentionally hits DELETE_FAILED
+Resources:
+  ChaosBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: '{{setup_bucket_name}}'

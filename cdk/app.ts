@@ -18,6 +18,10 @@ const deploySample = app.node.tryGetContext('deploySample') ?? stateful;
 if (deploySample !== 'true' && deploySample !== 'false') {
   throw new Error('deploySample must be true or false');
 }
+const enableFaultInjection = app.node.tryGetContext('enableFaultInjection') ?? 'false';
+if (enableFaultInjection !== 'true' && enableFaultInjection !== 'false') {
+  throw new Error('enableFaultInjection must be true or false');
+}
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'CloudProjectMarkerCdkExam' : 'CloudProjectMarkerCdk');
 
@@ -30,4 +34,5 @@ new WarriorStack(app, stackName, {
   voiceEnabled: voice === 'true',
   statefulGraderEnabled: stateful === 'true',
   deploySampleRules: stateful === 'true' && deploySample === 'true',
+  enableFaultInjection: enableFaultInjection === 'true',
 });

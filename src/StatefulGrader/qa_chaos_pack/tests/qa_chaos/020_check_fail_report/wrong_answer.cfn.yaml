@@ -1,0 +1,8 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Intentional near-miss wrong answer (VisibilityTimeout=30 instead of 90)
+Resources:
+  TargetQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: '{{queue_name}}'
+      VisibilityTimeout: 30

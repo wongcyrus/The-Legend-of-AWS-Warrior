@@ -12,8 +12,18 @@ import cfnlint.decode.cfn_yaml
 from jinja2 import Template
 
 from common.aws_credentials import StudentAwsCredentials
+from common.fault_injection import maybe_inject_fault
 
 logger = logging.getLogger(__name__)
+
+_THROTTLE_ERROR_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "RequestLimitExceeded",
+        "TooManyRequestsException",
+    }
+)
 
 _CFN_TAG_SPACING_RE = re.compile(r":!(Ref|GetAtt|Sub|Join|If|Select|Split|Base64)\b")
 
@@ -294,7 +304,24 @@ def poll_setup_stack_once(
 ) -> Dict[str, Any]:
     """Perform a single fast (~0.3s) poll of CloudFormation stack status and latest event."""
     client = cfn_client or create_student_cfn_client(creds)
-    status = describe_stack_status(client, stack_name)
+    try:
+        if maybe_inject_fault("cfn_throttled", once_key=f"poll:{stack_name}"):
+            raise ClientError(
+                {"Error": {"Code": "Throttling", "Message": "Rate exceeded (injected fault)"}},
+                "DescribeStacks",
+            )
+        status = describe_stack_status(client, stack_name)
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        msg = str(exc.response.get("Error", {}).get("Message") or exc)
+        if code in _THROTTLE_ERROR_CODES or "rate exceeded" in msg.lower() or "throttl" in msg.lower():
+            logger.warning("CloudFormation describe_stacks throttled for %s: %s", stack_name, msg)
+            return {
+                "status": "THROTTLED",
+                "event_summary": "CloudFormation API rate limited; retrying on next poll...",
+                "failure_summary": "",
+            }
+        raise
     if not status or status == "DELETE_COMPLETE":
         return {"status": "ABSENT", "event_summary": "", "failure_summary": ""}
 
