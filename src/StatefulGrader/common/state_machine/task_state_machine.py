@@ -20,10 +20,15 @@ class TaskStateMachine:
         self.state = state
 
     def _counts_attempts(self, phase) -> bool:
-        return bool(phase.count_attempts) and getattr(self.state, "npc", "") not in {
+        if not phase.count_attempts:
+            return False
+        if getattr(self.state, "mode", "exercise") == "exam":
+            return True
+        return getattr(self.state, "npc", "") not in {
             "warrior",
             "doom",
             "hkzero",
+            "accessible-exercise",
         }
 
     def start_task(self) -> Tuple[bool, Optional[str]]:

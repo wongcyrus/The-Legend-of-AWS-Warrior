@@ -89,6 +89,7 @@ class TaskState:
     session_data: Dict[str, Any] = field(default_factory=dict)
     total_points: int = 0
     skipped: bool = False
+    reset_count: int = 0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     completed_at: Optional[str] = None
@@ -143,6 +144,7 @@ class TaskState:
             },
             "total_points": self.total_points,
             "skipped": self.skipped,
+            "reset_count": self.reset_count,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "completed_at": self.completed_at,
@@ -164,6 +166,7 @@ class TaskState:
             session_data=dict(data.get("session_data", {})),
             total_points=int(data.get("total_points", 0)),
             skipped=bool(data.get("skipped", False)),
+            reset_count=int(data.get("reset_count", 0)),
             created_at=data["created_at"],
             updated_at=data["updated_at"],
             completed_at=data.get("completed_at"),

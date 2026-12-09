@@ -24,8 +24,10 @@ def _make_helpers(
     account_id: str,
     region: str,
     lab_role_arn: str,
+    attempt: int = 1,
 ) -> Dict[str, Any]:
-    rng = random.Random(f"{student_id}:{account_id}")
+    seed_str = f"{student_id}:{account_id}" if attempt <= 1 else f"{student_id}:{account_id}:r{attempt}"
+    rng = random.Random(seed_str)
 
     def _random_name() -> str:
         raw = generate_name(
@@ -63,6 +65,7 @@ def generate_session(
     region: str = "us-east-1",
     lab_role_arn: Optional[str] = None,
     test_base_path: Optional[str] = None,
+    attempt: int = 1,
 ) -> Dict[str, str]:
     """Render session.json templates once per task attempt for cross-phase persistence."""
     from common.pytest_runner import get_test_base_path
@@ -88,6 +91,7 @@ def generate_session(
         account_id=account_id,
         region=region,
         lab_role_arn=resolved_role,
+        attempt=attempt,
     )
 
     rendered: Dict[str, str] = {}
@@ -99,23 +103,28 @@ def generate_session(
         else:
             rendered[key] = str(value)
 
+    suffix = f"-r{attempt}" if attempt > 1 else ""
     if "stack_name" not in rendered:
         rendered["stack_name"] = sanitize_stack_name(
-            f"aws-game-{student_id}-{task_id}-setup-{helpers['random_number'](100, 999)}",
+            f"aws-game-{student_id}-{task_id}-setup-{helpers['random_number'](100, 999)}{suffix}",
             "setup",
         )
     else:
-        rendered["stack_name"] = sanitize_stack_name(rendered["stack_name"], "setup")
+        base_setup = rendered["stack_name"]
+        if suffix and not base_setup.endswith(suffix):
+            base_setup = f"{base_setup[:128 - len(suffix)]}{suffix}"
+        rendered["stack_name"] = sanitize_stack_name(base_setup, "setup")
 
     if "answer_stack_name" not in rendered:
         rendered["answer_stack_name"] = sanitize_stack_name(
-            f"aws-game-{student_id}-{task_id}-answer-{helpers['random_number'](100, 999)}",
+            f"aws-game-{student_id}-{task_id}-answer-{helpers['random_number'](100, 999)}{suffix}",
             "answer",
         )
     else:
-        rendered["answer_stack_name"] = sanitize_stack_name(
-            rendered["answer_stack_name"], "answer"
-        )
+        base_ans = rendered["answer_stack_name"]
+        if suffix and not base_ans.endswith(suffix):
+            base_ans = f"{base_ans[:128 - len(suffix)]}{suffix}"
+        rendered["answer_stack_name"] = sanitize_stack_name(base_ans, "answer")
 
     rendered.setdefault("account_id", account_id)
     rendered.setdefault("aws_region", region)

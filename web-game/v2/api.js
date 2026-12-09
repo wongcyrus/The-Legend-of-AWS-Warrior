@@ -305,4 +305,26 @@ export class GameApi {
       .finally(() => { this.grading = null; });
     return this.grading;
   }
+
+  async resetQuest(taskId = "") {
+    if (!this.activeWsUrl) return null;
+    const target = taskId || this.quest?.name || "";
+    const data = await this.sendWsCommand(
+      { action: "reset", ...(target ? { task_id: target } : {}) },
+      { timeoutMs: 60000 },
+    );
+    this.storage.removeItem(this.questStorageKey);
+    return data;
+  }
+
+  async skipQuest(taskId = "") {
+    if (!this.activeWsUrl) return null;
+    const target = taskId || this.quest?.name || "";
+    const data = await this.sendWsCommand(
+      { action: "skip", ...(target ? { task_id: target } : {}) },
+      { timeoutMs: 60000 },
+    );
+    this.storage.removeItem(this.questStorageKey);
+    return data;
+  }
 }

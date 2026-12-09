@@ -1,8 +1,9 @@
-"""Async durable command handler orchestrating 2-turn AWS stateful grading."""
+"""Async durable command handler orchestrating 2-turn AWS stateful grading with $0-wait durable CFN polling."""
 from decimal import Decimal
 import json
 import logging
 import os
+import time
 from typing import Any, Callable, Dict, Optional
 
 import boto3
@@ -10,8 +11,21 @@ from jinja2 import Environment
 
 try:
     from aws_durable_execution_sdk_python import DurableContext, durable_execution, durable_step
+    from aws_durable_execution_sdk_python.config import Duration
+    from aws_durable_execution_sdk_python.exceptions import SuspendExecution
 except ImportError:  # Offline test fallback when SDK is not installed locally
     DurableContext = Any  # type: ignore[misc,assignment]
+
+    class SuspendExecution(BaseException):
+        pass
+
+    class Duration:  # type: ignore[no-redef]
+        def __init__(self, seconds: int) -> None:
+            self.seconds = seconds
+
+        @classmethod
+        def from_seconds(cls, seconds: int) -> "Duration":
+            return cls(seconds)
 
     def durable_step(fn):
         def wrapper(*args, **kwargs):
@@ -20,8 +34,14 @@ except ImportError:  # Offline test fallback when SDK is not installed locally
 
     def durable_execution(fn):
         class _LocalContext:
+            def __init__(self) -> None:
+                self.waits: list[tuple[int, Optional[str]]] = []
+
             def step(self, callable_or_val):
                 return callable_or_val(self) if callable(callable_or_val) else callable_or_val
+
+            def wait(self, duration: Duration, name: Optional[str] = None) -> None:
+                self.waits.append((getattr(duration, "seconds", 0), name))
 
         def wrapper(event, context=None):
             return fn(event, context or _LocalContext())
@@ -33,14 +53,25 @@ from common.aws_credentials import (
     StudentAwsCredentials,
     verify_student_aws_credentials,
 )
+from common.cfn_monitor import (
+    FAILURE_STATUSES,
+    adaptive_poll_interval_seconds,
+    cfn_console_url,
+    format_elapsed,
+    poll_setup_stack_once,
+    start_setup_stack_async,
+)
 from common.database.repositories import AwsAccountRepository, ExecutionGuardRepository
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
 from common.services.task_service import TaskService, stateful_test_key
 from common.state_machine.task_state_machine import TaskStateMachine
+from common.status import TestResult
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+
+MAX_CFN_DURABLE_POLLS = int(os.getenv("MAX_CFN_DURABLE_POLLS", "120"))
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -140,21 +171,172 @@ def _attach_progress_summary(
     return payload
 
 
-def execute_game_command(
+def _finalize_setup_and_ready(
+    *,
+    svc: TaskService,
+    email: str,
+    game: str,
+    task_id: str,
+    creds: StudentAwsCredentials,
+    push: Callable[[Dict[str, Any]], None],
+    run_ready_if_present: bool = True,
+) -> Dict[str, Any]:
+    """Mark setup PASSED, run ready (if present), skip answer, and return Turn 1 terminal payload."""
+    res = svc.record_phase_outcome(
+        email=email,
+        game=game,
+        task_id=task_id,
+        phase_id="setup",
+        result_code=TestResult.OK,
+    )
+    state = res["state"]
+    manifest = res["manifest"]
+    _advance_answer_phase(svc, state, manifest)
+
+    last_report = ""
+    if run_ready_if_present and state.current_phase_id == "ready":
+        push(
+            _base_payload(
+                state,
+                manifest,
+                status="RUNNING",
+                message="CloudFormation stack is ready! Verifying task environment (ready)...",
+            )
+        )
+        ready_res = svc.execute_phase(email=email, game=game, task_id=task_id, creds=creds)
+        state = ready_res["state"]
+        manifest = ready_res["manifest"]
+        last_report = ready_res["report_url"]
+        if not ready_res["success"]:
+            payload = _base_payload(
+                state,
+                manifest,
+                status="FAILED",
+                message=f"Ready verification failed ({ready_res['test_result']}).",
+                report_url=last_report,
+            )
+            payload["test_result"] = ready_res["test_result"]
+            return _attach_progress_summary(payload, svc, email, game)
+        _advance_answer_phase(svc, state, manifest)
+
+    if state.current_phase_id is None:
+        completion = svc.complete_task(
+            email=email,
+            game=game,
+            task_id=task_id,
+            state=state,
+            manifest=manifest,
+            creds=creds,
+            report_url=last_report,
+        )
+        msg = "Task completed!"
+        if completion.get("cleanup_note"):
+            msg = f"{msg} {completion['cleanup_note']}"
+        payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
+        payload["points_earned"] = completion["points_earned"]
+        return _attach_progress_summary(payload, svc, email, game)
+
+    return _attach_progress_summary(
+        _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
+        svc,
+        email,
+        game,
+    )
+
+
+def _try_begin_async_cfn_setup(
+    *,
+    svc: TaskService,
+    email: str,
+    game: str,
+    task_id: str,
+    state: TaskState,
+    manifest: TaskManifest,
+    creds: StudentAwsCredentials,
+    push: Callable[[Dict[str, Any]], None],
+    run_ready_after: bool,
+) -> Optional[Dict[str, Any]]:
+    """If task has setup.cfn.yaml, start async CFN deployment and return a step control dict."""
+    task_dir = svc.get_task_dir(game, task_id)
+    if not (task_dir / "setup.cfn.yaml").exists():
+        return None  # Fall back to legacy test_01_setup.py runner
+
+    cfn_start = start_setup_stack_async(
+        creds,
+        task_dir=task_dir,
+        session_data=state.session_data,
+        cfn_client=svc.cfn_client,
+    )
+    cfn_state = cfn_start["state"]
+
+    if cfn_state == "NO_TEMPLATE":
+        return None
+
+    if cfn_state in {"NO_RESOURCES", "CREATE_COMPLETE"}:
+        payload = _finalize_setup_and_ready(
+            svc=svc,
+            email=email,
+            game=game,
+            task_id=task_id,
+            creds=creds,
+            push=push,
+            run_ready_if_present=run_ready_after,
+        )
+        return {"done": True, "payload": payload}
+
+    if cfn_state == "FAILED":
+        svc.record_phase_outcome(
+            email=email,
+            game=game,
+            task_id=task_id,
+            phase_id="setup",
+            result_code=TestResult.TESTS_FAILED,
+        )
+        payload = _base_payload(
+            state,
+            manifest,
+            status="FAILED",
+            message=cfn_start.get("message") or "CloudFormation setup failed.",
+        )
+        payload["test_result"] = TestResult.TESTS_FAILED.name
+        return {"done": True, "payload": _attach_progress_summary(payload, svc, email, game)}
+
+    # CREATE_IN_PROGRESS or DELETING_PREVIOUS -> hand back to durable context.wait() loop ($0 Lambda wait cost!)
+    push(
+        _base_payload(
+            state,
+            manifest,
+            status="RUNNING",
+            message=cfn_start.get("message") or f"Deploying stack '{cfn_start.get('stack_name')}'...",
+        )
+    )
+    return {
+        "done": False,
+        "wait": {
+            "task_id": task_id,
+            "stack_name": cfn_start["stack_name"],
+            "mode": cfn_state,
+            "run_ready_after": run_ready_after,
+            "started_epoch": int(time.time()),
+        },
+    }
+
+
+def poll_async_cfn_setup(
     *,
     action: str,
     email: str,
     game: str,
-    npc: str,
     endpoint: str,
     connection_id: str,
-    task_id: str = "",
-    request_id: str = "",
+    request_id: str,
+    wait_info: Dict[str, Any],
     task_service: Optional[TaskService] = None,
     account_repo: Optional[AwsAccountRepository] = None,
     verify_creds_fn: Optional[Callable[[StudentAwsCredentials], StudentAwsCredentials]] = None,
     send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
+    """Single fast (~0.5s) durable poll step checking CloudFormation setup progress."""
     svc = task_service or TaskService()
     accts = account_repo or AwsAccountRepository()
     verifier = verify_creds_fn or verify_student_aws_credentials
@@ -172,36 +354,200 @@ def execute_game_command(
             },
         )
 
+    try:
+        creds = _load_verified_creds(email, accts, verifier)
+    except (MissingAwsAccountError, ExpiredAwsSessionError) as exc:
+        return {"done": True, "payload": {"status": "ERROR", "message": str(exc)}}
+
+    task_id = str(wait_info["task_id"])
+    stack_name = str(wait_info["stack_name"])
+    mode = str(wait_info.get("mode") or "CREATE_IN_PROGRESS")
+    run_ready_after = bool(wait_info.get("run_ready_after", True))
+    started_epoch = int(wait_info.get("started_epoch") or time.time())
+    elapsed = format_elapsed(time.time() - started_epoch)
+
+    state = svc.task_repo.get(email, game, task_id)
+    manifest = svc.load_manifest(game, task_id)
+    if not state or state.status != TaskStatus.IN_PROGRESS or state.current_phase_id != "setup":
+        return {
+            "done": True,
+            "payload": _attach_progress_summary(
+                {"status": "OK", "task_id": task_id, "message": "Task state changed while waiting on CloudFormation."},
+                svc,
+                email,
+                game,
+            ),
+        }
+
+    poll = poll_setup_stack_once(creds, stack_name, cfn_client=svc.cfn_client)
+    status = poll["status"]
+    ev_summary = poll["event_summary"]
+    failure_summary = poll["failure_summary"]
+    console = cfn_console_url(creds.region)
+
+    if mode == "DELETING_PREVIOUS":
+        if status == "ABSENT":
+            # Previous dead stack is gone -> immediately fire CreateStack!
+            return _try_begin_async_cfn_setup(
+                svc=svc,
+                email=email,
+                game=game,
+                task_id=task_id,
+                state=state,
+                manifest=manifest,
+                creds=creds,
+                push=push,
+                run_ready_after=run_ready_after,
+            ) or {"done": True, "payload": {"status": "ERROR", "message": "Missing setup.cfn.yaml"}}
+        if status == "DELETE_FAILED":
+            detail = f" ({failure_summary})" if failure_summary else ""
+            svc.record_phase_outcome(
+                email=email,
+                game=game,
+                task_id=task_id,
+                phase_id="setup",
+                result_code=TestResult.TESTS_FAILED,
+            )
+            payload = _base_payload(
+                state,
+                manifest,
+                status="FAILED",
+                message=(
+                    f"Previous stack '{stack_name}' reached DELETE_FAILED{detail}. "
+                    f"Debug in CloudFormation Console ({console}) or click Reset Task to use a fresh stack name."
+                ),
+            )
+            payload["test_result"] = TestResult.TESTS_FAILED.name
+            return {"done": True, "payload": _attach_progress_summary(payload, svc, email, game)}
+
+        ev_part = f" — {ev_summary}" if ev_summary else ""
+        push(
+            _base_payload(
+                state,
+                manifest,
+                status="RUNNING",
+                message=f"[Setup · {elapsed}] Removing previous stack '{stack_name}': {status}{ev_part}",
+            )
+        )
+        return {"done": False, "wait": wait_info}
+
+    # mode == "CREATE_IN_PROGRESS"
+    if status == "CREATE_COMPLETE":
+        payload = _finalize_setup_and_ready(
+            svc=svc,
+            email=email,
+            game=game,
+            task_id=task_id,
+            creds=creds,
+            push=push,
+            run_ready_if_present=run_ready_after,
+        )
+        return {"done": True, "payload": payload}
+
+    if status in FAILURE_STATUSES or status == "ABSENT":
+        detail = f" ({failure_summary})" if failure_summary else ""
+        svc.record_phase_outcome(
+            email=email,
+            game=game,
+            task_id=task_id,
+            phase_id="setup",
+            result_code=TestResult.TESTS_FAILED,
+        )
+        payload = _base_payload(
+            state,
+            manifest,
+            status="FAILED",
+            message=(
+                f"CloudFormation setup failed for stack '{stack_name}' ({status}){detail}. "
+                f"Inspect in CloudFormation Console ({console}) or click Reset Task to retry with a fresh stack name."
+            ),
+        )
+        payload["test_result"] = TestResult.TESTS_FAILED.name
+        return {"done": True, "payload": _attach_progress_summary(payload, svc, email, game)}
+
+    ev_part = f" — {ev_summary}" if ev_summary else ""
+    push(
+        _base_payload(
+            state,
+            manifest,
+            status="RUNNING",
+            message=f"[Setup · {elapsed}] Deploying '{stack_name}': {status}{ev_part}",
+        )
+    )
+    return {"done": False, "wait": wait_info}
+
+
+def execute_game_command_with_control(
+    *,
+    action: str,
+    email: str,
+    game: str,
+    npc: str,
+    endpoint: str,
+    connection_id: str,
+    task_id: str = "",
+    request_id: str = "",
+    allow_async_cfn_wait: bool = False,
+    task_service: Optional[TaskService] = None,
+    account_repo: Optional[AwsAccountRepository] = None,
+    verify_creds_fn: Optional[Callable[[StudentAwsCredentials], StudentAwsCredentials]] = None,
+    send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
+    """Execute one command step, returning {'done': True, 'payload': ...} or {'done': False, 'wait': ...}."""
+    svc = task_service or TaskService()
+    accts = account_repo or AwsAccountRepository()
+    verifier = verify_creds_fn or verify_student_aws_credentials
+    ws_push = send_ws or _default_send_ws
+
+    def push(data: Dict[str, Any]) -> None:
+        ws_push(
+            endpoint,
+            connection_id,
+            {
+                "type": "game_status",
+                "source_action": action,
+                "request_id": request_id,
+                "data": data,
+            },
+        )
+
+    def done(payload: Dict[str, Any]) -> Dict[str, Any]:
+        return {"done": True, "payload": payload}
+
     if action == "status":
         progress = svc.get_game_progress(email, game)
         current_id = progress.current_task
         if not current_id:
-            return {
-                "status": "COMPLETED",
-                "message": "You have completed all tasks!",
-                "total_score": progress.total_score,
-                "completed_tasks": progress.completed_tasks,
-                "skipped_tasks": progress.skipped_tasks,
-            }
+            return done(
+                {
+                    "status": "COMPLETED",
+                    "message": "You have completed all tasks!",
+                    "total_score": progress.total_score,
+                    "completed_tasks": progress.completed_tasks,
+                    "skipped_tasks": progress.skipped_tasks,
+                }
+            )
         manifest = svc.load_manifest(game, current_id)
         state = progress.states_by_task.get(current_id)
-        if not state:
-            return {
-                "status": "NOT_STARTED",
-                "game": game,
-                "task_id": current_id,
-                "message": "Talk to your guide to start the next AWS task.",
-                "total_score": progress.total_score,
-                "completed_tasks": progress.completed_tasks,
-                "skipped_tasks": progress.skipped_tasks,
-            }
+        if not state or state.status == TaskStatus.NOT_STARTED:
+            return done(
+                {
+                    "status": "NOT_STARTED",
+                    "game": game,
+                    "task_id": current_id,
+                    "message": "Talk to your guide to start the next AWS task.",
+                    "total_score": progress.total_score,
+                    "completed_tasks": progress.completed_tasks,
+                    "skipped_tasks": progress.skipped_tasks,
+                }
+            )
         payload = _base_payload(
             state,
             manifest,
             status="IN_PROGRESS" if state.status == TaskStatus.IN_PROGRESS else state.status.value.upper(),
             message=manifest.description,
         )
-        return _attach_progress_summary(payload, svc, email, game)
+        return done(_attach_progress_summary(payload, svc, email, game))
 
     if action == "accessible-list":
         progress = svc.get_game_progress(email, game)
@@ -220,74 +566,107 @@ def execute_game_command(
                     "title": manifest.title,
                     "filter": stateful_test_key(game, tid),
                     "instruction": _render_text(manifest.description, session_vars),
-                    "status": st.status.value if st else TaskStatus.NOT_STARTED.value,
+                    "status": (
+                        "skipped"
+                        if (st and st.skipped)
+                        else (st.status.value if st else TaskStatus.NOT_STARTED.value)
+                    ),
                     "current_phase": st.current_phase_id if st else None,
                     "reward": manifest.total_possible_points,
                 }
             )
-        return {
-            "status": "TASK_LIST",
-            "game": game,
-            "tasks": items,
-            "total_score": progress.total_score,
-            "completed_tasks": progress.completed_tasks,
-            "skipped_tasks": progress.skipped_tasks,
-        }
+        return done(
+            {
+                "status": "TASK_LIST",
+                "game": game,
+                "tasks": items,
+                "total_score": progress.total_score,
+                "completed_tasks": progress.completed_tasks,
+                "skipped_tasks": progress.skipped_tasks,
+            }
+        )
 
-    # Actions below require verified Account B credentials (or best-effort cleanup during reset).
     try:
         creds = _load_verified_creds(email, accts, verifier)
     except (MissingAwsAccountError, ExpiredAwsSessionError) as exc:
         if action not in {"reset", "reset-all", "skip"}:
-            return {"status": "ERROR", "message": str(exc)}
-        creds = None  # allow resetting DynamoDB state even after session expiry
+            return done({"status": "ERROR", "message": str(exc)})
+        creds = None
 
     if action == "reset":
         progress = svc.get_game_progress(email, game)
         target_task = task_id or progress.current_task
+        note = ""
         if target_task:
-            svc.reset_task(email=email, game=game, task_id=target_task, creds=creds)
-        return {
-            "status": "RESET",
-            "task_id": target_task,
-            "message": f"Task '{target_task}' reset.",
-        }
+            _, note = svc.reset_task(email=email, game=game, task_id=target_task, creds=creds)
+        msg = f"Task '{target_task}' reset. Talk to a guide to start fresh."
+        if note:
+            msg = f"{msg} {note}"
+        return done(
+            _attach_progress_summary(
+                {
+                    "status": "RESET",
+                    "task_id": target_task,
+                    "message": msg,
+                },
+                svc,
+                email,
+                game,
+            )
+        )
 
     if action == "reset-all":
-        count = svc.reset_game_progress(email=email, game=game, creds=creds)
-        return {
-            "status": "RESET_ALL",
-            "message": f"Reset {count} stateful task(s) for {game}.",
-        }
+        count, note = svc.reset_game_progress(email=email, game=game, creds=creds)
+        msg = f"Reset {count} stateful task(s) for {game}."
+        if note:
+            msg = f"{msg} {note}"
+        return done({"status": "RESET_ALL", "message": msg})
 
     if action == "skip":
         progress = svc.get_game_progress(email, game)
         target_task = task_id or progress.current_task
         if not target_task:
-            return {"status": "COMPLETED", "message": "All tasks are already completed."}
-        svc.skip_task(email=email, game=game, task_id=target_task, creds=creds)
-        return _attach_progress_summary(
-            {
-                "status": "OK",
-                "task_id": target_task,
-                "message": f"Skipped task '{target_task}'. Talk to a guide for the next task.",
-            },
-            svc,
-            email,
-            game,
+            return done({"status": "COMPLETED", "message": "All tasks are already completed."})
+        _, note = svc.skip_task(email=email, game=game, task_id=target_task, creds=creds)
+        msg = f"Skipped task '{target_task}'. Talk to a guide for the next task."
+        if note:
+            msg = f"{msg} {note}"
+        return done(
+            _attach_progress_summary(
+                {
+                    "status": "OK",
+                    "task_id": target_task,
+                    "skipped_task_id": target_task,
+                    "message": msg,
+                },
+                svc,
+                email,
+                game,
+            )
         )
 
     assert creds is not None
 
     if action == "accessible-start":
-        state, manifest = svc.start_task(email=email, game=game, task_id=task_id, npc="accessible-exercise", creds=creds)
+        existing = svc.task_repo.get(email, game, task_id)
+        if existing and existing.skipped:
+            svc.reset_task(email=email, game=game, task_id=task_id, creds=None)
+        state, manifest = svc.start_task(
+            email=email, game=game, task_id=task_id, npc="accessible-exercise", creds=creds
+        )
         payload = _base_payload(state, manifest, status="STARTED", message=manifest.description)
-        return _attach_progress_summary(payload, svc, email, game)
+        return done(_attach_progress_summary(payload, svc, email, game))
 
     if action == "accessible-run":
         state = svc.task_repo.get(email, game, task_id)
+        if state and state.skipped:
+            # Re-trying a previously skipped task starts cleanly with a rotated stack suffix.
+            svc.reset_task(email=email, game=game, task_id=task_id, creds=None)
+            state = None
         if not state or state.status == TaskStatus.NOT_STARTED:
-            state, manifest = svc.start_task(email=email, game=game, task_id=task_id, npc="accessible-exercise", creds=creds)
+            state, manifest = svc.start_task(
+                email=email, game=game, task_id=task_id, npc="accessible-exercise", creds=creds
+            )
         else:
             manifest = svc.load_manifest(game, task_id)
         _advance_answer_phase(svc, state, manifest)
@@ -295,9 +674,27 @@ def execute_game_command(
             completion = svc.complete_task(
                 email=email, game=game, task_id=task_id, state=state, manifest=manifest, creds=creds
             )
-            payload = _base_payload(state, manifest, status="COMPLETED", message="Task completed and cleaned up!")
+            msg = "Task completed!"
+            if completion.get("cleanup_note"):
+                msg = f"{msg} {completion['cleanup_note']}"
+            payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
-            return _attach_progress_summary(payload, svc, email, game)
+            return done(_attach_progress_summary(payload, svc, email, game))
+
+        if allow_async_cfn_wait and state.current_phase_id == "setup":
+            async_res = _try_begin_async_cfn_setup(
+                svc=svc,
+                email=email,
+                game=game,
+                task_id=task_id,
+                state=state,
+                manifest=manifest,
+                creds=creds,
+                push=push,
+                run_ready_after=False,
+            )
+            if async_res is not None:
+                return async_res
 
         push(_base_payload(state, manifest, status="RUNNING", message=f"Running phase '{state.current_phase_id}'..."))
         res = svc.execute_phase(email=email, game=game, task_id=task_id, creds=creds)
@@ -306,34 +703,47 @@ def execute_game_command(
         _advance_answer_phase(svc, state, manifest)
         if not res["success"]:
             payload = _base_payload(
-                state, manifest, status="FAILED", message=f"Phase '{res['phase_id']}' failed: {res['test_result']}",
+                state,
+                manifest,
+                status="FAILED",
+                message=f"Phase '{res['phase_id']}' failed: {res['test_result']}",
                 report_url=res["report_url"],
             )
             payload["test_result"] = res["test_result"]
-            return _attach_progress_summary(payload, svc, email, game)
+            return done(_attach_progress_summary(payload, svc, email, game))
 
         can_complete, _ = TaskStateMachine(manifest, state).can_complete_task()
         if can_complete:
             completion = svc.complete_task(
-                email=email, game=game, task_id=task_id, state=state, manifest=manifest, creds=creds,
+                email=email,
+                game=game,
+                task_id=task_id,
+                state=state,
+                manifest=manifest,
+                creds=creds,
                 report_url=res["report_url"],
             )
-            payload = _base_payload(state, manifest, status="COMPLETED", message="Validation passed and stacks cleaned up!")
+            msg = "Validation passed!"
+            if completion.get("cleanup_note"):
+                msg = f"{msg} {completion['cleanup_note']}"
+            payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
-            return _attach_progress_summary(payload, svc, email, game)
+            return done(_attach_progress_summary(payload, svc, email, game))
 
         payload = _base_payload(state, manifest, status="OK", message=manifest.description, report_url=res["report_url"])
-        return _attach_progress_summary(payload, svc, email, game)
+        return done(_attach_progress_summary(payload, svc, email, game))
 
     if action == "talk":
         progress = svc.get_game_progress(email, game)
         current_task = progress.current_task
         if not current_task:
-            return _attach_progress_summary(
-                {"status": "COMPLETED", "task_id": None, "message": "You have completed all tasks!"},
-                svc,
-                email,
-                game,
+            return done(
+                _attach_progress_summary(
+                    {"status": "COMPLETED", "task_id": None, "message": "You have completed all tasks!"},
+                    svc,
+                    email,
+                    game,
+                )
             )
 
         state = progress.states_by_task.get(current_task)
@@ -343,14 +753,31 @@ def execute_game_command(
 
         if not state or state.status == TaskStatus.NOT_STARTED:
             push({"status": "RUNNING", "task_id": current_task, "message": f"Starting {current_task}..."})
-            state, manifest = svc.start_task(email=email, game=game, task_id=current_task, npc=npc or "warrior", creds=creds)
+            state, manifest = svc.start_task(
+                email=email, game=game, task_id=current_task, npc=npc or "warrior", creds=creds
+            )
         else:
             manifest = svc.load_manifest(game, current_task)
 
         _advance_answer_phase(svc, state, manifest)
 
-        # Turn 1: Execute setup & ready, then pause and hand instructions to student.
+        # Turn 1: Execute setup & ready (using zero-wait-cost durable CFN polling when setup.cfn.yaml exists).
         if state.current_phase_id in {"setup", "ready"}:
+            if allow_async_cfn_wait and state.current_phase_id == "setup":
+                async_res = _try_begin_async_cfn_setup(
+                    svc=svc,
+                    email=email,
+                    game=game,
+                    task_id=current_task,
+                    state=state,
+                    manifest=manifest,
+                    creds=creds,
+                    push=push,
+                    run_ready_after=True,
+                )
+                if async_res is not None:
+                    return async_res
+
             last_report = ""
             while state.current_phase_id in {"setup", "ready"}:
                 push(
@@ -373,24 +800,34 @@ def execute_game_command(
                         report_url=res["report_url"],
                     )
                     payload["test_result"] = res["test_result"]
-                    return _attach_progress_summary(payload, svc, email, game)
+                    return done(_attach_progress_summary(payload, svc, email, game))
                 last_report = res["report_url"]
                 _advance_answer_phase(svc, state, manifest)
 
             if state.current_phase_id is None:
                 completion = svc.complete_task(
-                    email=email, game=game, task_id=current_task, state=state, manifest=manifest, creds=creds,
+                    email=email,
+                    game=game,
+                    task_id=current_task,
+                    state=state,
+                    manifest=manifest,
+                    creds=creds,
                     report_url=last_report,
                 )
-                payload = _base_payload(state, manifest, status="COMPLETED", message="Task completed!")
+                msg = "Task completed!"
+                if completion.get("cleanup_note"):
+                    msg = f"{msg} {completion['cleanup_note']}"
+                payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
                 payload["points_earned"] = completion["points_earned"]
-                return _attach_progress_summary(payload, svc, email, game)
+                return done(_attach_progress_summary(payload, svc, email, game))
 
-            return _attach_progress_summary(
-                _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
-                svc,
-                email,
-                game,
+            return done(
+                _attach_progress_summary(
+                    _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
+                    svc,
+                    email,
+                    game,
+                )
             )
 
         # Turn 2: Student defeated a monster -> run challenge (if present) and check.
@@ -413,23 +850,18 @@ def execute_game_command(
                     state,
                     manifest,
                     status="FAILED",
-                    message=f"Validation failed in '{res['phase_id']}' ({res['test_result']}). Fix your AWS resources and defeat a monster to retry.",
+                    message=(
+                        f"Validation failed in '{res['phase_id']}' ({res['test_result']}). "
+                        f"Fix your AWS resources and defeat a monster to retry."
+                    ),
                     report_url=last_report,
                 )
                 payload["test_result"] = res["test_result"]
-                return _attach_progress_summary(payload, svc, email, game)
+                return done(_attach_progress_summary(payload, svc, email, game))
             _advance_answer_phase(svc, state, manifest)
 
         can_complete, _ = TaskStateMachine(manifest, state).can_complete_task()
         if can_complete:
-            push(
-                _base_payload(
-                    state,
-                    manifest,
-                    status="RUNNING",
-                    message="Validation passed! Cleaning up temporary CloudFormation stacks...",
-                )
-            )
             completion = svc.complete_task(
                 email=email,
                 game=game,
@@ -439,23 +871,57 @@ def execute_game_command(
                 creds=creds,
                 report_url=last_report,
             )
-            payload = _base_payload(
-                state,
-                manifest,
-                status="COMPLETED",
-                message="Validation passed and temporary stacks cleaned up! Talk to a guide for your next mission.",
-            )
+            msg = "Validation passed! Talk to a guide for your next mission."
+            if completion.get("cleanup_note"):
+                msg = f"{msg} {completion['cleanup_note']}"
+            payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
-            return _attach_progress_summary(payload, svc, email, game)
+            return done(_attach_progress_summary(payload, svc, email, game))
 
-        return _attach_progress_summary(
-            _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
-            svc,
-            email,
-            game,
+        return done(
+            _attach_progress_summary(
+                _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
+                svc,
+                email,
+                game,
+            )
         )
 
-    return {"status": "ERROR", "message": f"Unsupported game action: {action}"}
+    return done({"status": "ERROR", "message": f"Unsupported game action: {action}"})
+
+
+def execute_game_command(
+    *,
+    action: str,
+    email: str,
+    game: str,
+    npc: str,
+    endpoint: str,
+    connection_id: str,
+    task_id: str = "",
+    request_id: str = "",
+    task_service: Optional[TaskService] = None,
+    account_repo: Optional[AwsAccountRepository] = None,
+    verify_creds_fn: Optional[Callable[[StudentAwsCredentials], StudentAwsCredentials]] = None,
+    send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
+    """Convenience synchronous wrapper returning the terminal WS payload directly."""
+    res = execute_game_command_with_control(
+        action=action,
+        email=email,
+        game=game,
+        npc=npc,
+        endpoint=endpoint,
+        connection_id=connection_id,
+        task_id=task_id,
+        request_id=request_id,
+        allow_async_cfn_wait=False,
+        task_service=task_service,
+        account_repo=account_repo,
+        verify_creds_fn=verify_creds_fn,
+        send_ws=send_ws,
+    )
+    return res["payload"]
 
 
 @durable_step
@@ -463,7 +929,7 @@ def execute_game_command_step(
     _step_context: Any,
     event: Dict[str, Any],
 ) -> Dict[str, Any]:
-    return execute_game_command(
+    return execute_game_command_with_control(
         action=str(event.get("action", "")),
         email=str(event.get("email", "")),
         game=str(event.get("game", "game01")),
@@ -472,6 +938,24 @@ def execute_game_command_step(
         connection_id=str(event.get("connection_id", "")),
         task_id=str(event.get("task_id", "")),
         request_id=str(event.get("request_id", "")),
+        allow_async_cfn_wait=True,
+    )
+
+
+@durable_step
+def poll_cfn_setup_step(
+    _step_context: Any,
+    event: Dict[str, Any],
+    wait_info: Dict[str, Any],
+) -> Dict[str, Any]:
+    return poll_async_cfn_setup(
+        action=str(event.get("action", "")),
+        email=str(event.get("email", "")),
+        game=str(event.get("game", "game01")),
+        endpoint=str(event.get("connection_endpoint", "")),
+        connection_id=str(event.get("connection_id", "")),
+        request_id=str(event.get("request_id", "")),
+        wait_info=wait_info,
     )
 
 
@@ -490,13 +974,41 @@ def lambda_handler(event: Dict[str, Any], context: DurableContext) -> Dict[str, 
         }
 
     guard_repo = ExecutionGuardRepository()
+    suspended = False
+    payload: Dict[str, Any]
     try:
-        payload = context.step(execute_game_command_step(event))
+        step_result = context.step(execute_game_command_step(event))
+        poll_idx = 0
+        while not step_result.get("done") and poll_idx < MAX_CFN_DURABLE_POLLS:
+            poll_idx += 1
+            wait_info = step_result["wait"]
+            delay = adaptive_poll_interval_seconds(poll_idx)
+            context.wait(Duration.from_seconds(delay), name=f"cfn_wait_{poll_idx}")
+            step_result = context.step(poll_cfn_setup_step(event, wait_info))
+
+        if step_result.get("done"):
+            payload = step_result["payload"]
+        else:
+            wait_info = step_result.get("wait") or {}
+            stack_name = wait_info.get("stack_name") or "setup-stack"
+            payload = {
+                "status": "FAILED",
+                "task_id": wait_info.get("task_id"),
+                "message": (
+                    f"CloudFormation stack '{stack_name}' is still deploying after maximum wait window. "
+                    f"Check CloudFormation Console and talk again once CREATE_COMPLETE, or click Reset Task."
+                ),
+            }
+    except SuspendExecution:
+        # Lambda is suspending cleanly during context.wait() ($0 compute billed).
+        # Keep execution_guard_key active until the durable execution finishes!
+        suspended = True
+        raise
     except Exception as exc:
         logger.exception("Stateful game command failed")
         payload = {"status": "ERROR", "message": str(exc)}
     finally:
-        if execution_guard_key:
+        if execution_guard_key and not suspended:
             guard_repo.release(execution_guard_key)
 
     _default_send_ws(

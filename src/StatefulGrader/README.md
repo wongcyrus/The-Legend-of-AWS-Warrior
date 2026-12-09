@@ -9,7 +9,11 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
 ## Architecture
 
 - **WebSocket Ingress**: CloudFront forwards `/ws` (caching disabled) to an API Gateway v2 WebSocket API (`GameWebSocketApi`), invoking `StatefulGameWebSocketHandlerFunction` (`game_ws_handler/app.py`).
-- **Async Durable Execution**: Mutating commands (`talk`, `reset`, `reset-all`) acquire a per-user/game execution lease (`WebSocketExecutionGuardTable`) and throttle guard (`WebSocketThrottleTable`), immediately push a `RUNNING` frame, and asynchronously invoke `StatefulGameCommandFunction:live` (Python 3.14 Lambda with `durableConfig`, 15 min timeout / 1 hr durable execution timeout).
+- **Zero-Wait-Cost Durable Execution & Async CloudFormation**:
+  - `setup` starts `setup.cfn.yaml` asynchronously (`cfn.create_stack`, <1s) and polls via AWS Lambda Durable Execution `context.wait()` (adaptive 10s → 20s → 30s intervals, up to 1 hour total) so **$0 Lambda compute is billed while waiting** on slow CloudFormation stacks (e.g., RDS/VPC/CloudFront) and live CloudFormation events stream over WebSocket.
+  - `cleanup`, `skip`, `reset`, and `reset-all` fire `cfn.delete_stack()` asynchronously (**<1s compute**, never blocking marks, skip, or next task). Resetting a task increments `reset_count` to rotate stack suffixes (`-r2`, `-r3`), preventing `AlreadyExistsException` collisions with background deletions.
+  - If a stack reaches `CREATE_FAILED` or `DELETE_FAILED`, the raw CloudFormation status, failing resource events, and CloudFormation Console URL are surfaced so students can debug directly.
+  - Recovery commands (`reset`, `reset-all`, `skip`) can override stale execution locks (>120s), and `POST /Prod/resetmarks` clears `TaskStateTable` alongside `PassedTestTable` and `FailedTestTable`.
 - **Isolated Student Account Execution**: `StatefulGameCommandFunction` loads the student's 4-hour AWS Academy credentials from the shared `AwsAccountTable`, runs each phase (`setup` → `ready` → `check` → `cleanup`) in an isolated subprocess with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` stripped of Account A Lambda credentials, and passes pre-rendered Jinja variables via `AWS_GAME_SESSION_JSON` (read by the rule pack's `conftest.py`).
 - **Shared Marks & Reports**:
   - Passed tasks record marks in the shared `PassedTestTable` as `stateful:<game>:<task_id>` (visible automatically in `GET /Prod/getpassedtest` and the Marks page) and run automatic `cleanup` to delete both setup and student stacks.

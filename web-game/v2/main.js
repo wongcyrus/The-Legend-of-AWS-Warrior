@@ -1584,6 +1584,44 @@ class Game {
     document.getElementById("instructions-button").onclick = () => this.showInstructions();
     document.getElementById("conversation-button").onclick = () => this.showConversation();
     document.getElementById("close-task").onclick = () => taskDialog.close();
+    const resetTaskBtn = document.getElementById("reset-task");
+    if (resetTaskBtn) {
+      resetTaskBtn.onclick = async () => {
+        if (!window.confirm("Reset this stateful task? Any temporary CloudFormation stack will be deleted in the background and your next attempt will use a fresh stack name.")) {
+          return;
+        }
+        resetTaskBtn.disabled = true;
+        try {
+          const res = await this.api.resetQuest();
+          taskDialog.close();
+          this.showQuest();
+          this.status(res?.message || "Task reset. Press G near a guide to start fresh.");
+        } catch (error) {
+          this.status(error.message);
+        } finally {
+          resetTaskBtn.disabled = false;
+        }
+      };
+    }
+    const skipTaskBtn = document.getElementById("skip-task");
+    if (skipTaskBtn) {
+      skipTaskBtn.onclick = async () => {
+        if (!window.confirm("Skip this stateful task (0 marks) and move to the next mission?")) {
+          return;
+        }
+        skipTaskBtn.disabled = true;
+        try {
+          const res = await this.api.skipQuest();
+          taskDialog.close();
+          this.showQuest();
+          this.status(res?.message || "Task skipped. Press G near a guide for your next mission.");
+        } catch (error) {
+          this.status(error.message);
+        } finally {
+          skipTaskBtn.disabled = false;
+        }
+      };
+    }
     taskDialog.addEventListener("close", () => this.renderer?.domElement.focus());
     document.getElementById("home-button").onclick = () => this.returnHome();
     document.getElementById("reload-button").onclick = () => location.reload();
@@ -2128,6 +2166,11 @@ class Game {
     document.getElementById("reader-kind").textContent = kind === "task" ? "AWS TASK INSTRUCTIONS" : "NPC CONVERSATION";
     document.getElementById("task-title").textContent = title;
     document.getElementById("task-help").hidden = kind !== "task";
+    const showStatefulControls = kind === "task" && Boolean(this.api?.activeWsUrl);
+    const resetBtn = document.getElementById("reset-task");
+    const skipBtn = document.getElementById("skip-task");
+    if (resetBtn) resetBtn.hidden = !showStatefulControls;
+    if (skipBtn) skipBtn.hidden = !showStatefulControls;
     if (this.player) {
       const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
       Object.keys(keys).forEach(key => { keys[key] = false; });

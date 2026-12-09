@@ -1,9 +1,11 @@
 """High-level orchestration for starting, running, completing, and resetting stateful tasks."""
 from dataclasses import dataclass
 import logging
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 
 from common.aws_credentials import StudentAwsCredentials
+from common.cfn_monitor import fire_delete_stacks_async
 from common.database.repositories import (
     FailedTestRepository,
     GameSourceRepository,
@@ -12,7 +14,7 @@ from common.database.repositories import (
 )
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
-from common.pytest_runner import get_tasks
+from common.pytest_runner import get_tasks, get_test_base_path, get_tests
 from common.services.test_runner import TestRunner
 from common.session import generate_session
 from common.state_machine.task_state_machine import TaskStateMachine
@@ -80,16 +82,29 @@ class TaskService:
         failed_repo: Optional[FailedTestRepository] = None,
         test_runner: Optional[TestRunner] = None,
         s3_client: Any = None,
+        cfn_client: Any = None,
     ) -> None:
         self.task_repo = task_repo or TaskStateRepository()
         self.game_source_repo = game_source_repo or GameSourceRepository()
         self.passed_repo = passed_repo or PassedTestRepository()
         self.failed_repo = failed_repo or FailedTestRepository()
         self.s3_client = s3_client
+        self.cfn_client = cfn_client
         self.test_runner = test_runner or TestRunner(
             game_source_repo=self.game_source_repo,
             s3_client=self.s3_client,
         )
+
+    def get_task_dir(self, game: str, task_id: str) -> Path:
+        get_tests(game, game_source_repo=self.game_source_repo, s3_client=self.s3_client)
+        return Path(get_test_base_path(game)) / game / task_id
+
+    def has_cfn_templates(self, game: str, task_id: str) -> bool:
+        try:
+            task_dir = self.get_task_dir(game, task_id)
+            return (task_dir / "setup.cfn.yaml").exists() or (task_dir / "answer.cfn.yaml").exists()
+        except Exception:
+            return False
 
     def list_tasks(self, game: str) -> list[str]:
         return get_tasks(game, game_source_repo=self.game_source_repo, s3_client=self.s3_client)
@@ -117,6 +132,7 @@ class TaskService:
         if existing and existing.status == TaskStatus.IN_PROGRESS:
             return existing, manifest
 
+        reset_count = existing.reset_count if existing else 0
         session_data = generate_session(
             email,
             game,
@@ -124,6 +140,7 @@ class TaskService:
             account_id=creds.account_id,
             region=creds.region,
             lab_role_arn=creds.lab_role_arn,
+            attempt=reset_count + 1,
         )
         state = TaskState(
             email=email,
@@ -134,12 +151,50 @@ class TaskService:
             status=TaskStatus.NOT_STARTED,
             current_phase_id=None,
             session_data=session_data,
+            reset_count=reset_count,
         )
         ok, err = TaskStateMachine(manifest, state).start_task()
         if not ok:
             raise ValueError(err or "Unable to start task")
         self.task_repo.save(state)
         return state, manifest
+
+    def record_phase_outcome(
+        self,
+        *,
+        email: str,
+        game: str,
+        task_id: str,
+        phase_id: str,
+        result_code: TestResult,
+        report_url: str = "",
+    ) -> Dict[str, Any]:
+        """Apply an already-executed phase result (e.g. durable async CFN setup) to TaskState."""
+        manifest = self.load_manifest(game, task_id)
+        state = self.task_repo.get(email, game, task_id)
+        if not state:
+            raise ValueError(f"Task state not found for {game}/{task_id}")
+        sm = TaskStateMachine(manifest, state)
+        passed, message = sm.execute_phase(phase_id, result_code, report_url)
+        self.task_repo.save(state)
+        if not passed and self.failed_repo is not None:
+            try:
+                self.failed_repo.record_failure(
+                    email=email,
+                    test_name=stateful_test_key(game, task_id),
+                    log_url=report_url,
+                )
+            except Exception as exc:
+                logger.warning("Failed to record failure in FailedTestTable: %s", exc)
+        return {
+            "success": passed,
+            "phase_id": phase_id,
+            "test_result": result_code.name,
+            "report_url": report_url,
+            "message": message or "OK",
+            "state": state,
+            "manifest": manifest,
+        }
 
     def execute_phase(
         self,
@@ -206,27 +261,59 @@ class TaskService:
         game: str,
         task_id: str,
         state: TaskState,
-        manifest: TaskManifest,
+        manifest: Optional[TaskManifest],
         creds: StudentAwsCredentials,
-    ) -> bool:
-        cleanup_phase = manifest.get_phase("cleanup")
-        if not cleanup_phase:
-            return True
-        result_code, _ = self.test_runner.run_phase(
-            email=email,
-            game=game,
-            task_id=task_id,
-            phase_id="cleanup",
-            session_data=state.session_data,
-            creds=creds,
-            timeout_seconds=cleanup_phase.timeout_seconds,
-        )
+    ) -> Tuple[bool, str]:
+        """Fire-and-forget async CFN DeleteStack (<1s) or best-effort pytest cleanup for non-CFN tasks."""
+        stack_names = [
+            str(state.session_data.get(k) or "").strip()
+            for k in ("answer_stack_name", "stack_name")
+            if state.session_data.get(k)
+        ]
+        use_async_cfn = bool(stack_names) and self.has_cfn_templates(game, task_id)
         phase_state = state.get_or_create_phase_state("cleanup")
+
+        if use_async_cfn:
+            try:
+                outcome = fire_delete_stacks_async(
+                    creds,
+                    stack_names,
+                    cfn_client=self.cfn_client,
+                )
+            except Exception as exc:
+                logger.warning("Async CFN cleanup error for %s/%s: %s", game, task_id, exc)
+                phase_state.mark_failed("CLEANUP_ERROR", "", count_attempts=False)
+                return False, f"Could not trigger CloudFormation cleanup ({exc})."
+
+            if outcome["ok"]:
+                phase_state.mark_passed("", 0)
+                return True, str(outcome.get("note") or "")
+            phase_state.mark_failed("DELETE_FAILED", "", count_attempts=False)
+            return False, str(outcome.get("note") or "")
+
+        cleanup_phase = manifest.get_phase("cleanup") if manifest else None
+        if not cleanup_phase:
+            return True, ""
+        try:
+            result_code, _ = self.test_runner.run_phase(
+                email=email,
+                game=game,
+                task_id=task_id,
+                phase_id="cleanup",
+                session_data=state.session_data,
+                creds=creds,
+                timeout_seconds=min(cleanup_phase.timeout_seconds, 90),
+            )
+        except Exception as exc:
+            logger.warning("Cleanup runner raised for %s/%s: %s", game, task_id, exc)
+            phase_state.mark_failed("CLEANUP_ERROR", "", count_attempts=False)
+            return False, f"Cleanup encountered an error ({exc})."
+
         if result_code in (TestResult.OK, TestResult.NO_TESTS_COLLECTED):
             phase_state.mark_passed("", 0)
-            return True
+            return True, ""
         phase_state.mark_failed(result_code.name, "", count_attempts=False)
-        return False
+        return False, f"Cleanup finished with {result_code.name}."
 
     def complete_task(
         self,
@@ -239,14 +326,21 @@ class TaskService:
         creds: StudentAwsCredentials,
         report_url: str = "",
     ) -> Dict[str, Any]:
-        cleanup_ok = self.run_cleanup(
-            email=email,
-            game=game,
-            task_id=task_id,
-            state=state,
-            manifest=manifest,
-            creds=creds,
-        )
+        cleanup_ok = False
+        cleanup_note = ""
+        try:
+            cleanup_ok, cleanup_note = self.run_cleanup(
+                email=email,
+                game=game,
+                task_id=task_id,
+                state=state,
+                manifest=manifest,
+                creds=creds,
+            )
+        except Exception as exc:
+            logger.warning("Non-fatal cleanup failure during complete_task(%s/%s): %s", game, task_id, exc)
+            cleanup_note = f"Cleanup skipped due to error: {exc}."
+
         sm = TaskStateMachine(manifest, state)
         ok, err = sm.complete_task()
         if not ok:
@@ -268,6 +362,7 @@ class TaskService:
             "state": state,
             "manifest": manifest,
             "cleanup_ok": cleanup_ok,
+            "cleanup_note": cleanup_note,
             "points_earned": marks,
         }
 
@@ -278,18 +373,28 @@ class TaskService:
         game: str,
         task_id: str,
         creds: Optional[StudentAwsCredentials] = None,
-    ) -> TaskState:
-        manifest = self.load_manifest(game, task_id)
+    ) -> Tuple[TaskState, str]:
         state = self.task_repo.get(email, game, task_id)
-        if state and creds is not None:
-            self.run_cleanup(
-                email=email,
-                game=game,
-                task_id=task_id,
-                state=state,
-                manifest=manifest,
-                creds=creds,
-            )
+        cleanup_note = ""
+        if state and creds is not None and state.status == TaskStatus.IN_PROGRESS:
+            try:
+                manifest = None
+                try:
+                    manifest = self.load_manifest(game, task_id)
+                except Exception as exc:
+                    logger.warning("Could not load manifest during skip for %s/%s: %s", game, task_id, exc)
+                _, cleanup_note = self.run_cleanup(
+                    email=email,
+                    game=game,
+                    task_id=task_id,
+                    state=state,
+                    manifest=manifest,
+                    creds=creds,
+                )
+            except Exception as exc:
+                logger.warning("Cleanup during skip failed for %s/%s: %s", game, task_id, exc)
+                cleanup_note = f"Cleanup could not be triggered ({exc})."
+
         if not state:
             state = TaskState(
                 email=email,
@@ -303,7 +408,7 @@ class TaskService:
         state.current_phase_id = None
         state.mark_completed()
         self.task_repo.save(state)
-        return state
+        return state, cleanup_note
 
     def reset_task(
         self,
@@ -312,14 +417,19 @@ class TaskService:
         game: str,
         task_id: str,
         creds: Optional[StudentAwsCredentials] = None,
-    ) -> bool:
+    ) -> Tuple[bool, str]:
         state = self.task_repo.get(email, game, task_id)
         if not state:
-            return False
-        if creds is not None:
+            return False, ""
+        cleanup_note = ""
+        if creds is not None and state.status == TaskStatus.IN_PROGRESS:
             try:
-                manifest = self.load_manifest(game, task_id)
-                self.run_cleanup(
+                manifest = None
+                try:
+                    manifest = self.load_manifest(game, task_id)
+                except Exception as exc:
+                    logger.warning("Could not load manifest during reset for %s/%s: %s", game, task_id, exc)
+                _, cleanup_note = self.run_cleanup(
                     email=email,
                     game=game,
                     task_id=task_id,
@@ -329,8 +439,23 @@ class TaskService:
                 )
             except Exception as exc:
                 logger.warning("Cleanup during reset failed for %s/%s: %s", game, task_id, exc)
-        self.task_repo.delete(email, game, task_id)
-        return True
+                cleanup_note = f"Cleanup could not be triggered ({exc})."
+
+        # Preserve incremented reset_count so immediate retry rotates stack suffix (-r2, -r3)
+        # and never collides with a background DELETE_IN_PROGRESS / DELETE_FAILED stack.
+        next_reset = int(state.reset_count or 0) + 1
+        fresh_stub = TaskState(
+            email=email,
+            game=game,
+            task_id=task_id,
+            npc=state.npc,
+            mode=state.mode,
+            status=TaskStatus.NOT_STARTED,
+            current_phase_id=None,
+            reset_count=next_reset,
+        )
+        self.task_repo.save(fresh_stub)
+        return True, cleanup_note
 
     def reset_game_progress(
         self,
@@ -338,10 +463,15 @@ class TaskService:
         email: str,
         game: str,
         creds: Optional[StudentAwsCredentials] = None,
-    ) -> int:
+    ) -> Tuple[int, str]:
         states = self.task_repo.list_by_game(email, game)
         count = 0
+        notes: list[str] = []
         for st in states:
-            self.reset_task(email=email, game=game, task_id=st.task_id, creds=creds)
+            if st.status == TaskStatus.NOT_STARTED and not st.phase_states:
+                continue
+            _, note = self.reset_task(email=email, game=game, task_id=st.task_id, creds=creds)
+            if note:
+                notes.append(note)
             count += 1
-        return count
+        return count, " ".join(notes).strip()

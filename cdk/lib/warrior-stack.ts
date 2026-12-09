@@ -412,6 +412,11 @@ export class WarriorStack extends Stack {
       projectionType: dynamodb.ProjectionType.ALL,
     });
     logicalId(taskStateTable, 'TaskStateTable');
+    const resetMarksFn = functions.ResetMarksFunction;
+    if (resetMarksFn) {
+      resetMarksFn.addEnvironment('TASK_STATE_TABLE', taskStateTable.tableName);
+      taskStateTable.grantReadWriteData(resetMarksFn);
+    }
 
     const gameSourceTable = new dynamodb.Table(this, 'GameSourceTable', {
       partitionKey: { name: 'game', type: dynamodb.AttributeType.STRING },

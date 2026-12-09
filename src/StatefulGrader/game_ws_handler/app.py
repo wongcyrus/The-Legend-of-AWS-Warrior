@@ -1,6 +1,7 @@
 """Stateless API Gateway WebSocket entrypoint queuing async game commands."""
 import json
 import os
+import time
 from typing import Any, Callable, Dict, Optional
 
 import boto3
@@ -25,13 +26,16 @@ ACTION_COOLDOWN_SECONDS = {
 }
 
 ACTION_GUARD_TTL_SECONDS = {
-    "talk": 900,
-    "reset": 180,
-    "reset-all": 300,
-    "skip": 180,
+    "talk": 600,
+    "reset": 120,
+    "reset-all": 180,
+    "skip": 120,
     "accessible-start": 60,
-    "accessible-run": 900,
+    "accessible-run": 600,
 }
+
+# Recovery actions can take over a stale mutation lock if an earlier Lambda crashed or stalled.
+RECOVERY_STALE_LOCK_SECONDS = 120
 
 SUPPORTED_ACTIONS = {
     "talk",
@@ -202,14 +206,33 @@ def handle_event(
     execution_guard_key = ""
     if guard_ttl:
         execution_guard_key = f"game#{email}#{game}#mutation"
-        if not guards.acquire(
-            execution_guard_key,
-            email=email,
-            channel="game_ws",
-            action=action,
-            ttl_seconds=guard_ttl,
-        ):
-            msg = "A grading operation is already running for your account. Please wait for it to finish."
+        force_stale = RECOVERY_STALE_LOCK_SECONDS if action in {"reset", "reset-all", "skip"} else None
+        acquire_kwargs: Dict[str, Any] = {
+            "email": email,
+            "channel": "game_ws",
+            "action": action,
+            "ttl_seconds": guard_ttl,
+        }
+        if task_id:
+            acquire_kwargs["task_id"] = task_id
+        if force_stale is not None:
+            acquire_kwargs["force_stale_seconds"] = force_stale
+
+        if not guards.acquire(execution_guard_key, **acquire_kwargs):
+            active = guards.get_active(execution_guard_key) if hasattr(guards, "get_active") else None
+            detail = ""
+            if active:
+                active_action = active.get("action") or "grading"
+                started_epoch = active.get("started_epoch")
+                elapsed_part = ""
+                if isinstance(started_epoch, (int, float)) and started_epoch > 0:
+                    elapsed = max(0, int(time.time() - started_epoch))
+                    elapsed_part = f" (started {elapsed}s ago)"
+                detail = f" Active operation: '{active_action}'{elapsed_part}."
+            msg = (
+                f"A grading operation is already running for your account.{detail} "
+                f"CloudFormation deployments typically take 1-3 minutes; please wait."
+            )
             _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
             return _error_response(409, msg)
 

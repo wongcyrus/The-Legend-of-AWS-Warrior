@@ -97,7 +97,11 @@
     <h2 id="task-title"></h2>
     <div id="task-instructions" class="task-instructions" tabindex="0" role="region" aria-labelledby="task-title"></div>
     <p id="task-help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
-    <div class="dialog-actions"><button id="close-task" type="button">Back to game</button></div>
+    <div class="dialog-actions">
+      <button id="reset-task" type="button" hidden>Reset task</button>
+      <button id="skip-task" type="button" hidden>Skip task</button>
+      <button id="close-task" type="button">Back to game</button>
+    </div>
   </dialog>
   <dialog id="key-dialog" class="v2-ui" aria-describedby="key-help">
     <form id="key-form">

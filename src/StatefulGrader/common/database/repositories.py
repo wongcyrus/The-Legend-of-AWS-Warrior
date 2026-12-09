@@ -311,6 +311,16 @@ class ExecutionGuardRepository:
             self._table = ddb.Table(self.table_name)
         return self._table
 
+    def get_active(self, scope_key: str) -> Optional[Dict[str, Any]]:
+        if not scope_key:
+            return None
+        try:
+            resp = self.table.get_item(Key={"scope_key": scope_key})
+            item = resp.get("Item")
+            return _to_plain_python(item) if item else None
+        except Exception:
+            return None
+
     def acquire(
         self,
         scope_key: str,
@@ -319,9 +329,17 @@ class ExecutionGuardRepository:
         channel: str,
         action: str,
         ttl_seconds: int,
+        task_id: str = "",
+        force_stale_seconds: Optional[int] = None,
     ) -> bool:
         now = int(time.time())
         expires_at = now + max(int(ttl_seconds), 1)
+        expr_values: Dict[str, Any] = {":now": now}
+        condition = "attribute_not_exists(scope_key) OR expires_at < :now"
+        if force_stale_seconds is not None and force_stale_seconds >= 0:
+            stale_cutoff = now - int(force_stale_seconds)
+            condition += " OR attribute_not_exists(started_epoch) OR started_epoch <= :stale_cutoff"
+            expr_values[":stale_cutoff"] = stale_cutoff
         try:
             self.table.put_item(
                 Item={
@@ -329,12 +347,14 @@ class ExecutionGuardRepository:
                     "email": email,
                     "channel": channel,
                     "action": action,
+                    "task_id": task_id,
                     "status": "IN_PROGRESS",
                     "started_at": datetime.now(timezone.utc).isoformat(),
+                    "started_epoch": now,
                     "expires_at": expires_at,
                 },
-                ConditionExpression="attribute_not_exists(scope_key) OR expires_at < :now",
-                ExpressionAttributeValues={":now": now},
+                ConditionExpression=condition,
+                ExpressionAttributeValues=expr_values,
             )
             return True
         except ClientError as exc:

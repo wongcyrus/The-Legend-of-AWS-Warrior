@@ -287,6 +287,40 @@ class Playground extends Component {
     }
   };
 
+  handleResetTask = () => {
+    const { selectedItem, selectedSource, selectedBackend } = this.state;
+    if (selectedBackend !== "python" || !selectedItem) return;
+    if (!window.confirm("Reset this stateful task? CloudFormation will delete old stacks in the background and your next run will use a fresh stack name.")) {
+      return;
+    }
+    this.setState({ loading: true, wsStatus: `Resetting ${selectedItem}...` });
+    this._sendStatefulWsCommand({ action: "reset", game: selectedSource, task_id: selectedItem }, 60000)
+      .then((data) => {
+        this.setState({ loading: false, wsStatus: data.message || "Task reset.", testResult: null });
+        this._loadTasksForSelection(selectedBackend, selectedSource);
+      })
+      .catch((error) => {
+        this.setState({ loading: false, wsStatus: error.message || "Reset failed." });
+      });
+  };
+
+  handleSkipTask = () => {
+    const { selectedItem, selectedSource, selectedBackend } = this.state;
+    if (selectedBackend !== "python" || !selectedItem) return;
+    if (!window.confirm("Skip this stateful task (0 marks) and continue?")) {
+      return;
+    }
+    this.setState({ loading: true, wsStatus: `Skipping ${selectedItem}...` });
+    this._sendStatefulWsCommand({ action: "skip", game: selectedSource, task_id: selectedItem }, 60000)
+      .then((data) => {
+        this.setState({ loading: false, wsStatus: data.message || "Task skipped.", testResult: null, selectedItem: null });
+        this._loadTasksForSelection(selectedBackend, selectedSource);
+      })
+      .catch((error) => {
+        this.setState({ loading: false, wsStatus: error.message || "Skip failed." });
+      });
+  };
+
   render() {
     const { dropdownData, selectedItem, testResult, loading } = this.state; // Retrieve the dropdown data and selected item from the state
     let selectedItemDetails
@@ -362,7 +396,17 @@ class Playground extends Component {
             <h3>Details</h3>
             <p>Name: {selectedItemDetails.name}</p>
             <p>Instruction: {selectedItemDetails.instruction}</p>
-            <button onClick={this.handleTestButtonClick} className="btn btn-primary">Test</button>
+            <button onClick={this.handleTestButtonClick} className="btn btn-primary" disabled={loading}>Test</button>
+            {this.state.selectedBackend === "python" && (
+              <>
+                <button onClick={this.handleResetTask} className="btn btn-outline-warning ms-2" disabled={loading}>
+                  Reset Task
+                </button>
+                <button onClick={this.handleSkipTask} className="btn btn-outline-secondary ms-2" disabled={loading}>
+                  Skip Task
+                </button>
+              </>
+            )}
           </div>
         )}
         {testResult && (

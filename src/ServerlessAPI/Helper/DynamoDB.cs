@@ -81,9 +81,15 @@ public class DynamoDB
             ?? throw new InvalidOperationException("FAILED_TEST_TABLE is not configured.");
         await DeleteUserRecords(passedTable, "Test", email);
         await DeleteUserRecords(failedTable, "TestTime", email);
+
+        var taskStateTable = Environment.GetEnvironmentVariable("TASK_STATE_TABLE");
+        if (!string.IsNullOrWhiteSpace(taskStateTable))
+        {
+            await DeleteUserRecords(taskStateTable, "gameTask", email, partitionKey: "email");
+        }
     }
 
-    private async Task DeleteUserRecords(string table, string sortKey, string email)
+    private async Task DeleteUserRecords(string table, string sortKey, string email, string partitionKey = "User")
     {
         Dictionary<string, AttributeValue>? cursor = null;
         do
@@ -93,7 +99,7 @@ public class DynamoDB
                 TableName = table,
                 KeyConditionExpression = "#user = :user",
                 ProjectionExpression = "#sort",
-                ExpressionAttributeNames = new() { ["#user"] = "User", ["#sort"] = sortKey },
+                ExpressionAttributeNames = new() { ["#user"] = partitionKey, ["#sort"] = sortKey },
                 ExpressionAttributeValues = new() { [":user"] = new AttributeValue { S = email } },
                 ConsistentRead = true,
                 Limit = 100,
@@ -106,7 +112,7 @@ public class DynamoDB
                     TableName = table,
                     Key = new()
                     {
-                        ["User"] = new AttributeValue { S = email },
+                        [partitionKey] = new AttributeValue { S = email },
                         [sortKey] = item[sortKey]
                     }
                 })));
