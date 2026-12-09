@@ -239,6 +239,15 @@ export class GameApi {
       const data = await this.sendWsCommand({ action: "talk", npc: "warrior" }, { timeoutMs: 360000 });
       if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
       if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
+      if (data.status === "FAILED") {
+        this.storage.removeItem(qKey);
+        return {
+          failed: true,
+          taskId: data.task_id || "",
+          message: data.message || "Task setup failed. Check AWS CloudFormation or click Reset/Skip task.",
+          reportUrl: data.report_url || "",
+        };
+      }
       if (data.status === "COMPLETED" && !data.task_id) {
         this.storage.removeItem(qKey);
         return { completed: true, message: data.message || "You have completed all tasks!" };

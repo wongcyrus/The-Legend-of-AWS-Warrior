@@ -426,7 +426,7 @@ def test_ws_guard_stale_override_and_suspend_keeps_guard_alive(monkeypatch):
         command_function_arn="arn:aws:lambda:us-east-1:1:function:cmd:live",
     )
     assert res["statusCode"] == 200
-    assert guard_ok.calls[0]["force_stale_seconds"] == 120
+    assert guard_ok.calls[0]["force_stale_seconds"] == 0
 
     # 2. Conflict on talk includes active operation name and elapsed seconds.
     guard_busy = _DetailedGuardRepo(False)

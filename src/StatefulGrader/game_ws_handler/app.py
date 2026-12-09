@@ -34,8 +34,8 @@ ACTION_GUARD_TTL_SECONDS = {
     "accessible-run": 600,
 }
 
-# Recovery actions can take over a stale mutation lock if an earlier Lambda crashed or stalled.
-RECOVERY_STALE_LOCK_SECONDS = 120
+# Recovery actions (reset, reset-all, skip) can always preempt an in-flight mutation lock immediately.
+RECOVERY_STALE_LOCK_SECONDS = 0
 
 SUPPORTED_ACTIONS = {
     "talk",

@@ -979,3 +979,69 @@ test('GameApi switches between C# and multiple Python sources and reconciles dis
   assert.equal(client.activeWsUrl, null);
   assert.equal(client.questStorageKey, QUEST_KEY);
 });
+
+test('GameApi surfaces WS setup failure without saving a broken quest and supports reset/skip', async () => {
+  const keys = storage({ api_key: 'k1' });
+  const sess = storage();
+  const sent = [];
+
+  class FakeSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = new Map();
+      queueMicrotask(() => this.emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    emit(type, evt) {
+      for (const fn of [...(this.listeners.get(type) || [])]) fn(evt);
+    }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      sent.push(frame);
+      const reply = frame.action === 'talk'
+        ? { status: 'FAILED', task_id: '101_rds', message: 'CloudFormation setup failed (ROLLBACK_COMPLETE)' }
+        : frame.action === 'reset'
+          ? { status: 'RESET', task_id: frame.task_id, message: 'Task reset.' }
+          : { status: 'OK', task_id: frame.task_id, message: 'Task skipped.' };
+      queueMicrotask(() => this.emit('message', {
+        data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: reply }),
+      }));
+    }
+    close() { this.readyState = 3; }
+  }
+
+  const client = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
+    backend: 'python',
+    storage: sess,
+    keys,
+    WebSocketCtor: FakeSocket,
+  });
+
+  const setupFail = await client.requestQuest();
+  assert.equal(setupFail.failed, true);
+  assert.equal(setupFail.taskId, '101_rds');
+  assert.match(setupFail.message, /ROLLBACK_COMPLETE/);
+  assert.equal(client.quest, null);
+
+  const resetRes = await client.resetQuest('101_rds');
+  assert.equal(resetRes.status, 'RESET');
+  assert.equal(sent.at(-1).action, 'reset');
+  assert.equal(sent.at(-1).task_id, '101_rds');
+
+  const skipRes = await client.skipQuest('101_rds');
+  assert.equal(skipRes.status, 'OK');
+  assert.equal(sent.at(-1).action, 'skip');
+  assert.equal(sent.at(-1).task_id, '101_rds');
+});

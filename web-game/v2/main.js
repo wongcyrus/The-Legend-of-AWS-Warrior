@@ -1592,7 +1592,8 @@ class Game {
         }
         resetTaskBtn.disabled = true;
         try {
-          const res = await this.api.resetQuest();
+          const res = await this.api.resetQuest(this.api.quest?.name || this.failedTaskId || "");
+          this.failedTaskId = "";
           taskDialog.close();
           this.showQuest();
           this.status(res?.message || "Task reset. Press G near a guide to start fresh.");
@@ -1611,7 +1612,8 @@ class Game {
         }
         skipTaskBtn.disabled = true;
         try {
-          const res = await this.api.skipQuest();
+          const res = await this.api.skipQuest(this.api.quest?.name || this.failedTaskId || "");
+          this.failedTaskId = "";
           taskDialog.close();
           this.showQuest();
           this.status(res?.message || "Task skipped. Press G near a guide for your next mission.");
@@ -2163,10 +2165,15 @@ class Game {
       content.scrollTop = 0;
     }
     dialog.dataset.kind = kind;
-    document.getElementById("reader-kind").textContent = kind === "task" ? "AWS TASK INSTRUCTIONS" : "NPC CONVERSATION";
+    document.getElementById("reader-kind").textContent =
+      kind === "task"
+        ? "AWS TASK INSTRUCTIONS"
+        : kind === "setup-error"
+          ? "TASK SETUP FAILED"
+          : "NPC CONVERSATION";
     document.getElementById("task-title").textContent = title;
     document.getElementById("task-help").hidden = kind !== "task";
-    const showStatefulControls = kind === "task" && Boolean(this.api?.activeWsUrl);
+    const showStatefulControls = (kind === "task" || kind === "setup-error") && Boolean(this.api?.activeWsUrl);
     const resetBtn = document.getElementById("reset-task");
     const skipBtn = document.getElementById("skip-task");
     if (resetBtn) resetBtn.hidden = !showStatefulControls;
@@ -2242,6 +2249,17 @@ class Game {
     this.status("Loading your next AWS task...");
     try {
       const response = await this.api.requestQuest();
+      if (response.failed) {
+        this.failedTaskId = response.taskId || "";
+        this.showQuest(false);
+        this.status(response.message);
+        const heading = response.taskId
+          ? `Setup failed: ${response.taskId.replace(/_/g, " ")}`
+          : "Task setup failed";
+        this.showReader(heading, response.message, "setup-error");
+        return;
+      }
+      this.failedTaskId = "";
       this.showQuest(response.completed);
       this.status(response.completed ? "You have completed all tasks!"
         : response.task ? "Task received. Read its instructions, then defeat a monster to check your work."
