@@ -5,7 +5,20 @@ import { BeforeMultiAgentInvocationEvent, BeforeNodeCallEvent, NodeResultEvent, 
 import { ContextOffloader, InMemoryStorage } from "@strands-agents/sdk/vended-plugins/context-offloader";
 import { z } from "zod";
 import { createAgent as createGraderAgent } from "./agent.mjs";
-import { resolveGeneratorModels } from "./question-generator-config.mjs";
+import {
+  estimateModelInvocationCostUsd,
+  estimateToolCostUsd,
+  resolveDefaultMaxCostUsd,
+  resolveGeneratorModels,
+} from "./question-generator-config.mjs";
+
+export class CostLimitExceededError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "CostLimitExceededError";
+    this.code = "COST_LIMIT_EXCEEDED";
+  }
+}
 import { loadWebAnswerTools } from "./web-answer.mjs";
 import { bindSourceEvidence, factualReviewPrompt, factualReviewSchema, officialSourceUrl, readAwsSource, sourceClaimSchema, technicalGlossary,
   validateFactualReview, validateSourceClaims, validateTechnicalTranslations } from "./question-quality.mjs";
@@ -502,6 +515,7 @@ async function createStrandsNodeAgent({
       const output = yield* next(context);
       record.status = output.result.status;
       record.result = output.result.toJSON();
+      invocationState.onToolCost?.(estimateToolCostUsd(record));
       return output;
     } catch (error) {
       record.status = "error";
@@ -532,6 +546,7 @@ export function createQuestionGenerator({
   maxAttempts = 3,
   maxTurnsPerNode = 8,
   maxSteps,
+  maxCostUsd = resolveDefaultMaxCostUsd(),
   otel = false,
   traceConsole = false,
   onTraceEvent = null,
@@ -541,8 +556,24 @@ export function createQuestionGenerator({
   }
   const resolvedModels = resolveGeneratorModels({ modelId, models, modelProfile });
   if (!["knowledge", "web-answer"].includes(evidenceSource)) throw new Error("evidenceSource must be knowledge or web-answer");
+  const boundedMaxCostUsd = Number(maxCostUsd);
+  if (!Number.isFinite(boundedMaxCostUsd) || boundedMaxCostUsd < 0) {
+    throw new Error("maxCostUsd must be a non-negative number");
+  }
   const invocationRecords = [];
+  let cumulativeSpentUsd = 0;
+  let lastBudgetError = null;
+  const assertWithinBudget = (stage = "model call") => {
+    if (boundedMaxCostUsd > 0 && cumulativeSpentUsd >= boundedMaxCostUsd) {
+      const err = new CostLimitExceededError(
+        `Cost limit reached before ${stage}: estimated spend $${cumulativeSpentUsd.toFixed(4)} USD >= max budget $${boundedMaxCostUsd.toFixed(2)} USD`
+      );
+      lastBudgetError = err;
+      throw err;
+    }
+  };
   const measuredSend = (role, records) => async command => {
+    assertWithinBudget(role);
     const record = { role, modelId: command.input.modelId, startedAt: Date.now(), status: "running" };
     records.push(record);
     invocationRecords.push(record);
@@ -551,6 +582,9 @@ export function createQuestionGenerator({
       record.status = "success";
       record.usage = response.usage ?? null;
       record.sdkAttempts = response.$metadata?.attempts ?? 1;
+      const callCostUsd = estimateModelInvocationCostUsd(record);
+      record.estimatedCostUsd = Number(callCostUsd.toFixed(6));
+      cumulativeSpentUsd += callCostUsd;
       return response;
     } catch (error) {
       record.status = "error";
@@ -1179,6 +1213,9 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
         shouldRetry: false,
         cycleCount: 0,
         toolInvocations,
+        onToolCost: usd => {
+          cumulativeSpentUsd += Number(usd || 0);
+        },
       };
 
       const mode = existingQuestion ? "refresh_existing_question" : "generate_new_question";
@@ -1304,6 +1341,10 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
           totalTokens: total.totalTokens + (record.usage?.totalTokens ?? 0),
         }), { inputTokens: 0, outputTokens: 0, totalTokens: 0 }),
         usageComplete: modelInvocations.every(record => record.status === "success" && record.usage && record.sdkAttempts === 1) && !grader,
+        estimatedCostUsd: Number((
+          modelInvocations.reduce((sum, rec) => sum + (rec.estimatedCostUsd ?? estimateModelInvocationCostUsd(rec)), 0) +
+          toolInvocations.reduce((sum, rec) => sum + estimateToolCostUsd(rec), 0)
+        ).toFixed(6)),
         evidence: toolInvocations.filter(record => record.nodeId === "aws_docs_fact_checker"),
         cycles: (invocationState.cycleCount ?? 0) + 1,
         earlyAborted: Boolean(invocationState.earlyAborted),
@@ -1317,6 +1358,9 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
 
       if (graphResult.status !== "COMPLETED") {
         const failedStep = steps.find(s => s.error);
+        if (lastBudgetError || String(failedStep?.error ?? "").includes("Cost limit reached")) {
+          throw lastBudgetError ?? new CostLimitExceededError(failedStep?.error);
+        }
         throw new Error(
           `Strands Graph ended with status ${graphResult.status}${failedStep?.error ? `: ${failedStep.error}` : ""}`
         );
@@ -1345,5 +1389,7 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
     generateOrRefreshQuestion,
     models: { ...resolvedModels },
     getInvocationRecords: () => structuredClone(invocationRecords),
+    getSpentCostUsd: () => Number(cumulativeSpentUsd.toFixed(6)),
+    getMaxCostUsd: () => boundedMaxCostUsd,
   };
 }

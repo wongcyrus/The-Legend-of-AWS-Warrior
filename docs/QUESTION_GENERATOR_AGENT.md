@@ -532,6 +532,7 @@ Expanding any span in the Jaeger UI reveals the full GenAI OpenTelemetry attribu
 - **Per-step delta usage (`steps[].usage`)**: Tracks cumulative prior usage per `nodeId` (`prevNodeUsage`) across `NodeResultEvent` emissions so looped nodes (`preserveContext: true`) record true single-step tokens rather than cumulative `accumulatedUsage`.
 - **Attempt Ledger & Early Abort (`evaluateCriticOutcome`)**: Sends `priorAttemptLedger` in loop-back `critiqueMessage` payloads and aborts early (`earlyAborted: true`, `shouldRetry: false`) on consecutive identical `(failureStage, critique)` failures.
 - **Partial-Slot Batch Resume (`src/VoicePractice/question-generator.mjs`)**: Resumes `generate` loops from `checkpointForService.length` under `continueOnError` retries instead of regenerating completed slots.
+- **Hard US`$50.00` Budget Cap (`--max-cost-usd=50`, `QUESTION_MAX_COST_USD`)**: Tracks Bedrock token rates plus Nova Web Grounding (`$0.03`) and Web Answer (`$0.01`) costs across every `measuredSend` call; throws `CostLimitExceededError` before the next model request once spend reaches the cap, saves batch checkpoints cleanly, and exits all concurrent workers immediately.
 
 ---
 

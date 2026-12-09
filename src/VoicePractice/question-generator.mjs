@@ -3,6 +3,7 @@ import { activities } from "./activities.mjs";
 import { gradeAnswer, validateQuestion } from "./questions.mjs";
 import { createQuestionAdmin, validateQuestionBatch } from "./question-bank.mjs";
 import {
+  CostLimitExceededError,
   classifyFailureStage,
   createNovaWebSearchTool,
   createQuestionGenerator as createAgentQuestionGenerator,
@@ -14,8 +15,10 @@ import {
   parseJsonFromText,
   summarizeExistingQuestion,
 } from "../VoiceAgent/question-generator.mjs";
+import { resolveDefaultMaxCostUsd } from "../VoiceAgent/question-generator-config.mjs";
 
 export {
+  CostLimitExceededError,
   classifyFailureStage,
   createNovaWebSearchTool,
   enableStrandsTelemetry,
@@ -87,6 +90,7 @@ export async function runQuestionBatchJob({
   includeBaselineQuestions = true,
   store = null,
   generator = createQuestionGenerator(),
+  maxCostUsd = generator?.getMaxCostUsd?.() ?? resolveDefaultMaxCostUsd(),
   onServiceComplete = null,
   onServiceError = null,
 } = {}) {
@@ -94,6 +98,10 @@ export async function runQuestionBatchJob({
   if (!Array.isArray(services) || !services.length) throw new Error("Specify at least one serviceId");
   for (const serviceId of services) {
     if (!serviceCatalog.has(serviceId)) throw new Error(`Unknown service: ${serviceId}`);
+  }
+  const boundedMaxCostUsd = Number(maxCostUsd);
+  if (!Number.isFinite(boundedMaxCostUsd) || boundedMaxCostUsd < 0) {
+    throw new Error("maxCostUsd must be a non-negative number");
   }
   const admin = store ? createQuestionAdmin(store) : null;
   const recordOffset = generator.getInvocationRecords?.().length ?? 0;
@@ -113,7 +121,21 @@ export async function runQuestionBatchJob({
     questions: [],
     traces: [...tracesByKey.values()],
     usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    estimatedCostUsd: 0,
     attemptTraces: existingTraces.filter(trace => trace.status === "FAILED"),
+  };
+
+  const currentSpentUsd = () => {
+    const genSpent = typeof generator?.getSpentCostUsd === "function" ? generator.getSpentCostUsd() : 0;
+    return Math.max(summary.estimatedCostUsd, genSpent);
+  };
+  const checkBatchBudget = serviceId => {
+    const spent = currentSpentUsd();
+    if (boundedMaxCostUsd > 0 && spent >= boundedMaxCostUsd) {
+      throw new CostLimitExceededError(
+        `Batch cost limit reached before ${serviceId}: estimated spend $${spent.toFixed(4)} USD >= max budget $${boundedMaxCostUsd.toFixed(2)} USD`
+      );
+    }
   };
 
   const processOneService = async serviceId => {
@@ -145,6 +167,7 @@ export async function runQuestionBatchJob({
         throw new Error(`No existing questions found to refresh for service ${serviceId}`);
       }
       for (let i = 0; i < targets.length; i++) {
+        checkBatchBudget(serviceId);
         const existingQuestion = targets[i];
         const avoidQuestions = [...existingQuestionsById.values()].filter(q => q.id !== existingQuestion.id);
         const { question, trace } = await generator.generateOrRefreshQuestion({
@@ -165,11 +188,13 @@ export async function runQuestionBatchJob({
           summary.usage.inputTokens += trace.usage?.inputTokens ?? 0;
           summary.usage.outputTokens += trace.usage?.outputTokens ?? 0;
           summary.usage.totalTokens += trace.usage?.totalTokens ?? 0;
+          summary.estimatedCostUsd = Number((summary.estimatedCostUsd + (trace.estimatedCostUsd ?? 0)).toFixed(6));
         }
         byKey.set(`${serviceId}:${question.id}`, question);
       }
     } else {
       for (let i = checkpointForService.length; i < countPerService; i++) {
+        checkBatchBudget(serviceId);
         const avoidQuestions = [...existingQuestionsById.values()];
         const { question, trace } = await generator.generateOrRefreshQuestion({
           serviceId,
@@ -190,6 +215,7 @@ export async function runQuestionBatchJob({
           summary.usage.inputTokens += trace.usage?.inputTokens ?? 0;
           summary.usage.outputTokens += trace.usage?.outputTokens ?? 0;
           summary.usage.totalTokens += trace.usage?.totalTokens ?? 0;
+          summary.estimatedCostUsd = Number((summary.estimatedCostUsd + (trace.estimatedCostUsd ?? 0)).toFixed(6));
         }
         byKey.set(`${serviceId}:${question.id}`, question);
       }
@@ -231,6 +257,11 @@ export async function runQuestionBatchJob({
         await processOneService(serviceId);
       } catch (error) {
         if (error.trace) summary.attemptTraces.push(error.trace);
+        if (error?.code === "COST_LIMIT_EXCEEDED" || error instanceof CostLimitExceededError) {
+          saveCheckpointFile(checkpointFile, [...byKey.values()]);
+          fatalError ??= error;
+          return;
+        }
         if (!continueOnError) {
           fatalError ??= error;
           return;
@@ -253,6 +284,9 @@ export async function runQuestionBatchJob({
   );
 
   summary.questions = [...byKey.values()];
+  if (typeof generator?.getSpentCostUsd === "function") {
+    summary.estimatedCostUsd = Number(Math.max(summary.estimatedCostUsd, generator.getSpentCostUsd()).toFixed(6));
+  }
   if (generator.getInvocationRecords) {
     summary.modelInvocations = generator.getInvocationRecords().slice(recordOffset);
     summary.usage = summary.modelInvocations.reduce((total, record) => ({

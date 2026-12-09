@@ -158,12 +158,15 @@ async function main(args) {
       console.log(`Saved Strands Graph & Runtime Trace JSON to ${traceFile}`);
     }
     const { inputTokens = 0, outputTokens = 0, totalTokens = 0 } = summary.usage ?? {};
+    const costText = Number.isFinite(summary.estimatedCostUsd)
+      ? ` Estimated cost: $${summary.estimatedCostUsd.toFixed(4)} USD.`
+      : "";
     console.log(
-      `Finished ${action}: ${summary.completedServices.length} service(s) processed, ${summary.skippedServices.length} skipped from checkpoint, ${summary.failedServices.length} failed. Nothing published. Reported tokens: ${inputTokens.toLocaleString()} in + ${outputTokens.toLocaleString()} out = ${totalTokens.toLocaleString()} total. Failed responses may have unreported usage; Web Answer and Gateway charges are separate.`
+      `Finished ${action}: ${summary.completedServices.length} service(s) processed, ${summary.skippedServices.length} skipped from checkpoint, ${summary.failedServices.length} failed. Nothing published. Reported tokens: ${inputTokens.toLocaleString()} in + ${outputTokens.toLocaleString()} out = ${totalTokens.toLocaleString()} total.${costText} Failed responses may have unreported usage; Web Answer and Gateway charges are separate.`
     );
     return;
   }
-  throw new Error("Usage: node question-bank.mjs validate|publish|import FILE\n       node question-bank.mjs export FILE [SERVICE]\n       node question-bank.mjs approve|retire SERVICE QUESTION EXPECTED_REVISION\n       node question-bank.mjs generate|refresh FILE SERVICE[,SERVICE...] [--count=2] [--no-publish] [--model-profile=nova|chinese] [--miner-model=ID] [--fact-checker-model=ID] [--localizer-model=ID] [--critic-model=ID] [--grader-model=ID] [--grounding-model=ID] [--evidence-source=knowledge|web-answer] [--web-answer-url=URL] [--force] [--trace-json=FILE] [--otel] [--trace-console]");
+  throw new Error("Usage: node question-bank.mjs validate|publish|import FILE\n       node question-bank.mjs export FILE [SERVICE]\n       node question-bank.mjs approve|retire SERVICE QUESTION EXPECTED_REVISION\n       node question-bank.mjs generate|refresh FILE SERVICE[,SERVICE...] [--count=2] [--no-publish] [--model-profile=nova|chinese] [--miner-model=ID] [--fact-checker-model=ID] [--localizer-model=ID] [--critic-model=ID] [--grader-model=ID] [--grounding-model=ID] [--evidence-source=knowledge|web-answer] [--web-answer-url=URL] [--max-cost-usd=50] [--force] [--trace-json=FILE] [--otel] [--trace-console]");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1617,3 +1617,76 @@ test("runQuestionBatchJob continueOnError retry resumes remaining slots without 
   assert.equal(summary.questions.length, 2);
   assert.equal(generatedIds.length, 2);
 });
+
+test("Strands JS generator and batch job enforce US$50 default maxCostUsd cap and save checkpoint before halting", async () => {
+  const { parseGeneratorFlags, DEFAULT_MAX_COST_USD } = await import("../../src/VoiceAgent/question-generator-config.mjs");
+  assert.equal(DEFAULT_MAX_COST_USD, 50);
+  assert.equal(parseGeneratorFlags(["--max-cost-usd=50"]).maxCostUsd, 50);
+
+  const q = sampleGeneratedQuestion("s3", "bucket-policy", 1, null);
+  let calls = 0;
+  const priceyGen = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [],
+    maxCostUsd: 50,
+    send: async command => {
+      calls++;
+      const sys = command.input.system?.[0]?.text ?? "";
+      const resp = sys.includes("CalibrationCriticAgent")
+        ? structuredResponse(command, { question: q, syntheticTranscripts: sampleSyntheticTranscripts })
+        : questionNodeResponse(command, q);
+      // With deepseek/kimi/nova rates, 3M output tokens per call exceeds $50 after first calls
+      return { ...resp, usage: { inputTokens: 1_000_000, outputTokens: 20_000_000, totalTokens: 21_000_000 } };
+    },
+  });
+  await assert.rejects(
+    () => priceyGen.generateOrRefreshQuestion({ serviceId: "s3", label: "Amazon S3", passage: "S3 objects." }),
+    error => error.code === "COST_LIMIT_EXCEEDED" && error.message.includes("$50.00")
+  );
+  assert.equal(calls, 1, "Halts before sending a second call once budget reaches $50");
+
+  const directory = mkdtempSync(join(tmpdir(), "voice-budget-stop-"));
+  try {
+    const checkpointFile = join(directory, "checkpoint.json");
+    let spent = 0;
+    let slotCalls = 0;
+    const batchGen = {
+      getMaxCostUsd: () => 50,
+      getSpentCostUsd: () => spent,
+      async generateOrRefreshQuestion({ serviceId, slotIndex }) {
+        slotCalls++;
+        if (serviceId === "rds") {
+          const err = new Error("Batch cost limit reached");
+          err.code = "COST_LIMIT_EXCEEDED";
+          throw err;
+        }
+        spent += 50;
+        return {
+          question: sampleGeneratedQuestion(serviceId, `${serviceId}-q-${slotCalls}`, 1, null),
+          trace: {
+            serviceId,
+            slotIndex,
+            status: "COMPLETED",
+            usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+            estimatedCostUsd: 50,
+          },
+        };
+      },
+    };
+    await assert.rejects(
+      () => runQuestionBatchJob({
+        services: ["s3", "rds"],
+        countPerService: 1,
+        continueOnError: true,
+        checkpointFile,
+        generator: batchGen,
+      }),
+      /cost limit reached/i
+    );
+    const saved = JSON.parse(readFileSync(checkpointFile, "utf8"));
+    assert.equal(saved.length, 1, "S3 completed question is preserved in checkpoint before RDS halts");
+    assert.equal(saved[0].serviceId, "s3");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -40,6 +40,49 @@ export function resolveGeneratorModels({ modelId, models = {}, modelProfile, env
   return resolved;
 }
 
+export const DEFAULT_MAX_COST_USD = 50;
+export const NOVA_GROUNDING_COST_USD = 0.03;
+export const WEB_ANSWER_TOOL_COST_USD = 0.01;
+
+const modelPricingPerMillion = [
+  { match: "nova-2-lite", input: 0.33, output: 2.75 },
+  { match: "glm-5", input: 1.0, output: 3.2 },
+  { match: "qwen3-next-80b", input: 0.15, output: 1.2 },
+  { match: "qwen3-coder-next", input: 0.5, output: 1.2 },
+  { match: "deepseek.v3.2", input: 0.62, output: 1.85 },
+  { match: "kimi-k3", input: 3.3, output: 16.5 },
+];
+
+export function resolveModelRatesPerMillion(modelId = "") {
+  const lower = String(modelId).toLowerCase();
+  return modelPricingPerMillion.find(item => lower.includes(item.match)) ?? { input: 0.33, output: 2.75 };
+}
+
+export function estimateModelInvocationCostUsd(record) {
+  if (!record?.usage) return 0;
+  const rates = resolveModelRatesPerMillion(record.modelId);
+  const input = Number(record.usage.inputTokens ?? 0);
+  const output = Number(record.usage.outputTokens ?? 0);
+  const baseUsd = ((input * rates.input) + (output * rates.output)) / 1_000_000;
+  const groundingUsd = record.role === "grounding" ? NOVA_GROUNDING_COST_USD : 0;
+  return baseUsd + groundingUsd;
+}
+
+export function estimateToolCostUsd(record) {
+  if (!record || record.status !== "success") return 0;
+  return record.name === "aws_web_answer" ? WEB_ANSWER_TOOL_COST_USD : 0;
+}
+
+export function resolveDefaultMaxCostUsd(env = process.env) {
+  const raw = env?.QUESTION_MAX_COST_USD;
+  if (raw === undefined || String(raw).trim() === "") return DEFAULT_MAX_COST_USD;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error("QUESTION_MAX_COST_USD must be a non-negative number");
+  }
+  return parsed;
+}
+
 export function parseGeneratorFlags(flags) {
   const values = {};
   const models = {};
@@ -49,14 +92,18 @@ export function parseGeneratorFlags(flags) {
   };
   const options = {
     model: "modelId", "model-profile": "modelProfile", "web-answer-url": "webAnswerUrl",
-    "evidence-source": "evidenceSource",
+    "evidence-source": "evidenceSource", "max-cost-usd": "maxCostUsd",
   };
   for (const flag of flags) {
     const match = /^--([^=]+)=(.*)$/.exec(flag);
     if (!match || !(match[1] in roles || match[1] in options)) continue;
     if (!match[2].trim()) throw new Error(`--${match[1]} requires a value`);
     if (match[1] in roles) models[roles[match[1]]] = match[2];
-    else values[options[match[1]]] = match[2];
+    else if (match[1] === "max-cost-usd") {
+      const parsed = Number(match[2]);
+      if (!Number.isFinite(parsed) || parsed < 0) throw new Error("--max-cost-usd must be a non-negative number");
+      values.maxCostUsd = parsed;
+    } else values[options[match[1]]] = match[2];
   }
   return { ...values, models };
 }

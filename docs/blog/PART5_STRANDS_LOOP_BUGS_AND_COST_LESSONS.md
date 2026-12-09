@@ -7,6 +7,8 @@
 >
 > Related Technical Posts: [Part 3 - Autonomous Question Generation](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART3_GEN_QUESTION.md), [Part 4 - Structured Output and Question Quality](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART4_STRUCTURED_OUTPUT_AND_QUALITY.md), and this **Part 5** postmortem.
 
+![Strands Loop Engineering Postmortem: Before vs. After Infographic](../images/aws_warrior_v2_part5_strands_bug_comparison_infographic.png)
+
 ---
 
 ## 1. The $46.99 Wake-Up Call: When Loop Engineering Fails to Learn
@@ -53,7 +55,33 @@ When a generator agent omits one `{{var}}` in Markdown, letting Qwen3 Coder catc
 
 ---
 
-## 3. Before vs. After Fixes Across Both Stacks
+## 3. Before vs. After Fixes & System Design Across Both Stacks
+
+![Closed-Loop Self-Correcting Task Pipeline with US$50 Cost Guardrail](../images/aws_warrior_v2_part5_cost_guardrail_architecture.png)
+
+### Architecture Comparison (Mermaid Flow)
+
+```mermaid
+flowchart LR
+    subgraph Before["Before (Unbounded Loops & Double Counting)"]
+        B1["Reused Agent\n(messages grow 1..N)"] --> B2["Validate Fails\n(missing {{var}})"]
+        B2 --> B3["Kimi K3 Fixer\n($16.50/1M out)"]
+        B3 --> B4["Re-run Reviewer\neven if unchanged"]
+        B4 --> B5["Identical Fail x3\n(No $ Cap)"]
+    end
+
+    subgraph After["After (Bounded Self-Correction + US$50 Guard)"]
+        A1["Idea + Reset State\n(No fs_tools)"] --> A2{"Spent < $50?"}
+        A2 -->|Yes| A3["Generator + validate_task_local ($0)\n(Reads task_lessons.json)"]
+        A2 -->|No| STOP["Hard Halt + Save/Cleanup"]
+        A3 --> A4{"Fairness SHA-256\nCached?"}
+        A4 -->|Hit| A5["Live Account B Checks\n(Pass + Skip + WrongAnswer)"]
+        A4 -->|Miss| R1["Check < $50 -> Reviewer"] --> A5
+        A5 -->|Fail| A6{"Identical Signature x2?"}
+        A6 -->|Yes| ABORT["Early Abort + Move"]
+        A6 -->|No| A7["distill_lessons + Attempt Ledger\n-> Check < $50 -> Fixer"] --> A4
+    end
+```
 
 ### A. Per-Invocation Reset & Non-Cumulative Usage Metrics
 
@@ -89,19 +117,38 @@ In [`workflow/runner.py`](https://github.com/wongcyrus/aws-game-rule-builder/blo
 - **Strands JS Batch Resume**: [`runQuestionBatchJob()`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoicePractice/question-generator.mjs) seeds `generatedForService` from `[...checkpointForService]` and resumes at `i = checkpointForService.length`, eliminating duplicate slot regeneration on transient errors.
 - **AWS Academy `voc-cancel-cred`**: Added `"voc-cancel-cred"` detection alongside `ExpiredToken` / `InvalidClientTokenId` in both [`aws-game-rule-builder/workflow/preflight.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/workflow/preflight.py) and [`src/StatefulGrader/common/aws_credentials.py`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/common/aws_credentials.py).
 
+### E. US$50.00 Hard Budget Stopping Rule Across Both Generators
+
+Token limits (`max_tokens`, `maxTurnsPerNode`) do not bound total spend when multi-agent loops trigger expensive models across retries or large batch jobs. Both generators now enforce a default **US`$50.00` cumulative budget cap**:
+
+```mermaid
+flowchart TD
+    START["Batch / Workflow Start (default maxCostUsd = $50.00)"] --> CHK1{"Cumulative USD >= $50.00?"}
+    CHK1 -->|Yes| HALT["Raise CostLimitExceededError / BudgetExceededError"]
+    CHK1 -->|No| LLM["Execute Model Call (measuredSend / tracker)"]
+    LLM --> PRICE["Price Call (Live Pricing API / Static Fallback Rates)"]
+    PRICE --> ADD["Accumulate Workflow / Generator USD"]
+    ADD --> CHK2{"Mid-Task or Next-Iteration Gate >= $50.00?"}
+    CHK2 -->|Yes| CLEAN["JS: Save Checkpoint & Abort Workers\nPython: Delete Partial CFN Stacks & Break"]
+    CHK2 -->|No| NEXT["Continue Next Phase / Slot"]
+```
+
+- **Strands Python (`aws-game-rule-builder`)**: `--max-cost-usd` (default `50.0` or `MAX_COST_USD` env; `<= 0` disables) uses live AWS Price List rates merged cleanly with static fallback rates (`merge_fallback_rates`), checking **before every iteration, after Idea, before uncached Fairness Review, and before every Fixer retry**. When exceeded (`BudgetExceededError`), partial `aws-game-*` CloudFormation stacks and interrupted task files are cleaned up without corrupting `task_ideas_memory.json`.
+- **Strands JS (`src/VoiceAgent` + `src/VoicePractice`)**: `--max-cost-usd=50` (default `50` or `QUESTION_MAX_COST_USD` env; `0` disables) tracks every `measuredSend` model call plus Nova Web Grounding (`$0.03`/request) and Web Answer tool costs (`$0.01`/call). `CostLimitExceededError` unwraps through Strands `Graph` failures, flushes completed questions to the checkpoint file cleanly, and stops concurrent `runQuestionBatchJob` workers immediately even when `continueOnError` is enabled.
+
 ---
 
 ## 4. Expected & Measured Effect
 
 Because no new multi-hour live Amazon Bedrock workflow run has been executed after these commits, we separate **directly measured outcomes** from **architectural effects proven in offline tests**:
 
-1. **Directly Verified Offline Test Coverage After Final Edits**:
-   - **`aws-game-rule-builder` (`unit_tests`)**: **101 passed** (`0` failed), verifying per-call `latest_agent_invocation` metrics, `agent.messages` / `EventLoopMetrics` reset, `validate_task_local` + `validate_cfn_local(..., "wrong_answer.cfn.yaml")`, `TaskLessonsMemory` persistence/distillation, fairness SHA-256 cache hits, Attempt Ledger injection, `phase="early_abort"`, and `voc-cancel-cred` expiry detection.
+1. **Directly Verified Offline Test Coverage After Final Edits (291 Offline Tests Passing)**:
+   - **`aws-game-rule-builder` (`unit_tests`)**: **102 passed** (`0` failed), verifying per-call `latest_agent_invocation` metrics, `agent.messages` / `EventLoopMetrics` reset, `validate_task_local` + `validate_cfn_local(..., "wrong_answer.cfn.yaml")`, `TaskLessonsMemory` persistence/distillation, fairness SHA-256 cache hits, Attempt Ledger injection, `phase="early_abort"`, `voc-cancel-cred` expiry detection, and default `$50.00` `BudgetExceededError` cutoff.
    - **`aws-game-rule-sample` (`static_tests`)**: **9 passed** (`0` failed).
    - **`The-Legend-of-AWS-Warrior`**:
      - `src/StatefulGrader/tests` (`-k "not test_live_ws_integration"`): **32 passed** (`4` live AWS integration tests deselected), including `voc-cancel-cred` handling.
      - `src/VoiceAgent` (`npm test`): **22 passed** (`0` failed).
-     - `tests/voice-practice` (`node --test`): **125 passed** (`0` failed), including per-step delta usage on looped Strands JS nodes, 2-cycle `earlyAborted` cutoff (`badCriticCalls === 2` on `maxAttempts: 3`), and partial-slot `continueOnError` resume.
+     - `tests/voice-practice` (`node --test`): **126 passed** (`0` failed), including per-step delta usage on looped Strands JS nodes, 2-cycle `earlyAborted` cutoff (`badCriticCalls === 2` on `maxAttempts: 3`), partial-slot `continueOnError` resume, and default `$50.00` `CostLimitExceededError` checkpoint preservation.
 2. **Expected Live Production Impact**:
    - **Flat per-task prompt size & accurate dashboards**: Clearing `messages` + reading per-invocation/per-step deltas eliminates linear/quadratic context inflation across iterations and stops cumulative double-counting in `usage_trace.json` and `trace.steps[].usage`.
    - **Fewer `$16.50`/1M-output Fixer wakeups**: Generator self-checks (`validate_task_local`) catch missing `{{var}}` and broken `wrong_answer.cfn.yaml` templates inside Qwen3 Coder before triggering Kimi K3 Fixer, Fairness Reviewer caching saves redundant `$1.18` review calls, Idea turns drop to 1 structured call without `fs_tools`, and Early Abort caps zero-progress retry loops at cycle 2 instead of cycle 3+.
