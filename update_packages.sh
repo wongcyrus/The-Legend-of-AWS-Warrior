@@ -13,12 +13,12 @@ if [[ -x "$HOME/.dotnet/dotnet" ]]; then
 fi
 
 if ! command -v dotnet &> /dev/null; then
-    echo "Error: dotnet was not found. Run ./aws_sam_setup.sh to install the .NET 8 SDK." >&2
+    echo "Error: dotnet was not found. Install the .NET 8 SDK (https://dotnet.microsoft.com/download/dotnet/8.0) and ensure dotnet is on PATH." >&2
     exit 1
 fi
 
 if ! grep -q '^8\.' <<< "$(dotnet --list-sdks)"; then
-    echo "Error: the .NET 8 SDK is required. Run ./aws_sam_setup.sh; a runtime or a different SDK version is not sufficient." >&2
+    echo "Error: the .NET 8 SDK is required. Install the .NET 8 SDK; a runtime or a different SDK version is not sufficient." >&2
     exit 1
 fi
 

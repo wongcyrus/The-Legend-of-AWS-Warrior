@@ -829,3 +829,153 @@ test('both entry points stay separate and V2 assets include their licenses', () 
   }
   assert.match(readFileSync(`${models}/License.txt`, 'utf8'), /Creative Commons Zero/);
 });
+
+test('GameApi WebSocket mode handles RUNNING updates, Turn 1 OK, and auto-reconnect on Turn 2', async () => {
+  const sockets = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.listeners = new Map();
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.readyState = FakeWebSocket.OPEN;
+        this.emit('open', {});
+      });
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.set(type, (this.listeners.get(type) || []).filter(cb => cb !== fn));
+    }
+    emit(type, evt) {
+      for (const fn of [...(this.listeners.get(type) || [])]) fn(evt);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      const rid = msg.requestId;
+      queueMicrotask(() => {
+        if (sockets.length === 1) {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: rid,
+              data: { status: 'RUNNING', message: 'Deploying setup stack...' },
+            }),
+          });
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: rid,
+              data: {
+                status: 'OK',
+                task_id: '104_secretsmanager_beginner',
+                filter: 'stateful:game01:104_secretsmanager_beginner',
+                task_description: 'Create secret my-secret.',
+              },
+            }),
+          });
+        } else {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: rid,
+              data: { status: 'RUNNING', message: 'Validating AWS resources...' },
+            }),
+          });
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: rid,
+              data: {
+                status: 'COMPLETED',
+                task_id: '104_secretsmanager_beginner',
+                report_url: '',
+              },
+            }),
+          });
+        }
+      });
+    }
+  }
+
+  const statusUpdates = [];
+  const client = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'game01',
+    onStatus: msg => statusUpdates.push(msg),
+    storage: storage(),
+    keys: storage({ api_key: 'test-key' }),
+    fetcher: () => assert.fail('Should not use REST in WS mode'),
+    WebSocketCtor: FakeWebSocket,
+  });
+
+  const turn1 = await client.requestQuest();
+  assert.equal(turn1.task.name, '104_secretsmanager_beginner');
+  assert.equal(turn1.task.filter, 'stateful:game01:104_secretsmanager_beginner');
+  assert.match(statusUpdates[0], /Deploying setup stack/);
+
+  // Simulate API Gateway 10-minute idle disconnect before student finishes in AWS Console
+  sockets[0].readyState = FakeWebSocket.CLOSED;
+  const turn2 = await client.gradeQuest();
+  assert.equal(sockets.length, 2);
+  assert.equal(turn2.isSuccess, true);
+  assert.equal(client.quest, null);
+  assert.match(statusUpdates[1], /Validating AWS resources/);
+});
+
+test('GameApi switches between C# and multiple Python sources and reconciles disabled options', async () => {
+  const keys = storage({
+    api_key: 'test-key',
+    'aws-warrior:backend': 'csharp',
+    'aws-warrior:python-source': 'game99',
+  });
+  const sess = storage();
+  const client = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    storage: sess,
+    keys,
+    fetcher: async url => {
+      assert.match(String(url), /\/Prod\/grader-options$/);
+      return response({
+        backends: [
+          {
+            id: 'python',
+            label: 'Stateful Python',
+            wsPath: '/ws',
+            sources: [
+              { id: 'game01', label: 'Pack 1' },
+              { id: 'game02', label: 'Pack 2' },
+            ],
+          },
+        ],
+        defaultBackend: 'python',
+        defaultSource: 'game01',
+      });
+    },
+  });
+
+  // Saved csharp + game99 are disabled/missing -> fetchGraderOptions falls back to python + game01.
+  const opts = await client.fetchGraderOptions();
+  assert.equal(opts.backends.length, 1);
+  assert.equal(client.backend, 'python');
+  assert.equal(client.game, 'game01');
+  assert.equal(client.activeWsUrl, 'wss://example.com/ws');
+  assert.equal(client.questStorageKey, `${QUEST_KEY}:python:game01`);
+
+  // Switching source zip isolates quest cache per source pack.
+  client.setBackend({ source: 'game02' });
+  assert.equal(client.questStorageKey, `${QUEST_KEY}:python:game02`);
+
+  // Switching back to csharp disables WS transport and restores classic quest key.
+  client.setBackend({ backend: 'csharp' });
+  assert.equal(client.activeWsUrl, null);
+  assert.equal(client.questStorageKey, QUEST_KEY);
+});

@@ -221,3 +221,17 @@ test("future server and cache versions stop saving and preserve the existing cac
   assert.equal([...storage.values()][0], prior);
   assert.equal(f.calls.length, 0);
 });
+test("mission filter schema accepts both legacy ProjectTestsLib filters and stateful task keys", () => {
+  const state = safeGameSave({
+    ...equip(),
+    missions: [
+      "test=ProjectTestsLib.T02_VpcTest.Test01_VpcExist",
+      "stateful:game01:104_secretsmanager_beginner",
+      "invalid-mission-key",
+    ],
+  });
+  assert.deepEqual(state.missions, [
+    "stateful:game01:104_secretsmanager_beginner",
+    "test=ProjectTestsLib.T02_VpcTest.Test01_VpcExist",
+  ]);
+});

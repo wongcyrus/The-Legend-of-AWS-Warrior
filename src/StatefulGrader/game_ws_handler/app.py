@@ -1,0 +1,248 @@
+"""Stateless API Gateway WebSocket entrypoint queuing async game commands."""
+import json
+import os
+from typing import Any, Callable, Dict, Optional
+
+import boto3
+
+from common.database.repositories import (
+    ApiKeyLookupRepository,
+    ExecutionGuardRepository,
+    GraderConfigRepository,
+    RequestThrottleRepository,
+)
+from common.durable_invoker import invoke_async_command
+
+ACTION_COOLDOWN_SECONDS = {
+    "talk": 2,
+    "status": 2,
+    "reset": 4,
+    "reset-all": 8,
+    "skip": 4,
+    "accessible-list": 2,
+    "accessible-start": 3,
+    "accessible-run": 3,
+}
+
+ACTION_GUARD_TTL_SECONDS = {
+    "talk": 900,
+    "reset": 180,
+    "reset-all": 300,
+    "skip": 180,
+    "accessible-start": 60,
+    "accessible-run": 900,
+}
+
+SUPPORTED_ACTIONS = {
+    "talk",
+    "status",
+    "reset",
+    "reset-all",
+    "skip",
+    "accessible-list",
+    "accessible-start",
+    "accessible-run",
+}
+
+
+def _response(status_code: int, body: Dict[str, Any]) -> Dict[str, Any]:
+    return {"statusCode": status_code, "body": json.dumps(body)}
+
+
+def _error_response(status_code: int, message: str) -> Dict[str, Any]:
+    return _response(status_code, {"status": "ERROR", "message": message})
+
+
+def _ws_endpoint(event: Dict[str, Any]) -> str:
+    override = os.getenv("WS_MANAGEMENT_ENDPOINT", "").strip()
+    if override:
+        return override
+    ctx = event.get("requestContext", {})
+    domain = ctx.get("domainName", "")
+    stage = ctx.get("stage", "")
+    return f"https://{domain}/{stage}"
+
+
+def _default_send_ws(endpoint: str, connection_id: str, payload: Dict[str, Any]) -> None:
+    client = boto3.client("apigatewaymanagementapi", endpoint_url=endpoint)
+    client.post_to_connection(
+        ConnectionId=connection_id,
+        Data=json.dumps(payload).encode("utf-8"),
+    )
+
+
+def _push_inline_error(
+    send_ws: Callable[[str, str, Dict[str, Any]], None],
+    endpoint: str,
+    connection_id: str,
+    source_action: str,
+    message: str,
+) -> None:
+    try:
+        send_ws(
+            endpoint,
+            connection_id,
+            {
+                "type": "game_status",
+                "source_action": source_action,
+                "data": {"status": "ERROR", "message": message},
+            },
+        )
+    except Exception:
+        pass
+
+
+def handle_event(
+    event: Dict[str, Any],
+    *,
+    api_key_repo: Optional[ApiKeyLookupRepository] = None,
+    throttle_repo: Optional[RequestThrottleRepository] = None,
+    guard_repo: Optional[ExecutionGuardRepository] = None,
+    config_repo: Optional[GraderConfigRepository] = None,
+    invoker: Optional[Callable[[str, Dict[str, Any]], str]] = None,
+    send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
+    command_function_arn: Optional[str] = None,
+) -> Dict[str, Any]:
+    route_key = event.get("requestContext", {}).get("routeKey")
+    if route_key == "$connect":
+        return _response(200, {"status": "CONNECTED"})
+    if route_key == "$disconnect":
+        return _response(200, {"status": "DISCONNECTED"})
+
+    connection_id = event.get("requestContext", {}).get("connectionId")
+    if not connection_id:
+        return _error_response(400, "Missing WebSocket connectionId")
+
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _error_response(400, "Invalid JSON payload")
+
+    action = str(body.get("action", "")).strip()
+    api_key = str(body.get("apiKey", "")).strip()
+    game = str(body.get("game", "game01")).strip() or "game01"
+    npc = str(body.get("npc", "warrior")).strip() or "warrior"
+    task_id = str(body.get("task_id", "")).strip()
+    request_id = str(body.get("requestId", "")).strip()
+
+    ws_sender = send_ws or _default_send_ws
+    endpoint = _ws_endpoint(event)
+    key_lookup = api_key_repo or ApiKeyLookupRepository()
+
+    if action == "subscribe":
+        if not api_key:
+            return _error_response(401, "Missing API key")
+        try:
+            key_lookup.get_email(api_key)
+        except ValueError as err:
+            _push_inline_error(ws_sender, endpoint, connection_id, action, str(err))
+            return _error_response(401, str(err))
+        try:
+            ws_sender(
+                endpoint,
+                connection_id,
+                {
+                    "type": "game_status",
+                    "source_action": "subscribe",
+                    "request_id": request_id,
+                    "data": {"status": "SUBSCRIBED", "game": game},
+                },
+            )
+        except Exception:
+            pass
+        return _response(200, {"status": "SUBSCRIBED", "game": game})
+
+    if action not in SUPPORTED_ACTIONS:
+        return _response(200, {"status": "OK"})
+
+    if not api_key:
+        msg = "Set your API key before starting a stateful task."
+        _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
+        return _error_response(401, msg)
+
+    try:
+        email = key_lookup.get_email(api_key)
+    except ValueError as err:
+        _push_inline_error(ws_sender, endpoint, connection_id, action, str(err))
+        return _error_response(401, str(err))
+
+    if action in {"accessible-start", "accessible-run"} and not task_id:
+        msg = "Select a task before running."
+        _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
+        return _error_response(400, msg)
+
+    # Enforce independent Python backend & per-source zip toggles (always allow reset cleanup).
+    cfg_repo = config_repo or GraderConfigRepository()
+    if cfg_repo.is_configured and action not in {"reset", "reset-all"}:
+        if not cfg_repo.is_backend_enabled("python", default=True):
+            msg = "Stateful Python grader is currently disabled."
+            _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
+            return _error_response(403, msg)
+        allowed, reason, _ = cfg_repo.evaluate_source_access(game, email=email)
+        if not allowed:
+            _push_inline_error(ws_sender, endpoint, connection_id, action, reason)
+            return _error_response(403, reason)
+
+    throttles = throttle_repo or RequestThrottleRepository()
+    cooldown = ACTION_COOLDOWN_SECONDS.get(action, 0)
+    if cooldown > 0:
+        if not throttles.claim_request(
+            f"game#{email}#{game}#{action}",
+            email=email,
+            channel="game_ws",
+            action=action,
+            cooldown_seconds=cooldown,
+        ):
+            msg = "Action sent too quickly. Please wait a moment and try again."
+            _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
+            return _error_response(429, msg)
+
+    guards = guard_repo or ExecutionGuardRepository()
+    guard_ttl = ACTION_GUARD_TTL_SECONDS.get(action)
+    execution_guard_key = ""
+    if guard_ttl:
+        execution_guard_key = f"game#{email}#{game}#mutation"
+        if not guards.acquire(
+            execution_guard_key,
+            email=email,
+            channel="game_ws",
+            action=action,
+            ttl_seconds=guard_ttl,
+        ):
+            msg = "A grading operation is already running for your account. Please wait for it to finish."
+            _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
+            return _error_response(409, msg)
+
+    fn_arn = command_function_arn or os.getenv("GameCommandFunctionArn", "")
+    async_invoke = invoker or invoke_async_command
+    payload = {
+        "connection_id": connection_id,
+        "connection_endpoint": endpoint,
+        "action": action,
+        "email": email,
+        "game": game,
+        "npc": npc,
+        "task_id": task_id,
+        "request_id": request_id,
+        "execution_guard_key": execution_guard_key,
+    }
+    try:
+        invoke_id = async_invoke(fn_arn, payload)
+    except Exception as exc:
+        if execution_guard_key:
+            guards.release(execution_guard_key)
+        _push_inline_error(ws_sender, endpoint, connection_id, action, str(exc))
+        return _error_response(500, str(exc))
+
+    return _response(
+        200,
+        {
+            "status": "QUEUED",
+            "action": action,
+            "request_id": request_id or invoke_id,
+        },
+    )
+
+
+def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    return handle_event(event)

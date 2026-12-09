@@ -47,6 +47,11 @@ public class GraderFunction
             return ApiResponse.CreateResponseMessage(HttpStatusCode.Forbidden, "Invalid User and key");
         }
 
+        if (!await dynamoDB.IsCsharpBackendEnabledAsync())
+        {
+            return ApiResponse.CreateResponse(HttpStatusCode.Forbidden, new { message = "Classic C# grader is currently disabled." });
+        }
+
         logger.LogInformation("GraderController.Get called for email: " + user.Email + " with filter: " + filter);
 
         var awsTestConfig = new AwsTestConfig(user.AccessKeyId, user.SecretAccessKey, user.SessionToken, user.Email, region, graderParameter, filter);
@@ -74,6 +79,10 @@ public class GraderFunction
             var graderParameter = "";
 
             logger.LogInformation("StepFunctionHandler called for email: " + student.Email);
+            if (!await dynamoDB.IsCsharpBackendEnabledAsync())
+            {
+                return student.Email + " skipped (C# backend disabled)";
+            }
             var user = await dynamoDB.GetUserByEmail(student.Email);
 
             if (user == null)

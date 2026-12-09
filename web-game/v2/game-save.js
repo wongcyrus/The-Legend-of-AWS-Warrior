@@ -26,7 +26,8 @@ export function safeGameSave(value) {
   state.adventure.boss = a.boss === true;
   state.missions = [...new Set((Array.isArray(value.missions) ? value.missions : [])
     .filter(filter => typeof filter === "string" && filter.length <= 4000 &&
-      filter.split("||").every(part => /^test=(ProjectTestsLib\.[\w.]+)$|^test=="(ProjectTestsLib\.[\w.]+)"$/.test(part))))].sort().slice(0, 100);
+      (/^stateful:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(filter) ||
+        filter.split("||").every(part => /^test=(ProjectTestsLib\.[\w.]+)$|^test=="(ProjectTestsLib\.[\w.]+)"$/.test(part)))))].sort().slice(0, 100);
   return state;
 }
 const copy = value => structuredClone(value);

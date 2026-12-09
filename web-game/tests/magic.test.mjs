@@ -71,7 +71,7 @@ test('combined authorization retries the same selection and charges one payment 
   assert.equal(h.wallet.wallet.balance, 13);
 });
 
-test('combined combat reserves total cost once and retains all five effects with maximum cooldown', () => {
+test('five-spell ultimate reserves total cost once and casts only deployment with maximum cooldown', () => {
   const h = harness();
   const ids = Object.keys(SPELLS);
   let payments = 0;
@@ -80,9 +80,12 @@ test('combined combat reserves total cost once and retains all five effects with
   assert.equal(h.hits.length, 0);
   assert.equal(h.magic.castCombination(ids, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, pay), true);
   assert.equal(payments, 1);
-  assert.equal(h.magic.clones.length, 5);
-  assert.equal(h.magic.fields.length, 2);
-  assert.ok(h.magic.anchor);
+  assert.equal(h.magic.clones.length, 0);
+  assert.equal(h.magic.fields.length, 0);
+  assert.equal(h.magic.anchor, null);
+  assert.deepEqual(h.effects.map(([kind]) => kind), ['release-boundary']);
+  assert.equal(h.hits.length, 0);
+  assert.ok(h.magic.release);
   assert.equal(h.magic.cooldown, 60);
   assert.equal(h.magic.castCombination(ids, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, pay), false);
   assert.equal(payments, 1);
@@ -128,7 +131,7 @@ test('all immediate and delayed hits from a cast share one grading batch, but ne
   h.magic.defeat = (target, batch) => batches.push(batch);
   h.magic.castCombination(Object.keys(SPELLS), 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
   for (let i = 0; i < 8; i++) h.magic.update(1);
-  assert.ok(batches.length > 10);
+  assert.equal(batches.length, 3, 'only the three ultimate waves hit, without component spell damage');
   assert.ok(batches.every(batch => batch === batches[0]));
   const previous = batches[0];
   h.magic.cooldown = 0;
@@ -612,7 +615,7 @@ test('recovery requires windup, catches one low-HP or lethal hit, expires and fa
   assert.equal(h.magic.incomingDamage(200, { x: 5, z: 5 }, 100, 100), 200);
 });
 
-test('Cross-Region recovery restores HP immediately upon cast and during combination casts', () => {
+test('Cross-Region recovery heals alone but does not add healing to fused combinations', () => {
   const h = harness();
   let healedLevel = null;
   h.magic.heal = level => { healedLevel = level; return true; };
@@ -625,7 +628,33 @@ test('Cross-Region recovery restores HP immediately upon cast and during combina
   const combo = harness();
   combo.magic.heal = () => { comboHeals++; return true; };
   combo.magic.castCombination(['lightning', 'shockwave'], 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
-  assert.equal(comboHeals, 1, 'combo containing shockwave triggers recovery healing');
+  assert.equal(comboHeals, 0, 'Edge Flash replaces the component recovery spell');
+  assert.equal(combo.magic.anchor, null);
+});
+
+test('game announces the fused move without claiming component recovery healing', async () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    document: { getElementById: () => null }, SPELLS, comboArtFor,
+    THREE: { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } applyQuaternion() { return this; } } },
+  });
+  const combat = harness(), notices = [], spoken = [];
+  const game = {
+    selectedSpells: ['lightning', 'fireball', 'shockwave'], magicLevel: 1, map: {},
+    infinitiveMagic: true, magic: combat.magic, voiceWallet: {},
+    player: { _position: { clone: () => ({ x: 0, z: 0 }) }, _rotation: {} },
+    canCastMagic: () => true, guard: { release() {} },
+    sound: { play() {}, speakAttack: text => spoken.push(text) },
+    magicStatus: text => notices.push(text), updateMagicUI() {},
+  };
+  assert.equal(await Game.prototype.castMagic.call(game), true);
+  assert.deepEqual(combat.effects.map(([kind]) => kind), ['susanoo-mecha']);
+  assert.deepEqual(spoken, [comboArtFor(game.selectedSpells).label]);
+  assert.doesNotMatch(notices.at(-1), /HP recovered/);
+  game.selectedSpells = ['shockwave'];
+  assert.equal(await Game.prototype.castMagic.call(game), true);
+  assert.match(notices.at(-1), /HP recovered/);
+  assert.ok(combat.magic.anchor);
 });
 
 test('domain applies shorter boss control and ward expires without leaving protection', () => {
@@ -980,7 +1009,9 @@ test('cloud art synergies trigger Cold-Start Surge in storage domains and VPC Pe
     { id: 'sideDomain', x: 12, z: 0 },
   ];
   const surge = harness(domainTargets);
-  assert.equal(surge.magic.castCombination(['lightning', 'frost'], 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true), true);
+  assert.equal(surge.cast('frost'), true);
+  surge.magic.cooldown = 0;
+  assert.equal(surge.cast('lightning'), true);
   assert.equal(surge.hits.length, 5, 'Cold-Start Surge arcs to all enemies inside the Storage domain');
   assert.ok(surge.hits.some(hit => hit.id === 'rearDomain' && hit.value === 160));
   assert.ok(surge.hits.some(hit => hit.id === 'sideDomain' && hit.value === 160));
@@ -988,19 +1019,41 @@ test('cloud art synergies trigger Cold-Start Surge in storage domains and VPC Pe
 
   const fleetTargets = [{ id: 'wide', x: 5.8, z: 8 }];
   const peered = harness(fleetTargets);
-  assert.equal(peered.magic.castCombination(['fireball', 'storm'], 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true), true);
+  assert.equal(peered.cast('storm'), true);
+  peered.magic.cooldown = 0;
+  assert.equal(peered.cast('fireball'), true);
   assert.ok(peered.magic.clones.every(clone => clone.peered === true));
   peered.magic.update(3.2);
   assert.ok(peered.hits.some(hit => hit.id === 'wide'), 'peered clones reach wider targets');
   assert.ok(peered.pushes.some(push => push.id === 'wide' && push.distance === 2.5));
 
+});
+
+test('every two-, three-, and four-spell selection casts one fused move without component effects', () => {
   for (const combo of COMBO_ARTS) {
     const matched = comboArtFor(combo.requires);
     assert.equal(matched?.id, combo.id, `${combo.requires.join('+')} matches ${combo.id}`);
     assert.equal(matched?.requires.length, combo.requires.length);
     const h = harness([{ id: 'target', x: 0, z: 18 }]);
-    assert.equal(h.magic.castCombination(combo.requires, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true), true);
-    assert.ok(h.effects.some(([kind]) => kind === combo.id), `${combo.id} spawns anime visual effect`);
+    let heals = 0;
+    h.magic.heal = () => { heals++; return true; };
+    const pay = cost => { h.paid.push(cost); return true; };
+    const ids = [...combo.requires].reverse();
+    assert.equal(h.magic.castCombination(ids, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => false), false);
+    assert.equal(h.effects.length, 0, 'failed payment cannot spawn a move');
+    assert.equal(h.magic.castCombination(ids, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, pay), true);
+    assert.deepEqual(h.effects.map(([kind]) => kind), [combo.id], `${combo.requires.join('+')} produces only ${combo.id}`);
+    assert.equal(h.magic.combos.length, 1);
+    assert.equal(h.magic.fields.length, 0);
+    assert.equal(h.magic.clones.length, 0);
+    assert.equal(h.magic.anchor, null);
+    assert.equal(h.magic.release, null);
+    assert.equal(heals, 0);
+    assert.equal(h.hits.length, 0, 'component spells cannot deal immediate damage');
+    assert.deepEqual(h.paid, [ids.reduce((sum, id) => sum + SPELLS[id].cost, 0)]);
+    assert.equal(h.magic.cooldown, Math.max(...ids.map(id => SPELLS[id].cooldown)));
+    assert.equal(h.magic.castCombination(ids, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, pay), false);
+    assert.equal(h.paid.length, 1, 'cooldown rejects a second cast without charging');
     h.magic.update(1.5);
     h.magic.update(1.5);
     assert.ok(h.hits.length > 0, `${combo.id} deals combo damage`);

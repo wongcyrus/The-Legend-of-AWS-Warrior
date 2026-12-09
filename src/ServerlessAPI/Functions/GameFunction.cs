@@ -52,6 +52,11 @@ public class GameFunction
             return ApiResponse.CreateResponseMessage(HttpStatusCode.Forbidden, "Invalid User and key");
         }
 
+        if (!await dynamoDB.IsCsharpBackendEnabledAsync())
+        {
+            return ApiResponse.CreateResponse(HttpStatusCode.Forbidden, new { message = "Classic C# grader is currently disabled." });
+        }
+
         var passedTests = await dynamoDB.GetPassedTestNames(user.Email);
         logger.LogInformation($"Passed tests for {user.Email} : {string.Join(", ", passedTests)}");
 

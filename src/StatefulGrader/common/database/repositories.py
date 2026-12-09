@@ -1,0 +1,608 @@
+"""DynamoDB repositories bridging AWS Warrior tables and stateful game tables."""
+from datetime import datetime, timezone
+from decimal import Decimal
+import logging
+import os
+import time
+from typing import Any, Dict, List, Optional
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+from common.aws_credentials import MissingAwsAccountError, StudentAwsCredentials
+from common.models.task_state import TaskState
+
+logger = logging.getLogger(__name__)
+
+
+def _to_plain_python(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return int(value) if value % 1 == 0 else float(value)
+    if isinstance(value, dict):
+        return {k: _to_plain_python(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_to_plain_python(v) for v in value]
+    return value
+
+
+def _default_dynamodb_resource():
+    return boto3.resource("dynamodb")
+
+
+class ApiKeyLookupRepository:
+    """Reads Warrior's ApiKeyLookupTable (PK: ApiKey -> Email)."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("ApiKeyLookupTable", "ApiKeyLookupTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def get_email(self, api_key: str) -> str:
+        token = (api_key or "").strip()
+        if not token:
+            raise ValueError("Missing API key")
+        resp = self.table.get_item(Key={"ApiKey": token})
+        item = resp.get("Item")
+        if not item or not item.get("Email"):
+            raise ValueError("Invalid API key")
+        return str(item["Email"])
+
+
+class AwsAccountRepository:
+    """Reads Warrior's AwsAccountTable (PK: User -> Account B temporary credentials)."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("AwsAccountTable", "AwsAccountTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def get_credentials(self, email: str) -> StudentAwsCredentials:
+        resp = self.table.get_item(Key={"User": email})
+        item = resp.get("Item")
+        if not item:
+            raise MissingAwsAccountError(
+                "No AWS Academy account registered. Please submit your AWS credentials on the Home page first."
+            )
+        access_key = str(item.get("AccessKeyId", "")).strip()
+        secret_key = str(item.get("SecretAccessKey", "")).strip()
+        session_token = str(item.get("SessionToken", "")).strip()
+        account_id = str(item.get("AwsAccountNumber", "")).strip()
+        region = str(item.get("Region", "")).strip() or "us-east-1"
+        if not access_key or not secret_key:
+            raise MissingAwsAccountError(
+                "Incomplete AWS Academy credentials. Please update your credentials on the Home page."
+            )
+        return StudentAwsCredentials(
+            email=email,
+            account_id=account_id,
+            access_key_id=access_key,
+            secret_access_key=secret_key,
+            session_token=session_token,
+            region=region,
+        )
+
+
+class PassedTestRepository:
+    """Writes completed stateful tasks into Warrior's PassedTestTable (write-once)."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("PassedTestTable", "PassedTestTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def record_pass_once(
+        self,
+        *,
+        email: str,
+        test_name: str,
+        marks: int,
+        log_url: str = "",
+    ) -> None:
+        now_stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        try:
+            self.table.put_item(
+                Item={
+                    "User": email,
+                    "Test": test_name,
+                    "Marks": int(marks),
+                    "Time": now_stamp,
+                    "LogUrl": log_url,
+                    "JsonResultUrl": log_url,
+                    "XmlResultUrl": log_url,
+                },
+                ConditionExpression="attribute_not_exists(#user) AND attribute_not_exists(#test)",
+                ExpressionAttributeNames={"#user": "User", "#test": "Test"},
+            )
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code == "ConditionalCheckFailedException":
+                return
+            raise
+
+
+class FailedTestRepository:
+    """Records latest stateful phase failures into Warrior's FailedTestTable."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("FailedTestTable", "FailedTestTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def record_failure(self, *, email: str, test_name: str, log_url: str = "") -> None:
+        now_stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        self.table.put_item(
+            Item={
+                "User": email,
+                "TestTime": now_stamp,
+                "Test": test_name,
+                "Time": now_stamp,
+                "LogUrl": log_url,
+                "JsonResultUrl": log_url,
+                "XmlResultUrl": log_url,
+            }
+        )
+
+
+class TaskStateRepository:
+    """Stores stateful task progress per student and game."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("TaskStateTable", "TaskStateTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def get(self, email: str, game: str, task_id: str) -> Optional[TaskState]:
+        resp = self.table.get_item(Key={"email": email, "gameTask": f"{game}#{task_id}"})
+        item = resp.get("Item")
+        if not item:
+            return None
+        return TaskState.from_dict(_to_plain_python(item))
+
+    def save(self, state: TaskState) -> None:
+        state.updated_at = datetime.now(timezone.utc).isoformat()
+        self.table.put_item(Item=state.to_dict())
+
+    def delete(self, email: str, game: str, task_id: str) -> None:
+        self.table.delete_item(Key={"email": email, "gameTask": f"{game}#{task_id}"})
+
+    def list_by_game(self, email: str, game: str) -> List[TaskState]:
+        resp = self.table.query(
+            KeyConditionExpression=Key("email").eq(email) & Key("gameTask").begins_with(f"{game}#")
+        )
+        return [TaskState.from_dict(_to_plain_python(item)) for item in resp.get("Items", [])]
+
+
+class GameSourceRepository:
+    """Maps game -> S3 source zip URI."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("GameSourceTable", "GameSourceTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def get(self, game: str) -> Optional[str]:
+        config_table = os.getenv("GraderConfigTable", "").strip()
+        if config_table:
+            try:
+                cfg_repo = GraderConfigRepository(table_name=config_table, dynamodb=self._dynamodb)
+                src = cfg_repo.get_source(game)
+                if src and src.get("source"):
+                    return str(src["source"])
+            except Exception as exc:
+                logger.warning("GraderConfigTable lookup failed for %s: %s", game, exc)
+        resp = self.table.get_item(Key={"game": game})
+        item = resp.get("Item")
+        return str(item["source"]) if item and item.get("source") else None
+
+    def save(self, game: str, source: str) -> None:
+        self.table.put_item(
+            Item={
+                "game": game,
+                "source": source,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+
+
+class RequestThrottleRepository:
+    """Short-lived cooldown guard for WebSocket actions."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("WebSocketThrottleTable", "WebSocketThrottleTable")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def claim_request(
+        self,
+        scope_key: str,
+        *,
+        email: str,
+        channel: str,
+        action: str,
+        cooldown_seconds: int,
+    ) -> bool:
+        now = int(time.time())
+        expires_at = now + max(int(cooldown_seconds), 1)
+        try:
+            self.table.put_item(
+                Item={
+                    "scope_key": scope_key,
+                    "email": email,
+                    "channel": channel,
+                    "action": action,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "expires_at": expires_at,
+                },
+                ConditionExpression="attribute_not_exists(scope_key) OR expires_at < :now",
+                ExpressionAttributeValues={":now": now},
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            logger.error("Throttle error for %s: %s", scope_key, exc, exc_info=True)
+            return False
+
+
+class ExecutionGuardRepository:
+    """Mutual-exclusion execution leases for mutating WebSocket commands."""
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv(
+            "WebSocketExecutionGuardTable", "WebSocketExecutionGuardTable"
+        )
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def acquire(
+        self,
+        scope_key: str,
+        *,
+        email: str,
+        channel: str,
+        action: str,
+        ttl_seconds: int,
+    ) -> bool:
+        now = int(time.time())
+        expires_at = now + max(int(ttl_seconds), 1)
+        try:
+            self.table.put_item(
+                Item={
+                    "scope_key": scope_key,
+                    "email": email,
+                    "channel": channel,
+                    "action": action,
+                    "status": "IN_PROGRESS",
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "expires_at": expires_at,
+                },
+                ConditionExpression="attribute_not_exists(scope_key) OR expires_at < :now",
+                ExpressionAttributeValues={":now": now},
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            logger.error("Execution guard acquire error for %s: %s", scope_key, exc, exc_info=True)
+            return False
+
+    def release(self, scope_key: str) -> None:
+        if not scope_key:
+            return
+        try:
+            self.table.delete_item(Key={"scope_key": scope_key})
+        except Exception as exc:
+            logger.warning("Failed to release execution guard %s: %s", scope_key, exc)
+
+
+def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime]:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+class GraderConfigRepository:
+    """Single-table config store for independent C#/Python toggles and Python source packs.
+
+    PK: kind ('BACKEND' | 'PYTHON_SOURCE')
+    SK: id   ('csharp' | 'python' | '<game_id>')
+    """
+
+    KIND_BACKEND = "BACKEND"
+    KIND_PYTHON_SOURCE = "PYTHON_SOURCE"
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name or os.getenv("GraderConfigTable", "")
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.table_name)
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    def get_item(self, kind: str, item_id: str) -> Optional[Dict[str, Any]]:
+        if not self.table_name:
+            return None
+        resp = self.table.get_item(Key={"kind": kind, "id": item_id})
+        item = resp.get("Item")
+        return _to_plain_python(item) if item else None
+
+    def get_backend(self, backend_id: str) -> Optional[Dict[str, Any]]:
+        return self.get_item(self.KIND_BACKEND, backend_id)
+
+    def get_source(self, source_id: str) -> Optional[Dict[str, Any]]:
+        return self.get_item(self.KIND_PYTHON_SOURCE, source_id)
+
+    def list_by_kind(self, kind: str) -> List[Dict[str, Any]]:
+        if not self.table_name:
+            return []
+        resp = self.table.query(KeyConditionExpression=Key("kind").eq(kind))
+        items = [_to_plain_python(i) for i in resp.get("Items", [])]
+        return sorted(items, key=lambda i: (int(i.get("order", 100)), str(i.get("id", ""))))
+
+    def list_backends(self) -> List[Dict[str, Any]]:
+        return self.list_by_kind(self.KIND_BACKEND)
+
+    def list_sources(self) -> List[Dict[str, Any]]:
+        return self.list_by_kind(self.KIND_PYTHON_SOURCE)
+
+    def set_backend(
+        self,
+        backend_id: str,
+        *,
+        enabled: bool,
+        label: Optional[str] = None,
+        description: Optional[str] = None,
+        order: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        if backend_id not in {"csharp", "python"}:
+            raise ValueError("backend_id must be 'csharp' or 'python'")
+        existing = self.get_backend(backend_id) or {}
+        defaults = {
+            "csharp": ("Classic AWS Lab (C# Stateless)", "Instant AWS resource verification tasks", 1),
+            "python": ("Stateful CloudFormation Lab (Python)", "Multi-phase setup, solve, check, and auto-cleanup", 2),
+        }
+        def_label, def_desc, def_order = defaults[backend_id]
+        item = {
+            "kind": self.KIND_BACKEND,
+            "id": backend_id,
+            "enabled": bool(enabled),
+            "label": label if label is not None else existing.get("label", def_label),
+            "description": description if description is not None else existing.get("description", def_desc),
+            "order": int(order if order is not None else existing.get("order", def_order)),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.table.put_item(Item=item)
+        return item
+
+    def set_source(
+        self,
+        source_id: str,
+        *,
+        enabled: Optional[bool] = None,
+        source: Optional[str] = None,
+        label: Optional[str] = None,
+        description: Optional[str] = None,
+        order: Optional[int] = None,
+        starts_at: Optional[str] = None,
+        ends_at: Optional[str] = None,
+        allowed_emails: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        clean_id = (source_id or "").strip()
+        if not clean_id:
+            raise ValueError("source_id is required")
+        existing = self.get_source(clean_id) or {}
+        resolved_source = source if source is not None else existing.get("source", "")
+        if not resolved_source:
+            raise ValueError(f"source S3 URI is required when creating source '{clean_id}'")
+
+        # Validate ISO timestamps early if provided
+        if starts_at is not None and starts_at != "":
+            _parse_iso_utc(starts_at)
+        if ends_at is not None and ends_at != "":
+            _parse_iso_utc(ends_at)
+
+        item: Dict[str, Any] = {
+            "kind": self.KIND_PYTHON_SOURCE,
+            "id": clean_id,
+            "enabled": bool(enabled if enabled is not None else existing.get("enabled", True)),
+            "source": str(resolved_source),
+            "label": label if label is not None else existing.get("label", clean_id),
+            "description": description if description is not None else existing.get("description", ""),
+            "order": int(order if order is not None else existing.get("order", 10)),
+            "startsAt": starts_at if starts_at is not None else existing.get("startsAt", ""),
+            "endsAt": ends_at if ends_at is not None else existing.get("endsAt", ""),
+            "allowedEmails": (
+                sorted({e.strip().lower() for e in allowed_emails if e and e.strip()})
+                if allowed_emails is not None
+                else list(existing.get("allowedEmails", []))
+            ),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.table.put_item(Item=item)
+        return item
+
+    def is_backend_enabled(self, backend_id: str, *, default: bool = True) -> bool:
+        if not self.table_name:
+            return default
+        item = self.get_backend(backend_id)
+        if item is None:
+            return default
+        return bool(item.get("enabled", default))
+
+    def evaluate_source_access(
+        self,
+        source_id: str,
+        *,
+        email: str = "",
+        now: Optional[datetime] = None,
+        require_registered: bool = False,
+    ) -> tuple[bool, str, Optional[Dict[str, Any]]]:
+        if not self.table_name:
+            return True, "", None
+        item = self.get_source(source_id)
+        if item is None:
+            if require_registered:
+                return False, f"Lab pack '{source_id}' is not registered.", None
+            return True, "", None
+
+        if not bool(item.get("enabled", True)):
+            return False, f"Lab pack '{source_id}' is currently disabled.", item
+
+        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        starts_at = _parse_iso_utc(item.get("startsAt"))
+        if starts_at and current < starts_at:
+            return False, f"Lab pack '{source_id}' is not open yet (starts {starts_at.isoformat()}).", item
+
+        ends_at = _parse_iso_utc(item.get("endsAt"))
+        if ends_at and current > ends_at:
+            return False, f"Lab pack '{source_id}' has closed (ended {ends_at.isoformat()}).", item
+
+        allowed = [str(e).strip().lower() for e in (item.get("allowedEmails") or []) if str(e).strip()]
+        if allowed:
+            if not email or email.strip().lower() not in allowed:
+                return False, f"Your account is not enabled for lab pack '{source_id}'.", item
+
+        return True, "", item
+
+    def list_available_options(
+        self,
+        *,
+        email: str = "",
+        now: Optional[datetime] = None,
+        ws_path: str = "/ws",
+        fallback_sources: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Build student-safe enabled backend & Python source list (never exposes S3 URIs)."""
+        backend_rows = {b["id"]: b for b in self.list_backends()}
+        csharp_row = backend_rows.get("csharp")
+        python_row = backend_rows.get("python")
+
+        csharp_enabled = bool(csharp_row.get("enabled", True)) if csharp_row is not None else True
+        python_enabled = bool(python_row.get("enabled", True)) if python_row is not None else True
+
+        backends: List[Dict[str, Any]] = []
+        if csharp_enabled:
+            backends.append(
+                {
+                    "id": "csharp",
+                    "label": (csharp_row or {}).get("label") or "Classic AWS Lab (C# Stateless)",
+                    "description": (csharp_row or {}).get("description") or "Instant AWS resource verification tasks",
+                    "order": int((csharp_row or {}).get("order", 1)),
+                }
+            )
+
+        accessible_sources: List[Dict[str, Any]] = []
+        raw_sources = self.list_sources()
+        if raw_sources:
+            for src in raw_sources:
+                ok, _reason, _item = self.evaluate_source_access(src["id"], email=email, now=now)
+                if not ok:
+                    continue
+                accessible_sources.append(
+                    {
+                        "id": src["id"],
+                        "label": src.get("label") or src["id"],
+                        "description": src.get("description") or "",
+                        "order": int(src.get("order", 10)),
+                        "startsAt": src.get("startsAt") or "",
+                        "endsAt": src.get("endsAt") or "",
+                    }
+                )
+        elif fallback_sources:
+            for idx, sid in enumerate(fallback_sources):
+                accessible_sources.append(
+                    {"id": sid, "label": sid, "description": "", "order": 10 + idx}
+                )
+
+        if python_enabled and accessible_sources:
+            backends.append(
+                {
+                    "id": "python",
+                    "label": (python_row or {}).get("label") or "Stateful CloudFormation Lab (Python)",
+                    "description": (python_row or {}).get("description")
+                    or "Multi-phase setup, solve, check, and auto-cleanup",
+                    "order": int((python_row or {}).get("order", 2)),
+                    "wsPath": ws_path,
+                    "sources": accessible_sources,
+                }
+            )
+
+        backends.sort(key=lambda b: (int(b.get("order", 100)), b["id"]))
+        default_backend = backends[0]["id"] if backends else None
+        default_source = accessible_sources[0]["id"] if (python_enabled and accessible_sources) else None
+        return {
+            "backends": backends,
+            "defaultBackend": default_backend,
+            "defaultSource": default_source,
+        }

@@ -252,15 +252,18 @@ export class MagicCombat {
     if (!validSpellSelection(ids) || !ids.every(id => this.canCast(id, level, origin, direction)) ||
         typeof pay !== "function" || pay(ids.reduce((sum, id) => sum + SPELLS[id].cost, 0)) !== true) return false;
     const batch = {};
-    const ordered = [...ids].sort((a, b) => Number(["frost", "storm"].includes(b)) - Number(["frost", "storm"].includes(a)));
+    const combo = comboArtFor(ids);
+    const ultimate = Object.keys(SPELLS).every(id => ids.includes(id));
     try {
-      for (const id of ordered) {
-        this.cooldown = 0;
-        this.cast(id, level, origin, direction, () => true, batch);
+      if (combo) {
+        this.spawnCombo(combo, origin, direction, batch);
+      } else if (!ultimate) {
+        for (const id of ids) {
+          this.cooldown = 0;
+          this.cast(id, level, origin, direction, () => true, batch);
+        }
       }
-      const combo = comboArtFor(ids);
-      if (combo) this.spawnCombo(combo, origin, direction, batch);
-      if (Object.keys(SPELLS).every(id => ids.includes(id))) {
+      if (ultimate) {
         if (this.release) {
           this.release.done = true;
           this.release.waves.forEach(wave => { wave.done = true; });

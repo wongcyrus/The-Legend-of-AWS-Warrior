@@ -1,11 +1,12 @@
 #!/bin/bash
 
-# Script to completely and cleanly tear down a CloudProjectMarker stack
+# Script to completely and cleanly tear down a CloudProjectMarker CDK stack
 # Usage:
-#   ./teardown.sh exam            # Cleanly tear down CloudProjectMarkerExam
+#   ./teardown.sh exam            # Cleanly tear down CloudProjectMarkerCdkExam
+#   ./teardown.sh stateful        # Cleanly tear down CloudProjectMarkerCdkStateful
 #   ./teardown.sh test            # Cleanly tear down CloudProjectMarkerTest
 #   ./teardown.sh <StackName>     # Cleanly tear down a specific custom stack
-#   ./teardown.sh prod            # Cleanly tear down CloudProjectMarker (requires confirmation)
+#   ./teardown.sh prod            # Cleanly tear down CloudProjectMarkerCdk (requires confirmation)
 #
 # Options:
 #   --force / -y                 # Skip confirmation prompts (except production)
@@ -26,10 +27,13 @@ done
 # Resolve stack name from alias or argument
 case "$TARGET" in
     exam)
-        STACK_NAME="CloudProjectMarkerExam"
+        STACK_NAME="CloudProjectMarkerCdkExam"
+        ;;
+    stateful)
+        STACK_NAME="CloudProjectMarkerCdkStateful"
         ;;
     prod|production)
-        STACK_NAME="CloudProjectMarker"
+        STACK_NAME="CloudProjectMarkerCdk"
         ;;
     test)
         STACK_NAME="CloudProjectMarkerTest"
@@ -70,20 +74,22 @@ get_output() {
 
 WEB_BUCKET=$(get_output "WebAppS3BucketName")
 TEST_BUCKET=$(get_output "TestResultBucket")
+GAME_SOURCE_BUCKET=$(get_output "GameSourceBucketName")
 VOICE_BUCKET=$(get_output "VoicePracticeAudioBucketName")
 VOICE_TABLE=$(get_output "VoicePracticeTableName")
 USAGE_PLAN_ID=$(get_output "UsagePlanId")
 
 echo "Identified Stack Resources:"
-echo "  - Web S3 Bucket:    ${WEB_BUCKET:-None}"
-echo "  - Test S3 Bucket:   ${TEST_BUCKET:-None}"
-echo "  - Voice Audio S3:   ${VOICE_BUCKET:-None}"
-echo "  - Voice Table:      ${VOICE_TABLE:-None}"
-echo "  - API Usage Plan:   ${USAGE_PLAN_ID:-None}"
+echo "  - Web S3 Bucket:      ${WEB_BUCKET:-None}"
+echo "  - Test S3 Bucket:     ${TEST_BUCKET:-None}"
+echo "  - Game Source Bucket: ${GAME_SOURCE_BUCKET:-None}"
+echo "  - Voice Audio S3:     ${VOICE_BUCKET:-None}"
+echo "  - Voice Table:        ${VOICE_TABLE:-None}"
+echo "  - API Usage Plan:     ${USAGE_PLAN_ID:-None}"
 echo ""
 
 # Safety check for Production stack
-if [ "$STACK_NAME" = "CloudProjectMarker" ]; then
+if [ "$STACK_NAME" = "CloudProjectMarkerCdk" ] || [ "$STACK_NAME" = "CloudProjectMarker" ]; then
     echo "⚠️  WARNING: You are about to tear down the PRODUCTION stack ($STACK_NAME)!"
     read -p "Type '$STACK_NAME' to confirm complete deletion: " CONFIRM_NAME
     if [ "$CONFIRM_NAME" != "$STACK_NAME" ]; then
@@ -145,6 +151,7 @@ fi
 # Step 2: Empty non-empty S3 buckets so CloudFormation can delete them
 empty_bucket "$WEB_BUCKET"
 empty_bucket "$TEST_BUCKET"
+empty_bucket "$GAME_SOURCE_BUCKET"
 empty_bucket "$VOICE_BUCKET"
 
 # Step 3: Delete CloudFormation stack

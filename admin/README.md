@@ -1,12 +1,13 @@
 # Admin Scripts
 
-This directory contains administrative scripts for managing CloudProjectMarker stacks (`CloudProjectMarker`, `CloudProjectMarkerExam`, etc.).
+This directory contains administrative scripts for managing CloudProjectMarker CDK stacks (`CloudProjectMarkerCdk`, `CloudProjectMarkerCdkExam`, `CloudProjectMarkerCdkStateful`, etc.).
 
 > **Tip**: All scripts in this directory automatically read configuration from `.env.local` or `.env` via `config.sh`.
 > To switch which stack these admin tools target, use the switcher from the project root:
 > ```bash
-> ./switch-env.sh prod   # Target CloudProjectMarker (Production)
-> ./switch-env.sh exam   # Target CloudProjectMarkerExam (Exam Mode)
+> ./switch-env.sh prod     # Target CloudProjectMarkerCdk (Production)
+> ./switch-env.sh exam     # Target CloudProjectMarkerCdkExam (Exam Mode)
+> ./switch-env.sh stateful # Target CloudProjectMarkerCdkStateful (Stateful Grader)
 > ```
 
 ## API Key Management
@@ -268,6 +269,18 @@ Tests AWS account configuration.
 
 ---
 
+## Stateful Grader & Multi-Backend Management (`src/StatefulGrader/scripts/`)
+
+When the stack is deployed with `-c stateful=true`, manage Python rule packs and independent C#/Python backend toggles with:
+
+- **`src/StatefulGrader/scripts/upload_game_source.py`**: Packages an external rule repository (`conftest.py`, `helper/`, `tests/<game>/`) into `sources/<game>.zip`, uploads to `GameSourceBucket`, and registers it in `GameSourceTable` and `GraderConfigTable`.
+- **`src/StatefulGrader/scripts/manage_grader_config.py`**: Lists or updates `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#<game>` rows (enable/disable, display order, UTC `startsAt`/`endsAt` windows, and `allowedEmails` allowlists).
+- **`AdminGraderConfigEndpoint` (`GET/POST /Prod/admin/grader-config`)**: Same toggles over HTTPS using header `x-admin-secret: <SecretHash>`.
+
+See [`src/StatefulGrader/README.md`](../src/StatefulGrader/README.md) for full CLI examples and schema details.
+
+---
+
 ## Prerequisites
 
 All scripts require:
@@ -357,11 +370,11 @@ grep "student@example.com" student_keys.csv
 
 ## Configuration
 
-The scripts use a centralized configuration file `config.sh` which defines:
-- **Stack Name:** `CloudProjectMarker`
+The scripts use a centralized configuration file `config.sh` (loading `.env.local` or `.env`) which defaults to:
+- **Stack Name:** `CloudProjectMarkerCdk`
 - **Region:** `us-east-1`
 
-To use with a different stack or region, edit `config.sh`:
+To switch the active stack, use `./switch-env.sh [prod|exam|stateful]` or edit `.env.local`:
 ```bash
 STACK_NAME="YourStackName"
 AWS_REGION="your-region"

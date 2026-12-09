@@ -59,7 +59,7 @@ class UpdatePackagesTests(unittest.TestCase):
         self.dotnet.unlink()
         result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("aws_sam_setup.sh", result.stderr)
+        self.assertIn(".NET 8 SDK", result.stderr)
         self.assertNotIn("completed", result.stdout)
 
     def test_requires_dotnet_8_sdk_before_installing_tools(self):

@@ -2,31 +2,34 @@
 
 This project uses a centralized configuration system to manage environment-specific settings like stack names and AWS regions. This eliminates hardcoded values and makes it easy to work with different environments.
 
-## Independent CDK environments
+## CDK Environments
 
-The [CDK deployment option](README.md#cdk-option-one-application-deployment) uses
-explicit CDK context instead of the SAM configuration files described below.
-Default stack names are `CloudProjectMarkerCdk` (`-c mode=prod`, the default)
-and `CloudProjectMarkerCdkExam` (`-c mode=exam`).
-Use `-c stackName=...` for a custom new stack, and `-c voice=true` to include
-voice practice. Build assets with matching `--exam` / `--voice` flags.
+Deployments use **AWS CDK** ([`README.md`](README.md#deploying-with-aws-cdk)) with
+explicit CDK context:
+- Default production stack: `CloudProjectMarkerCdk` (`-c mode=prod`, the default)
+- Exam mode stack: `CloudProjectMarkerCdkExam` (`-c mode=exam`)
+- Optional stateful Python grader: `-c stateful=true` (e.g. `-c stackName=CloudProjectMarkerCdkStateful -c stateful=true`)
+- Optional voice practice: `-c voice=true`
+- Custom stack name: `-c stackName=MyCustomStack`
+
+Build assets with matching `npm run build -- [--exam] [--voice] [--stateful]` flags.
 The region follows `AWS_REGION`, then the CDK environment, then `us-east-1`.
 Use an AWS CLI profile or `AWS_PROFILE` for account selection.
 
 The CDK build stages generated frontend constants under `cdk/.build/` and never
 changes `.env.local`, `web-app/src/Constant.js` or `web-game/src/constant.js`.
-For admin scripts targeting CDK, set the exact CDK stack name in `.env.local`
-only when intentionally switching operations to that stack. Keep `SECRET_HASH`
-available separately for admin key generation: CDK masks its stack parameter.
+For admin scripts targeting a CDK stack, set the exact stack name in `.env.local`
+(or run `./switch-env.sh prod|exam|stateful`). Keep `SECRET_HASH` available
+separately for admin key generation: CDK masks its `SecretHash` stack parameter.
 
 ## Configuration Files
 
 ### `.env` (Checked into git)
-Contains default configuration values that work for the main deployment:
+Contains default configuration values for admin and helper scripts:
 
 ```bash
 AWS_REGION=us-east-1
-STACK_NAME=CloudProjectMarkerTest
+STACK_NAME=CloudProjectMarkerCdk
 ```
 
 ### `.env.local` (Git-ignored, optional)
@@ -70,10 +73,10 @@ The `web-app/scripts/deploy.js` script reads the `.env` file directly and uses t
 
 All scripts have been updated to use the centralized configuration:
 
-### Root Scripts
-- `deploy.sh` - Unified deployment script (builds SAM backend, injects API endpoints, builds React frontend, deploys to S3/CloudFront)
+### Root & CDK Scripts
+- `cdk/` (`npm run build` / `npm run deploy`) - Unified AWS CDK build and deployment (backend Lambdas, optional voice runtime & stateful Python WebSocket grader, React frontend, S3 & CloudFront)
 - `teardown.sh` - Clean stack teardown script (empties S3, removes API keys, deletes stack)
-- `switch-env.sh` - Environment switcher (prod vs exam)
+- `switch-env.sh` - Active stack switcher for admin scripts & local dev (`prod` | `exam` | `stateful`)
 - `describe_stack.sh` - Stack information viewer
 - `config.sh` - Configuration loader (sourced by other scripts)
 
@@ -95,11 +98,14 @@ You can easily switch between environments using the helper script:
 # Check current active environment
 ./switch-env.sh status
 
-# Switch to Production (CloudProjectMarker, 3D Game enabled)
+# Switch to Production (CloudProjectMarkerCdk, 3D Game enabled)
 ./switch-env.sh prod
 
-# Switch to Exam Mode (CloudProjectMarkerExam, Tasks only, Game disabled)
+# Switch to Exam Mode (CloudProjectMarkerCdkExam, Tasks only, Game disabled)
 ./switch-env.sh exam
+
+# Switch to Stateful Grader (CloudProjectMarkerCdkStateful, C# + Python WS grader)
+./switch-env.sh stateful
 ```
 
 This helper automatically:
@@ -129,7 +135,7 @@ To completely and cleanly remove a stack without leaving orphaned API keys, non-
 
 ### What `teardown.sh` does automatically:
 1. **API Keys**: Deletes all dynamic API Gateway keys associated with the stack's usage plan and their DynamoDB lookup records.
-2. **S3 Buckets**: Recursively empties `WebAppS3Bucket`, `TestResultBucket`, and `VoicePracticeAudioBucket` (including versioned objects and delete markers) so CloudFormation can delete them without failing.
+2. **S3 Buckets**: Recursively empties `WebAppS3Bucket`, `TestResultBucket`, `GameSourceBucket`, and `VoicePracticeAudioBucket` (including versioned objects and delete markers) so CloudFormation can delete them without failing.
 3. **CloudFormation**: Triggers stack deletion and waits for clean completion.
 4. **Retained Resources**: Deletes explicitly retained resources (e.g. `VoicePracticeTable`, `VoiceAudioBucket`).
 5. **Logs**: Cleans up CloudWatch `/aws/lambda/<StackName>-*` log groups.
@@ -139,49 +145,51 @@ To completely and cleanly remove a stack without leaving orphaned API keys, non-
 
 ## Setup for Different Environments
 
-### Production (CloudProjectMarker)
-Create `.env.local`:
+### Production (`CloudProjectMarkerCdk`)
 ```bash
-STACK_NAME=CloudProjectMarker
-AWS_REGION=us-east-1
+cd cdk
+npm run build -- --voice
+npm run deploy -- -c voice=true --parameters SecretHash='<your-secret>'
 ```
 
-### Exam Mode (CloudProjectMarkerExam)
+### Exam Mode (`CloudProjectMarkerCdkExam`)
 Deploy a dedicated exam stack where students select tasks, run grading tests, and review marks directly without playing the 3D game:
-Create `.env.local`:
 ```bash
-STACK_NAME=CloudProjectMarkerExam
-AWS_REGION=us-east-1
-ENABLE_VOICE_PRACTICE=false
-REACT_APP_EXAM_MODE=true
-```
-Then run:
-```bash
-./deploy.sh <SecretHash>
+cd cdk
+npm run build -- --exam
+npm run deploy -- -c mode=exam --parameters SecretHash='<your-secret>'
 ```
 In exam mode:
 - The React web app displays the **Tasks** (`/playground`) route and navigation link.
 - "Play Classic" and "Play AWS Warrior V2" buttons are hidden on the Marks page.
-- 3D game assets (`web-game/`) are skipped during S3 sync.
+- 3D game assets (`web-game/`) are excluded from the website bundle.
 
-### Testing (CloudProjectMarkerTest)
-The default `.env` already uses `CloudProjectMarkerTest`, so no changes needed.
+### Stateful Python WebSocket Grader (`CloudProjectMarkerCdkStateful`)
+```bash
+cd cdk
+npm run build -- --stateful
+npx cdk deploy -c stackName=CloudProjectMarkerCdkStateful -c stateful=true --parameters SecretHash='<your-secret>'
+```
+On first deploy, CDK automatically:
+- Downloads and packages `wongcyrus/aws-game-rule-sample` into `s3://<GameSourceBucket>/sources/sample.zip` (`prune: false` preserves any separately uploaded private packs).
+- Conditionally seeds `GraderConfigTable` with `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#sample` (plus `GameSourceTable` with `sample`) using `attribute_not_exists(...)` so subsequent `cdk deploy` runs never overwrite manual admin toggles.
+
+To customize or omit the built-in sample pack:
+- Override source repo/ref: `SAMPLE_RULES_REPO=org/repo SAMPLE_RULES_REF=v1.0.0 npm run build -- --stateful` (or `--sample-dir=/local/path`).
+- Omit the public sample pack (e.g. exam/private-only stack): `npm run build -- --stateful --no-sample` and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
+- Upload private packs: `python3 src/StatefulGrader/scripts/upload_game_source.py --source-repo /path/to/private-repo --bucket <GameSourceBucketName> --table <GameSourceTableName> --config-table <GraderConfigTableName> --game game01`.
+- Toggle backends or packs independently: `python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> ...` or `POST /Prod/admin/grader-config` with header `x-admin-secret: <SecretHash>`.
 
 ### Development (Custom Stack)
-Create `.env.local`:
+```bash
+cd cdk
+npm run build
+npx cdk deploy -c stackName=MyDevStack --parameters SecretHash='<your-secret>'
+```
+To target that stack with `admin/` scripts, create `.env.local`:
 ```bash
 STACK_NAME=MyDevStack
-AWS_REGION=us-west-2
-```
-
-## Important: samconfig.toml
-
-Don't forget to update `samconfig.toml` to match your `.env` stack name:
-
-```toml
-[default.global.parameters]
-stack_name = "CloudProjectMarkerTest"  # Should match STACK_NAME in .env
-region = "us-east-1"                    # Should match AWS_REGION in .env
+AWS_REGION=us-east-1
 ```
 
 ## Helper Functions in config.sh
@@ -204,7 +212,7 @@ Display current configuration:
 print_config
 # Output:
 # === Configuration ===
-# Stack Name: CloudProjectMarkerTest
+# Stack Name: CloudProjectMarkerCdk
 # Region: us-east-1
 # ====================
 ```

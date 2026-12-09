@@ -43,8 +43,9 @@ If already installed check if new version is available.
     dotnet tool update -g Amazon.Lambda.Tools
 ```
 
-Deploy application
+Deploy application with AWS CDK from the repository root:
 ```
-    cd "src/ServerlessAPI"
-    sam deploy
+    cd cdk
+    npm run build
+    npm run deploy
 ```

@@ -14,6 +14,7 @@ const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-
 
 export function missionTests(filter) {
   if (typeof filter !== "string" || filter.length > 4000) return [];
+  if (/^stateful:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(filter)) return [filter];
   const parts = filter.split("||");
   const names = parts.map(part => /^test=(ProjectTestsLib\.[\w.]+)$/.exec(part)?.[1] ??
     /^test=="(ProjectTestsLib\.[\w.]+)"$/.exec(part)?.[1]);

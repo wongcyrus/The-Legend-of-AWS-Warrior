@@ -1,20 +1,95 @@
 export const QUEST_KEY = "aws-warrior:v2:quest";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";
+export const BACKEND_KEY = "aws-warrior:backend";
+export const SOURCE_KEY = "aws-warrior:python-source";
 const RESET_SEEN_KEY = "aws-warrior:v2:marks-reset";
 
 export class GameApi {
-  constructor({ baseUrl, storage = sessionStorage, keys = localStorage, fetcher = (...args) => globalThis.fetch(...args) }) {
+  constructor({
+    baseUrl,
+    wsUrl = null,
+    game = "game01",
+    backend = null,
+    onStatus = null,
+    storage = sessionStorage,
+    keys = localStorage,
+    fetcher = (...args) => globalThis.fetch(...args),
+    WebSocketCtor = globalThis.WebSocket,
+  }) {
     this.baseUrl = baseUrl;
+    this.wsUrl = wsUrl;
+    const savedBackend = keys?.getItem?.(BACKEND_KEY);
+    const savedSource = keys?.getItem?.(SOURCE_KEY);
+    this.backend = backend || savedBackend || (wsUrl ? "python" : "csharp");
+    this.game = savedSource || game || "game01";
+    this.onStatus = onStatus;
     this.storage = storage;
     this.keys = keys;
     this.fetcher = fetcher;
+    this.WebSocketCtor = WebSocketCtor;
+    this.socket = null;
     this.grading = null;
+    this.graderOptions = null;
+    this._reqCounter = 0;
+  }
+
+  get activeWsUrl() {
+    return this.backend === "python" ? this.wsUrl : null;
+  }
+
+  get questStorageKey() {
+    return this.backend === "python" ? `${QUEST_KEY}:python:${this.game}` : QUEST_KEY;
+  }
+
+  setBackend({ backend, source, wsUrl } = {}) {
+    if (backend === "csharp" || backend === "python") {
+      this.backend = backend;
+      this.keys?.setItem?.(BACKEND_KEY, backend);
+    }
+    if (typeof source === "string" && source.trim()) {
+      this.game = source.trim();
+      this.keys?.setItem?.(SOURCE_KEY, this.game);
+    }
+    if (wsUrl !== undefined) {
+      this.wsUrl = wsUrl;
+    }
+    if (this.socket && typeof this.socket.close === "function") {
+      try { this.socket.close(); } catch {}
+      this.socket = null;
+    }
+  }
+
+  async fetchGraderOptions() {
+    const key = this.keys.getItem("api_key")?.trim();
+    if (!key) return null;
+    try {
+      const data = await this.request("grader-options", {}, 15000);
+      if (!data || !Array.isArray(data.backends)) return null;
+      this.graderOptions = data;
+      const enabledIds = data.backends.map(b => b.id);
+      if (enabledIds.length > 0 && !enabledIds.includes(this.backend)) {
+        this.setBackend({ backend: data.defaultBackend || enabledIds[0] });
+      }
+      const pyBackend = data.backends.find(b => b.id === "python");
+      if (pyBackend) {
+        if (!this.wsUrl && pyBackend.wsPath && typeof window !== "undefined") {
+          this.wsUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${pyBackend.wsPath}`;
+        }
+        const sourceIds = (pyBackend.sources || []).map(s => s.id);
+        if (sourceIds.length > 0 && !sourceIds.includes(this.game)) {
+          this.setBackend({ source: data.defaultSource || sourceIds[0] });
+        }
+      }
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   get quest() {
     try {
       this.syncMarksReset();
-      const quest = JSON.parse(this.storage.getItem(QUEST_KEY));
+      const quest = JSON.parse(this.storage.getItem(this.questStorageKey));
       return quest && ["filter", "instruction", "name"].every(field =>
         typeof quest[field] === "string" && quest[field].trim()) ? quest : null;
     } catch {
@@ -26,6 +101,7 @@ export class GameApi {
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     if (reset && reset !== this.storage.getItem(RESET_SEEN_KEY)) {
       this.storage.removeItem(QUEST_KEY);
+      this.storage.removeItem(this.questStorageKey);
       this.storage.setItem(RESET_SEEN_KEY, reset);
     }
   }
@@ -58,10 +134,126 @@ export class GameApi {
     }
   }
 
+  async _ensureSocket(timeoutMs = 15000) {
+    const Ws = this.WebSocketCtor;
+    const url = this.activeWsUrl;
+    if (!Ws || !url) {
+      throw new Error("Stateful WebSocket endpoint is not configured.");
+    }
+    const OPEN = Ws.OPEN ?? 1;
+    if (this.socket && this.socket.readyState === OPEN) {
+      return this.socket;
+    }
+    const sock = new Ws(url);
+    this.socket = sock;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("WebSocket connection timed out. Please retry.")), timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        sock.removeEventListener?.("open", onOpen);
+        sock.removeEventListener?.("error", onError);
+        sock.removeEventListener?.("close", onClose);
+      };
+      const onOpen = () => { cleanup(); resolve(); };
+      const onError = () => { cleanup(); this.socket = null; reject(new Error("WebSocket connection failed. Please retry.")); };
+      const onClose = () => { cleanup(); this.socket = null; reject(new Error("WebSocket closed before connecting.")); };
+      sock.addEventListener("open", onOpen);
+      sock.addEventListener("error", onError);
+      sock.addEventListener("close", onClose);
+    });
+    return sock;
+  }
+
+  async sendWsCommand(payload, { timeoutMs = 600000 } = {}) {
+    const key = this.keys.getItem("api_key")?.trim();
+    if (!key) throw new Error("Set your API key to talk to a guide and start grading.");
+    const sock = await this._ensureSocket();
+    const requestId = `ws-${Date.now()}-${++this._reqCounter}`;
+    const frame = { game: this.game, ...payload, apiKey: key, requestId };
+
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("The request timed out. Your quest is saved; please try again."));
+      }, timeoutMs);
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        sock.removeEventListener?.("message", onMessage);
+        sock.removeEventListener?.("error", onError);
+        sock.removeEventListener?.("close", onClose);
+      };
+      const onError = () => {
+        cleanup();
+        this.socket = null;
+        reject(new Error("WebSocket communication failed. Please try again."));
+      };
+      const onClose = () => {
+        cleanup();
+        this.socket = null;
+        reject(new Error("WebSocket connection closed while waiting for grader response."));
+      };
+      const onMessage = event => {
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg?.status === "ERROR" && msg?.message) {
+          cleanup();
+          reject(new Error(msg.message));
+          return;
+        }
+        if (msg?.type !== "game_status") return;
+        if (msg.request_id && msg.request_id !== requestId) return;
+        const data = msg.data || {};
+        if (data.status === "RUNNING") {
+          if (data.message && typeof this.onStatus === "function") this.onStatus(data.message);
+          return;
+        }
+        if (data.status === "ERROR") {
+          cleanup();
+          reject(new Error(data.message || "The grader returned an error."));
+          return;
+        }
+        if (["OK", "COMPLETED", "FAILED", "NOT_STARTED", "STARTED", "TASK_LIST", "RESET", "RESET_ALL"].includes(data.status)) {
+          cleanup();
+          resolve(data);
+        }
+      };
+
+      sock.addEventListener("message", onMessage);
+      sock.addEventListener("error", onError);
+      sock.addEventListener("close", onClose);
+      sock.send(JSON.stringify(frame));
+    });
+  }
+
   async requestQuest() {
     this.syncMarksReset();
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
+    const qKey = this.questStorageKey;
+    if (this.activeWsUrl) {
+      const data = await this.sendWsCommand({ action: "talk", npc: "warrior" }, { timeoutMs: 360000 });
+      if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
+      if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
+      if (data.status === "COMPLETED" && !data.task_id) {
+        this.storage.removeItem(qKey);
+        return { completed: true, message: data.message || "You have completed all tasks!" };
+      }
+      const task = {
+        filter: data.filter || `stateful:${this.game}:${data.task_id}`,
+        name: data.task_id,
+        instruction: data.task_description || data.message || "",
+      };
+      if (!task.name || !task.instruction) {
+        throw new Error(data.message || "No task instructions were returned. Please try again.");
+      }
+      this.storage.setItem(qKey, JSON.stringify(task));
+      return { task };
+    }
     // Without game mode, the server returns the original AWS requirements, not NPC dialogue.
     const data = await this.request("game", {});
     if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
@@ -70,7 +262,7 @@ export class GameApi {
     }
     if (typeof data === "string") return { message: data };
     if (Array.isArray(data) && data.length === 0) {
-      this.storage.removeItem(QUEST_KEY);
+      this.storage.removeItem(qKey);
       return { completed: true, message: "You have completed all tasks!" };
     }
     const task = Array.isArray(data) ? data[0] : null;
@@ -78,7 +270,7 @@ export class GameApi {
       typeof task[field] === "string" && task[field].trim())) {
       throw new Error("No task instructions were returned. Please try again.");
     }
-    this.storage.setItem(QUEST_KEY, JSON.stringify(task));
+    this.storage.setItem(qKey, JSON.stringify(task));
     return { task };
   }
 
@@ -88,7 +280,15 @@ export class GameApi {
     if (!quest) return Promise.resolve(null);
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
-    this.grading = this.request("grader", { filter: quest.filter }, 180000)
+    const qKey = this.questStorageKey;
+    const pending = this.activeWsUrl
+      ? this.sendWsCommand({ action: "talk", npc: "warrior" }, { timeoutMs: 600000 }).then(data => ({
+          isSuccess: data.status === "COMPLETED",
+          logUrl: data.report_url || "",
+          message: data.message || "",
+        }))
+      : this.request("grader", { filter: quest.filter }, 180000);
+    this.grading = pending
       .then(result => {
         if (reset !== this.keys.getItem(MARKS_RESET_KEY)) {
           throw new Error("Your marks were reset. Talk to a guide to start again.");
@@ -98,7 +298,7 @@ export class GameApi {
         }
         if (result.isSuccess && this.quest?.filter === quest.filter &&
             this.keys.getItem("api_key") === key) {
-          this.storage.removeItem(QUEST_KEY);
+          this.storage.removeItem(qKey);
         }
         return result;
       })

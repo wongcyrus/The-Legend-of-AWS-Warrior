@@ -37,6 +37,41 @@ public class DynamoDB
         this.logger = logger;
     }
 
+    public async Task<bool> IsCsharpBackendEnabledAsync()
+    {
+        var tableName = Environment.GetEnvironmentVariable("GRADER_CONFIG_TABLE");
+        if (string.IsNullOrWhiteSpace(tableName))
+        {
+            return true;
+        }
+        try
+        {
+            var resp = await dynamoClient.GetItemAsync(new GetItemRequest
+            {
+                TableName = tableName,
+                Key = new Dictionary<string, AttributeValue>
+                {
+                    ["kind"] = new AttributeValue { S = "BACKEND" },
+                    ["id"] = new AttributeValue { S = "csharp" }
+                }
+            });
+            if (resp.Item == null || resp.Item.Count == 0)
+            {
+                return true;
+            }
+            if (resp.Item.TryGetValue("enabled", out var enabledAttr) && enabledAttr.BOOL.HasValue)
+            {
+                return enabledAttr.BOOL.Value;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning($"Failed to read GRADER_CONFIG_TABLE ({ex.Message}); defaulting C# backend enabled.");
+            return true;
+        }
+    }
+
     public async Task ResetMarks(string email)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(email);

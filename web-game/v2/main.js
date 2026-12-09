@@ -13,7 +13,7 @@ import { attack_controller } from "../src/attacker-controller.js";
 import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
-import { baseUrl } from "../src/constant.js";
+import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
 import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261031-controls-1";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
@@ -37,7 +37,7 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat } from "./magic.js?v=20261030-recovery-hp-1";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat } from "./magic.js?v=20261122-fused-combos-1";
 import { MagicEffects } from "./magic-effects.js?v=20261030-anime-combos-6";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
@@ -839,7 +839,12 @@ class SoundComponent extends entity.Component {
 
 class Game {
   constructor() {
-    this.api = new GameApi({ baseUrl });
+    this.api = new GameApi({
+      baseUrl,
+      wsUrl,
+      game: statefulGameId || "game01",
+      onStatus: message => this.status(message),
+    });
     this.sound = new SoundEffects();
     this.progress = new AdventureProgress();
     this.map = MAPS.village;
@@ -1041,7 +1046,7 @@ class Game {
         if (rumbling && this.magicEffects.spawnRumblingFormation) this.magicEffects.spawnRumblingFormation(origin, forward);
         else this.magicEffects.spawnAvatarFormation(origin, forward);
       }
-      const healNotice = ids.includes("shockwave") ? "HP recovered. " : "";
+      const healNotice = !combined && spell === "shockwave" ? "HP recovered. " : "";
       this.magicStatus(`${chineseName} cast! ${healNotice}${free ? "Infinitive Magic Mode - no MP spent." : `Spent ${cost} MP.`}`);
       const title = document.getElementById("cloud-art-title");
       if (title) {
@@ -1137,6 +1142,50 @@ class Game {
     }
     if (!dialog.open) dialog.showModal();
     input.focus();
+    this.refreshGraderModePicker?.();
+  }
+
+  async refreshGraderModePicker() {
+    const picker = document.getElementById?.("grader-mode-picker");
+    const backendEl = document.getElementById?.("grader-backend");
+    const sourceGroup = document.getElementById?.("grader-source-group");
+    const sourceEl = document.getElementById?.("grader-source");
+    if (!picker || !backendEl || !sourceEl || !this.api?.fetchGraderOptions) return;
+
+    const options = await this.api.fetchGraderOptions();
+    if (!options || !Array.isArray(options.backends) || options.backends.length === 0) {
+      picker.hidden = true;
+      return;
+    }
+
+    backendEl.innerHTML = "";
+    for (const backend of options.backends) {
+      const opt = document.createElement("option");
+      opt.value = backend.id;
+      opt.textContent = backend.label || backend.id;
+      backendEl.appendChild(opt);
+    }
+    backendEl.value = this.api.backend;
+
+    const syncSources = () => {
+      const chosen = options.backends.find(b => b.id === backendEl.value);
+      const sources = chosen?.id === "python" && Array.isArray(chosen.sources) ? chosen.sources : [];
+      sourceEl.innerHTML = "";
+      for (const src of sources) {
+        const opt = document.createElement("option");
+        opt.value = src.id;
+        opt.textContent = src.label || src.id;
+        sourceEl.appendChild(opt);
+      }
+      if (sources.length > 0) {
+        sourceEl.value = sources.some(s => s.id === this.api.game) ? this.api.game : sources[0].id;
+      }
+      if (sourceGroup) sourceGroup.hidden = sources.length === 0;
+    };
+
+    backendEl.onchange = syncSources;
+    syncSources();
+    picker.hidden = false;
   }
 
   async syncProgress() {
@@ -1511,6 +1560,16 @@ class Game {
         this.showQuest();
       }
       localStorage.setItem("api_key", key);
+      const backendEl = document.getElementById("grader-backend");
+      const sourceEl = document.getElementById("grader-source");
+      if (backendEl && backendEl.value) {
+        this.api.setBackend({
+          backend: backendEl.value,
+          source: backendEl.value === "python" && sourceEl?.value ? sourceEl.value : undefined,
+        });
+        this.showQuest();
+      }
+      this.refreshGraderModePicker?.();
       this.refreshVoiceWallet();
       window.dispatchEvent(new Event("voice-owner-changed"));
       this.syncProgress();

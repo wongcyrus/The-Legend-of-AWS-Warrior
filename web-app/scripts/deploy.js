@@ -5,7 +5,7 @@ const fs = require("fs");
 // Load configuration from .env and .env.local files
 const loadEnv = () => {
   const config = {
-    STACK_NAME: process.env.STACK_NAME || "CloudProjectMarker",
+    STACK_NAME: process.env.STACK_NAME || "CloudProjectMarkerCdk",
     AWS_REGION: process.env.AWS_REGION || "us-east-1",
   };
   const readEnvFile = (filename) => {
@@ -30,7 +30,7 @@ const loadEnv = () => {
 };
 
 const config = loadEnv();
-const STACK_NAME = config.STACK_NAME || "CloudProjectMarker";
+const STACK_NAME = config.STACK_NAME || "CloudProjectMarkerCdk";
 const AWS_REGION = config.AWS_REGION || "us-east-1";
 
 const getCloudFormationOuputValue = (key) => {

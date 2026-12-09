@@ -1,6 +1,6 @@
 # The Legend of AWS Warrior
 
-The Legend of AWS Warrior is a project assignment with AWS Academy Learner Lab. Students need to play the game to get the instruction generated from AWS Bedrock by talking to the NPC girl and kill the monster to trigger unit test in AWS Lambda. Deploy with AWS SAM or AWS CDK.
+The Legend of AWS Warrior is a project assignment with AWS Academy Learner Lab. Students need to play the game to get the instruction generated from AWS Bedrock by talking to the NPC girl and kill the monster to trigger unit test in AWS Lambda. Deployed with AWS CDK.
 
 [![The Legend of AWS Warrior - Explanation and demonstration](https://img.youtube.com/vi/xuCo3ZiFt-M/0.jpg)](https://www.youtube.com/watch?v=xuCo3ZiFt-M)
 
@@ -16,9 +16,8 @@ The Legend of AWS Warrior is a project assignment with AWS Academy Learner Lab. 
 
 ## Architecture
 
-The existing application is deployed with AWS SAM; a separate, single-deployment
-CDK option is also available below. The current SAM deployment uses the
-`CloudProjectMarker` stack in `us-east-1`. Solid arrows below show requests and
+The application is deployed with AWS CDK (`cdk/`), defaulting to the
+`CloudProjectMarkerCdk` stack in `us-east-1`. Solid arrows below show requests and
 data access; dashed arrows show optional paths or supporting configuration.
 
 ```mermaid
@@ -35,10 +34,11 @@ flowchart TB
     PC -.->|Short-lived QR transfer| Phone
     PC -->|HTTPS API requests / recognised speech text| API
     Phone -->|Recognised speech text| API
+    PC -.->|Optional WebSocket /ws| WS["API Gateway WebSocket<br/>Optional stateful grader"]
 
     subgraph Missions["Accounts, AWS missions and assessment"]
         Core[".NET 8 Lambda functions<br/>Accounts, quests, grading and marks"]
-        Student["Student AWS account<br/>Resources validated by NUnit tests"]
+        Student["Student AWS account<br/>Resources validated by NUnit / Pytest"]
         CoreDB["DynamoDB<br/>Accounts, passed/failed tests, instruction cache"]
         Reports["S3<br/>Test reports"]
         NPC["Amazon Bedrock<br/>NPC dialogue / instruction rewriting"]
@@ -55,6 +55,26 @@ flowchart TB
 
     Identity["DynamoDB API-key lookup<br/>Canonical player identity"]
     Core --> Identity
+
+    subgraph Stateful["Optional Python 3.14 Stateful Grader (-c stateful=true)"]
+        WsHandler["Python Lambda<br/>WebSocket router & throttle guard"]
+        CmdFn["Durable Python Lambda<br/>Multi-phase setup/check/cleanup runner"]
+        CfgFn["Python Lambda<br/>/grader-options & /admin/grader-config"]
+        StatefulDB["DynamoDB<br/>GraderConfigTable, TaskStateTable, GameSourceTable"]
+        RuleBucket["Private S3 GameSourceBucket<br/>sample.zip (CDK asset) + private packs"]
+        WS --> WsHandler
+        WsHandler --> Identity
+        WsHandler --> StatefulDB
+        WsHandler -->|Async durable invoke| CmdFn
+        CmdFn --> RuleBucket
+        CmdFn --> StatefulDB
+        CmdFn --> CoreDB
+        CmdFn --> Reports
+        CmdFn --> Student
+        API --> CfgFn
+        CfgFn --> StatefulDB
+        Core -.->|Check BACKEND#csharp toggle| StatefulDB
+    end
 
     subgraph VoiceAndSaves["Voice grading, MP and V2 checkpoint saves"]
         Voice["Node.js 22 Lambda<br/>Voice sessions, wallet, casts and game saves"]
@@ -81,6 +101,8 @@ flowchart TB
     Voice -.-> Logs
     Worker -.-> Logs
     Agent -.-> Logs
+    WsHandler -.-> Logs
+    CmdFn -.-> Logs
 ```
 
 Browser speech recognition runs on the PC or phone and may use the browser
@@ -120,7 +142,7 @@ Run from the repository root with authorised AWS operator credentials:
 ```sh
 export AWS_REGION=us-east-1
 export VOICE_TABLE="$(aws cloudformation describe-stack-resource \
-  --stack-name CloudProjectMarker --logical-resource-id VoicePracticeTable \
+  --stack-name CloudProjectMarkerCdk --logical-resource-id VoicePracticeTable \
   --query 'StackResourceDetail.PhysicalResourceId' --output text --no-cli-pager)"
 
 # Export all questions, or add a service ID (for example s3) after the filename.
@@ -159,41 +181,35 @@ for the content fields, service-specific exports, retirement and conflict handli
 
 ## Environments and Deployment
 
-This repository supports deploying two different environment modes:
-1. **Production (`CloudProjectMarker`)**: Full 3D RPG adventure game (Classic & AWS Warrior V2), NPC quest generation, and combat grading.
-2. **Exam Mode (`CloudProjectMarkerExam`)**: Direct task playground (`/playground`) and grading without game assets.
+This repository deploys with **AWS CDK** (`cdk/`) in a single deployment supporting:
+1. **Production (`CloudProjectMarkerCdk`)**: Full 3D RPG adventure game (Classic & AWS Warrior V2), NPC quest generation, and combat grading.
+2. **Exam Mode (`CloudProjectMarkerCdkExam`)**: Direct task playground (`/playground`) and grading without game assets.
+3. **Stateful Python WebSocket Grader (`-c stateful=true`)**: Optional side-by-side Python 3.14 WebSocket grader (`src/StatefulGrader`) with DB-driven `GraderConfigTable` toggles for C# vs Python backends and selectable game source zips.
 
 For central configuration details, see [**`CONFIG.md`**](CONFIG.md).
 
-### CDK option: one application deployment
+### Deploying with AWS CDK
 
-The `cdk/` app provisions the backend, optional voice runtime, private website
-bucket and CloudFront distribution in **one `cdk deploy`**. CDK publishes
-content-addressed Lambda, AgentCore and website assets automatically; no manual
-artifact bucket upload or initial backend-only deployment is needed.
-CloudFront forwards `/Prod/*` to API Gateway without caching, forwarding query
-strings and API-key headers. Both frontend builds use their own website origin,
-so no deployed API endpoint is needed at build time.
-
-This creates **new, independent environments**, defaulting to
-`CloudProjectMarkerCdk` and `CloudProjectMarkerCdkExam`. It does not import,
-update or migrate your SAM stack, marks or API keys. Running both environments
-incurs separate AWS usage charges, including storage and optional model calls.
-SAM and its scripts remain supported unchanged.
-The CDK APIs do not manage the account-wide API Gateway logging role, so they
-leave the logging configuration used by existing APIs in place.
+The `cdk/` app provisions the backend, optional voice runtime, optional stateful
+Python WebSocket grader, private website bucket, and CloudFront distribution in
+**one `cdk deploy`**. CDK publishes content-addressed Lambda, AgentCore, and
+website assets automatically; no manual artifact bucket upload or multi-phase
+deployment is needed. CloudFront forwards `/Prod/*` to API Gateway without
+caching, forwarding query strings and API-key headers. Both frontend builds use
+their own website origin, so no deployed API endpoint is needed at build time.
 
 Prerequisites: Node.js 22+, .NET 8 SDK, and AWS CLI credentials authorised to
 deploy CDK/CloudFormation resources. Voice additionally requires AgentCore
 availability and access to the configured Nova model/inference profile in the
-target region. SAM CLI and Docker are not required for this option.
+target region. Stateful grading additionally requires Python 3.14 (or matching
+runtime) to bundle the grader layer. Docker is not required.
 
 ```bash
 cd cdk
 npm ci
 export AWS_REGION=us-east-1
 
-# Once per target account/region (shared CDK infrastructure, not an app phase):
+# Once per target account/region (shared CDK bootstrap):
 npx cdk bootstrap "aws://$(aws sts get-caller-identity --query Account --output text)/$AWS_REGION"
 
 # Production, including voice practice and checkpoint saves:
@@ -211,81 +227,78 @@ masked and is not embedded in stack outputs. `KeygenApiEndpoint` is the base
 issuing a key. For `admin/generate_api_key.sh`, explicitly provide the same
 secret through `SECRET_HASH`; it cannot be read back from this masked parameter.
 
-For production **without voice**, omit both `--voice` and `-c voice=true`.
-For exam mode, build with `npm run build -- --exam` and use `-c mode=exam`
-on synth/diff/deploy. Add both voice options if voice is needed in exam mode.
+- **Production without voice**: omit both `--voice` and `-c voice=true`.
+- **Exam mode**: build with `npm run build -- --exam` and pass `-c mode=exam`
+  on synth/diff/deploy (add `--voice` / `-c voice=true` if voice is needed).
+- **Stateful Python WebSocket grader**: add `--stateful` to `npm run build` and
+  `-c stateful=true` on synth/diff/deploy (e.g.
+  `npx cdk deploy -c stackName=CloudProjectMarkerCdkStateful -c stateful=true`).
+  By default, `npm run build -- --stateful` downloads the public sample rule pack
+  from `wongcyrus/aws-game-rule-sample` (override with `SAMPLE_RULES_REPO`,
+  `SAMPLE_RULES_REF`, `SAMPLE_RULES_URL`, `GITHUB_TOKEN`, or `--sample-dir=/path`),
+  packages `sources/sample.zip` as a CDK asset (`prune: false`), and idempotently
+  seeds initial DynamoDB records (using `attribute_not_exists`, so future deploys
+  never overwrite admin toggles):
+  - `GraderConfigTable`: `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#sample`
+  - `GameSourceTable`: `sample` → `s3://<GameSourceBucket>/sources/sample.zip`
+  - Omit the public sample pack on exam/private-only stacks with `--no-sample`
+    and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
+  - Upload private rule packs with `src/StatefulGrader/scripts/upload_game_source.py`
+    and toggle backends, packs, time windows, or email allowlists via
+    `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config`,
+    or the DynamoDB console.
+- **Custom stack name**: pass `-c stackName=MyNewCdkStack`.
+
 The build manifest rejects mismatched build/deployment modes. Reuse the same
-context options for every operation; `-c stackName=MyNewCdkStack` selects a
-custom independent stack. The CDK app deliberately does not read or rewrite
-the SAM `.env` files or tracked frontend constants.
+context options for every operation. The CDK app stages generated frontend
+constants under `cdk/.build/` and does not rewrite `.env` files or tracked
+frontend constants.
 
 Scheduled grading is disabled by default; enable it with
 `--parameters ScheduleGrader=enable` and optionally `ScheduleExpression`.
-CDK retains student tables, test reports and voice audio
-on deletion; review retained data and dynamically issued API keys before manual
-cleanup. The website bucket is emptied and deleted by CDK.
-Do not use the SAM teardown script for this retention-preserving lifecycle.
-To delete the CDK stack, run `npx cdk destroy` with the same context options.
+CDK retains student tables, test reports, and voice audio on deletion; review
+retained data and dynamically issued API keys before manual cleanup. The website
+bucket is emptied and deleted by CDK.
 
-Shared table schemas, .NET handler/environment/route contracts and voice security
-resources are read from `template.yaml` to avoid drift between deployment
-options. CDK creates native resources for the SAM functions/APIs, scheduler and
-website; its synthesized template has **no SAM transform**.
-Validate infrastructure changes with `npm run check && npm test`.
+All resources are defined natively in `cdk/lib/warrior-stack.ts` and
+`cdk/lib/warrior-resources.ts`. Validate infrastructure changes with
+`npm run check && npm test`.
 
-### Existing SAM option
+### Stateful Python WebSocket Grader & Multi-Backend Configuration
 
-### Prerequisites
-For the first time on x86_64 Linux, install AWS SAM CLI and the .NET 8 SDK:
+When deployed with `--stateful` / `-c stateful=true`, the stack adds a Python 3.14 stateful CloudFormation grader alongside the .NET 8 stateless grader:
+- **Dual-Backend Selector**: Both **AWS Warrior V2** (`web-game/game-v2.html`) and **Playground / Tasks** (`web-app`) query `GET /Prod/grader-options` dynamically to let students pick between enabled backends (`Classic C# Stateless` vs `Stateful Python CloudFormation`) and accessible Python lab packs.
+- **Independent Toggles & Access Control**: Teachers can enable/disable `BACKEND#csharp`, `BACKEND#python`, or any `PYTHON_SOURCE#<game>` pack independently (with optional UTC `startsAt`/`endsAt` windows and `allowedEmails` allowlists) via `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config` (`x-admin-secret: <SecretHash>`), or the DynamoDB console.
+- **Built-in Sample Pack**: CDK downloads `wongcyrus/aws-game-rule-sample` as a GitHub zip at build time, uploads `sources/sample.zip` (`prune: false`), and idempotently seeds `BACKEND#csharp`, `BACKEND#python`, `PYTHON_SOURCE#sample`, and `GameSourceTable[sample]`.
+
+See [**`src/StatefulGrader/README.md`**](src/StatefulGrader/README.md) for WebSocket actions, `GraderConfigTable` schema, private pack upload commands, and live integration tests.
+
+### Switching Active Stack for Admin Scripts
+
+Admin scripts in `admin/` read the active stack name from `.env.local` (or `.env`):
 ```bash
-./aws_sam_setup.sh
+./switch-env.sh status    # Check current active target stack
+./switch-env.sh prod      # Target CloudProjectMarkerCdk
+./switch-env.sh exam      # Target CloudProjectMarkerCdkExam
+./switch-env.sh stateful  # Target CloudProjectMarkerCdkStateful
 ```
 
-### 1. Switching Environments
-Easily switch between environments using `switch-env.sh`:
-```bash
-# Check current environment status
-./switch-env.sh status
+### Stack Teardown
 
-# Switch to Production (CloudProjectMarker, 3D Game enabled)
-./switch-env.sh prod
+To delete a CDK stack while preserving retained student tables/reports, run
+`npx cdk destroy` from `cdk/` with the same context options used to deploy it.
 
-# Switch to Exam Mode (CloudProjectMarkerExam, Tasks only, Game disabled)
-./switch-env.sh exam
-```
-
-### 2. Full Unified Deployment
-`./deploy.sh` builds the SAM backend, injects the deployed API Gateway endpoint, builds the React web app, and deploys static assets to S3 and CloudFront:
+For a **complete wipe** of a non-production/disposable stack (removing all
+dynamically generated API Gateway keys, emptying all S3 buckets including
+versioned objects, deleting retained voice resources, and deleting CloudWatch
+log groups), use `./teardown.sh`:
 
 ```bash
-# Deploy to the active environment (auto-detects and reuses existing SecretHash)
-./deploy.sh
-
-# Or switch and deploy directly in one step:
-./deploy.sh prod
-./deploy.sh exam
-
-# Initial deployment of a brand new stack (requires initial SecretHash)
-./deploy.sh <SecretHash>
-./deploy.sh exam <SecretHash>
+./teardown.sh exam       # Tear down CloudProjectMarkerCdkExam
+./teardown.sh stateful   # Tear down CloudProjectMarkerCdkStateful
+./teardown.sh MyStack    # Tear down a custom stack name
+./teardown.sh prod       # Tear down CloudProjectMarkerCdk (requires typing stack name)
 ```
-
-> **Note**: `SecretHash` can be any string. It will be hashed using SHA-256 to derive the AES-256 encryption key for student API keys.
-
-### 3. Clean Stack Teardown
-Deleting a stack directly via `sam delete` or `aws cloudformation delete-stack` fails on non-empty S3 buckets and leaves orphaned API Gateway keys. Use `./teardown.sh` for a 100% clean teardown:
-
-```bash
-# Cleanly tear down the Exam stack
-./teardown.sh exam
-
-# Cleanly tear down the currently active stack (from .env.local)
-./teardown.sh
-
-# Cleanly tear down Production (requires typing stack name to confirm)
-./teardown.sh prod
-```
-`teardown.sh` removes all dynamically generated API keys from API Gateway and DynamoDB, empties all S3 buckets (including versioned objects), deletes CloudFormation resources, and removes CloudWatch log groups.
 
 ## Web Game
 
@@ -641,8 +654,8 @@ Run the local feature checks from the repository root:
 ```sh
 npm test --prefix src/VoicePractice
 npm test --prefix src/VoiceAgent
+npm test --prefix cdk
 node --test web-game/tests/*.test.mjs
-python3 -m unittest discover -s tests -p test_voice_deployment.py
 ```
 
 `node web-game/tests/voice-browser-integration.mjs` additionally runs the
@@ -652,35 +665,25 @@ a physical microphone acceptance test and does not call student AWS accounts.
 It also exercises multi-art casting, Global Deployment wave timing, stationary
 boss defeats, avatar deformation, voice choice, map populations and gate returns.
 
-`EnableVoicePractice` defaults to `false` in `template.yaml`. The
-`AWS::BedrockAgentCore::Runtime` and endpoint are ordinary CloudFormation
-resources in the SAM template; CDK is not required. The Node.js code artifact
-must be packaged separately. Model access and the target region must support
-the configured `VoiceModelId`.
-
-To prepare an additive deployment without rebuilding or changing the deployed
-.NET grader:
+Voice practice is disabled by default (`-c voice=false`). To enable and deploy
+it via CDK (which packages the Node.js AgentCore runtime and voice API Lambda
+assets automatically), build and deploy with `--voice` and `-c voice=true`:
 
 ```sh
-python3 admin/deploy_voice_practice.py \
-  --stack YOUR_EXISTING_STACK \
-  --artifact-bucket YOUR_PRIVATE_SAME_REGION_ARTIFACT_BUCKET \
-  --region us-east-1
+cd cdk
+npm run build -- --voice
+npm run diff -- -c voice=true
+npm run deploy -- -c voice=true
 ```
 
-This installs the declared Node dependencies, uploads immutable agent/API
-artifacts, validates the combined SAM template, and creates a change set.
-It preserves deployed non-voice resources/code and rejects unexpected resource
-changes or replacement. Review the printed change set before execution. Use
-`--execute` only when provisioning is intended. Keep the existing artifact
-bucket private, encrypted and TLS-only. Voice logs use default CloudWatch
-encryption with 14-day retention, without a customer-managed KMS key. When
-upgrading an older stack, the previous log key is retained: wait for historical
-encrypted logs to expire (or explicitly delete them) before scheduling key
-deletion. Graded readings invoke the configured Bedrock model
-through AgentCore and incur inference charges, but no Amazon Transcribe charges.
-Cap attempts, monitor
-spend, and test classroom browsers before rollout.
+Model access and the target region must support the configured `VoiceModelId`.
+Voice logs use default CloudWatch encryption with 14-day retention, without a
+customer-managed KMS key. When upgrading an older stack, the previous log key is
+retained: wait for historical encrypted logs to expire (or explicitly delete
+them) before scheduling key deletion. Graded readings invoke the configured
+Bedrock model through AgentCore and incur inference charges, but no Amazon
+Transcribe charges. Cap attempts, monitor spend, and test classroom browsers
+before rollout.
 
 The retired private audio bucket is kept for safe lifecycle cleanup of previous
 recordings after one day (cleanup is not instant). The Lambda no longer has
@@ -747,13 +750,13 @@ grader can award marks again afterward. A successful reset clears Classic's save
 quest filter and invalidates V2 quests in other tabs in the same browser.
 The Home page's **Reset** button only clears locally saved credentials.
 
-The feature requires deploying the `/resetmarks` POST endpoint from `template.yaml`
+The feature requires deploying the `/resetmarks` POST endpoint in the CDK stack
 as well as the rebuilt frontend; a frontend-only deployment is not sufficient.
 
 ## Export Marks
 Change table name and region.
 ```
-aws dynamodb scan --table-name CloudProjectMarker-PassedTestTable-XXXXXXX --region us-east-1 \
+aws dynamodb scan --table-name CloudProjectMarkerCdk-PassedTestTable-XXXXXXX --region us-east-1 \
 --select ALL_ATTRIBUTES --page-size 500 --max-items 100000 --output json \
 | jq -r '.Items' \
 | jq -r 'map({Test: .Test.S, User: .User.S, Marks: .Marks.N, Time: .Time.S}) | (.[0] | keys_unsorted) as $keys | $keys, map([.[ $keys[] ]])[] | @csv' \

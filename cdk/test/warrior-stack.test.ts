@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
-import { yamlParse } from 'yaml-cfn';
+import { WARRIOR_RESOURCES } from '../lib/warrior-resources';
 import { WarriorStack } from '../lib/warrior-stack';
 
 function verifyReferences(template: Template) {
@@ -49,18 +49,22 @@ function verifyReferences(template: Template) {
   for (const id of edges.keys()) check(id, new Set());
 }
 
-function synth(exam: boolean, voice: boolean) {
+function synth(exam: boolean, voice: boolean, stateful = false, deploySample = stateful) {
   const directory = mkdtempSync(join(tmpdir(), 'warrior-cdk-'));
   try {
-    for (const asset of ['backend', 'website', 'voice', 'voice-agent']) {
+    for (const asset of [
+      'backend', 'website', 'voice', 'voice-agent',
+      'stateful-grader', 'stateful-grader-layer', 'stateful-sample-assets',
+    ]) {
       mkdirSync(join(directory, asset));
-      writeFileSync(join(directory, asset, 'fixture.txt'), 'test asset');
+      writeFileSync(join(directory, asset, asset === 'stateful-sample-assets' ? 'sample.zip' : 'fixture.txt'), 'test asset');
     }
-    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice }));
+    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice, stateful, deploySample }));
     const app = new App({ outdir: join(directory, 'out') });
     const stack = new WarriorStack(app, 'TestWarrior', {
       env: { account: '111111111111', region: 'us-east-1' },
-      examMode: exam, voiceEnabled: voice, assetRoot: directory,
+      examMode: exam, voiceEnabled: voice, statefulGraderEnabled: stateful,
+      deploySampleRules: deploySample, assetRoot: directory,
     });
     const template = Template.fromStack(stack);
     app.synth();
@@ -100,9 +104,8 @@ test('deploys native backend and website together without SAM or endpoint parame
   assert.ok(!JSON.stringify(json.Outputs).includes('SecretHash'));
 });
 
-test('retains the SAM route contracts, API-key requirements and function environment', () => {
+test('retains the route contracts, API-key requirements and function environment', () => {
   const template = synth(true, false);
-  const sam = yamlParse(readFileSync(join(__dirname, '../../template.yaml'), 'utf8'));
   const methods = Object.values(template.findResources('AWS::ApiGateway::Method')) as {
     Properties: { HttpMethod: string; ApiKeyRequired?: boolean; RestApiId: unknown;
       ResourceId: { Ref?: string }; Integration: unknown };
@@ -113,7 +116,7 @@ test('retains the SAM route contracts, API-key requirements and function environ
     const resource = json.Resources[resourceId.Ref].Properties;
     return `${routePath(resource.ParentId)}/${resource.PathPart}`;
   };
-  for (const [id, resource] of Object.entries(sam.Resources) as [string, {
+  for (const [id, resource] of Object.entries(WARRIOR_RESOURCES) as [string, {
     Type: string; Condition?: string; Properties: {
       Handler: string; Environment: unknown; Events?: Record<string, {
         Properties: { Path: string; Method: string; RestApiId: { Ref: string }; Auth?: { ApiKeyRequired: boolean } };
@@ -200,4 +203,70 @@ test('rejects assets built for a different deployment mode', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('adds Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws route when stateful=true', () => {
+  const template = synth(false, false, true);
+  const json = template.toJSON();
+  template.resourceCountIs('AWS::DynamoDB::Table', 10);
+  template.resourceCountIs('AWS::ApiGatewayV2::Api', 1);
+  template.hasResourceProperties('AWS::ApiGatewayV2::Api', {
+    ProtocolType: 'WEBSOCKET',
+    RouteSelectionExpression: '$request.body.action',
+  });
+  template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+    StageName: 'ws',
+    AutoDeploy: true,
+  });
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Handler: 'game_command_handler.app.lambda_handler',
+    Runtime: 'python3.14',
+    Timeout: 900,
+    DurableConfig: { ExecutionTimeout: 3600 },
+  });
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Handler: 'game_ws_handler.app.lambda_handler',
+    Runtime: 'python3.14',
+    Timeout: 29,
+  });
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Handler: 'grader_config_handler.app.lambda_handler',
+    Runtime: 'python3.14',
+    Timeout: 29,
+  });
+  template.hasResourceProperties('AWS::Lambda::LayerVersion', {
+    CompatibleRuntimes: ['python3.14'],
+    Description: 'Python dependencies for AWS Warrior stateful WebSocket grader',
+  });
+  template.resourceCountIs('AWS::Lambda::Alias', 1);
+  const behaviors = json.Resources.CloudFrontDistribution.Properties.DistributionConfig.CacheBehaviors as {
+    PathPattern: string;
+  }[];
+  assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws']);
+  assert.ok(json.Resources.GameSourceBucket);
+  assert.ok(json.Resources.GraderConfigTable);
+  assert.ok(JSON.stringify(json).includes('execute-api:ManageConnections'));
+  assert.ok(json.Outputs.GameWebSocketUrl);
+  assert.ok(json.Outputs.GameSourceBucketName);
+  assert.ok(json.Outputs.GraderConfigTableName);
+  assert.ok(json.Outputs.GraderOptionsEndpoint);
+  assert.ok(json.Outputs.AdminGraderConfigEndpoint);
+  template.hasResourceProperties('Custom::CDKBucketDeployment', {
+    DestinationBucketName: { Ref: 'GameSourceBucket' },
+    DestinationBucketKeyPrefix: 'sources',
+    Prune: false,
+  });
+  template.resourceCountIs('Custom::AWS', 4);
+});
+
+test('omits sample rule deployment and sample seeders while keeping backend seeds when deploySample=false', () => {
+  const template = synth(false, false, true, false);
+  const deployments = Object.values(template.findResources('Custom::CDKBucketDeployment')) as {
+    Properties: { DestinationBucketName?: { Ref?: string } };
+  }[];
+  assert.equal(
+    deployments.filter(d => d.Properties.DestinationBucketName?.Ref === 'GameSourceBucket').length,
+    0,
+  );
+  template.resourceCountIs('Custom::AWS', 2);
 });

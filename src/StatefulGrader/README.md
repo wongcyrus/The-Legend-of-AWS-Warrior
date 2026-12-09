@@ -1,0 +1,135 @@
+# Stateful Python WebSocket Grader (`src/StatefulGrader`)
+
+Optional Python 3.14 stateful CloudFormation grading backend deployed side-by-side with the existing .NET 8 stateless grader via AWS CDK (`npm run build -- --stateful` and `-c stateful=true`).
+
+Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful CloudFormation Lab (Python)**—and pick among enabled Python lab packs—directly from **AWS Warrior V2** (`web-game/v2`) and **Playground / Tasks** (`web-app`).
+
+---
+
+## Architecture
+
+- **WebSocket Ingress**: CloudFront forwards `/ws` (caching disabled) to an API Gateway v2 WebSocket API (`GameWebSocketApi`), invoking `StatefulGameWebSocketHandlerFunction` (`game_ws_handler/app.py`).
+- **Async Durable Execution**: Mutating commands (`talk`, `reset`, `reset-all`) acquire a per-user/game execution lease (`WebSocketExecutionGuardTable`) and throttle guard (`WebSocketThrottleTable`), immediately push a `RUNNING` frame, and asynchronously invoke `StatefulGameCommandFunction:live` (Python 3.14 Lambda with `durableConfig`, 15 min timeout / 1 hr durable execution timeout).
+- **Isolated Student Account Execution**: `StatefulGameCommandFunction` loads the student's 4-hour AWS Academy credentials from the shared `AwsAccountTable`, runs each phase (`setup` → `ready` → `check` → `cleanup`) in an isolated subprocess with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` stripped of Account A Lambda credentials, and passes pre-rendered Jinja variables via `AWS_GAME_SESSION_JSON` (read by the rule pack's `conftest.py`).
+- **Shared Marks & Reports**:
+  - Passed tasks record marks in the shared `PassedTestTable` as `stateful:<game>:<task_id>` (visible automatically in `GET /Prod/getpassedtest` and the Marks page) and run automatic `cleanup` to delete both setup and student stacks.
+  - Failed checks upload an HTML pytest report to the shared `TestResultBucket` and record a presigned URL in `FailedTestTable`.
+- **Rule Pack Storage**:
+  - Rule packs are `.zip` archives under `s3://<GameSourceBucket>/sources/<game>.zip` containing `conftest.py`, `helper/`, and `tests/<game>/`.
+  - On `npm run build -- --stateful`, CDK downloads `wongcyrus/aws-game-rule-sample` from GitHub, packages `sources/sample.zip` (`prune: false` so separately uploaded private packs are never deleted), and idempotently seeds initial DynamoDB records.
+
+---
+
+## Two-Turn Stateful Grading Flow
+
+1. **Turn 1 (`action: "talk"`)**:
+   - Picks the next accessible task in `<game>`, renders deterministic Jinja2 `session_data` (persisting zero AWS secret keys or session tokens in `TaskStateTable`), runs `setup` + `ready` (always skipping `test_03_answer.py`), and returns `status: "OK"` with `current_phase: "check"` and rendered student `task_description`.
+2. **Student Solves Task in AWS Account B** (console, CLI, or CloudFormation).
+3. **Turn 2 (`action: "talk"`)**:
+   - Runs `test_05_check.py` against Account B.
+   - If failed: returns `status: "FAILED"` with `report_url` (presigned S3 HTML report); student keeps the task and retries after fixing resources.
+   - If passed: runs `test_06_cleanup.py`, awards marks in `PassedTestTable`, marks task `COMPLETED` in `TaskStateTable`, and returns `status: "COMPLETED"` with `points_earned` and `total_score`.
+
+### Supported WebSocket Actions
+
+| Action | Description |
+|---|---|
+| `subscribe` | Authenticates `apiKey` via `ApiKeyLookupTable` and acknowledges connection |
+| `accessible-list` | Lists tasks in `<game>` with completion/in-progress status |
+| `talk` | Advances active task (Turn 1 setup/ready or Turn 2 check/cleanup) |
+| `reset` | Resets & cleans up a single task |
+| `reset-all` | Cleans up and resets all tasks in `<game>` (still allowed even if the pack or Python backend is disabled so students can clean up lab resources) |
+
+---
+
+## Multi-Backend & Multi-Source Configuration (`GraderConfigTable`)
+
+Both backends (`csharp` and `python`) and every Python rule pack (`PYTHON_SOURCE#<game>`) can be toggled independently at runtime without redeploying.
+
+### CDK-Seeded Default Records (Idempotent)
+
+CDK uses `ConditionExpression: attribute_not_exists(...)` so subsequent `cdk deploy` runs **never overwrite** admin changes:
+
+| Table | Key | Default | Seeded When |
+|---|---|---|---|
+| `GraderConfigTable` | `kind="BACKEND"`, `id="csharp"` | `enabled=true`, `order=1` | `-c stateful=true` |
+| `GraderConfigTable` | `kind="BACKEND"`, `id="python"` | `enabled=true`, `order=2` | `-c stateful=true` |
+| `GraderConfigTable` | `kind="PYTHON_SOURCE"`, `id="sample"` | `enabled=true`, `order=5`, `source="s3://.../sources/sample.zip"` | `-c stateful=true` & `deploySample=true` (default) |
+| `GameSourceTable` | `game="sample"` | `source="s3://.../sources/sample.zip"` | `-c stateful=true` & `deploySample=true` (default) |
+
+### Server-Side Enforcement & Security
+- **C# Backend (`GameFunction`, `GraderFunction`, `StepFunctionGraderFunction`)**: Checks `BACKEND#csharp` in `GraderConfigTable` and returns `403` when disabled.
+- **Python Backend (`StatefulGameWebSocketHandlerFunction`, `StatefulGameCommandFunction`)**: Checks `BACKEND#python` and `PYTHON_SOURCE#<game>` (`enabled`, optional UTC `startsAt`/`endsAt` window, optional `allowedEmails` allowlist). Blocks `talk` / `accessible-list` when disabled or unauthorized, while allowing `reset` / `reset-all` for cleanup.
+- **Zero URI Leakage**: `GET /Prod/grader-options` (API-key authenticated) returns only enabled backends and accessible pack metadata (`id`, `label`, `description`, `order`)—never S3 bucket names or `s3://` URIs.
+
+### Admin REST API (`AdminGraderConfigEndpoint`)
+
+Protected by header `x-admin-secret: <SecretHash>` (constant-time comparison, no student API key accepted):
+
+```bash
+# Inspect all backends and Python source packs
+curl -s -H "x-admin-secret: $SECRET_HASH" "$ADMIN_GRADER_CONFIG_ENDPOINT" | jq .
+
+# Independently disable the C# backend
+curl -s -X POST -H "x-admin-secret: $SECRET_HASH" -H "Content-Type: application/json" \
+  -d '{"kind":"BACKEND","id":"csharp","enabled":false}' \
+  "$ADMIN_GRADER_CONFIG_ENDPOINT"
+
+# Restrict a private pack to an exam window and specific student emails
+curl -s -X POST -H "x-admin-secret: $SECRET_HASH" -H "Content-Type: application/json" \
+  -d '{"kind":"PYTHON_SOURCE","id":"game01","enabled":true,"startsAt":"2026-12-10T01:00:00Z","endsAt":"2026-12-10T05:00:00Z","allowedEmails":["student@example.com"]}' \
+  "$ADMIN_GRADER_CONFIG_ENDPOINT"
+```
+
+---
+
+## Admin CLI Scripts
+
+### Upload & Register a Private Rule Pack (`scripts/upload_game_source.py`)
+
+```bash
+python3 src/StatefulGrader/scripts/upload_game_source.py \
+  --source-repo /path/to/aws-game-rule-private \
+  --bucket <GameSourceBucketName> \
+  --table <GameSourceTableName> \
+  --config-table <GraderConfigTableName> \
+  --game game01 \
+  --label "Assignment 1 (Private)" \
+  --order 10
+```
+
+Supports `--disable`, `--starts-at`, `--ends-at`, `--allowed-emails student1@example.com,student2@example.com`, and `--key`.
+
+### Manage Backend & Source Toggles (`scripts/manage_grader_config.py`)
+
+```bash
+# Show current configuration
+python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> list
+
+# Enable/disable a backend
+python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-backend csharp --disable
+python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-backend python --enable
+
+# Enable/disable or schedule a Python source pack
+python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-source sample --disable
+python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-source game01 \
+  --enable --starts-at 2026-12-10T01:00:00Z --ends-at 2026-12-10T05:00:00Z
+```
+
+---
+
+## Testing
+
+```bash
+# Offline unit tests (no AWS credentials required)
+pytest src/StatefulGrader/tests -v
+
+# Live end-to-end WebSocket + multi-backend integration tests against a deployed stack
+STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
+STATEFUL_SECRET_HASH="<SecretHash>" \
+AWS_TEST_CONFIG_PATH="/path/to/awsTestConfig.json" \
+STATEFUL_GAME=sample \
+pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
+```
+
+`test_live_ws_integration.py` defaults to `STATEFUL_GAME=sample` and loads `answer.cfn.yaml` from the deployed `GameSourceBucket/sources/<game>.zip` when no local rule repository is present.

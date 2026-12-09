@@ -3,24 +3,17 @@ import { join, resolve } from 'node:path';
 import {
   CfnCondition, CfnDeletionPolicy, CfnOutput, CfnParameter, CfnResource, Duration, Fn,
   RemovalPolicy, Stack, StackProps,
-  aws_apigateway as apigateway, aws_cloudfront as cloudfront,
+  aws_apigateway as apigateway, aws_apigatewayv2 as apigatewayv2,
+  aws_apigatewayv2_integrations as apigatewayv2Integrations,
+  aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins, aws_dynamodb as dynamodb,
   aws_iam as iam, aws_lambda as lambda, aws_s3 as s3,
   aws_s3_assets as assets, aws_s3_deployment as deployment,
   aws_scheduler as scheduler, aws_stepfunctions as sfn,
+  custom_resources as cr,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import { yamlParse } from 'yaml-cfn';
-
-interface Resource {
-  Type: string;
-  Properties: Record<string, unknown>;
-  Condition?: string;
-  DependsOn?: string | string[];
-  DeletionPolicy?: CfnDeletionPolicy;
-  UpdateReplacePolicy?: CfnDeletionPolicy;
-  Metadata?: Record<string, unknown>;
-}
+import { WARRIOR_RESOURCES, WarriorResourceDefinition as Resource } from './warrior-resources';
 
 interface FunctionDefinition {
   Handler: string;
@@ -44,6 +37,8 @@ interface FunctionDefinition {
 export interface WarriorStackProps extends StackProps {
   readonly examMode?: boolean;
   readonly voiceEnabled?: boolean;
+  readonly statefulGraderEnabled?: boolean;
+  readonly deploySampleRules?: boolean;
   readonly assetRoot?: string;
 }
 
@@ -66,21 +61,26 @@ function intrinsicTokens(value: unknown): unknown {
   return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, intrinsicTokens(item)]));
 }
 
-// Keep shared data schemas, handler contracts and voice security configuration in
-// template.yaml; only native CloudFormation resources are emitted by this app.
+// Native CDK stack emitting CloudFormation resources directly without SAM.
 export class WarriorStack extends Stack {
   constructor(scope: Construct, id: string, props: WarriorStackProps = {}) {
     super(scope, id, props);
     const assetRoot = props.assetRoot ?? join(root, 'cdk/.build');
+    const deploySampleRules = props.statefulGraderEnabled
+      ? (props.deploySampleRules ?? true)
+      : false;
     const manifest = JSON.parse(readFileSync(join(assetRoot, 'manifest.json'), 'utf8')) as {
-      exam: boolean; voice: boolean;
+      exam: boolean; voice: boolean; stateful?: boolean; deploySample?: boolean;
     };
-    if (manifest.exam !== Boolean(props.examMode) || manifest.voice !== Boolean(props.voiceEnabled)) {
-      throw new Error('Asset build does not match mode/voice context. Re-run npm run build with --exam/--voice as appropriate.');
+    if (
+      manifest.exam !== Boolean(props.examMode) ||
+      manifest.voice !== Boolean(props.voiceEnabled) ||
+      Boolean(manifest.stateful) !== Boolean(props.statefulGraderEnabled) ||
+      (props.statefulGraderEnabled && manifest.deploySample !== undefined && manifest.deploySample !== deploySampleRules)
+    ) {
+      throw new Error('Asset build does not match mode/voice/stateful/deploySample context. Re-run npm run build with matching flags.');
     }
-    const template = yamlParse(readFileSync(join(root, 'template.yaml'), 'utf8')) as {
-      Resources: Record<string, Resource>;
-    };
+    const template = { Resources: WARRIOR_RESOURCES };
     new CfnParameter(this, 'SecretHash', {
       type: 'String', noEcho: true, minLength: 1,
       description: 'Stable encryption secret for student API keys. Required on initial deployment.',
@@ -187,6 +187,9 @@ export class WarriorStack extends Stack {
           });
       }
     }
+    const statefulWsOrigin = props.statefulGraderEnabled
+      ? this.addStatefulGrader(assetRoot, tables, reports, api, keyApi, functions, deploySampleRules)
+      : undefined;
     const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
       defaultRootObject: 'index.html',
       errorResponses: [400, 403, 404, 405, 500, 502, 503, 504]
@@ -210,6 +213,15 @@ export class WarriorStack extends Stack {
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
         },
+        ...(statefulWsOrigin ? {
+          ws: {
+            origin: statefulWsOrigin,
+            viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+            allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+            cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+            originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          },
+        } : {}),
       },
     });
     logicalId(distribution, 'CloudFrontDistribution');
@@ -352,6 +364,341 @@ export class WarriorStack extends Stack {
       VoicePracticeAudioBucketName: Fn.ref('VoiceAudioBucket'),
       VoicePracticeFunctionName: fn.ref,
     })) new CfnOutput(this, name, { value });
+  }
+
+  private addStatefulGrader(
+    assetRoot: string,
+    tables: Record<string, dynamodb.ITable>,
+    reports: s3.IBucket,
+    api: apigateway.RestApi,
+    keyApi: apigateway.RestApi,
+    functions: Record<string, lambda.Function>,
+    deploySampleRules = true,
+  ): origins.HttpOrigin {
+    const gameSourceBucket = new s3.Bucket(this, 'GameSourceBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    logicalId(gameSourceBucket, 'GameSourceBucket');
+
+    const graderConfigTable = new dynamodb.Table(this, 'GraderConfigTable', {
+      partitionKey: { name: 'kind', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'id', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    logicalId(graderConfigTable, 'GraderConfigTable');
+
+    for (const fnName of ['GameFunction', 'GraderFunction', 'StepFunctionGraderFunction']) {
+      const csharpFn = functions[fnName];
+      if (!csharpFn) continue;
+      csharpFn.addEnvironment('GRADER_CONFIG_TABLE', graderConfigTable.tableName);
+      graderConfigTable.grantReadData(csharpFn);
+    }
+
+    const taskStateTable = new dynamodb.Table(this, 'TaskStateTable', {
+      partitionKey: { name: 'email', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'gameTask', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    taskStateTable.addGlobalSecondaryIndex({
+      indexName: 'StatusIndex',
+      partitionKey: { name: 'email', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'status', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.ALL,
+    });
+    logicalId(taskStateTable, 'TaskStateTable');
+
+    const gameSourceTable = new dynamodb.Table(this, 'GameSourceTable', {
+      partitionKey: { name: 'game', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    logicalId(gameSourceTable, 'GameSourceTable');
+
+    const throttleTable = new dynamodb.Table(this, 'WebSocketThrottleTable', {
+      partitionKey: { name: 'scope_key', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expires_at',
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    logicalId(throttleTable, 'WebSocketThrottleTable');
+
+    const executionGuardTable = new dynamodb.Table(this, 'WebSocketExecutionGuardTable', {
+      partitionKey: { name: 'scope_key', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expires_at',
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    logicalId(executionGuardTable, 'WebSocketExecutionGuardTable');
+
+    const statefulLayer = new lambda.LayerVersion(this, 'StatefulGraderLayer', {
+      code: lambda.Code.fromAsset(join(assetRoot, 'stateful-grader-layer')),
+      compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+      description: 'Python dependencies for AWS Warrior stateful WebSocket grader',
+    });
+
+    const statefulCode = lambda.Code.fromAsset(join(assetRoot, 'stateful-grader'));
+    const commandFn = new lambda.Function(this, 'StatefulGameCommandFunction', {
+      code: statefulCode,
+      handler: 'game_command_handler.app.lambda_handler',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 1024,
+      timeout: Duration.seconds(900),
+      durableConfig: { executionTimeout: Duration.hours(1) },
+      tracing: lambda.Tracing.ACTIVE,
+      layers: [statefulLayer],
+      environment: {
+        AwsAccountTable: tables.AwsAccountTable.tableName,
+        PassedTestTable: tables.PassedTestTable.tableName,
+        FailedTestTable: tables.FailedTestTable.tableName,
+        TaskStateTable: taskStateTable.tableName,
+        GameSourceTable: gameSourceTable.tableName,
+        GraderConfigTable: graderConfigTable.tableName,
+        WebSocketExecutionGuardTable: executionGuardTable.tableName,
+        GameSourceBucket: gameSourceBucket.bucketName,
+        TestResultBucket: reports.bucketName,
+        DEFAULT_PHASE_MAX_ATTEMPTS: '3',
+      },
+    });
+    logicalId(commandFn, 'StatefulGameCommandFunction');
+    commandFn.role?.addManagedPolicy(
+      iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicDurableExecutionRolePolicy'),
+    );
+    const commandLiveAlias = new lambda.Alias(this, 'StatefulGameCommandLiveAlias', {
+      aliasName: 'live',
+      version: commandFn.currentVersion,
+    });
+
+    const wsFn = new lambda.Function(this, 'StatefulGameWebSocketHandlerFunction', {
+      code: statefulCode,
+      handler: 'game_ws_handler.app.lambda_handler',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 512,
+      timeout: Duration.seconds(29),
+      tracing: lambda.Tracing.ACTIVE,
+      layers: [statefulLayer],
+      environment: {
+        ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
+        GraderConfigTable: graderConfigTable.tableName,
+        WebSocketThrottleTable: throttleTable.tableName,
+        WebSocketExecutionGuardTable: executionGuardTable.tableName,
+        GameCommandFunctionArn: commandLiveAlias.functionArn,
+      },
+    });
+    logicalId(wsFn, 'StatefulGameWebSocketHandlerFunction');
+
+    const configFn = new lambda.Function(this, 'GraderConfigFunction', {
+      code: statefulCode,
+      handler: 'grader_config_handler.app.lambda_handler',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 256,
+      timeout: Duration.seconds(29),
+      tracing: lambda.Tracing.ACTIVE,
+      layers: [statefulLayer],
+      environment: {
+        GraderConfigTable: graderConfigTable.tableName,
+        GameSourceTable: gameSourceTable.tableName,
+        ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
+        SecretHash: Fn.ref('SecretHash'),
+      },
+    });
+    logicalId(configFn, 'GraderConfigFunction');
+    graderConfigTable.grantReadWriteData(configFn);
+    gameSourceTable.grantReadData(configFn);
+    tables.ApiKeyLookupTable.grantReadData(configFn);
+
+    api.root.resourceForPath('/grader-options').addMethod(
+      'GET',
+      new apigateway.LambdaIntegration(configFn),
+      { apiKeyRequired: true },
+    );
+    const adminConfigResource = keyApi.root.resourceForPath('/admin/grader-config');
+    adminConfigResource.addMethod('GET', new apigateway.LambdaIntegration(configFn), {
+      apiKeyRequired: false,
+    });
+    adminConfigResource.addMethod('POST', new apigateway.LambdaIntegration(configFn), {
+      apiKeyRequired: false,
+    });
+
+    const wsApi = new apigatewayv2.WebSocketApi(this, 'GameWebSocketApi', {
+      apiName: `${this.stackName}-game-ws`,
+      routeSelectionExpression: '$request.body.action',
+      connectRouteOptions: {
+        integration: new apigatewayv2Integrations.WebSocketLambdaIntegration('GameWsConnect', wsFn),
+      },
+      disconnectRouteOptions: {
+        integration: new apigatewayv2Integrations.WebSocketLambdaIntegration('GameWsDisconnect', wsFn),
+      },
+      defaultRouteOptions: {
+        integration: new apigatewayv2Integrations.WebSocketLambdaIntegration('GameWsDefault', wsFn),
+      },
+    });
+    const wsStage = new apigatewayv2.WebSocketStage(this, 'GameWebSocketStage', {
+      webSocketApi: wsApi,
+      stageName: 'ws',
+      autoDeploy: true,
+    });
+
+    const wsManagementEndpoint = `https://${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}/ws`;
+    commandFn.addEnvironment('WS_MANAGEMENT_ENDPOINT', wsManagementEndpoint);
+    wsFn.addEnvironment('WS_MANAGEMENT_ENDPOINT', wsManagementEndpoint);
+
+    tables.ApiKeyLookupTable.grantReadData(wsFn);
+    graderConfigTable.grantReadData(wsFn);
+    throttleTable.grantReadWriteData(wsFn);
+    executionGuardTable.grantReadWriteData(wsFn);
+    commandLiveAlias.grantInvoke(wsFn);
+    wsApi.grantManageConnections(wsFn);
+
+    tables.AwsAccountTable.grantReadData(commandFn);
+    gameSourceTable.grantReadData(commandFn);
+    graderConfigTable.grantReadData(commandFn);
+    gameSourceBucket.grantRead(commandFn);
+    taskStateTable.grantReadWriteData(commandFn);
+    tables.PassedTestTable.grantReadWriteData(commandFn);
+    tables.FailedTestTable.grantReadWriteData(commandFn);
+    executionGuardTable.grantReadWriteData(commandFn);
+    reports.grantReadWrite(commandFn);
+    wsApi.grantManageConnections(commandFn);
+
+    const seedBackendConfigs: Array<{
+      constructId: string;
+      id: string;
+      label: string;
+      description: string;
+      order: string;
+    }> = [
+      {
+        constructId: 'SeedBackendCsharp',
+        id: 'csharp',
+        label: 'Classic AWS Lab (C# Stateless)',
+        description: 'Instant AWS resource verification tasks',
+        order: '1',
+      },
+      {
+        constructId: 'SeedBackendPython',
+        id: 'python',
+        label: 'Stateful CloudFormation Lab (Python)',
+        description: 'Multi-phase setup, solve, check, and auto-cleanup',
+        order: '2',
+      },
+    ];
+    for (const backend of seedBackendConfigs) {
+      const seedBackendCall: cr.AwsSdkCall = {
+        service: 'DynamoDB',
+        action: 'putItem',
+        parameters: {
+          TableName: graderConfigTable.tableName,
+          Item: {
+            kind: { S: 'BACKEND' },
+            id: { S: backend.id },
+            enabled: { BOOL: true },
+            label: { S: backend.label },
+            description: { S: backend.description },
+            order: { N: backend.order },
+          },
+          ConditionExpression: 'attribute_not_exists(kind)',
+        },
+        physicalResourceId: cr.PhysicalResourceId.of(backend.constructId),
+        ignoreErrorCodesMatching: 'ConditionalCheckFailedException',
+      };
+      new cr.AwsCustomResource(this, backend.constructId, {
+        onCreate: seedBackendCall,
+        onUpdate: seedBackendCall,
+        installLatestAwsSdk: false,
+        policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
+          resources: [graderConfigTable.tableArn],
+        }),
+      });
+    }
+
+    if (deploySampleRules) {
+      const sampleS3Uri = `s3://${gameSourceBucket.bucketName}/sources/sample.zip`;
+      const sampleUpload = new deployment.BucketDeployment(this, 'StatefulSampleRulesDeployment', {
+        sources: [deployment.Source.asset(join(assetRoot, 'stateful-sample-assets'))],
+        destinationBucket: gameSourceBucket,
+        destinationKeyPrefix: 'sources',
+        prune: false,
+      });
+
+      const seedGameSourceCall: cr.AwsSdkCall = {
+        service: 'DynamoDB',
+        action: 'putItem',
+        parameters: {
+          TableName: gameSourceTable.tableName,
+          Item: {
+            game: { S: 'sample' },
+            source: { S: sampleS3Uri },
+          },
+          ConditionExpression: 'attribute_not_exists(game)',
+        },
+        physicalResourceId: cr.PhysicalResourceId.of('SeedSampleGameSource'),
+        ignoreErrorCodesMatching: 'ConditionalCheckFailedException',
+      };
+      const seedGameSource = new cr.AwsCustomResource(this, 'SeedSampleGameSource', {
+        onCreate: seedGameSourceCall,
+        onUpdate: seedGameSourceCall,
+        installLatestAwsSdk: false,
+        policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
+          resources: [gameSourceTable.tableArn],
+        }),
+      });
+      seedGameSource.node.addDependency(sampleUpload);
+
+      const seedGraderConfigCall: cr.AwsSdkCall = {
+        service: 'DynamoDB',
+        action: 'putItem',
+        parameters: {
+          TableName: graderConfigTable.tableName,
+          Item: {
+            kind: { S: 'PYTHON_SOURCE' },
+            id: { S: 'sample' },
+            enabled: { BOOL: true },
+            source: { S: sampleS3Uri },
+            label: { S: 'AWS Sample Pack' },
+            description: { S: 'Built-in public stateful AWS sample tasks' },
+            order: { N: '5' },
+            startsAt: { S: '' },
+            endsAt: { S: '' },
+            allowedEmails: { L: [] },
+          },
+          ConditionExpression: 'attribute_not_exists(kind)',
+        },
+        physicalResourceId: cr.PhysicalResourceId.of('SeedSampleGraderConfig'),
+        ignoreErrorCodesMatching: 'ConditionalCheckFailedException',
+      };
+      const seedGraderConfig = new cr.AwsCustomResource(this, 'SeedSampleGraderConfig', {
+        onCreate: seedGraderConfigCall,
+        onUpdate: seedGraderConfigCall,
+        installLatestAwsSdk: false,
+        policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
+          resources: [graderConfigTable.tableArn],
+        }),
+      });
+      seedGraderConfig.node.addDependency(sampleUpload);
+    }
+
+    for (const [name, value] of Object.entries({
+      GameWebSocketUrl: wsStage.url,
+      GameSourceBucketName: gameSourceBucket.bucketName,
+      TaskStateTableName: taskStateTable.tableName,
+      GameSourceTableName: gameSourceTable.tableName,
+      GraderConfigTableName: graderConfigTable.tableName,
+      GraderOptionsEndpoint: `${api.url}grader-options`,
+      AdminGraderConfigEndpoint: `${keyApi.url}admin/grader-config`,
+    })) {
+      new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
+    }
+
+    return new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`);
   }
 
   private addScheduler(grader: lambda.Function, table: dynamodb.ITable): void {

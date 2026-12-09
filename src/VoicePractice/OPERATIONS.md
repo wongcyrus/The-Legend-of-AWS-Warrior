@@ -1,6 +1,6 @@
 # Voice practice backend
 
-Node.js 22 Lambda: `index.handler`. Package this directory including production dependencies. Run `npm test` here, `npm test --prefix ../VoiceAgent` for the agent, and `python3 -m unittest discover -s tests -p test_voice_deployment.py` from the repository root. Tests use no live AWS services.
+Node.js 22 Lambda: `index.handler`. Package this directory including production dependencies (handled automatically by `cdk/scripts/build.mjs --voice`). Run `npm test` here, `npm test --prefix ../VoiceAgent` for the agent, and `npm test --prefix ../../cdk` for CDK infrastructure checks. Tests use no live AWS services.
 
 ## Authored reading and grading
 

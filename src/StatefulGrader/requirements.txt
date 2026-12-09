@@ -1,0 +1,9 @@
+boto3
+aws-durable-execution-sdk-python~=1.7
+pytest
+pytest-html
+pytest-timeout
+Jinja2
+PyYAML
+cfn-lint
+names_generator
