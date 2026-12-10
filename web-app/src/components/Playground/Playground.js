@@ -1,6 +1,7 @@
 import React, { Component } from "react";
 import { Dropdown } from "react-bootstrap";
 import Aws from "../../lib/Aws";
+import { renderMarkdown } from "../../lib/markdown";
 import { wsUrl, statefulGameId } from "../../Constant";
 import Spinner from "react-bootstrap/Spinner";
 
@@ -87,10 +88,9 @@ class Playground extends Component {
     });
   };
 
-  _loadTasksForSelection = (backend, source) => {
+  _loadTasksForSelection = (backend, source, keepStatus = "") => {
     this.setState({ selectedItem: null, testResult: null, dropdownData: [] });
     if (backend === "python" && this._resolvedWsUrl()) {
-      const keepStatus = arguments[2] || "";
       this.setState({ loading: true, wsStatus: keepStatus || `Loading stateful tasks (${source})...` });
       this._sendStatefulWsCommand({ action: "accessible-list", game: source }, 30000)
         .then((data) => {
@@ -152,7 +152,8 @@ class Playground extends Component {
 
   componentDidMount() {
     const aws = new Aws();
-    const optionsUrl = aws.getApiUrl("grader-options");
+    const shouldCheck = this.props.checkGraderOptions ?? Boolean(wsUrl);
+    const optionsUrl = shouldCheck ? aws.getApiUrl("grader-options") : null;
     if (optionsUrl && localStorage.getItem("api_key")) {
       fetch(optionsUrl, {
         headers: { "x-api-key": localStorage.getItem("api_key") },
@@ -398,7 +399,15 @@ class Playground extends Component {
           <div>
             <h3>Details</h3>
             <p>Name: {selectedItemDetails.name}</p>
-            <p>Instruction: {selectedItemDetails.instruction}</p>
+            <div>
+              <strong>Instruction:</strong>
+              <div
+                className="task-markdown"
+                dangerouslySetInnerHTML={{
+                  __html: renderMarkdown(selectedItemDetails.instruction),
+                }}
+              />
+            </div>
             <button onClick={this.handleTestButtonClick} className="btn btn-primary" disabled={loading}>Test</button>
             {this.state.selectedBackend === "python" && (
               <>

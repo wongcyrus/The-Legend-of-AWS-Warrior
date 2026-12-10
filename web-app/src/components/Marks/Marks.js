@@ -1,8 +1,12 @@
 import React, { Component } from "react";
 import Table from "react-bootstrap/Table";
 import Button from "react-bootstrap/Button";
+import Dropdown from "react-bootstrap/Dropdown";
 import Aws from "../../lib/Aws";
-import { wsUrl } from "../../Constant";
+import { wsUrl, statefulGameId } from "../../Constant";
+
+const BACKEND_STORAGE_KEY = "aws-warrior:backend";
+const SOURCE_STORAGE_KEY = "aws-warrior:python-source";
 
 class Marks extends Component {
   constructor(props) {
@@ -16,6 +20,11 @@ class Marks extends Component {
       resetting: false,
       resetMessage: "",
       enabledBackends: null,
+      backends: [],
+      selectedBackend:
+        localStorage.getItem(BACKEND_STORAGE_KEY) || (wsUrl ? "python" : "csharp"),
+      selectedSource:
+        localStorage.getItem(SOURCE_STORAGE_KEY) || statefulGameId || "sample",
     };
   }
   componentDidMount() {
@@ -36,12 +45,68 @@ class Marks extends Component {
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.backends)) {
-          this.setState({ enabledBackends: data.backends.map((b) => b.id) });
+          const enabledBackends = data.backends.map((b) => b.id);
+          const selectedBackend = enabledBackends.includes(this.state.selectedBackend)
+            ? this.state.selectedBackend
+            : (data.defaultBackend && enabledBackends.includes(data.defaultBackend)
+                ? data.defaultBackend
+                : enabledBackends[0] || this.state.selectedBackend);
+          const pyBackend = data.backends.find((b) => b.id === "python");
+          const sources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
+          const selectedSource = sources.some((s) => s.id === this.state.selectedSource)
+            ? this.state.selectedSource
+            : (data.defaultSource && sources.some((s) => s.id === data.defaultSource)
+                ? data.defaultSource
+                : sources[0]?.id || this.state.selectedSource);
+          if (enabledBackends.length > 0) {
+            localStorage.setItem(BACKEND_STORAGE_KEY, selectedBackend);
+          }
+          if (selectedSource) {
+            localStorage.setItem(SOURCE_STORAGE_KEY, selectedSource);
+          }
+          this.setState({
+            enabledBackends,
+            backends: data.backends,
+            selectedBackend,
+            selectedSource,
+          });
         }
       })
       .catch(() => {
         // Keep default buttons visible if grader-options is unavailable.
       });
+  };
+
+  handleBackendChange = (backendId) => {
+    if (!backendId) return;
+    const chosen = this.state.backends.find((b) => b.id === backendId);
+    const sources =
+      chosen?.id === "python" && Array.isArray(chosen.sources) ? chosen.sources : [];
+    const nextSource = sources.some((s) => s.id === this.state.selectedSource)
+      ? this.state.selectedSource
+      : (sources[0]?.id || this.state.selectedSource);
+    localStorage.setItem(BACKEND_STORAGE_KEY, backendId);
+    if (nextSource) {
+      localStorage.setItem(SOURCE_STORAGE_KEY, nextSource);
+    }
+    this.setState({ selectedBackend: backendId, selectedSource: nextSource });
+  };
+
+  handleSourceChange = (sourceId) => {
+    if (!sourceId) return;
+    localStorage.setItem(SOURCE_STORAGE_KEY, sourceId);
+    this.setState({ selectedSource: sourceId });
+  };
+
+  _matchesSelectedMode = (testName) => {
+    const name = String(testName || "");
+    if (this.state.selectedBackend === "python") {
+      return name.startsWith(`stateful:${this.state.selectedSource}:`);
+    }
+    if (this.state.selectedBackend === "csharp") {
+      return !name.startsWith("stateful:");
+    }
+    return true;
   };
 
   loadMarks = () => {
@@ -155,14 +220,70 @@ class Marks extends Component {
   };
 
   render() {
-    const { testResults, theLastFailedTest, enabledBackends } = this.state;
+    const {
+      testResults,
+      theLastFailedTest,
+      enabledBackends,
+      backends,
+      selectedBackend,
+      selectedSource,
+    } = this.state;
     const showClassic = enabledBackends === null || enabledBackends.includes("csharp");
     const showV2 = enabledBackends === null || enabledBackends.length > 0;
+    const pyBackend = backends.find((b) => b.id === "python");
+    const pySources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
+    const showBackendPicker = backends.length > 1;
+    const showSourcePicker =
+      selectedBackend === "python" &&
+      (pySources.length > 1 || (showBackendPicker && pySources.length > 0));
+    const displayedResults =
+      backends.length > 0
+        ? testResults.filter((result) => this._matchesSelectedMode(result.test))
+        : testResults;
+    const totalMarks = displayedResults.reduce(
+      (sum, result) => sum + (Number(result.mark) || 0),
+      0
+    );
+
     return (
       <div>
         <h2>Your Marks</h2>
         {this.state.error && <p role="alert">{this.state.error}</p>}
         {this.state.resetMessage && <p role="status">{this.state.resetMessage}</p>}
+        {(showBackendPicker || showSourcePicker) && (
+          <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+            {showBackendPicker && (
+              <Dropdown onSelect={this.handleBackendChange}>
+                <Dropdown.Toggle variant="secondary" id="marks-dropdown-backend">
+                  Grader Backend:{" "}
+                  {backends.find((b) => b.id === selectedBackend)?.label || selectedBackend}
+                </Dropdown.Toggle>
+                <Dropdown.Menu>
+                  {backends.map((b) => (
+                    <Dropdown.Item key={b.id} eventKey={b.id} active={b.id === selectedBackend}>
+                      {b.label || b.id}
+                    </Dropdown.Item>
+                  ))}
+                </Dropdown.Menu>
+              </Dropdown>
+            )}
+            {showSourcePicker && (
+              <Dropdown onSelect={this.handleSourceChange}>
+                <Dropdown.Toggle variant="info" id="marks-dropdown-source">
+                  Stateful Lab Pack:{" "}
+                  {pySources.find((s) => s.id === selectedSource)?.label || selectedSource}
+                </Dropdown.Toggle>
+                <Dropdown.Menu>
+                  {pySources.map((s) => (
+                    <Dropdown.Item key={s.id} eventKey={s.id} active={s.id === selectedSource}>
+                      {s.label || s.id}
+                    </Dropdown.Item>
+                  ))}
+                </Dropdown.Menu>
+              </Dropdown>
+            )}
+          </div>
+        )}
         {process.env.REACT_APP_EXAM_MODE === "true" ? (
           <a className="btn btn-primary" href="/playground">
             Go to Tasks
@@ -207,7 +328,9 @@ class Marks extends Component {
             </p>
           </>
         )}
-        <h3>The Passed Test</h3>
+        <h3>
+          The Passed Test ({displayedResults.length} &middot; Total Marks: {totalMarks})
+        </h3>
         <Table striped bordered hover>
           <thead>
             <tr>
@@ -217,7 +340,7 @@ class Marks extends Component {
             </tr>
           </thead>
           <tbody>
-            {testResults.map((result, index) => (
+            {displayedResults.map((result, index) => (
               <tr key={index}>
                 <td>{result.test}</td>
                 <td>{result.mark}</td>

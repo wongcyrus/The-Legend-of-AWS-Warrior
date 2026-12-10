@@ -4,6 +4,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from '../v2/api.js';
+import { renderMarkdown } from '../v2/markdown.js';
 import { clearShot } from '../v2/monsters.js';
 import { createRenderer, WebGLUnavailableError } from '../v2/renderer.js';
 import { findMeleeTargets, findMovementBlockers, MELEE_RANGE } from '../v2/combat.js';
@@ -1044,4 +1045,41 @@ test('GameApi surfaces WS setup failure without saving a broken quest and suppor
   assert.equal(skipRes.status, 'OK');
   assert.equal(sent.at(-1).action, 'skip');
   assert.equal(sent.at(-1).task_id, '101_rds');
+});
+
+test('renderMarkdown formats task instructions safely without breaking snake_case identifiers', () => {
+  const md = [
+    '# Create an Amazon SQS Queue',
+    '',
+    'Create a queue named `aws-game_test_123` with **Standard** type and `visibility_timeout` = *30s*.',
+    '',
+    '## Steps',
+    '1. Open [AWS Console](https://console.aws.amazon.com/sqs/)',
+    '2. Run command:',
+    '',
+    '```bash',
+    'aws sqs create-queue --queue-name aws-game_test_123',
+    '```',
+    '',
+    '| Key | Value |',
+    '| --- | --- |',
+    '| DelaySeconds | `0` |',
+    '',
+    '- <script>alert(1)</script>',
+    '- [bad](javascript:alert(1))',
+  ].join('\n');
+
+  const html = renderMarkdown(md);
+  assert.match(html, /<h1>Create an Amazon SQS Queue<\/h1>/);
+  assert.match(html, /<h2>Steps<\/h2>/);
+  assert.match(html, /<code>aws-game_test_123<\/code>/);
+  assert.doesNotMatch(html, /<em>test<\/em>/);
+  assert.match(html, /<strong>Standard<\/strong>/);
+  assert.match(html, /<em>30s<\/em>/);
+  assert.match(html, /<a href="https:\/\/console\.aws\.amazon\.com\/sqs\/" target="_blank" rel="noopener noreferrer">AWS Console<\/a>/);
+  assert.match(html, /<pre><code class="language-bash">aws sqs create-queue --queue-name aws-game_test_123<\/code><\/pre>/);
+  assert.match(html, /<table><thead><tr><th>Key<\/th><th>Value<\/th><\/tr><\/thead><tbody><tr><td>DelaySeconds<\/td><td><code>0<\/code><\/td><\/tr><\/tbody><\/table>/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /javascript:/);
 });

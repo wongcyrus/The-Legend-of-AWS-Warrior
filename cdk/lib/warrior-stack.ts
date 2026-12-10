@@ -311,8 +311,28 @@ export class WarriorStack extends Stack {
       resource.cfnOptions.deletionPolicy = definition.DeletionPolicy;
       resource.cfnOptions.updateReplacePolicy = definition.UpdateReplacePolicy;
       resource.cfnOptions.metadata = definition.Metadata;
-      if (definition.DependsOn) resource.addOverride('DependsOn', definition.DependsOn);
+      if (name === 'VoiceAgentLogGroup') {
+        resource.addOverride('DependsOn', ['VoiceLogConfiguratorLogGroup', 'VoiceLogConfiguratorLogPolicy']);
+      } else if (definition.DependsOn) {
+        resource.addOverride('DependsOn', definition.DependsOn);
+      }
     }
+    const logPolicy = new CfnResource(this, 'VoiceLogConfiguratorLogPolicy', {
+      type: 'AWS::IAM::Policy',
+      properties: {
+        PolicyName: 'VoiceLogConfiguratorLogs',
+        Roles: [{ Ref: 'VoiceLogConfiguratorRole' }],
+        PolicyDocument: {
+          Version: '2012-10-17',
+          Statement: [{
+            Effect: 'Allow',
+            Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+            Resource: { 'Fn::Sub': 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${VoiceLogConfigurator}:*' },
+          }],
+        },
+      },
+    });
+    logPolicy.overrideLogicalId('VoiceLogConfiguratorLogPolicy');
     const config = resources.VoicePracticeFunction.Properties;
     const policies = config.Policies as { Statement: Record<string, unknown>[] }[];
     const role = new CfnResource(this, 'VoicePracticeRole', {
@@ -352,6 +372,22 @@ export class WarriorStack extends Stack {
     });
     fn.overrideLogicalId('VoicePracticeFunction');
     fn.addOverride('DependsOn', ['VoiceAgentLogGroup']);
+    const selfInvokePolicy = new CfnResource(this, 'VoicePracticeSelfInvokePolicy', {
+      type: 'AWS::IAM::Policy',
+      properties: {
+        PolicyName: 'VoicePracticeSelfInvoke',
+        Roles: [role.ref],
+        PolicyDocument: {
+          Version: '2012-10-17',
+          Statement: [{
+            Effect: 'Allow',
+            Action: 'lambda:InvokeFunction',
+            Resource: fn.getAtt('Arn'),
+          }],
+        },
+      },
+    });
+    selfInvokePolicy.overrideLogicalId('VoicePracticeSelfInvokePolicy');
     new lambda.CfnEventInvokeConfig(this, 'VoiceAsyncConfig', {
       functionName: fn.ref, qualifier: '$LATEST',
       maximumEventAgeInSeconds: 300, maximumRetryAttempts: 1,

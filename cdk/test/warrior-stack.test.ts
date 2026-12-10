@@ -171,6 +171,30 @@ test('voice deployment uses CDK assets and preserves encryption, async failures 
     method.Properties.HttpMethod !== 'OPTIONS' &&
     JSON.stringify(method.Properties.Integration).includes('VoicePracticeFunction')).length, 2);
   assert.ok(!JSON.stringify(json).includes('voice-agent-not-configured'));
+  template.hasResourceProperties('AWS::IAM::Policy', {
+    PolicyName: 'VoicePracticeSelfInvoke',
+    Roles: [{ Ref: 'VoicePracticeRole' }],
+    PolicyDocument: {
+      Statement: [{
+        Effect: 'Allow',
+        Action: 'lambda:InvokeFunction',
+        Resource: { 'Fn::GetAtt': ['VoicePracticeFunction', 'Arn'] },
+      }],
+    },
+  });
+  assert.ok(!JSON.stringify(json.Resources.VoicePracticeRole).includes('VoicePracticeFunction-*'));
+  template.hasResourceProperties('AWS::IAM::Policy', {
+    PolicyName: 'VoiceLogConfiguratorLogs',
+    Roles: [{ Ref: 'VoiceLogConfiguratorRole' }],
+    PolicyDocument: {
+      Statement: [{
+        Effect: 'Allow',
+        Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+        Resource: { 'Fn::Sub': 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${VoiceLogConfigurator}:*' },
+      }],
+    },
+  });
+  assert.ok(!JSON.stringify(json.Resources.VoiceLogConfiguratorRole).includes('VoiceLogConfigurator-*'));
 });
 
 test('scheduler scans the deployed table and preserves pagination through grading', () => {

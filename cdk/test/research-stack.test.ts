@@ -20,6 +20,12 @@ test('research stack isolates an IAM Gateway, pinned official-domain connector a
   assert.equal(create.parameters.targetConfiguration.mcp.connector.source.version, '1.1.0');
   assert.deepEqual(create.parameters.targetConfiguration.mcp.connector.configurations[0].parameterValues.domainFilter.include,
     ['docs.aws.amazon.com', 'aws.amazon.com']);
+  const updateStr = JSON.stringify(custom.Update);
+  const deleteStr = JSON.stringify(custom.Delete);
+  assert.ok(updateStr.includes('updateGatewayTarget') && updateStr.includes('\\"targetId\\"'));
+  assert.ok(!updateStr.includes('targetIdentifier'));
+  assert.ok(deleteStr.includes('deleteGatewayTarget') && deleteStr.includes('\\"targetId\\"'));
+  assert.ok(!deleteStr.includes('targetIdentifier'));
   const policies = template.findResources('AWS::IAM::ManagedPolicy');
   const caller = Object.values(policies)[0].Properties;
   assert.equal(caller.Roles, undefined);

@@ -61,12 +61,12 @@ export class ResearchStack extends Stack {
       },
       onUpdate: {
         service: '@aws-sdk/client-bedrock-agentcore-control', action: 'updateGatewayTarget',
-        parameters: { ...parameters, targetIdentifier: new cr.PhysicalResourceIdReference() },
+        parameters: { ...parameters, targetId: new cr.PhysicalResourceIdReference() },
         outputPaths: ['targetId'],
       },
       onDelete: {
         service: '@aws-sdk/client-bedrock-agentcore-control', action: 'deleteGatewayTarget',
-        parameters: { gatewayIdentifier: gateway.attrGatewayIdentifier, targetIdentifier: new cr.PhysicalResourceIdReference() },
+        parameters: { gatewayIdentifier: gateway.attrGatewayIdentifier, targetId: new cr.PhysicalResourceIdReference() },
       },
       policy: cr.AwsCustomResourcePolicy.fromStatements([new iam.PolicyStatement({
         actions: [

@@ -431,13 +431,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
                   "Fn::Sub": "${VoiceAgentRuntime.AgentRuntimeArn}/runtime-endpoint/live"
                 }
               ]
-            },
-            {
-              "Effect": "Allow",
-              "Action": "lambda:InvokeFunction",
-              "Resource": {
-                "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-VoicePracticeFunction-*"
-              }
             }
           ]
         }
@@ -659,17 +652,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
                 ],
                 "Resource": {
                   "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${VoiceAgentRuntime.AgentRuntimeId}-*"
-                }
-              },
-              {
-                "Effect": "Allow",
-                "Action": [
-                  "logs:CreateLogGroup",
-                  "logs:CreateLogStream",
-                  "logs:PutLogEvents"
-                ],
-                "Resource": {
-                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-VoiceLogConfigurator-*"
                 }
               }
             ]

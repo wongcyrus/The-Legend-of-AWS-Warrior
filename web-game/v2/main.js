@@ -28,6 +28,7 @@ import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { SoundEffects } from "./audio.js?v=20261030-male-tts-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
+import { renderMarkdown } from "./markdown.js?v=20261210-markdown-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -2160,8 +2161,15 @@ class Game {
     this.dodge.remaining = 0;
     const dialog = document.getElementById("task-dialog");
     const content = document.getElementById("task-instructions");
-    if (content.textContent !== text || dialog.dataset.kind !== kind) {
-      content.textContent = text;
+    if (content.dataset.rawText !== text || dialog.dataset.kind !== kind) {
+      content.dataset.rawText = text;
+      if (kind === "task") {
+        content.innerHTML = renderMarkdown(text);
+        content.classList.add("is-markdown");
+      } else {
+        content.textContent = text;
+        content.classList.remove("is-markdown");
+      }
       content.scrollTop = 0;
     }
     dialog.dataset.kind = kind;

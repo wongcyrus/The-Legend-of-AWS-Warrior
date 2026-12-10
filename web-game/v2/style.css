@@ -140,6 +140,25 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .task-dialog h2 { margin: 0; overflow-wrap: anywhere; max-height: 15vh; overflow-y: auto; flex-shrink: 0; }
 .task-dialog .eyebrow, .task-dialog > p, .task-dialog .dialog-actions { flex-shrink: 0; margin: 0; }
 .task-instructions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.8; }
+.task-instructions.is-markdown { white-space: normal; font-size: 15px; line-height: 1.7; color: #e2eee7; }
+.task-instructions.is-markdown > :first-child { margin-top: 0; }
+.task-instructions.is-markdown > :last-child { margin-bottom: 0; }
+.task-instructions.is-markdown h1 { font-size: 20px; color: #ffd381; margin: 14px 0 8px; border-bottom: 1px solid rgba(116, 147, 139, 0.35); padding-bottom: 4px; }
+.task-instructions.is-markdown h2 { font-size: 17px; color: #9be8d8; margin: 14px 0 6px; }
+.task-instructions.is-markdown h3, .task-instructions.is-markdown h4 { font-size: 15px; color: #f1f6f3; margin: 12px 0 4px; }
+.task-instructions.is-markdown p { font-size: 15px; line-height: 1.7; color: #dce8e2; margin: 8px 0; }
+.task-instructions.is-markdown ul, .task-instructions.is-markdown ol { margin: 8px 0; padding-left: 22px; color: #dce8e2; }
+.task-instructions.is-markdown li { margin: 4px 0; }
+.task-instructions.is-markdown code { background: #0f272c; color: #ffd381; padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(116, 147, 139, 0.4); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+.task-instructions.is-markdown pre { background: #09181b; border: 1px solid #35544d; border-radius: 6px; padding: 12px 14px; overflow-x: auto; margin: 10px 0; line-height: 1.5; }
+.task-instructions.is-markdown pre code { background: none; border: none; padding: 0; color: #c7f0dc; font-size: 13px; }
+.task-instructions.is-markdown blockquote { margin: 10px 0; padding: 6px 12px; border-left: 3px solid #ffb454; background: rgba(15, 39, 44, 0.6); }
+.task-instructions.is-markdown hr { border: none; border-top: 1px solid rgba(116, 147, 139, 0.35); margin: 14px 0; }
+.task-instructions.is-markdown a { color: #7cd4ff; }
+.task-instructions.is-markdown .md-table-wrap { overflow-x: auto; margin: 10px 0; }
+.task-instructions.is-markdown table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.task-instructions.is-markdown th, .task-instructions.is-markdown td { padding: 8px 10px; border: 1px solid #456860; text-align: left; vertical-align: top; }
+.task-instructions.is-markdown thead { background: #0f272c; color: #ffd381; }
 .combat-manual-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .manual-table { overflow-x: auto; }
 .manual-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
