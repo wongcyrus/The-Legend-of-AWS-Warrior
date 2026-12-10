@@ -9,23 +9,28 @@ test('research stack isolates an IAM Gateway, pinned official-domain connector a
   const stack = new ResearchStack(app, 'Research', { env: { account: '111111111111', region: 'us-east-1' } });
   const template = Template.fromStack(stack);
   template.resourceCountIs('AWS::BedrockAgentCore::Gateway', 1);
-  template.resourceCountIs('Custom::AWS', 1);
+  template.resourceCountIs('AWS::BedrockAgentCore::GatewayTarget', 1);
+  template.resourceCountIs('Custom::AWS', 0);
+  template.resourceCountIs('AWS::Lambda::Function', 0);
   template.resourceCountIs('AWS::BedrockAgentCore::Runtime', 0);
   template.resourceCountIs('AWS::DynamoDB::Table', 0);
   template.hasResourceProperties('AWS::BedrockAgentCore::Gateway', { AuthorizerType: 'AWS_IAM', ProtocolType: 'MCP' });
+  template.hasResourceProperties('AWS::BedrockAgentCore::GatewayTarget', {
+    Name: 'official-aws',
+    CredentialProviderConfigurations: [{ CredentialProviderType: 'GATEWAY_IAM_ROLE' }],
+    TargetConfiguration: {
+      Mcp: {
+        Connector: {
+          Source: { ConnectorId: 'web-answer' },
+          Configurations: [{
+            Name: 'WebAnswer',
+            ParameterValues: { domainFilter: { include: ['docs.aws.amazon.com', 'aws.amazon.com'] } },
+          }],
+        },
+      },
+    },
+  });
   const json = template.toJSON();
-  const custom = Object.values(template.findResources('Custom::AWS'))[0].Properties;
-  const create = JSON.parse(custom.Create['Fn::Join'][1].filter((item: unknown) => typeof item === 'string').join(''));
-  assert.equal(create.action, 'createGatewayTarget');
-  assert.equal(create.parameters.targetConfiguration.mcp.connector.source.version, '1.1.0');
-  assert.deepEqual(create.parameters.targetConfiguration.mcp.connector.configurations[0].parameterValues.domainFilter.include,
-    ['docs.aws.amazon.com', 'aws.amazon.com']);
-  const updateStr = JSON.stringify(custom.Update);
-  const deleteStr = JSON.stringify(custom.Delete);
-  assert.ok(updateStr.includes('updateGatewayTarget') && updateStr.includes('\\"targetId\\"'));
-  assert.ok(!updateStr.includes('targetIdentifier'));
-  assert.ok(deleteStr.includes('deleteGatewayTarget') && deleteStr.includes('\\"targetId\\"'));
-  assert.ok(!deleteStr.includes('targetIdentifier'));
   const policies = template.findResources('AWS::IAM::ManagedPolicy');
   const caller = Object.values(policies)[0].Properties;
   assert.equal(caller.Roles, undefined);

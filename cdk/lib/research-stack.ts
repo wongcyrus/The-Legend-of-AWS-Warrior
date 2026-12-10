@@ -1,4 +1,4 @@
-import { CfnOutput, Stack, StackProps, aws_bedrockagentcore as agentcore, aws_iam as iam, custom_resources as cr } from 'aws-cdk-lib';
+import { CfnOutput, Stack, StackProps, aws_bedrockagentcore as agentcore, aws_iam as iam } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 
 export class ResearchStack extends Stack {
@@ -36,14 +36,14 @@ export class ResearchStack extends Stack {
       ],
     });
     servicePolicy.attachToRole(role);
-    const parameters = {
+    const target = new agentcore.CfnGatewayTarget(this, 'OfficialAwsWebAnswer', {
       name: 'official-aws',
       gatewayIdentifier: gateway.attrGatewayIdentifier,
       credentialProviderConfigurations: [{ credentialProviderType: 'GATEWAY_IAM_ROLE' }],
       targetConfiguration: {
         mcp: {
           connector: {
-            source: { connectorId: 'web-answer', version: '1.1.0' },
+            source: { connectorId: 'web-answer' },
             configurations: [{
               name: 'WebAnswer',
               parameterValues: { domainFilter: { include: ['docs.aws.amazon.com', 'aws.amazon.com'] } },
@@ -51,30 +51,6 @@ export class ResearchStack extends Stack {
           },
         },
       },
-    };
-    // CloudFormation ConnectorSource lacks Version; the control API supports pinning.
-    const target = new cr.AwsCustomResource(this, 'OfficialAwsWebAnswer', {
-      onCreate: {
-        service: '@aws-sdk/client-bedrock-agentcore-control', action: 'createGatewayTarget', parameters,
-        physicalResourceId: cr.PhysicalResourceId.fromResponse('targetId'),
-        outputPaths: ['targetId'],
-      },
-      onUpdate: {
-        service: '@aws-sdk/client-bedrock-agentcore-control', action: 'updateGatewayTarget',
-        parameters: { ...parameters, targetId: new cr.PhysicalResourceIdReference() },
-        outputPaths: ['targetId'],
-      },
-      onDelete: {
-        service: '@aws-sdk/client-bedrock-agentcore-control', action: 'deleteGatewayTarget',
-        parameters: { gatewayIdentifier: gateway.attrGatewayIdentifier, targetId: new cr.PhysicalResourceIdReference() },
-      },
-      policy: cr.AwsCustomResourcePolicy.fromStatements([new iam.PolicyStatement({
-        actions: [
-          'bedrock-agentcore:CreateGatewayTarget', 'bedrock-agentcore:UpdateGatewayTarget', 'bedrock-agentcore:DeleteGatewayTarget',
-        ],
-        resources: [gateway.attrGatewayArn],
-      })]),
-      installLatestAwsSdk: true,
     });
     target.node.addDependency(servicePolicy);
 
