@@ -240,11 +240,22 @@ export class GameApi {
       if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
       if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
       const reportUrl = typeof data.report_url === "string" ? data.report_url.trim() : "";
+      const metaFields = {
+        ...(data.title ? { title: data.title } : {}),
+        ...(data.category ? { category: data.category } : {}),
+        ...(data.task_type ? { taskType: data.task_type } : {}),
+        ...(data.difficulty ? { difficulty: data.difficulty } : {}),
+        ...(data.estimated_minutes ? { estimatedMinutes: data.estimated_minutes } : {}),
+        ...(data.setup_seconds_estimate ? { setupSecondsEstimate: data.setup_seconds_estimate } : {}),
+        ...(Array.isArray(data.services) && data.services.length ? { services: data.services } : {}),
+        ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills } : {}),
+      };
       if (data.status === "FAILED" && ["check", "challenge"].includes(data.current_phase) && data.task_id && data.task_description) {
         const resumed = {
           filter: data.filter || `stateful:${this.game}:${data.task_id}`,
           name: data.task_id,
           instruction: data.task_description,
+          ...metaFields,
           ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
         };
         this.storage.setItem(qKey, JSON.stringify(resumed));
@@ -267,6 +278,7 @@ export class GameApi {
         filter: data.filter || `stateful:${this.game}:${data.task_id}`,
         name: data.task_id,
         instruction: data.task_description || data.message || "",
+        ...metaFields,
         ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
       };
       if (!task.name || !task.instruction) {

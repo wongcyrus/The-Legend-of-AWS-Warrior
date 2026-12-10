@@ -58,6 +58,10 @@ nav select { padding: 4px 6px; border-radius: 4px; font-size: 11px; }
 .damage-number { position: absolute; top: 0; left: 0; font-size: 23px; font-weight: 800; text-shadow: 0 2px 3px #14272b, 1px 0 #14272b; }
 .quest-card { top: 98px; right: 24px; width: 296px; padding: 14px 16px; background: linear-gradient(145deg, #213245eb, #141d2beb); border: 1px solid #869bb355; border-top: 2.5px solid #ff9900; border-radius: 10px; box-shadow: 0 14px 36px #09151d88; backdrop-filter: blur(10px); max-height: 44vh; overflow: auto; }
 #mission-services { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.quest-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.quest-meta .meta-pill { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(134, 155, 179, 0.2); border: 1px solid rgba(134, 155, 179, 0.35); color: #dce7f5; }
+.quest-meta .meta-pill.is-cat { background: rgba(255, 153, 0, 0.18); border-color: rgba(255, 153, 0, 0.5); color: #ffd79a; }
+.quest-meta .meta-pill.is-type { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
 .service-badge { display: inline-flex; gap: 6px; align-items: center; padding: 3px 8px 3px 4px; border: 1px solid #71869b77; border-radius: 5px; background: #161e2d; font-size: 10px; color: #ecf1f8; }
 .service-badge img { display: block; flex-shrink: 0; }
 .service-badge-count, .service-qa-badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; color: #9ed6b5; background: #1a352fcc; border: 1px solid #9ed6b555; white-space: nowrap; }

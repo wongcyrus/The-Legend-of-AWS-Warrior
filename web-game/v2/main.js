@@ -2149,7 +2149,14 @@ class Game {
     const quest = this.api.quest;
     const badges = document.getElementById("mission-services");
     badges.replaceChildren();
-    for (const id of missionServices(quest)) {
+    const detectedIds = new Set(missionServices(quest));
+    if (Array.isArray(quest?.services)) {
+      for (const svc of quest.services) {
+        const key = String(svc || "").toLowerCase();
+        if (AWS_SERVICES[key]) detectedIds.add(key);
+      }
+    }
+    for (const id of detectedIds) {
       const service = AWS_SERVICES[id];
       const badge = document.createElement("button");
       badge.type = "button"; badge.className = "service-badge";
@@ -2171,9 +2178,29 @@ class Game {
       badges.appendChild(badge);
     }
     badges.hidden = !badges.childElementCount;
-    document.getElementById("quest-title").textContent = quest
-      ? quest.name.split(".").pop().replace(/_/g, " ")
+    const metaEl = document.getElementById("quest-meta");
+    if (metaEl && typeof metaEl.replaceChildren === "function") {
+      metaEl.replaceChildren();
+      if (quest) {
+        const pills = [
+          quest.category ? { text: quest.category, cls: "meta-pill is-cat" } : null,
+          quest.taskType ? { text: String(quest.taskType).toUpperCase(), cls: "meta-pill is-type" } : null,
+          quest.difficulty ? { text: String(quest.difficulty), cls: "meta-pill" } : null,
+          quest.estimatedMinutes ? { text: `~${quest.estimatedMinutes}m`, cls: "meta-pill" } : null,
+        ].filter(Boolean);
+        for (const p of pills) {
+          const span = document.createElement("span");
+          span.className = p.cls;
+          span.textContent = p.text;
+          metaEl.appendChild(span);
+        }
+      }
+      metaEl.hidden = !metaEl.childElementCount;
+    }
+    const displayTitle = quest
+      ? (quest.title || quest.name.split(".").pop().replace(/_/g, " "))
       : completed ? "All AWS tasks complete" : "A world worth saving";
+    document.getElementById("quest-title").textContent = displayTitle;
     document.getElementById("quest-description").textContent = quest
       ? "Complete the AWS task, then defeat a monster to check your work."
       : completed ? "Every available task has passed. Your marks are saved."
@@ -2210,7 +2237,8 @@ class Game {
     const logUrl = options.logUrl ?? quest.lastLogUrl ?? "";
     const checkMessage = options.checkMessage ?? quest.lastCheckMessage ?? "";
     const checkFailed = Boolean(options.checkFailed || logUrl || checkMessage);
-    this.showReader(quest.name.split(".").pop().replace(/_/g, " "), quest.instruction, "task", {
+    const displayTitle = quest.title || quest.name.split(".").pop().replace(/_/g, " ");
+    this.showReader(displayTitle, quest.instruction, "task", {
       checkFailed,
       checkMessage,
       logUrl,

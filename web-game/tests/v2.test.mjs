@@ -1481,3 +1481,93 @@ test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and 
   assert.equal(els['mission-result-badge'].textContent, 'PASSED ✓');
   assert.match(els['mission-result-title'].textContent, /104 secretsmanager beginner/);
 });
+
+test('Game.prototype.showQuest renders metadata pills and structured title on the quest card', () => {
+  const children = [];
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      textContent: '',
+      innerHTML: '',
+      href: '',
+      dataset: {},
+      className: '',
+      classes,
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
+  const metaEl = {
+    ...makeEl(),
+    replaceChildren() { children.length = 0; },
+    appendChild(child) { children.push(child); },
+    get childElementCount() { return children.length; },
+  };
+  const els = {
+    'task-dialog': { open: false, dataset: {}, close() { this.open = false; } },
+    'quest-card': makeEl(),
+    'quest-title': makeEl(),
+    'quest-description': makeEl(),
+    'quest-state': makeEl(),
+    'quest-meta': metaEl,
+    'instructions-button': makeEl(),
+    'result-link': makeEl(),
+    'mission-services': { ...makeEl(), replaceChildren() {}, childElementCount: 0 },
+  };
+  const document = {
+    getElementById: id => els[id] || makeEl(),
+    querySelector: sel => (sel === '.quest-card' ? els['quest-card'] : null),
+    createElement: () => makeEl(),
+  };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage(),
+    document,
+    MARKS_RESET_KEY: 'marks_reset',
+    renderMarkdown: text => `<p>${text}</p>`,
+    missionServices: () => [],
+    AWS_SERVICES: {},
+    URL,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  });
+
+  const game = {
+    api: {
+      quest: {
+        name: '003_lambda_dynamodb_debug',
+        title: 'Debug Lambda DynamoDB Writer',
+        category: 'Compute & Serverless',
+        taskType: 'debug',
+        difficulty: 'intermediate',
+        estimatedMinutes: 20,
+        services: ['lambda', 'dynamodb'],
+      },
+    },
+    setQuestCardState: Game.prototype.setQuestCardState,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+  };
+
+  Game.prototype.showQuest.call(game);
+  assert.equal(els['quest-title'].textContent, 'Debug Lambda DynamoDB Writer');
+  assert.equal(metaEl.hidden, false);
+  assert.deepEqual(children.map(c => c.textContent), [
+    'Compute & Serverless',
+    'DEBUG',
+    'intermediate',
+    '~20m',
+  ]);
+
+  game.api.quest = null;
+  Game.prototype.showQuest.call(game);
+  assert.equal(metaEl.hidden, true);
+  assert.equal(children.length, 0);
+});

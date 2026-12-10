@@ -17,6 +17,10 @@ class Playground extends Component {
       backends: [],
       selectedBackend: localStorage.getItem("aws-warrior:backend") || (wsUrl ? "python" : "csharp"),
       selectedSource: localStorage.getItem("aws-warrior:python-source") || statefulGameId || "game01",
+      categoryFilter: "ALL",
+      archetypeFilter: "ALL",
+      difficultyFilter: "ALL",
+      serviceFilter: "ALL",
     };
   }
 
@@ -89,7 +93,15 @@ class Playground extends Component {
   };
 
   _loadTasksForSelection = (backend, source, keepStatus = "") => {
-    this.setState({ selectedItem: null, testResult: null, dropdownData: [] });
+    this.setState({
+      selectedItem: null,
+      testResult: null,
+      dropdownData: [],
+      categoryFilter: "ALL",
+      archetypeFilter: "ALL",
+      difficultyFilter: "ALL",
+      serviceFilter: "ALL",
+    });
     if (backend === "python" && this._resolvedWsUrl()) {
       this.setState({ loading: true, wsStatus: keepStatus || `Loading stateful tasks (${source})...` });
       this._sendStatefulWsCommand({ action: "accessible-list", game: source }, 30000)
@@ -337,6 +349,42 @@ class Playground extends Component {
     }
     
     const validDropdownData = Array.isArray(dropdownData) ? dropdownData : [];
+    const categories = Array.from(
+      new Set(validDropdownData.map((i) => i.category).filter(Boolean))
+    ).sort();
+    const archetypes = Array.from(
+      new Set(validDropdownData.map((i) => i.task_type).filter(Boolean))
+    ).sort();
+    const difficulties = Array.from(
+      new Set(validDropdownData.map((i) => i.difficulty).filter(Boolean))
+    ).sort();
+    const services = Array.from(
+      new Set(
+        validDropdownData.flatMap((i) => (Array.isArray(i.services) ? i.services : [])).filter(Boolean)
+      )
+    ).sort();
+    const hasMetadataFilters =
+      categories.length > 0 || archetypes.length > 0 || services.length > 0;
+
+    const filteredDropdownData = validDropdownData.filter((item) => {
+      if (this.state.categoryFilter !== "ALL" && item.category !== this.state.categoryFilter) {
+        return false;
+      }
+      if (this.state.archetypeFilter !== "ALL" && item.task_type !== this.state.archetypeFilter) {
+        return false;
+      }
+      if (this.state.difficultyFilter !== "ALL" && item.difficulty !== this.state.difficultyFilter) {
+        return false;
+      }
+      if (
+        this.state.serviceFilter !== "ALL" &&
+        !(Array.isArray(item.services) && item.services.includes(this.state.serviceFilter))
+      ) {
+        return false;
+      }
+      return true;
+    });
+
     const pyBackend = this.state.backends.find((b) => b.id === "python");
     const pySources = pyBackend?.sources || [];
     const showBackendPicker = this.state.backends.length > 1;
@@ -383,22 +431,125 @@ class Playground extends Component {
             )}
           </div>
         )}
+        {hasMetadataFilters && (
+          <div
+            style={{ marginBottom: "1rem", display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}
+            aria-label="Task metadata filters"
+          >
+            {categories.length > 0 && (
+              <select
+                className="form-select form-select-sm"
+                style={{ width: "auto" }}
+                aria-label="Filter by category"
+                value={this.state.categoryFilter}
+                onChange={(e) => this.setState({ categoryFilter: e.target.value, selectedItem: null })}
+              >
+                <option value="ALL">All Categories ({validDropdownData.length})</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            )}
+            {archetypes.length > 0 && (
+              <select
+                className="form-select form-select-sm"
+                style={{ width: "auto" }}
+                aria-label="Filter by archetype"
+                value={this.state.archetypeFilter}
+                onChange={(e) => this.setState({ archetypeFilter: e.target.value, selectedItem: null })}
+              >
+                <option value="ALL">All Types</option>
+                {archetypes.map((t) => (
+                  <option key={t} value={t}>{t.toUpperCase()}</option>
+                ))}
+              </select>
+            )}
+            {difficulties.length > 1 && (
+              <select
+                className="form-select form-select-sm"
+                style={{ width: "auto" }}
+                aria-label="Filter by difficulty"
+                value={this.state.difficultyFilter}
+                onChange={(e) => this.setState({ difficultyFilter: e.target.value, selectedItem: null })}
+              >
+                <option value="ALL">All Difficulties</option>
+                {difficulties.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            )}
+            {services.length > 0 && (
+              <select
+                className="form-select form-select-sm"
+                style={{ width: "auto" }}
+                aria-label="Filter by AWS service"
+                value={this.state.serviceFilter}
+                onChange={(e) => this.setState({ serviceFilter: e.target.value, selectedItem: null })}
+              >
+                <option value="ALL">All Services</option>
+                {services.map((s) => (
+                  <option key={s} value={s}>{s.toUpperCase()}</option>
+                ))}
+              </select>
+            )}
+            <span className="text-muted small">
+              Showing {filteredDropdownData.length} / {validDropdownData.length} tasks
+            </span>
+          </div>
+        )}
         <Dropdown onSelect={this.handleDropdownChange}>
           <Dropdown.Toggle variant="success" id="dropdown-basic">
-            Select a Task
+            {selectedItemDetails?.title || selectedItem || "Select a Task"}
           </Dropdown.Toggle>
-          <Dropdown.Menu>
-            {validDropdownData.map((item) => (
+          <Dropdown.Menu style={{ maxHeight: "360px", overflowY: "auto" }}>
+            {filteredDropdownData.map((item) => (
               <Dropdown.Item key={item.name} eventKey={item.name}>
-                {item.name}
+                <span>{item.title || item.name}</span>
+                {(item.task_type || item.estimated_minutes) && (
+                  <span className="text-muted small ms-2">
+                    [{[item.task_type, item.estimated_minutes ? `~${item.estimated_minutes}m` : ""].filter(Boolean).join(" · ")}]
+                  </span>
+                )}
               </Dropdown.Item>
             ))}
           </Dropdown.Menu>
         </Dropdown>
         {selectedItemDetails && (
-          <div>
-            <h3>Details</h3>
-            <p>Name: {selectedItemDetails.name}</p>
+          <div style={{ marginTop: "1rem" }}>
+            <h3>{selectedItemDetails.title || "Details"}</h3>
+            <p className="text-muted small mb-2">ID: {selectedItemDetails.name}</p>
+            {(selectedItemDetails.category ||
+              selectedItemDetails.task_type ||
+              selectedItemDetails.difficulty ||
+              selectedItemDetails.estimated_minutes ||
+              (selectedItemDetails.services && selectedItemDetails.services.length > 0)) && (
+              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+                {selectedItemDetails.category && (
+                  <span className="badge bg-primary">{selectedItemDetails.category}</span>
+                )}
+                {selectedItemDetails.task_type && (
+                  <span className="badge bg-info text-dark">
+                    {selectedItemDetails.task_type.toUpperCase()}
+                  </span>
+                )}
+                {selectedItemDetails.difficulty && (
+                  <span className="badge bg-secondary">{selectedItemDetails.difficulty}</span>
+                )}
+                {selectedItemDetails.estimated_minutes > 0 && (
+                  <span className="badge bg-dark">~{selectedItemDetails.estimated_minutes} min</span>
+                )}
+                {selectedItemDetails.setup_seconds_estimate > 0 && (
+                  <span className="badge bg-light text-dark border">
+                    Setup ~{selectedItemDetails.setup_seconds_estimate}s
+                  </span>
+                )}
+                {(selectedItemDetails.services || []).map((svc) => (
+                  <span key={svc} className="badge bg-warning text-dark">
+                    {svc.toUpperCase()}
+                  </span>
+                ))}
+              </div>
+            )}
             <div>
               <strong>Instruction:</strong>
               <div

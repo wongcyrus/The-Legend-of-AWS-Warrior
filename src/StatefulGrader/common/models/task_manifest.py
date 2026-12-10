@@ -1,5 +1,5 @@
 """Task manifest loader with AWS CloudFormation-appropriate phase timeouts."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from typing import Any, Dict, List, Optional
@@ -29,6 +29,12 @@ class TaskManifest:
     prerequisites: List[str]
     tags: List[str]
     hints: List[str]
+    category: str = ""
+    task_type: str = "create"
+    services: List[str] = field(default_factory=list)
+    skills: List[str] = field(default_factory=list)
+    setup_seconds_estimate: int = 0
+    provenance: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, game: str, task_id: str, *, game_source_repo: Any = None) -> "TaskManifest":
@@ -96,16 +102,33 @@ class TaskManifest:
         if not phases:
             raise FileNotFoundError(f"No test files found in {task_dir}")
 
+        meta: Dict[str, Any] = {}
+        meta_path = os.path.join(task_dir, "metadata.json")
+        if os.path.exists(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mfh:
+                    loaded = json.load(mfh)
+                    if isinstance(loaded, dict):
+                        meta = loaded
+            except (json.JSONDecodeError, OSError):
+                meta = {}
+
         return cls(
             task_id=task_id,
-            title=task_id.replace("_", " ").title(),
+            title=str(meta.get("title") or task_id.replace("_", " ").title()),
             description=task_instruction,
-            difficulty="beginner",
-            estimated_minutes=15,
+            difficulty=str(meta.get("difficulty") or "beginner").lower(),
+            estimated_minutes=int(meta.get("estimated_minutes") or 15),
             phases=phases,
-            prerequisites=[],
-            tags=["stateful", "aws", "cfn"],
-            hints=[],
+            prerequisites=list(meta.get("prerequisites") or []),
+            tags=list(meta.get("tags") or ["stateful", "aws", "cfn"]),
+            hints=list(meta.get("hints") or []),
+            category=str(meta.get("category") or ""),
+            task_type=str(meta.get("task_type") or "create").lower(),
+            services=[str(s) for s in (meta.get("services") or []) if str(s).strip()],
+            skills=[str(s) for s in (meta.get("skills") or []) if str(s).strip()],
+            setup_seconds_estimate=int(meta.get("setup_seconds_estimate") or 0),
+            provenance=dict(meta.get("provenance") or {}),
         )
 
     @classmethod
@@ -120,6 +143,12 @@ class TaskManifest:
             prerequisites=data.get("prerequisites", []),
             tags=data.get("tags", []),
             hints=data.get("hints", []),
+            category=str(data.get("category") or ""),
+            task_type=str(data.get("task_type") or "create").lower(),
+            services=[str(s) for s in (data.get("services") or []) if str(s).strip()],
+            skills=[str(s) for s in (data.get("skills") or []) if str(s).strip()],
+            setup_seconds_estimate=int(data.get("setup_seconds_estimate") or 0),
+            provenance=dict(data.get("provenance") or {}),
         )
 
     def get_phase(self, phase_id: str) -> Optional[PhaseConfig]:

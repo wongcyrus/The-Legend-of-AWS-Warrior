@@ -95,3 +95,43 @@ def test_task_state_machine_enforces_prerequisites_and_filters_secrets():
     assert sm.complete_task() == (True, None)
     assert state.status == TaskStatus.COMPLETED
     assert state.total_points == 20
+
+
+def test_task_manifest_loads_metadata_json_with_provenance(tmp_path: Path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    task_dir = tmp_path / "game01" / "tests" / "game01" / "188_efs_debug"
+    task_dir.mkdir(parents=True)
+    (task_dir / "instruction.md").write_text("# EFS Mount Target Debug\nFix SG.\n", encoding="utf-8")
+    (task_dir / "test_01_setup.py").write_text("def test_setup(): pass\n", encoding="utf-8")
+    (task_dir / "test_05_check.py").write_text("def test_check(): pass\n", encoding="utf-8")
+    (task_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "task_id": "188_efs_debug",
+                "title": "EFS Mount Target Debug",
+                "category": "Storage",
+                "task_type": "debug",
+                "difficulty": "intermediate",
+                "estimated_minutes": 25,
+                "setup_seconds_estimate": 60,
+                "services": ["efs", "ec2", "vpc"],
+                "skills": ["EFS security groups"],
+                "tags": ["debug", "efs", "intermediate"],
+                "provenance": {"setup_seconds_estimate": "live_pytest_junit"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest = TaskManifest.load("game01", "188_efs_debug", game_source_repo=_EmptySourceRepo())
+    assert manifest.title == "EFS Mount Target Debug"
+    assert manifest.category == "Storage"
+    assert manifest.task_type == "debug"
+    assert manifest.difficulty == "intermediate"
+    assert manifest.estimated_minutes == 25
+    assert manifest.setup_seconds_estimate == 60
+    assert manifest.services == ["efs", "ec2", "vpc"]
+    assert manifest.skills == ["EFS security groups"]
+    assert manifest.provenance["setup_seconds_estimate"] == "live_pytest_junit"
