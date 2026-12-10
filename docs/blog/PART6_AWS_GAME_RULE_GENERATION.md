@@ -21,7 +21,7 @@ Oral interview questions test conceptual explanation; **AWS Warrior hands-on mis
 | Repository | Visibility | Responsibility |
 | --- | --- | --- |
 | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | Public | Strands Python multi-agent workflow (`agents/`, `workflow/`), Learner Lab policy enforcement, `$0` local task validator, `TaskLessonsMemory`, and US`$50` cost guardrail |
-| [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | 3 public 12-file reference missions + portable `conftest.py` / `helper/aws_cfn_helper.py` / offline `static_tests/`, bundled into `sources/sample.zip` at CDK build time |
+| [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | 3 public 12-file reference missions covering all 3 archetypes (`001_sqs_queue_basic` create, `002_sqs_fix_visibility_timeout` modify, `003_lambda_dynamodb_debug` debug + `test_04_challenge.py`), plus portable `conftest.py` / `helper/aws_cfn_helper.py` (with `update_setup`) / offline `static_tests/`, bundled into `sources/sample.zip` at CDK build time |
 | `aws-game-rule-private` | Private | Private assignment missions (`tests/game01/`), `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json`, uploaded to S3 `GameSourceBucket` via `upload_game_source.py` |
 | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | CDK infrastructure, Python 3.14 Durable WebSocket Grader (`src/StatefulGrader`), and AWS Warrior V2 Pass/Fail mission UI (`web-game/game-v2.html`) |
 
@@ -76,10 +76,18 @@ flowchart LR
    - Hashes `(session.json, instruction.md, setup.cfn.yaml, answer.cfn.yaml, test_05_check.py)` so retries triggered solely by `wrong_answer.cfn.yaml` or formatting skip re-running Kimi K3 Fairness Reviewer cleanly.
 4. **Attempt Ledger, Early Abort & Crash-Atomic `TaskLessonsMemory` ([`agents/task_lessons.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/task_lessons.py))**:
    - Passes a compact `PRIOR ATTEMPT LEDGER` to the Fixer and exits early (`phase="early_abort"`) if two consecutive post-fix checks fail with the same normalized `(stage, summary)` signature.
-   - Atomically stores up to 15 deduplicated rules in `task_lessons.json` (`NamedTemporaryFile` + `fsync` + `os.replace`) combining **7 pinned baseline lessons** (Learner Lab `<90s` service guidance, inline Lambda `index.lambda_handler`, API Gateway `Integration` + `DependsOn`, `LabRole`/`LabInstanceProfile`, tool-agnostic instructions) with `$0` `distill_lessons_from_failure()` extraction.
+   - Atomically stores up to 15 deduplicated rules in `task_lessons.json` (`NamedTemporaryFile` + `fsync` + `os.replace`) combining **8 pinned baseline lessons** (Learner Lab `<90s` service guidance, inline Lambda `index.lambda_handler`, API Gateway `Integration` + `DependsOn`, `wrong_answer.cfn.yaml`, `LabRole`/`LabInstanceProfile`, tool-agnostic instructions, and the `"archetypes"` contract for `modify`/`debug` `update_setup` + `test_04_challenge.py`) with `$0` `distill_lessons_from_failure()` extraction.
+   - Injects an inline `update_setup` prompt contract snippet directly into Generator (`aws_task_generator_agent.py`) and blocks sibling `search_files` exploration in Fixer (`aws_task_fixer_agent.py`), eliminating 20-call `search_files` discovery loops.
 5. **Hard US$50.00 Budget Cap (`--max-cost-usd=50`) & Live OTLP Tracing**:
    - Checks cumulative live Price List USD (with fallback rates) before every iteration, after Idea, before uncached Fairness Review, and before every Fixer retry. Reaching the cap raises `BudgetExceededError`, deletes partial `aws-game-*` stacks, removes incomplete directories, and keeps `task_ideas_memory.json` / `task_embeddings.json` uncorrupted.
-   - Wraps every phase (`phase.idea`, `phase.generate`, `phase.validate`, `phase.fairness_review`, `phase.pytest`, `phase.skip_answer`, `phase.wrong_answer`, `phase.fix`) in nested OpenTelemetry spans flushed to Jaeger v2 (`jaegertracing/jaeger:latest`) alongside streaming `reports/trace_events.jsonl` and `reports/live_progress.json`.
+   - Wraps every phase (`phase.idea`, `phase.generate`, `phase.validate`, `phase.fairness_review`, `phase.pytest`, `phase.skip_answer`, `phase.wrong_answer`, `phase.fix`) in nested OpenTelemetry spans flushed to Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0` — Web UI on port `16686`, `/api/v3/services` API replacing legacy v1 `/api/services`) alongside streaming `reports/trace_events.jsonl` and `reports/live_progress.json`.
+
+### Measured Before vs. After Cost & Pass-Rate Impact (`usage_trace.json`)
+
+| Cohort | Tasks & Window | Pass Rate | Total Tracked USD | Avg Cost / Task & Notes |
+| --- | --- | --- | --- | --- |
+| **Pre-fix (`107`–`122`)** | 6 tasks (`00:29–01:35`) | `4 / 6` (`66.7%`) | `$46.99` | `$11.75 / passed task` (inflated by cumulative metrics & unbounded agent history) |
+| **Post-fix (`125`–`140`)** | 6 tasks (`10:55–12:07`) | **`6 / 6` (`100%`)** | **`$4.75`** | **`$0.79 / task` avg** (range `$0.18` `128_sqs_beginner` – `$1.20` `131_rds_beginner`; `125_ec2_ssm_beginner` `$0.89`, `134_efs_beginner` `$0.80`, `137_apigateway_beginner` `$1.15`, `140_kinesis_beginner` `$0.54`, plus clean `$5` cap stop at `143_ssm_automation_beginner` `$0.29`) |
 
 ---
 
@@ -116,10 +124,19 @@ That phrasing confused CI automation with the student assignment. Internally, `a
 
 ## 5. Closing the Loop in AWS Warrior V2: Check-Fail Logs & Unmistakable Pass/Fail UX
 
-Generating and grading AWS resources cleanly only helps students if **in-game feedback** is unmistakable when they defeat a monster:
+Generating and grading AWS resources cleanly only helps students if **in-game feedback** is unmistakable when they defeat a monster—and if hands-on labs go beyond simple "create from empty" setups to mirror real **create**, **modify**, and **debug** workflows:
 
-- **3-Task Archetypes (`create`, `modify`, `debug`) & Sample Pack**: `aws-game-rule-builder` now balances generation across `create` (`setup.cfn.yaml` empty), `modify` (`setup.cfn.yaml` pre-creates misconfigured settings + `"answer_mode": "update_setup"` calling `cfn.update_stack` via `aws_cfn_helper.py`), and `debug` (`setup.cfn.yaml` pre-creates broken integration + `test_02_ready.py` polling + `test_04_challenge.py` live workload + `test_05_check.py`). `aws-game-rule-sample` showcases all three via `001_sqs_queue_basic` (`create`), `002_sqs_fix_visibility_timeout` (`modify`), and `003_lambda_dynamodb_debug` (`debug`), while moving `101` & `104` into `game01`.
-- **Python 3.14 Lambda Durable Grader (`src/StatefulGrader`)**: `setup` suspends via `context.wait()` between `10s–30s` polling intervals (`$0` compute while suspended), streams live CloudFormation events over `/ws`, enforces zip-slip safe extraction, uploads HTML `pytest` reports to S3 even on check failure, and rewinds a passed `challenge` phase (`_rewind_challenge_on_check_failure`) when `check` fails so retries re-trigger `test_04_challenge.py` without double-counting points.
+### Three Task Archetypes: `create`, `modify`, and `debug`
+
+| Archetype | Sample Pack Mission | `setup.cfn.yaml` | `answer_mode` & Verification Flow |
+| --- | --- | --- | --- |
+| **`create`** | `001_sqs_queue_basic` | Empty (`Resources: {}`) | Student creates resource from scratch; `test_05_check.py` verifies live `boto3` state |
+| **`modify`** | `002_sqs_fix_visibility_timeout` | Non-empty (SQS queue with `VisibilityTimeout: 10`) | `test_02_ready.py` confirms readiness; `"answer_mode": "update_setup"` calls `_update_stack()` in `aws_cfn_helper.py` to update `stack_name` in-place to `60` (CloudFormation's equivalent of Kubernetes `kubectl apply`); `wrong_answer.cfn.yaml` sets `30` |
+| **`debug`** | `003_lambda_dynamodb_debug` | Non-empty (DynamoDB table + Lambda with `TABLE_NAME=wrong-table-name`) | `test_02_ready.py` waits for both resources; `"answer_mode": "update_setup"`; `test_04_challenge.py` invokes Lambda live; `test_05_check.py` reads DynamoDB with `ConsistentRead=True` |
+
+- **Balanced Archetype Generation & Negative Challenge Proof**: `workflow/idea_generator.py` tracks `task_type` (`task_ideas_memory_rebuilder.py`) and enforces hard archetype balancing via `_compute_archetype_coverage()`, rejecting over-represented archetypes whenever `max - min >= 2`. In Account B verification, `pytest_runner.py` accepts a `test_04_challenge.py` failure as valid negative proof alongside `test_05_check.py`.
+- **Python 3.14 Lambda Durable Grader (`src/StatefulGrader`)**: `setup` suspends via `context.wait()` between `10s–30s` polling intervals (`$0` compute while suspended), streams live CloudFormation events over `/ws`, forwards `LabInstanceProfileName` in `common/cfn_monitor.py`, enforces zip-slip safe extraction, uploads HTML `pytest` reports to S3 even on check failure, and rewinds a passed `challenge` phase (`_rewind_challenge_on_check_failure()` in `game_command_handler/app.py`) when `check` fails so retries re-trigger `test_04_challenge.py` without double-counting points while preserving the failed `check` `report_url` on NPC resume.
+- **Live 3-Archetype Happy + Unhappy E2E Verification**: `test_live_sample_pack_three_archetypes_happy_and_unhappy_paths` in [`tests/test_live_ws_integration.py`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/tests/test_live_ws_integration.py) passed live against `CloudProjectMarkerCdkStateful` (`1 passed in 439.23s`), proving both unhappy-path failure (`TESTS_FAILED` + S3 `report_url` + retry) and happy-path completion (`COMPLETED` + marks saved + async cleanup) across `001`, `002`, and `003`.
 - **Unambiguous Mission Feedback in `web-game/game-v2.html` (`v2/main.js`, `v2/style.css`)**:
   - **Check Failed**: Immediately re-opens the mission dialog with `#task-check-banner`, the exact `TESTS_FAILED` message, a safe `http(s)` **View Unit Test Error Log (S3 Report)** link, top-center `#mission-result-banner` (`NEEDS FIX ✕`), and red `.quest-card.state-failed` highlighting—while preserving `lastLogUrl` across page reloads.
   - **Mission Passed**: Opens a dedicated green **Mission Passed (`MISSION PASSED · MARKS SAVED`)** dialog with a **View My Marks** button (`/marks`) and S3 test report link, displays a 5-second top-center `#mission-result-banner` (`PASSED ✓`), and highlights `#quest-state` as `PASSED ✓` so students never wonder whether their mission passed or failed.
@@ -132,7 +149,7 @@ Generating and grading AWS resources cleanly only helps students if **in-game fe
 | --- | --- | --- | --- |
 | **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **111 passed** (`0` failed) | Includes 3-archetype balancing (`create`/`modify`/`debug`), `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`8` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, and `$50` `BudgetExceededError` |
 | **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** (`0` failed) | Offline schema, Jinja2, multi-region `cfn-lint`, AST, and portability across all 3 sample missions (`001`, `002`, `003`) |
-| **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws" -v` | **34 passed** (`4` live WS tests deselected) | Durable CFN replay, `challenge -> check` retry rewind, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation |
+| **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws and not test_live_sample" -v` | **34 passed** (`5` live WS tests deselected) | Durable CFN replay, `challenge -> check` retry rewind, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation (live 3-archetype Sample Pack happy+unhappy E2E separately verified `1 passed in 439.23s`) |
 | **AWS Warrior V2 Frontend** | `node --test web-game/tests/v2.test.mjs` | **60 passed** (`0` failed) | Pass & fail `Game.prototype.grade` modal/banner/card-state flows + unsafe `javascript:` URL blocking |
 | **React Marks & Playground App** | `cd web-app && CI=true npm test -- --watchAll=false` | **48 passed** (`0` failed) | 5 suites across Marks, Playground, Home, App, and AWS helpers |
 | **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **9 passed** (`0` failed) | `tsc --noEmit` + CDK template & asset contracts |

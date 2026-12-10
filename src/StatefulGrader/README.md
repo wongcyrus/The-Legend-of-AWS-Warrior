@@ -27,11 +27,11 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
 ## Two-Turn Stateful Grading Flow
 
 1. **Turn 1 (`action: "talk"`)**:
-   - Picks the next accessible task in `<game>`, renders deterministic Jinja2 `session_data` (persisting zero AWS secret keys or session tokens in `TaskStateTable`), runs `setup` + `ready` (always skipping `test_03_answer.py`), and returns `status: "OK"` with `current_phase: "check"` and rendered student `task_description`.
-2. **Student Solves Task in AWS Account B** (console, CLI, or CloudFormation).
+   - Picks the next accessible task in `<game>`, renders deterministic Jinja2 `session_data` (persisting zero AWS secret keys or session tokens in `TaskStateTable`), forwards `LabInstanceProfileName` alongside `LabRoleArn` when declared (`common/cfn_monitor.py`), runs `setup` + `ready` (always skipping `test_03_answer.py`), and returns `status: "OK"` with `current_phase: "check"` and rendered student `task_description`.
+2. **Student Solves Task in AWS Account B** (console, CLI, SDK, or CloudFormation).
 3. **Turn 2 (`action: "talk"`)**:
-   - Runs `test_05_check.py` against Account B.
-   - If failed: returns `status: "FAILED"` with `report_url` (presigned S3 HTML report); student keeps the task and retries after fixing resources.
+   - Runs optional `test_04_challenge.py` (`challenge` phase, e.g., invoking a fixed Lambda in `debug` missions) followed by `test_05_check.py` against Account B.
+   - If `check` fails: `_rewind_challenge_on_check_failure()` (`game_command_handler/app.py`) rewinds a passed `challenge` phase back to `PENDING` so subsequent retries re-run `test_04_challenge.py` without double-counting points, returns `status: "FAILED"` with `report_url` (presigned S3 HTML report, preserved on NPC resume), and lets the student retry after fixing resources.
    - If passed: runs `test_06_cleanup.py`, awards marks in `PassedTestTable`, marks task `COMPLETED` in `TaskStateTable`, and returns `status: "COMPLETED"` with `points_earned` and `total_score`.
 
 ### Supported WebSocket Actions
@@ -154,10 +154,10 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ## 3-Layer Testing Suite & Code Coverage (85.5%)
 
-### Layer 1 — Offline Unit, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 32 tests, 85.5% line coverage)
+### Layer 1 — Offline Unit, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 34 offline tests, 85.5% baseline coverage)
 Runs completely offline with zero AWS credentials:
 ```bash
-pytest src/StatefulGrader/tests -v
+pytest src/StatefulGrader/tests -k "not live_ws and not test_live_sample" -v
 ```
 
 | Test Module | What It Verifies |
@@ -166,7 +166,7 @@ pytest src/StatefulGrader/tests -v
 | `test_durable_async_cfn_and_recovery.py` | Non-blocking setup/cleanup, `DELETE_FAILED` never blocking marks/skip, `-r2` suffix rotation, Playground unlimited retries & skipped-task restart, stale guard override |
 | `test_fault_injection_and_chaos_pack.py` | Strict production disablement (`ENABLE_FAULT_INJECTION=false` strips `inject_fault`), staging faults (`expired_token`, `ws_disconnect`, `cfn_throttled` durable retry, `report_upload_fail` graceful fallback), and static/zip validation of `qa_chaos_pack` |
 | `test_repositories_runner_and_scripts.py` | All 9 DynamoDB repositories (CRUD, write-once `PassedTestTable`, throttle/guard leases, `GraderConfigTable` windows/allowlists), S3 report upload, `durable_invoker`, S3 zip cache + zip-slip rejection + subprocess pytest exit codes, `manage_grader_config.py` & `upload_game_source.py` CLIs |
-| `test_handlers_and_cfn_edge_cases.py` | Full `cfn_monitor` state matrix, `game_command_handler` actions/timeouts/exceptions, `game_ws_handler` routes/auth/500 guard cleanup, `grader_config_handler` REST validation, `PhaseConfig` |
+| `test_handlers_and_cfn_edge_cases.py` | Full `cfn_monitor` state matrix (`LabInstanceProfileName` forwarding), `game_command_handler` actions/timeouts/exceptions (`_rewind_challenge_on_check_failure()` `challenge -> check` retry rewind & report URL preservation), `game_ws_handler` routes/auth/500 guard cleanup, `grader_config_handler` REST validation, `PhaseConfig` |
 | `test_grader_config.py` / `test_ws_and_command_handlers.py` / `test_state_machine_and_manifest.py` / `test_aws_credentials_and_session.py` | Independent C#/Python toggles, admin secret auth, two-turn RPG flow, deterministic Jinja session rendering, isolated Account B subprocess environment |
 
 **Module Line Coverage Snapshot (`3,028 / 3,542` executable lines = `85.5%`)**:
@@ -185,7 +185,7 @@ node web-game/tests/stateful-browser-integration.mjs
   STATEFUL_API_KEY="<student-api-key>" \
   pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
   ```
-- **Full Account-A + Account-B + Durable `context.wait()` / `-r2` / `DELETE_FAILED` / `ROLLBACK_COMPLETE` + Admin Toggles** (with fresh 4-hour AWS Academy credentials + `SecretHash` or `STATEFUL_API_KEY`):
+- **Full Account-A + Account-B + Durable `context.wait()` / `-r2` / `DELETE_FAILED` / `ROLLBACK_COMPLETE` + 3-Archetype Sample Pack Happy & Unhappy E2E + Admin Toggles (5 live AWS WS integration tests)** (with fresh 4-hour AWS Academy credentials + `SecretHash` or `STATEFUL_API_KEY`):
   ```bash
   STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
   STATEFUL_SECRET_HASH="<SecretHash>" \
@@ -193,7 +193,8 @@ node web-game/tests/stateful-browser-integration.mjs
   STATEFUL_GAME=sample \
   pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
   ```
-  Includes `test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing`, which uploads a temporary 2-task pack with a real `AWS::S3::Bucket` in `setup.cfn.yaml` to verify live AWS Lambda Durable Execution `context.wait()` suspend/resume, immediate `-r2` rotation after `reset`, real non-empty-bucket `DELETE_FAILED` non-blocking completion/marks, and real `ROLLBACK_COMPLETE` self-healing (with full Account A & Account B cleanup in `finally`).
+  - `test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing`: uploads a temporary 2-task pack with a real `AWS::S3::Bucket` in `setup.cfn.yaml` to verify live AWS Lambda Durable Execution `context.wait()` suspend/resume, immediate `-r2` rotation after `reset`, real non-empty-bucket `DELETE_FAILED` non-blocking completion/marks, and real `ROLLBACK_COMPLETE` self-healing (with full Account A & Account B cleanup in `finally`).
+  - `test_live_sample_pack_three_archetypes_happy_and_unhappy_paths`: exercises all 3 Sample Pack archetypes (`001_sqs_queue_basic` create, `002_sqs_fix_visibility_timeout` modify, `003_lambda_dynamodb_debug` debug) live through WebSocket against CloudFormation/boto3—verifying unhappy-path `TESTS_FAILED` + S3 `report_url` + retry before applying each fix for `COMPLETED` + marks + async cleanup (`1 passed in 439.23s`).
 - **Live CloudFront Headless Chrome Smoke Test** (real `/marks`, `/playground`, and `/game-v2.html` against CloudFront + live `wss://.../ws`):
   ```bash
   CLOUDFRONT_URL="https://<your-cloudfront-domain>" \

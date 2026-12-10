@@ -58,7 +58,7 @@ flowchart LR
 ### E. Hard US$50.00 Budget Cap (`--max-cost-usd=50`) & Jaeger v2
 - Added `--max-cost-usd` (default `50`, or `QUESTION_MAX_COST_USD`; `0` disables) wrapping every `measuredSend` model call plus Nova Web Grounding (`$0.03`/request) and Web Answer tool calls (`$0.01`/call).
 - On reaching the cap, `CostLimitExceededError` unwraps cleanly through Strands `Graph` failures, flushes completed questions to the checkpoint file, and signals concurrent `runQuestionBatchJob` workers to halt immediately—even when `continueOnError` is enabled.
-- Replaced EOL Jaeger v1 with **Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0`)** to eliminate the Chrome dark-mode white-on-white rendering bug during live trace inspection.
+- Replaced EOL Jaeger v1 with **Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0`)**—serving the Web UI on port `16686` and exposing `/api/v3/services` (replacing legacy v1 `/api/services`)—to eliminate the Chrome dark-mode white-on-white rendering bug during live trace inspection.
 
 ---
 
