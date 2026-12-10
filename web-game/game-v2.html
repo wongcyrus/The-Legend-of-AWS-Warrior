@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#182e30">
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261210-check-log-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261210-mission-feedback-1">
   <script type="importmap">
     {
       "imports": {
@@ -44,6 +44,13 @@
   <section class="v2-ui location"><span id="cloud-region" class="eyebrow">AWS Learning Hub</span><h2 id="region">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status">Local play - set a key to save</p><button id="game-save-retry" type="button" hidden>Retry save</button></section>
   <div id="combat-feedback" aria-hidden="true"></div>
   <div id="cloud-art-title" role="status" aria-live="polite"></div>
+  <div id="mission-result-banner" class="mission-result-banner" role="status" aria-live="polite" hidden>
+    <span id="mission-result-badge"></span>
+    <div class="mission-result-copy">
+      <strong id="mission-result-title"></strong>
+      <span id="mission-result-detail"></span>
+    </div>
+  </div>
   <aside class="v2-ui quest-card" aria-label="Current AWS mission">
     <div class="card-heading"><span class="eyebrow">AWS MISSION</span><span id="quest-state">EXPLORE</span></div>
     <div id="mission-services" aria-label="Mission services" hidden></div>
@@ -102,6 +109,7 @@
     <div id="task-instructions" class="task-instructions" tabindex="0" role="region" aria-labelledby="task-title"></div>
     <p id="task-help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
     <div class="dialog-actions">
+      <a id="task-marks-link" class="task-marks-link" href="/marks" target="_blank" rel="noopener noreferrer" hidden>View My Marks</a>
       <button id="reset-task" type="button" hidden>Reset task</button>
       <button id="skip-task" type="button" hidden>Skip task</button>
       <button id="close-task" type="button">Back to game</button>
@@ -230,6 +238,6 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261210-check-log-1" type="module"></script>
+  <script src="./v2/main.js?v=20261210-mission-feedback-1" type="module"></script>
 </body>
 </html>

@@ -74,6 +74,24 @@ nav select { padding: 4px 6px; border-radius: 4px; font-size: 11px; }
 #status { color: #b9d2c4; border-top: 1px solid #d9cba42b; padding-top: 10px; margin-top: 8px; }
 #result-link { display: block; font-size: 12px; margin-top: 10px; }
 [hidden], #result-link[hidden] { display: none !important; }
+.quest-card.state-grading { border-color: #ffd38199; box-shadow: 0 0 0 1px #ffd38144, 0 14px 36px rgba(0, 0, 0, 0.45); }
+.quest-card.state-grading #quest-state { color: #102025; background: #ffd381; border-color: #ffd381; }
+.quest-card.state-passed { border-color: #6ce39a; box-shadow: 0 0 0 1px #6ce39a55, 0 14px 36px rgba(14, 52, 34, 0.55); }
+.quest-card.state-passed #quest-state { color: #0b2419; background: #6ce39a; border-color: #6ce39a; }
+.quest-card.state-failed { border-color: #ff8e72; box-shadow: 0 0 0 1px #ff8e7255, 0 14px 36px rgba(68, 22, 16, 0.55); }
+.quest-card.state-failed #quest-state { color: #fff1ec; background: #b84232; border-color: #ff8e72; }
+.mission-result-banner { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 25; pointer-events: none; display: flex; align-items: center; gap: 12px; max-width: min(92vw, 560px); padding: 12px 18px; border-radius: 10px; border: 1px solid #ffd38188; background: rgba(12, 24, 29, 0.94); color: #f6efe0; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px); }
+.mission-result-banner[hidden] { display: none !important; }
+#mission-result-badge { flex-shrink: 0; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; padding: 4px 9px; border-radius: 999px; background: #1e3b40; color: #ffd381; }
+.mission-result-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mission-result-copy strong { font: 700 15px/1.3 Georgia, serif; color: #fff7e6; }
+.mission-result-copy span { font-size: 12.5px; line-height: 1.4; color: #d7e6de; }
+.mission-result-banner.is-pass { border-color: #6ce39a; background: rgba(12, 42, 30, 0.95); }
+.mission-result-banner.is-pass #mission-result-badge { background: #6ce39a; color: #092417; }
+.mission-result-banner.is-fail { border-color: #ff8e72; background: rgba(54, 18, 16, 0.95); }
+.mission-result-banner.is-fail #mission-result-badge { background: #ff8e72; color: #2a0c08; }
+.mission-result-banner.is-grading { border-color: #ffd381; background: rgba(24, 34, 40, 0.95); }
+.mission-result-banner.is-grading #mission-result-badge { background: #ffd381; color: #102025; }
 .minimap { bottom: 76px; right: 24px; width: 196px; text-align: center; background: #142a2de6; border: 1px solid #d8b57466; border-radius: 10px; box-shadow: 0 12px 32px #08151988; backdrop-filter: blur(8px); overflow: hidden; }
 .minimap canvas { display: block; width: 100%; }
 .minimap span { display: block; font-size: 8.5px; font-weight: 700; letter-spacing: 2px; padding: 7px 8px; color: #ead4a7; border-top: 1px solid #d8b57429; }
@@ -144,6 +162,12 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .task-check-banner p { margin: 0; font-size: 13px; line-height: 1.5; color: #ffe5c4; flex: 1 1 260px; }
 .task-check-log { display: inline-block; padding: 7px 12px; border-radius: 5px; font-size: 12.5px; font-weight: 700; color: #102025; background: #ffd381; text-decoration: none; white-space: nowrap; }
 .task-check-log:hover { background: #ffe2a8; }
+.task-check-banner.is-pass { border-color: #6ce39a; background: rgba(16, 56, 38, 0.78); }
+.task-check-banner.is-pass p { color: #e2faec; }
+.task-check-banner.is-pass .task-check-log { background: #6ce39a; color: #092417; }
+.task-check-banner.is-pass .task-check-log:hover { background: #8cf0b2; }
+.task-marks-link { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 6px; font-size: 13px; font-weight: 700; color: #092417; background: #6ce39a; text-decoration: none; }
+.task-marks-link:hover { background: #8cf0b2; }
 .task-instructions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.8; }
 .task-instructions.is-markdown { white-space: normal; font-size: 15px; line-height: 1.7; color: #e2eee7; }
 .task-instructions.is-markdown > :first-child { margin-top: 0; }

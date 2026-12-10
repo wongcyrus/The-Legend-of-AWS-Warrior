@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261210-check-log-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261210-mission-feedback-1";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261029-monster-density-1";
@@ -2099,6 +2099,52 @@ class Game {
     return true;
   }
 
+  setQuestCardState(state = "explore") {
+    const labels = {
+      grading: "GRADING...",
+      passed: "PASSED ✓",
+      failed: "NEEDS FIX ✕",
+      active: "ACTIVE",
+      complete: "COMPLETE",
+      explore: "EXPLORE",
+    };
+    const questStateEl = document.getElementById("quest-state");
+    if (questStateEl) questStateEl.textContent = labels[state] || "EXPLORE";
+    const card = document.querySelector?.(".quest-card");
+    if (card?.classList) {
+      card.classList.remove("state-grading", "state-passed", "state-failed", "state-active", "state-complete");
+      if (state && state !== "explore") card.classList.add(`state-${state}`);
+    }
+  }
+
+  showMissionBanner(tone, badge = "", title = "", detail = "", autoHideMs = 4500) {
+    const banner = document.getElementById("mission-result-banner");
+    if (!banner) return;
+    if (this._missionBannerTimer) {
+      clearTimeout(this._missionBannerTimer);
+      this._missionBannerTimer = null;
+    }
+    banner.classList?.remove?.("is-pass", "is-fail", "is-grading");
+    if (!tone || tone === "clear" || !title) {
+      banner.hidden = true;
+      return;
+    }
+    banner.classList?.add?.(`is-${tone}`);
+    const badgeEl = document.getElementById("mission-result-badge");
+    const titleEl = document.getElementById("mission-result-title");
+    const detailEl = document.getElementById("mission-result-detail");
+    if (badgeEl) badgeEl.textContent = badge;
+    if (titleEl) titleEl.textContent = title;
+    if (detailEl) detailEl.textContent = detail;
+    banner.hidden = false;
+    if (autoHideMs > 0) {
+      this._missionBannerTimer = setTimeout(() => {
+        banner.hidden = true;
+        this._missionBannerTimer = null;
+      }, autoHideMs);
+    }
+  }
+
   showQuest(completed = false) {
     const quest = this.api.quest;
     const badges = document.getElementById("mission-services");
@@ -2132,7 +2178,7 @@ class Game {
       ? "Complete the AWS task, then defeat a monster to check your work."
       : completed ? "Every available task has passed. Your marks are saved."
         : "Press G near a character with a golden marker to receive an AWS task.";
-    document.getElementById("quest-state").textContent = quest ? "ACTIVE" : completed ? "COMPLETE" : "EXPLORE";
+    this.setQuestCardState?.(quest ? "active" : completed ? "complete" : "explore");
     document.getElementById("instructions-button").hidden = !quest;
     const dialog = document.getElementById("task-dialog");
     if (dialog.open && dialog.dataset.kind === "task") {
@@ -2195,27 +2241,38 @@ class Game {
       content.scrollTop = 0;
     }
     dialog.dataset.kind = kind;
-    const safeLogUrl = kind === "task" ? this._safeHttpUrl(options.logUrl) : "";
-    const showCheckBanner = kind === "task" && Boolean(options.checkFailed || options.checkMessage || safeLogUrl);
+    const isPass = kind === "pass";
+    const safeLogUrl = (kind === "task" || isPass) ? this._safeHttpUrl(options.logUrl) : "";
+    const showCheckBanner = isPass || (kind === "task" && Boolean(options.checkFailed || options.checkMessage || safeLogUrl));
     const checkBanner = document.getElementById("task-check-banner");
     const checkMessageEl = document.getElementById("task-check-message");
     const checkLogLink = document.getElementById("task-check-log");
-    if (checkBanner) checkBanner.hidden = !showCheckBanner;
+    if (checkBanner) {
+      checkBanner.hidden = !showCheckBanner;
+      checkBanner.classList?.toggle?.("is-pass", isPass);
+    }
     if (checkMessageEl) {
       checkMessageEl.textContent = showCheckBanner
-        ? (options.checkMessage || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.")
+        ? (options.checkMessage || (isPass
+          ? "Validation passed! Your AWS marks are saved."
+          : "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry."))
         : "";
     }
     if (checkLogLink) {
       checkLogLink.hidden = !safeLogUrl;
+      checkLogLink.textContent = isPass ? "View Test Report (S3)" : "View Unit Test Error Log (S3 Report)";
       if (safeLogUrl) checkLogLink.href = safeLogUrl;
     }
+    const marksLink = document.getElementById("task-marks-link");
+    if (marksLink) marksLink.hidden = !isPass;
     document.getElementById("reader-kind").textContent =
-      kind === "task"
-        ? (showCheckBanner ? "CHECK FAILED · REVIEW TASK & TEST LOG" : "AWS TASK INSTRUCTIONS")
-        : kind === "setup-error"
-          ? "TASK SETUP FAILED"
-          : "NPC CONVERSATION";
+      isPass
+        ? "MISSION PASSED · MARKS SAVED"
+        : kind === "task"
+          ? (showCheckBanner ? "CHECK FAILED · REVIEW TASK & TEST LOG" : "AWS TASK INSTRUCTIONS")
+          : kind === "setup-error"
+            ? "TASK SETUP FAILED"
+            : "NPC CONVERSATION";
     document.getElementById("task-title").textContent = title;
     document.getElementById("task-help").hidden = kind !== "task";
     const showStatefulControls = (kind === "task" || kind === "setup-error") && Boolean(this.api?.activeWsUrl);
@@ -2333,11 +2390,18 @@ class Game {
     if (this.api.grading) return;
     const account = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
     const version = this.progress.version;
+    const questLabel = quest.name ? quest.name.split(".").pop().replace(/_/g, " ") : "AWS Mission";
     this.status("Checking AWS resources... You can keep exploring.");
+    this.setQuestCardState?.("grading");
+    this.showMissionBanner?.("grading", "GRADING", `Checking ${questLabel}...`, "Validating your AWS resources against mission tests.", 0);
     try {
       const result = await this.api.gradeQuest();
       if (!result || account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
-          version !== this.progress.version || this.progressChanging) return;
+          version !== this.progress.version || this.progressChanging) {
+        this.showMissionBanner?.("clear");
+        this.showQuest?.();
+        return;
+      }
       if (result.isSuccess) {
         const emerald = this.progress.unlocked("verdant");
         this.progress.pass(quest.filter);
@@ -2356,7 +2420,30 @@ class Game {
         link.hidden = !safeLogUrl;
         if (safeLogUrl) link.href = safeLogUrl;
       }
-      if (!result.isSuccess) {
+      if (result.isSuccess) {
+        const passMessage = result.message || "Validation passed! Your AWS marks are saved.";
+        this.setQuestCardState?.("passed");
+        this.showMissionBanner?.(
+          "pass",
+          "PASSED ✓",
+          `Mission Passed: ${questLabel}`,
+          "Your AWS marks are saved. Visit a guide for the next mission.",
+          5000
+        );
+        const passBody = `${passMessage}\n\nMission: ${questLabel}\n\nNext step: Visit a guide with a golden marker (or open View My Marks below) to continue your AWS journey.`;
+        this.showReader(questLabel, passBody, "pass", {
+          checkMessage: passMessage,
+          logUrl: safeLogUrl,
+        });
+      } else {
+        this.setQuestCardState?.("failed");
+        this.showMissionBanner?.(
+          "fail",
+          "NEEDS FIX ✕",
+          `Validation Failed: ${questLabel}`,
+          "Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
+          5000
+        );
         this.showInstructions({
           checkFailed: true,
           checkMessage: result.message || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
@@ -2366,6 +2453,8 @@ class Game {
     } catch (error) {
       if (account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) return;
+      this.showMissionBanner?.("clear");
+      this.setQuestCardState?.(this.api.quest ? "active" : "explore");
       this.status(`${error.message} Your task is saved; defeat another monster to retry grading.`);
     }
   }

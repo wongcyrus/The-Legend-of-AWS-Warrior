@@ -1230,7 +1230,33 @@ test('GameApi persists lastLogUrl and lastCheckMessage on failed check and resum
 
 test('Game.prototype.grade re-opens question dialog with safe S3 unit test error log link when check fails', async () => {
   const keys = storage({ api_key: 'k1', marks_reset: 'r1' });
-  const makeEl = () => ({ hidden: true, textContent: '', innerHTML: '', href: '', dataset: {}, classList: { add() {}, remove() {} }, scrollTop: 0 });
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      textContent: '',
+      innerHTML: '',
+      href: '',
+      dataset: {},
+      scrollTop: 0,
+      classes,
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) classes.delete(name);
+            else classes.add(name);
+          } else if (force) {
+            classes.add(name);
+          } else {
+            classes.delete(name);
+          }
+        },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
   const els = {
     'task-dialog': { open: false, dataset: {}, showModal() { this.open = true; }, close() { this.open = false; } },
     'task-instructions': makeEl(),
@@ -1240,16 +1266,26 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
     'task-check-banner': makeEl(),
     'task-check-message': makeEl(),
     'task-check-log': makeEl(),
+    'task-marks-link': makeEl(),
     'reset-task': makeEl(),
     'skip-task': makeEl(),
     'result-link': makeEl(),
+    'quest-card': makeEl(),
     'quest-title': makeEl(),
     'quest-description': makeEl(),
     'quest-state': makeEl(),
     'instructions-button': makeEl(),
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
     'mission-services': { ...makeEl(), replaceChildren() {}, childElementCount: 0 },
   };
-  const document = { getElementById: id => els[id] || makeEl(), createElement: () => makeEl() };
+  const document = {
+    getElementById: id => els[id] || makeEl(),
+    querySelector: sel => (sel === '.quest-card' ? els['quest-card'] : null),
+    createElement: () => makeEl(),
+  };
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
     localStorage: keys,
@@ -1259,6 +1295,8 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
     missionServices: () => [],
     AWS_SERVICES: {},
     URL,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
   });
 
   const quest = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue q-1' };
@@ -1279,6 +1317,8 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
     guard: { release() {} },
     dodge: { remaining: 0 },
     status: () => {},
+    setQuestCardState: Game.prototype.setQuestCardState,
+    showMissionBanner: Game.prototype.showMissionBanner,
     showQuest: Game.prototype.showQuest,
     showInstructions: Game.prototype.showInstructions,
     showReader: Game.prototype.showReader,
@@ -1289,11 +1329,18 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
   assert.equal(els['task-dialog'].open, true);
   assert.equal(els['reader-kind'].textContent, 'CHECK FAILED · REVIEW TASK & TEST LOG');
   assert.equal(els['task-check-banner'].hidden, false);
+  assert.equal(els['task-check-banner'].classList.contains('is-pass'), false);
   assert.match(els['task-check-message'].textContent, /TESTS_FAILED/);
   assert.equal(els['task-check-log'].hidden, false);
   assert.equal(els['task-check-log'].href, 'https://s3.amazonaws.com/test/report.html');
+  assert.equal(els['task-marks-link'].hidden, true);
   assert.equal(els['result-link'].hidden, false);
   assert.equal(els['result-link'].href, 'https://s3.amazonaws.com/test/report.html');
+  assert.equal(els['quest-state'].textContent, 'NEEDS FIX ✕');
+  assert.equal(els['quest-card'].classList.contains('state-failed'), true);
+  assert.equal(els['mission-result-banner'].hidden, false);
+  assert.equal(els['mission-result-banner'].classList.contains('is-fail'), true);
+  assert.equal(els['mission-result-badge'].textContent, 'NEEDS FIX ✕');
   assert.match(els['task-instructions'].innerHTML, /Create queue q-1/);
 
   // Unsafe javascript: URLs must be rejected and hidden.
@@ -1301,4 +1348,136 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
   await Game.prototype.grade.call(game);
   assert.equal(els['task-check-log'].hidden, true);
   assert.equal(els['result-link'].hidden, true);
+});
+
+test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and PASSED card state when check succeeds', async () => {
+  const keys = storage({ api_key: 'k1', marks_reset: 'r1' });
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      textContent: '',
+      innerHTML: '',
+      href: '',
+      dataset: {},
+      scrollTop: 0,
+      classes,
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) classes.delete(name);
+            else classes.add(name);
+          } else if (force) {
+            classes.add(name);
+          } else {
+            classes.delete(name);
+          }
+        },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
+  const els = {
+    'task-dialog': { open: false, dataset: {}, showModal() { this.open = true; }, close() { this.open = false; } },
+    'task-instructions': makeEl(),
+    'reader-kind': makeEl(),
+    'task-title': makeEl(),
+    'task-help': makeEl(),
+    'task-check-banner': makeEl(),
+    'task-check-message': makeEl(),
+    'task-check-log': makeEl(),
+    'task-marks-link': makeEl(),
+    'reset-task': makeEl(),
+    'skip-task': makeEl(),
+    'result-link': makeEl(),
+    'quest-card': makeEl(),
+    'quest-title': makeEl(),
+    'quest-description': makeEl(),
+    'quest-state': makeEl(),
+    'instructions-button': makeEl(),
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-services': { ...makeEl(), replaceChildren() {}, childElementCount: 0 },
+  };
+  const document = {
+    getElementById: id => els[id] || makeEl(),
+    querySelector: sel => (sel === '.quest-card' ? els['quest-card'] : null),
+    createElement: () => makeEl(),
+  };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: keys,
+    document,
+    MARKS_RESET_KEY: 'marks_reset',
+    renderMarkdown: text => `<p>${text}</p>`,
+    missionServices: () => [],
+    AWS_SERVICES: {},
+    URL,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  });
+
+  const passedFilters = [];
+  const quest = { name: '104_secretsmanager_beginner', filter: 'stateful:sample:104_secretsmanager_beginner', instruction: 'Create secret' };
+  const game = {
+    api: {
+      quest,
+      activeWsUrl: 'wss://example.com/ws',
+      grading: null,
+      gradeQuest: async () => {
+        game.api.quest = null;
+        return {
+          isSuccess: true,
+          logUrl: 'https://s3.amazonaws.com/test/pass-report.html',
+          message: 'All grading checks passed!',
+        };
+      },
+    },
+    progress: {
+      version: 1,
+      data: { finish: 'plain' },
+      unlocked: () => false,
+      pass: filter => passedFilters.push(filter),
+      selectFinish: finish => { game.progress.data.finish = finish; },
+    },
+    progressChanging: false,
+    sound: { play() {} },
+    guard: { release() {} },
+    dodge: { remaining: 0 },
+    status: () => {},
+    updateAdventure: () => {},
+    saveCheckpoint: () => {},
+    setQuestCardState: Game.prototype.setQuestCardState,
+    showMissionBanner: Game.prototype.showMissionBanner,
+    showQuest: Game.prototype.showQuest,
+    showInstructions: Game.prototype.showInstructions,
+    showReader: Game.prototype.showReader,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+  };
+
+  await Game.prototype.grade.call(game);
+  assert.deepEqual(passedFilters, ['stateful:sample:104_secretsmanager_beginner']);
+  assert.equal(game.progress.data.finish, 'verdant');
+  assert.equal(els['task-dialog'].open, true);
+  assert.equal(els['task-dialog'].dataset.kind, 'pass');
+  assert.equal(els['reader-kind'].textContent, 'MISSION PASSED · MARKS SAVED');
+  assert.equal(els['task-check-banner'].hidden, false);
+  assert.equal(els['task-check-banner'].classList.contains('is-pass'), true);
+  assert.match(els['task-check-message'].textContent, /All grading checks passed/);
+  assert.equal(els['task-check-log'].hidden, false);
+  assert.equal(els['task-check-log'].href, 'https://s3.amazonaws.com/test/pass-report.html');
+  assert.equal(els['task-marks-link'].hidden, false);
+  assert.equal(els['reset-task'].hidden, true);
+  assert.equal(els['skip-task'].hidden, true);
+  assert.equal(els['task-help'].hidden, true);
+  assert.equal(els['quest-state'].textContent, 'PASSED ✓');
+  assert.equal(els['quest-card'].classList.contains('state-passed'), true);
+  assert.equal(els['mission-result-banner'].hidden, false);
+  assert.equal(els['mission-result-banner'].classList.contains('is-pass'), true);
+  assert.equal(els['mission-result-badge'].textContent, 'PASSED ✓');
+  assert.match(els['mission-result-title'].textContent, /104 secretsmanager beginner/);
 });
