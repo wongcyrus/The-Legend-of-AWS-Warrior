@@ -15,8 +15,11 @@ export class ResearchStack extends Stack {
         },
       }),
     });
+    const gatewayName = id === 'CloudProjectMarkerResearch'
+      ? 'aws-warrior-question-research'
+      : id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const gateway = new agentcore.CfnGateway(this, 'ResearchGateway', {
-      name: 'aws-warrior-question-research',
+      name: gatewayName,
       authorizerType: 'AWS_IAM',
       protocolType: 'MCP',
       roleArn: role.roleArn,
