@@ -15,8 +15,8 @@ export class ResearchStack extends Stack {
         },
       }),
     });
-    const gatewayName = id === 'CloudProjectMarkerResearch'
-      ? 'aws-warrior-question-research'
+    const gatewayName = id === 'AwsWarriorWebAnswer'
+      ? 'aws-warrior-web-answer'
       : id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const gateway = new agentcore.CfnGateway(this, 'ResearchGateway', {
       name: gatewayName,

@@ -23,7 +23,7 @@ if (enableFaultInjection !== 'true' && enableFaultInjection !== 'false') {
   throw new Error('enableFaultInjection must be true or false');
 }
 const stackName = app.node.tryGetContext('stackName') ??
-  (mode === 'exam' ? 'CloudProjectMarkerCdkExam' : 'CloudProjectMarkerCdk');
+  (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
 new WarriorStack(app, stackName, {
   env: {

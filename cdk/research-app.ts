@@ -2,7 +2,7 @@ import { App } from 'aws-cdk-lib';
 import { ResearchStack } from './lib/research-stack';
 
 const app = new App();
-const stackName = app.node.tryGetContext('stackName') ?? 'CloudProjectMarkerResearch';
+const stackName = app.node.tryGetContext('stackName') ?? 'AwsWarriorWebAnswer';
 new ResearchStack(app, stackName, {
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
