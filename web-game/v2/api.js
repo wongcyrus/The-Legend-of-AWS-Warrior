@@ -217,7 +217,7 @@ export class GameApi {
           reject(new Error(data.message || "The grader returned an error."));
           return;
         }
-        if (["OK", "COMPLETED", "FAILED", "NOT_STARTED", "STARTED", "TASK_LIST", "RESET", "RESET_ALL"].includes(data.status)) {
+        if (["OK", "COMPLETED", "FAILED", "IN_PROGRESS", "NOT_STARTED", "STARTED", "TASK_LIST", "RESET", "RESET_ALL"].includes(data.status)) {
           cleanup();
           resolve(data);
         }
@@ -236,9 +236,18 @@ export class GameApi {
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
     if (this.activeWsUrl) {
-      const data = await this.sendWsCommand({ action: "talk", npc: "warrior" }, { timeoutMs: 360000 });
+      const data = await this.sendWsCommand({ action: "talk", npc: "warrior", intent: "start" }, { timeoutMs: 360000 });
       if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
       if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
+      if (data.status === "FAILED" && ["check", "challenge"].includes(data.current_phase) && data.task_id && data.task_description) {
+        const resumed = {
+          filter: data.filter || `stateful:${this.game}:${data.task_id}`,
+          name: data.task_id,
+          instruction: data.task_description,
+        };
+        this.storage.setItem(qKey, JSON.stringify(resumed));
+        return { task: resumed };
+      }
       if (data.status === "FAILED") {
         this.storage.removeItem(qKey);
         return {
@@ -291,7 +300,7 @@ export class GameApi {
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
     const pending = this.activeWsUrl
-      ? this.sendWsCommand({ action: "talk", npc: "warrior" }, { timeoutMs: 600000 }).then(data => ({
+      ? this.sendWsCommand({ action: "talk", npc: "warrior", intent: "grade" }, { timeoutMs: 600000 }).then(data => ({
           isSuccess: data.status === "COMPLETED",
           logUrl: data.report_url || "",
           message: data.message || "",

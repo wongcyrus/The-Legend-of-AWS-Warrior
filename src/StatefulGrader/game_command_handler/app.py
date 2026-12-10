@@ -505,6 +505,7 @@ def execute_game_command_with_control(
     endpoint: str,
     connection_id: str,
     task_id: str = "",
+    intent: str = "",
     request_id: str = "",
     allow_async_cfn_wait: bool = False,
     task_service: Optional[TaskService] = None,
@@ -849,6 +850,17 @@ def execute_game_command_with_control(
                 )
             )
 
+        # Resuming/viewing an already-set-up task via NPC talk should return its instructions without grading.
+        if intent == "start" and state.current_phase_id in {"challenge", "check"}:
+            return done(
+                _attach_progress_summary(
+                    _base_payload(state, manifest, status="OK", message=manifest.description),
+                    svc,
+                    email,
+                    game,
+                )
+            )
+
         # Turn 2: Student defeated a monster -> run challenge (if present) and check.
         last_report = ""
         while state.current_phase_id in {"challenge", "check"}:
@@ -918,6 +930,7 @@ def execute_game_command(
     endpoint: str,
     connection_id: str,
     task_id: str = "",
+    intent: str = "",
     request_id: str = "",
     task_service: Optional[TaskService] = None,
     account_repo: Optional[AwsAccountRepository] = None,
@@ -933,6 +946,7 @@ def execute_game_command(
         endpoint=endpoint,
         connection_id=connection_id,
         task_id=task_id,
+        intent=intent,
         request_id=request_id,
         allow_async_cfn_wait=False,
         task_service=task_service,
@@ -956,6 +970,7 @@ def execute_game_command_step(
         endpoint=str(event.get("connection_endpoint", "")),
         connection_id=str(event.get("connection_id", "")),
         task_id=str(event.get("task_id", "")),
+        intent=str(event.get("intent", "")).strip().lower(),
         request_id=str(event.get("request_id", "")),
         allow_async_cfn_wait=True,
     )

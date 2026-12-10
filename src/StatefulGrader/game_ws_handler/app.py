@@ -128,6 +128,7 @@ def handle_event(
     game = str(body.get("game", "game01")).strip() or "game01"
     npc = str(body.get("npc", "warrior")).strip() or "warrior"
     task_id = str(body.get("task_id", "")).strip()
+    intent = str(body.get("intent", "")).strip().lower()
     request_id = str(body.get("requestId", "")).strip()
 
     ws_sender = send_ws or _default_send_ws
@@ -250,6 +251,8 @@ def handle_event(
         "request_id": request_id,
         "execution_guard_key": execution_guard_key,
     }
+    if intent:
+        payload["intent"] = intent
     # Staging-only opt-in fault injection: resolve_fault() is ALWAYS None in production.
     injected_fault = resolve_fault(body.get("inject_fault"))
     if injected_fault:

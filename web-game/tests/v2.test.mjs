@@ -1083,3 +1083,68 @@ test('renderMarkdown formats task instructions safely without breaking snake_cas
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /javascript:/);
 });
+
+test('GameApi sends talk intent for start vs grade and resumes failed check-phase tasks defensively', async () => {
+  const keys = storage({ api_key: 'k1' });
+  const sess = storage();
+  const sent = [];
+
+  class FakeSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = new Map();
+      queueMicrotask(() => this.emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    emit(type, evt) {
+      for (const fn of [...(this.listeners.get(type) || [])]) fn(evt);
+    }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      sent.push(frame);
+      const reply = frame.intent === 'start'
+        ? {
+          status: 'FAILED',
+          task_id: '001_sqs_queue_basic',
+          current_phase: 'check',
+          task_description: '# Create SQS Queue\nCreate `q-1`.',
+          message: "Validation failed in 'check' (TESTS_FAILED).",
+        }
+        : { status: 'COMPLETED', task_id: '001_sqs_queue_basic', message: 'Validation passed!' };
+      queueMicrotask(() => this.emit('message', {
+        data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: reply }),
+      }));
+    }
+    close() { this.readyState = 3; }
+  }
+
+  const client = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
+    backend: 'python',
+    storage: sess,
+    keys,
+    WebSocketCtor: FakeSocket,
+  });
+
+  const resumed = await client.requestQuest();
+  assert.equal(sent.at(-1).intent, 'start');
+  assert.equal(resumed.failed, undefined);
+  assert.equal(resumed.task.name, '001_sqs_queue_basic');
+  assert.match(resumed.task.instruction, /Create SQS Queue/);
+
+  const graded = await client.gradeQuest();
+  assert.equal(sent.at(-1).intent, 'grade');
+  assert.equal(graded.isSuccess, true);
+  assert.equal(client.quest, null);
+});

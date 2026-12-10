@@ -243,3 +243,70 @@ def test_two_turn_rpg_talk_setup_check_fail_then_pass(tmp_path: Path, monkeypatc
     assert executed_phases == ["setup", "ready", "check", "check", "cleanup"]
     assert len(passed_repo.passes) == 1
     assert passed_repo.passes[0]["test_name"] == "stateful:game01:101_vpc"
+
+
+def test_ws_handler_forwards_intent_and_start_talk_resumes_check_phase(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    invoked: List[Any] = []
+    res = handle_event(
+        {
+            "requestContext": {
+                "routeKey": "$default",
+                "connectionId": "conn-1",
+                "domainName": "ws.example.com",
+                "stage": "ws",
+            },
+            "body": json.dumps({"action": "talk", "apiKey": "k-valid", "game": "game01", "intent": "start"}),
+        },
+        api_key_repo=_MemoryKeyRepo({"k-valid": "alice@example.com"}),
+        throttle_repo=_MemoryThrottleRepo(True),
+        guard_repo=_MemoryGuardRepo(True),
+        invoker=lambda arn, payload: invoked.append(payload) or "req-456",
+        send_ws=lambda *_args: None,
+        command_function_arn="arn:aws:lambda:us-east-1:111111111111:function:cmd:live",
+    )
+    assert res["statusCode"] == 200
+    assert invoked[0]["intent"] == "start"
+
+    task_dir = tmp_path / "game01" / "tests" / "game01" / "101_vpc"
+    task_dir.mkdir(parents=True)
+    (task_dir / "session.json").write_text(json.dumps({"bucket_name": "b-{{student_id()}}"}), encoding="utf-8")
+    (task_dir / "instruction.md").write_text("Create bucket {{bucket_name}}", encoding="utf-8")
+    for fname in ("test_01_setup.py", "test_02_ready.py", "test_03_answer.py", "test_05_check.py", "test_06_cleanup.py"):
+        (task_dir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    class FailOnceRunner:
+        def __init__(self):
+            self.calls = []
+        def run_phase(self, *, phase_id, **_kwargs):
+            self.calls.append(phase_id)
+            if phase_id == "check" and self.calls.count("check") == 1:
+                return (TestResult.TESTS_FAILED, "https://s3/fail.html")
+            return (TestResult.OK, "")
+
+    runner = FailOnceRunner()
+    svc = TaskService(
+        task_repo=_MemoryTaskRepo(),
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=_MemoryPassedRepo(),
+        failed_repo=_MemoryFailedRepo(),
+        test_runner=runner,
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+
+    execute_game_command(action="talk", intent="start", email="alice@example.com", game="game01", npc="warrior",
+                         endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+                         verify_creds_fn=lambda c: c, send_ws=lambda *_: None)
+    failed_grade = execute_game_command(action="talk", intent="grade", email="alice@example.com", game="game01", npc="warrior",
+                                        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+                                        verify_creds_fn=lambda c: c, send_ws=lambda *_: None)
+    assert failed_grade["status"] == "FAILED"
+    assert runner.calls == ["setup", "ready", "check"]
+
+    resumed = execute_game_command(action="talk", intent="start", email="alice@example.com", game="game01", npc="warrior",
+                                   endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+                                   verify_creds_fn=lambda c: c, send_ws=lambda *_: None)
+    assert resumed["status"] == "OK"
+    assert resumed["current_phase"] == "check"
+    assert "Create bucket b-alice" in resumed["task_description"]
+    assert runner.calls == ["setup", "ready", "check"]  # check must NOT re-run on intent='start'!
