@@ -1,9 +1,11 @@
-## The Legend of AWS Warrior V2 (Part 6 — Autonomous AWS Mission Generation): The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & Stateful Grading
+## The Legend of AWS Warrior V2 (Part 6 — Autonomous AWS Mission Generation): The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (10 December 2026).** This post explains **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) generates, walks through a **complete real 12-file mission** from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and shows how the **Python 3.14 Lambda Durable Stateful Grader** and **AWS Warrior V2 UI** ([`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)) execute and grade it inside AWS Academy Learner Lab accounts.
+> **Scope (10 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates, walking through a **complete real 12-file mission** from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **3-mode live verification** proves every generated mission is fair and cheat-proof before it ever reaches students.
+>
+> *(Note: `aws-game-rule-builder` runs **offline** to author and verify mission packs into `.zip` archives; it is not the runtime grading Lambda used during gameplay inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).)*
 
 ![Autonomous AWS Game Rule Generation and Verification Architecture](../images/aws_warrior_v2_part6_aws_rule_builder_architecture.jpg)
 
@@ -224,33 +226,22 @@ Inside `aws-game-rule-builder`, three guardrails keep generated packs balanced a
 
 ---
 
-## 4. Closing the Loop in AWS Warrior V2: Durable Grader & Unmistakable Pass/Fail UX
+## 4. Packaging Generated Missions for Classroom Deployment
 
-Once a mission pack is zipped (`sources/sample.zip` bundled by CDK, or `sources/game01.zip` uploaded via `upload_game_source.py`), **`The-Legend-of-AWS-Warrior/src/StatefulGrader`** executes the full stateful lifecycle inside a student's browser via WebSocket (`/ws`):
+Once `aws-game-rule-builder` verifies a mission across all three live Account B modes (`answer` PASS, `SKIP_ANSWER_TESTS=True` FAIL, `wrong_answer.cfn.yaml` FAIL) and saves it to the target repository, packaging it for **The Legend of AWS Warrior V2** stays completely decoupled from generation:
 
 ```mermaid
 flowchart LR
-    T1["Turn 1: Press G Near NPC Guide\n(action: 'talk')"] --> S1["test_01_setup.py\nAsync cfn.create_stack (<1s)"]
-    S1 --> W["Lambda Durable context.wait()\n10s -> 20s -> 30s ($0 idle compute)\nStreams live CFN events over /ws"]
-    W --> R["test_02_ready.py\nVerify setup resources ACTIVE"]
-    R --> INS["Show Tool-Agnostic instruction.md\n(Student solves via Console / CLI / IaC)"]
-    INS --> T2["Turn 2: Defeat Monster\n(action: 'talk')"]
-    T2 --> CH["Optional test_04_challenge.py\n(Send live workload)"]
-    CH --> CK["test_05_check.py\nVerify live boto3 state"]
-    CK -->|"FAIL"| RW["_rewind_challenge_on_check_failure()\nRewind challenge -> PENDING\nUpload S3 HTML Error Log\nOpen NEEDS FIX Dialog + Report Link"]
-    RW -.->|"Fix & defeat monster again"| T2
-    CK -->|"PASS"| CL["Async test_06_cleanup.py (<1s)\nSave Marks in PassedTestTable\nOpen MISSION PASSED Dialog + /marks"]
+    GEN["Offline: aws-game-rule-builder\n(Account A Bedrock + Account B 3-Mode Proof)"] -->|"Public samples"| PUB["aws-game-rule-sample\n(001 create / 002 modify / 003 debug)"]
+    GEN -->|"Private assignments"| PRIV["aws-game-rule-private\n(tests/game01/ + atomic memory)"]
+    PUB -->|"CDK build asset (prune: false)"| S3["S3 GameSourceBucket\nsources/sample.zip & sources/game01.zip"]
+    PRIV -->|"upload_game_source.py CLI"| S3
+    S3 -->|"Consumed at gameplay runtime"| GAME["The-Legend-of-AWS-Warrior\n(Separate Serverless WebSocket + Durable Lambda Grader)"]
 ```
 
-### Production Hardening in `StatefulGrader` & `game-v2.html`
-1. **Why AWS Lambda Durable Execution (`context.wait()` in Python 3.14) Changes CloudFormation Grading (`src/StatefulGrader/game_command_handler/app.py`)**:
-   - Traditional Lambda graders polling `cfn.describe_stacks()` inside `time.sleep()` loops burn GB-seconds while idle and hit Lambda's hard 15-minute timeout on slow RDS, EFS, or VPC stacks.
-   - Using **Python 3.14 AWS Lambda Durable Execution** (`@durable_execution` + `context.wait(Duration.from_seconds(...))`), `setup` starts `cfn.create_stack()` asynchronously (`<1s`), checkpoints state, and **suspends completely at `$0` billed compute while waiting** across adaptive `10s → 20s → 30s` intervals (up to 1 hour total). Each ~0.5s wake-up polls CloudFormation events, streams live progress frames over API Gateway WebSocket (`/ws`), and forwards both `LabRoleArn` and `LabInstanceProfileName` (`common/cfn_monitor.py`).
-2. **Automatic `challenge -> check` Retry Rewind**: If `test_04_challenge.py` passes (or is skipped) and `test_05_check.py` fails, `_rewind_challenge_on_check_failure()` resets the `challenge` phase back to `PENDING` without double-counting points and preserves the failed `check` `report_url` on NPC resume—ensuring the student's next retry re-runs `test_04_challenge.py` against their newly fixed infrastructure.
-3. **Unambiguous Pass/Fail Feedback (`web-game/game-v2.html`, `v2/main.js`, `v2/style.css`)**:
-   - **On Check Failure**: Immediately re-opens the mission dialog with `#task-check-banner`, the exact `TESTS_FAILED` message, a safe `http(s)` **View Unit Test Error Log (S3 Report)** link (persisted as `lastLogUrl` across page reloads), top-center `#mission-result-banner` (`NEEDS FIX ✕`), and red `.quest-card.state-failed` styling.
-   - **On Pass**: Opens a green **Mission Passed (`MISSION PASSED · MARKS SAVED`)** dialog with a **View My Marks** button (`/marks`) and S3 test report link, displays a 5-second top-center `#mission-result-banner` (`PASSED ✓`), and fires async `cfn.delete_stack()` cleanup without blocking marks.
-4. **Live 3-Archetype Happy + Unhappy E2E Verification**: [`test_live_sample_pack_three_archetypes_happy_and_unhappy_paths`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/tests/test_live_ws_integration.py) verified all 3 Sample Pack archetypes (`001`, `002`, `003`) live over WebSocket against `CloudProjectMarkerCdkStateful` (`1 passed in 439.23s`), proving every unhappy path (`TESTS_FAILED` + S3 `report_url` + retry without losing the task) *and* every happy path (`COMPLETED` + marks saved + async cleanup).
+- **Public Sample Pack (`sources/sample.zip`)**: Bundled automatically from [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) at `cdk deploy` time (`prune: false` so uploaded private packs are never deleted), showcasing `001` (`create`), `002` (`modify`), and `003` (`debug`).
+- **Private Assignment Packs (`sources/game01.zip`)**: Uploaded directly from `aws-game-rule-private` via `upload_game_source.py` and registered in `GameSourceTable` / `GraderConfigTable`—so assignment answers (`answer.cfn.yaml`) never appear in any public repository.
+- **Clean Runtime Boundary**: The generated 12-file contract (`conftest.py` reading `AWS_GAME_SESSION_JSON`, `setup.cfn.yaml`, `test_02_ready.py`, optional `test_04_challenge.py`, `test_05_check.py`, `test_06_cleanup.py`) runs identically both during offline pytest verification in `aws-game-rule-builder` and inside the separate live gameplay backend of [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).
 
 ---
 
