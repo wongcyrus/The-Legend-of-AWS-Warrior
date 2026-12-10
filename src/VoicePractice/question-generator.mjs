@@ -155,7 +155,7 @@ export async function runQuestionBatchJob({
       if (q?.id) existingQuestionsById.set(q.id, q);
     }
     const existingIds = new Set(existingQuestionsById.keys());
-    const generatedForService = [...checkpointForService];
+    const generatedForService = [];
 
     if (mode === "refresh") {
       const targets = existingDbQuestions.length
@@ -221,7 +221,9 @@ export async function runQuestionBatchJob({
       }
     }
 
-    validateQuestionBatch(generatedForService, status);
+    if (generatedForService.length) {
+      validateQuestionBatch(generatedForService, status);
+    }
     const allSaved = [...byKey.values()];
     saveCheckpointFile(checkpointFile, allSaved);
     if (traceFile && summary.traces.length) {
