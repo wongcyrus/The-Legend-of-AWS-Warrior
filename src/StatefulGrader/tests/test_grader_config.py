@@ -76,28 +76,23 @@ def test_independent_backend_toggles_and_source_access_rules():
     repo.set_source("game03", enabled=False, source="s3://b/game03.zip", label="Disabled Pack 3", order=3)
 
     now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
-    # Alice sees both game01 and game02 (not disabled game03), and never sees s3:// URIs.
+    # Alice sees Python backend with game01 and game02 (legacy csharp is ignored; disabled game03 hidden; never exposes s3://).
     alice_opts = repo.list_available_options(email="alice@example.com", now=now)
-    assert [b["id"] for b in alice_opts["backends"]] == ["csharp", "python"]
-    py_sources = alice_opts["backends"][1]["sources"]
+    assert [b["id"] for b in alice_opts["backends"]] == ["python"]
+    py_sources = alice_opts["backends"][0]["sources"]
     assert [s["id"] for s in py_sources] == ["game01", "game02"]
     assert "s3://" not in json.dumps(alice_opts)
 
     # Bob is not in game02 allowedEmails -> only sees game01.
     bob_opts = repo.list_available_options(email="bob@example.com", now=now)
-    assert [s["id"] for s in bob_opts["backends"][1]["sources"]] == ["game01"]
+    assert [s["id"] for s in bob_opts["backends"][0]["sources"]] == ["game01"]
 
     # After game02 endsAt, even Alice cannot access game02.
     after_end = datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)
     ok, reason, _ = repo.evaluate_source_access("game02", email="alice@example.com", now=after_end)
     assert ok is False and "closed" in reason
 
-    # Disable C# independently -> Python still available.
-    repo.set_backend("csharp", enabled=False)
-    opts_no_cs = repo.list_available_options(email="alice@example.com", now=now)
-    assert [b["id"] for b in opts_no_cs["backends"]] == ["python"]
-
-    # Disable Python independently -> neither backend returned.
+    # Disable Python independently -> no backends returned.
     repo.set_backend("python", enabled=False)
     opts_none = repo.list_available_options(email="alice@example.com", now=now)
     assert opts_none["backends"] == []

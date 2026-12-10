@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  CfnCondition, CfnDeletionPolicy, CfnOutput, CfnParameter, CfnResource, Duration, Fn,
+  CfnDeletionPolicy, CfnOutput, CfnParameter, CfnResource, Duration, Fn,
   RemovalPolicy, Stack, StackProps,
   aws_apigateway as apigateway, aws_apigatewayv2 as apigatewayv2,
   aws_apigatewayv2_integrations as apigatewayv2Integrations,
@@ -9,7 +9,6 @@ import {
   aws_cloudfront_origins as origins, aws_dynamodb as dynamodb,
   aws_iam as iam, aws_lambda as lambda, aws_s3 as s3,
   aws_s3_assets as assets, aws_s3_deployment as deployment,
-  aws_scheduler as scheduler, aws_stepfunctions as sfn,
   custom_resources as cr,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
@@ -37,7 +36,6 @@ interface FunctionDefinition {
 export interface WarriorStackProps extends StackProps {
   readonly examMode?: boolean;
   readonly voiceEnabled?: boolean;
-  readonly statefulGraderEnabled?: boolean;
   readonly deploySampleRules?: boolean;
   readonly enableFaultInjection?: boolean;
   readonly assetRoot?: string;
@@ -67,19 +65,16 @@ export class WarriorStack extends Stack {
   constructor(scope: Construct, id: string, props: WarriorStackProps = {}) {
     super(scope, id, props);
     const assetRoot = props.assetRoot ?? join(root, 'cdk/.build');
-    const deploySampleRules = props.statefulGraderEnabled
-      ? (props.deploySampleRules ?? true)
-      : false;
+    const deploySampleRules = props.deploySampleRules ?? true;
     const manifest = JSON.parse(readFileSync(join(assetRoot, 'manifest.json'), 'utf8')) as {
-      exam: boolean; voice: boolean; stateful?: boolean; deploySample?: boolean;
+      exam: boolean; voice: boolean; deploySample?: boolean;
     };
     if (
       manifest.exam !== Boolean(props.examMode) ||
       manifest.voice !== Boolean(props.voiceEnabled) ||
-      Boolean(manifest.stateful) !== Boolean(props.statefulGraderEnabled) ||
-      (props.statefulGraderEnabled && manifest.deploySample !== undefined && manifest.deploySample !== deploySampleRules)
+      (manifest.deploySample !== undefined && manifest.deploySample !== deploySampleRules)
     ) {
-      throw new Error('Asset build does not match mode/voice/stateful/deploySample context. Re-run npm run build with matching flags.');
+      throw new Error('Asset build does not match mode/voice/deploySample context. Re-run npm run build with matching flags.');
     }
     const template = { Resources: WARRIOR_RESOURCES };
     new CfnParameter(this, 'SecretHash', {
@@ -152,18 +147,28 @@ export class WarriorStack extends Stack {
       apiStages: [{ api, stage: api.deploymentStage }],
     });
     logicalId(usage, 'APIUsagePlan');
+    const statefulLayer = new lambda.LayerVersion(this, 'StatefulGraderLayer', {
+      code: lambda.Code.fromAsset(join(assetRoot, 'stateful-grader-layer')),
+      compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+      description: 'Python dependencies for AWS Warrior stateful WebSocket grader and platform APIs',
+    });
+    const statefulCode = lambda.Code.fromAsset(join(assetRoot, 'stateful-grader'));
     const functions: Record<string, lambda.Function> = {};
-    const code = lambda.Code.fromAsset(join(assetRoot, 'backend'));
     for (const [name, definition] of Object.entries(template.Resources)) {
       if (definition.Type !== 'AWS::Serverless::Function' || definition.Condition) continue;
       const config = definition.Properties as unknown as FunctionDefinition;
       const environment = Object.fromEntries(Object.entries(config.Environment?.Variables ?? {})
         .map(([key, value]) => [key, typeof value === 'string' ? value : Fn.ref(value.Ref)]));
       const fn = new lambda.Function(this, name, {
-        code, handler: config.Handler, runtime: lambda.Runtime.DOTNET_8,
-        architecture: lambda.Architecture.X86_64, memorySize: 1024,
-        timeout: Duration.seconds(config.Timeout ?? 900),
-        tracing: lambda.Tracing.ACTIVE, environment,
+        code: statefulCode,
+        handler: config.Handler,
+        runtime: lambda.Runtime.PYTHON_3_14,
+        architecture: lambda.Architecture.X86_64,
+        memorySize: 256,
+        timeout: Duration.seconds(config.Timeout ?? 29),
+        tracing: lambda.Tracing.ACTIVE,
+        layers: [statefulLayer],
+        environment,
       });
       logicalId(fn, name);
       functions[name] = fn;
@@ -188,18 +193,18 @@ export class WarriorStack extends Stack {
           });
       }
     }
-    const statefulWsOrigin = props.statefulGraderEnabled
-      ? this.addStatefulGrader(
-        assetRoot,
-        tables,
-        reports,
-        api,
-        keyApi,
-        functions,
-        deploySampleRules,
-        props.enableFaultInjection ?? false,
-      )
-      : undefined;
+    const statefulWsOrigin = this.addStatefulGrader(
+      assetRoot,
+      statefulCode,
+      statefulLayer,
+      tables,
+      reports,
+      api,
+      keyApi,
+      functions,
+      deploySampleRules,
+      props.enableFaultInjection ?? false,
+    );
     const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
       defaultRootObject: 'index.html',
       errorResponses: [400, 403, 404, 405, 500, 502, 503, 504]
@@ -223,15 +228,13 @@ export class WarriorStack extends Stack {
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
         },
-        ...(statefulWsOrigin ? {
-          ws: {
-            origin: statefulWsOrigin,
-            viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
-            allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
-            cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-            originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-          },
-        } : {}),
+        ws: {
+          origin: statefulWsOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+        },
       },
     });
     logicalId(distribution, 'CloudFrontDistribution');
@@ -248,7 +251,7 @@ export class WarriorStack extends Stack {
       });
       resource.overrideLogicalId(name);
     }
-    this.addScheduler(functions.StepFunctionGraderFunction, tables.AwsAccountTable);
+    this.templateOptions.description = 'AWS Warrior V2: native CDK stack powered by Python 3.14 Durable Stateful Grader.';
     const upload = new deployment.BucketDeployment(this, 'WebsiteAssets', {
       sources: [deployment.Source.asset(join(assetRoot, 'website'))],
       destinationBucket: website,
@@ -414,6 +417,8 @@ export class WarriorStack extends Stack {
 
   private addStatefulGrader(
     assetRoot: string,
+    statefulCode: lambda.Code,
+    statefulLayer: lambda.ILayerVersion,
     tables: Record<string, dynamodb.ITable>,
     reports: s3.IBucket,
     api: apigateway.RestApi,
@@ -438,13 +443,6 @@ export class WarriorStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
     logicalId(graderConfigTable, 'GraderConfigTable');
-
-    for (const fnName of ['GameFunction', 'GraderFunction', 'StepFunctionGraderFunction']) {
-      const csharpFn = functions[fnName];
-      if (!csharpFn) continue;
-      csharpFn.addEnvironment('GRADER_CONFIG_TABLE', graderConfigTable.tableName);
-      graderConfigTable.grantReadData(csharpFn);
-    }
 
     const taskStateTable = new dynamodb.Table(this, 'TaskStateTable', {
       partitionKey: { name: 'email', type: dynamodb.AttributeType.STRING },
@@ -488,13 +486,6 @@ export class WarriorStack extends Stack {
     });
     logicalId(executionGuardTable, 'WebSocketExecutionGuardTable');
 
-    const statefulLayer = new lambda.LayerVersion(this, 'StatefulGraderLayer', {
-      code: lambda.Code.fromAsset(join(assetRoot, 'stateful-grader-layer')),
-      compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-      description: 'Python dependencies for AWS Warrior stateful WebSocket grader',
-    });
-
-    const statefulCode = lambda.Code.fromAsset(join(assetRoot, 'stateful-grader'));
     const commandFn = new lambda.Function(this, 'StatefulGameCommandFunction', {
       code: statefulCode,
       handler: 'game_command_handler.app.lambda_handler',
@@ -631,18 +622,11 @@ export class WarriorStack extends Stack {
       order: string;
     }> = [
       {
-        constructId: 'SeedBackendCsharp',
-        id: 'csharp',
-        label: 'Classic AWS Lab (C# Stateless)',
-        description: 'Instant AWS resource verification tasks',
-        order: '1',
-      },
-      {
         constructId: 'SeedBackendPython',
         id: 'python',
         label: 'Stateful CloudFormation Lab (Python)',
         description: 'Multi-phase setup, solve, check, and auto-cleanup',
-        order: '2',
+        order: '1',
       },
     ];
     for (const backend of seedBackendConfigs) {
@@ -753,71 +737,5 @@ export class WarriorStack extends Stack {
     }
 
     return new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`);
-  }
-
-  private addScheduler(grader: lambda.Function, table: dynamodb.ITable): void {
-    const enabled = new CfnParameter(this, 'ScheduleGrader', {
-      type: 'String', default: 'disable', allowedValues: ['enable', 'disable'],
-    });
-    const expression = new CfnParameter(this, 'ScheduleExpression', {
-      type: 'String', default: 'cron(0 * * * ? *)',
-      allowedValues: ['cron(0/5 * * * ? *)', 'cron(0 * * * ? *)', 'cron(0 0 * * ? *)'],
-    });
-    const condition = new CfnCondition(this, 'ScheduleEnabled', {
-      expression: Fn.conditionEquals(enabled.valueAsString, 'enable'),
-    });
-    // Scan results must survive the Map, and only subsequent scans have a cursor.
-    const scan = (next: boolean) => ({
-      Type: 'Task', Resource: `arn:${this.partition}:states:::aws-sdk:dynamodb:scan`,
-      Parameters: {
-        TableName: table.tableName, ProjectionExpression: '#User',
-        ExpressionAttributeNames: { '#User': 'User' },
-        ...(next ? { 'ExclusiveStartKey.$': '$.LastEvaluatedKey' } : {}),
-      },
-      Next: 'Grade',
-    });
-    const workflow = new sfn.StateMachine(this, 'GradeAllStudentsStateMachine', {
-      definitionBody: sfn.DefinitionBody.fromString(JSON.stringify({
-        StartAt: 'Scan', States: {
-          Scan: scan(false), ScanNext: scan(true),
-          Grade: {
-            Type: 'Map', ItemsPath: '$.Items', MaxConcurrency: 100, ResultPath: null,
-            ItemSelector: { 'Email.$': '$$.Map.Item.Value.User.S' },
-            ItemProcessor: {
-              ProcessorConfig: { Mode: 'INLINE' }, StartAt: 'Invoke',
-              States: { Invoke: {
-                Type: 'Task', Resource: `arn:${this.partition}:states:::lambda:invoke`,
-                Parameters: { FunctionName: grader.functionArn, 'Payload.$': '$' }, End: true,
-              } },
-            },
-            Next: 'More',
-          },
-          More: {
-            Type: 'Choice', Choices: [{
-              Variable: '$.LastEvaluatedKey', IsPresent: true, Next: 'ScanNext',
-            }], Default: 'Done',
-          },
-          Done: { Type: 'Succeed' },
-        },
-      })),
-    });
-    table.grantReadData(workflow);
-    grader.grantInvoke(workflow);
-    const role = new iam.Role(this, 'ScheduleRole', {
-      assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com', {
-        conditions: {
-          StringEquals: { 'aws:SourceAccount': this.account },
-          ArnLike: { 'aws:SourceArn': Fn.sub('arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/default') },
-        },
-      }),
-    });
-    workflow.grantStartExecution(role);
-    new scheduler.CfnSchedule(this, 'GradingSchedule', {
-      scheduleExpression: expression.valueAsString,
-      state: Fn.conditionIf(condition.logicalId, 'ENABLED', 'DISABLED').toString(),
-      flexibleTimeWindow: { mode: 'OFF' },
-      target: { arn: workflow.stateMachineArn, roleArn: role.roleArn, input: '{}' },
-    });
-    this.templateOptions.description = 'AWS Warrior: native CDK resources and assets, no SAM deployment phases.';
   }
 }

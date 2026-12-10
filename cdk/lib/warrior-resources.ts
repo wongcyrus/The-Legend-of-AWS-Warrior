@@ -834,129 +834,11 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       ]
     }
   },
-  "GameFunction": {
-    "Type": "AWS::Serverless::Function",
-    "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.GameFunction::FunctionHandler",
-      "Policies": [
-        {
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Action": "bedrock:*",
-              "Resource": "*"
-            }
-          ]
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "PassedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "FailedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "AwsAccountTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "InstructionCacheTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:GET"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "Environment": {
-        "Variables": {
-          "PASSED_TEST_TABLE": {
-            "Ref": "PassedTestTable"
-          },
-          "FAILED_TEST_TABLE": {
-            "Ref": "FailedTestTable"
-          },
-          "AWS_ACCOUNT_TABLE": {
-            "Ref": "AwsAccountTable"
-          },
-          "INSTRUCTION_CACHE_TABLE": {
-            "Ref": "InstructionCacheTable"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
-          }
-        }
-      },
-      "Events": {
-        "ApiEvent": {
-          "Type": "Api",
-          "Properties": {
-            "Path": "/game",
-            "Method": "GET",
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Auth": {
-              "ApiKeyRequired": true
-            }
-          }
-        },
-        "ProxyApiCors": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/game",
-            "Method": "options",
-            "Auth": {
-              "ApiKeyRequired": false
-            }
-          }
-        }
-      }
-    }
-  },
   "KeyGenFunction": {
     "Type": "AWS::Serverless::Function",
     "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.KeyGenFunction::FunctionHandler",
+      "CodeUri": "./src/StatefulGrader",
+      "Handler": "platform_api.app.keygen_handler",
       "Environment": {
         "Variables": {
           "RestApiId": {
@@ -1025,10 +907,37 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
   "KeyTestFunction": {
     "Type": "AWS::Serverless::Function",
     "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.KeyTestFunction::FunctionHandler",
+      "CodeUri": "./src/StatefulGrader",
+      "Handler": "platform_api.app.keytest_handler",
+      "Policies": [
+        {
+          "DynamoDBCrudPolicy": {
+            "TableName": {
+              "Ref": "ApiKeyLookupTable"
+            }
+          }
+        },
+        {
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "apigateway:GET"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
+                }
+              ]
+            }
+          ]
+        }
+      ],
       "Environment": {
         "Variables": {
+          "API_KEY_LOOKUP_TABLE": {
+            "Ref": "ApiKeyLookupTable"
+          },
           "SECRET_HASH": {
             "Ref": "SecretHash"
           }
@@ -1051,8 +960,8 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
   "AwsAccountFunction": {
     "Type": "AWS::Serverless::Function",
     "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.AwsAccountFunction::FunctionHandler",
+      "CodeUri": "./src/StatefulGrader",
+      "Handler": "platform_api.app.aws_account_handler",
       "Policies": [
         {
           "DynamoDBCrudPolicy": {
@@ -1118,115 +1027,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               "Ref": "ApiGatewayApi"
             },
             "Path": "/awsaccount",
-            "Method": "options",
-            "Auth": {
-              "ApiKeyRequired": false
-            }
-          }
-        }
-      }
-    }
-  },
-  "GraderFunction": {
-    "Type": "AWS::Serverless::Function",
-    "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.GraderFunction::FunctionHandler",
-      "Policies": [
-        {
-          "S3CrudPolicy": {
-            "BucketName": {
-              "Ref": "TestResultBucket"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "PassedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "FailedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "AwsAccountTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:GET"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "Environment": {
-        "Variables": {
-          "TEST_RESULT_Bucket": {
-            "Ref": "TestResultBucket"
-          },
-          "PASSED_TEST_TABLE": {
-            "Ref": "PassedTestTable"
-          },
-          "FAILED_TEST_TABLE": {
-            "Ref": "FailedTestTable"
-          },
-          "AWS_ACCOUNT_TABLE": {
-            "Ref": "AwsAccountTable"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
-          }
-        }
-      },
-      "Events": {
-        "ApiEvent": {
-          "Type": "Api",
-          "Properties": {
-            "Path": "/grader",
-            "Method": "GET",
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Auth": {
-              "ApiKeyRequired": true
-            }
-          }
-        },
-        "ProxyApiCors": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/grader",
             "Method": "options",
             "Auth": {
               "ApiKeyRequired": false
@@ -1239,8 +1039,8 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
   "GetPassedTestFunction": {
     "Type": "AWS::Serverless::Function",
     "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.MarksFunction::GetPassedTestHandler",
+      "CodeUri": "./src/StatefulGrader",
+      "Handler": "platform_api.app.get_passed_test_handler",
       "Policies": [
         {
           "DynamoDBCrudPolicy": {
@@ -1328,8 +1128,8 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
   "GetTheLastFailedTestFunction": {
     "Type": "AWS::Serverless::Function",
     "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.MarksFunction::GetTheLastFailedTestHandler",
+      "CodeUri": "./src/StatefulGrader",
+      "Handler": "platform_api.app.get_last_failed_test_handler",
       "Policies": [
         {
           "DynamoDBCrudPolicy": {
@@ -1426,8 +1226,8 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       }
     },
     "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.ResetMarksFunction::ResetMarksHandler",
+      "CodeUri": "./src/StatefulGrader",
+      "Handler": "platform_api.app.reset_marks_handler",
       "Timeout": 29,
       "Policies": [
         {
@@ -1514,62 +1314,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
             "Auth": {
               "ApiKeyRequired": false
             }
-          }
-        }
-      }
-    }
-  },
-  "StepFunctionGraderFunction": {
-    "Type": "AWS::Serverless::Function",
-    "Properties": {
-      "CodeUri": "./src/ServerlessAPI",
-      "Handler": "ServerlessAPI::ServerlessAPI.Functions.GraderFunction::StepFunctionHandler",
-      "Policies": [
-        {
-          "S3CrudPolicy": {
-            "BucketName": {
-              "Ref": "TestResultBucket"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "PassedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "FailedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "AwsAccountTable"
-            }
-          }
-        }
-      ],
-      "Environment": {
-        "Variables": {
-          "TEST_RESULT_Bucket": {
-            "Ref": "TestResultBucket"
-          },
-          "PASSED_TEST_TABLE": {
-            "Ref": "PassedTestTable"
-          },
-          "FAILED_TEST_TABLE": {
-            "Ref": "FailedTestTable"
-          },
-          "AWS_ACCOUNT_TABLE": {
-            "Ref": "AwsAccountTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
           }
         }
       }

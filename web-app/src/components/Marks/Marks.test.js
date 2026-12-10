@@ -54,17 +54,15 @@ test('reports an HTTP failure', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load marks.');
 });
 
-test('keeps Classic as the default and offers a separate enhanced beta', async () => {
+test('renders Play AWS Warrior V2 link without legacy Play Classic button', async () => {
   respond([{ test: 'PassingTest', mark: 10, time: '' }], []);
-  const open = jest.spyOn(window, 'open').mockImplementation(() => {});
   render(<Marks />);
   await screen.findByText('PassingTest');
-  fireEvent.click(screen.getByRole('button', { name: 'Play Classic' }));
-  expect(open).toHaveBeenCalledWith('game.html', '_blank');
-  const beta = screen.getByRole('link', { name: 'Play AWS Warrior V2' });
-  expect(beta).toHaveAttribute('href', 'game-v2.html');
-  expect(beta).toHaveAttribute('target', '_blank');
-  expect(beta).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(screen.queryByRole('button', { name: 'Play Classic' })).not.toBeInTheDocument();
+  const v2 = screen.getByRole('link', { name: 'Play AWS Warrior V2' });
+  expect(v2).toHaveAttribute('href', 'game-v2.html');
+  expect(v2).toHaveAttribute('target', '_blank');
+  expect(v2).toHaveAttribute('rel', 'noopener noreferrer');
 });
 
 test('hides game buttons and displays Go to Tasks in exam mode', async () => {
@@ -307,23 +305,7 @@ test('reset stays disabled until initial marks requests finish', async () => {
   expect(window.confirm).not.toHaveBeenCalled();
 });
 
-test('hides Play Classic when csharp backend is disabled in grader-options while keeping V2', async () => {
-  global.fetch
-    .mockResolvedValueOnce({ ok: true, json: async () => [{ test: 'stateful:sample:001_sqs_queue_basic', mark: 25, time: '' }] })
-    .mockResolvedValueOnce({ ok: true, json: async () => [] })
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ backends: [{ id: 'python', label: 'Stateful Python', sources: [{ id: 'sample' }] }] }),
-    });
-  render(<Marks checkGraderOptions />);
-  await screen.findByText('stateful:sample:001_sqs_queue_basic');
-  await waitFor(() => {
-    expect(screen.queryByRole('button', { name: 'Play Classic' })).not.toBeInTheDocument();
-  });
-  expect(screen.getByRole('link', { name: 'Play AWS Warrior V2' })).toBeInTheDocument();
-});
-
-test('hides both Play Classic and Play AWS Warrior V2 when all backends are disabled', async () => {
+test('hides Play AWS Warrior V2 when no Python lab packs are enabled', async () => {
   global.fetch
     .mockResolvedValueOnce({ ok: true, json: async () => [{ test: 'PassingTest', mark: 10, time: '' }] })
     .mockResolvedValueOnce({ ok: true, json: async () => [] })
@@ -334,31 +316,15 @@ test('hides both Play Classic and Play AWS Warrior V2 when all backends are disa
   render(<Marks checkGraderOptions />);
   await screen.findByText('PassingTest');
   await waitFor(() => {
-    expect(screen.queryByRole('button', { name: 'Play Classic' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Play AWS Warrior V2' })).not.toBeInTheDocument();
   });
 });
 
-test('shows both Play Classic and Play AWS Warrior V2 when both backends are enabled', async () => {
-  global.fetch
-    .mockResolvedValueOnce({ ok: true, json: async () => [{ test: 'PassingTest', mark: 10, time: '' }] })
-    .mockResolvedValueOnce({ ok: true, json: async () => [] })
-    .mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ backends: [{ id: 'csharp' }, { id: 'python', sources: [{ id: 'sample' }] }] }),
-    });
-  render(<Marks checkGraderOptions />);
-  await screen.findByText('PassingTest');
-  expect(screen.getByRole('button', { name: 'Play Classic' })).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Play AWS Warrior V2' })).toBeInTheDocument();
-});
-
-test('selects backend and lab pack on /marks, persists to localStorage, and filters marks', async () => {
+test('selects lab pack on /marks, persists to localStorage, and filters marks', async () => {
   global.fetch
     .mockResolvedValueOnce({
       ok: true,
       json: async () => [
-        { test: 'ClassicTask', mark: 10, time: '2026-12-10' },
         { test: 'stateful:sample:001_sqs_queue_basic', mark: 25, time: '2026-12-10' },
         { test: 'stateful:game01:128_sqs_beginner', mark: 30, time: '2026-12-10' },
       ],
@@ -368,7 +334,6 @@ test('selects backend and lab pack on /marks, persists to localStorage, and filt
       ok: true,
       json: async () => ({
         backends: [
-          { id: 'csharp', label: 'Classic AWS Lab (C# Stateless)' },
           {
             id: 'python',
             label: 'Stateful CloudFormation Lab (Python)',
@@ -378,26 +343,14 @@ test('selects backend and lab pack on /marks, persists to localStorage, and filt
             ],
           },
         ],
-        defaultBackend: 'csharp',
+        defaultBackend: 'python',
         defaultSource: 'sample',
       }),
     });
 
   render(<Marks checkGraderOptions />);
-  await screen.findByText('ClassicTask');
-  expect(screen.queryByLabelText('Filter to selected pack')).not.toBeInTheDocument();
-
-  const backendToggle = await screen.findByRole('button', { name: /Grader Backend:/i });
-  await waitFor(() => {
-    expect(screen.queryByText('stateful:sample:001_sqs_queue_basic')).not.toBeInTheDocument();
-    expect(screen.queryByText('stateful:game01:128_sqs_beginner')).not.toBeInTheDocument();
-  });
-
-  fireEvent.click(backendToggle);
-  fireEvent.click(await screen.findByText('Stateful CloudFormation Lab (Python)'));
-  expect(localStorage.getItem('aws-warrior:backend')).toBe('python');
   expect(await screen.findByText('stateful:sample:001_sqs_queue_basic')).toBeInTheDocument();
-  expect(screen.queryByText('ClassicTask')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Grader Backend:/i })).not.toBeInTheDocument();
   expect(screen.queryByText('stateful:game01:128_sqs_beginner')).not.toBeInTheDocument();
 
   const sourceToggle = screen.getByRole('button', { name: /Stateful Lab Pack:/i });

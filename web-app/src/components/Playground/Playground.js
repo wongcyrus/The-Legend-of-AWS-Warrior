@@ -14,9 +14,9 @@ class Playground extends Component {
       testResult: null,
       loading: false,
       wsStatus: "",
-      backends: [],
-      selectedBackend: localStorage.getItem("aws-warrior:backend") || (wsUrl ? "python" : "csharp"),
-      selectedSource: localStorage.getItem("aws-warrior:python-source") || statefulGameId || "game01",
+      sources: [],
+      wsPath: "/ws",
+      selectedSource: localStorage.getItem("aws-warrior:python-source") || statefulGameId || "sample",
       categoryFilter: "ALL",
       archetypeFilter: "ALL",
       difficultyFilter: "ALL",
@@ -25,10 +25,10 @@ class Playground extends Component {
   }
 
   _resolvedWsUrl = () => {
+    if (this.props.wsUrl) return this.props.wsUrl;
     if (wsUrl) return wsUrl;
-    const py = this.state.backends.find((b) => b.id === "python");
-    if (py && py.wsPath && typeof window !== "undefined") {
-      return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${py.wsPath}`;
+    if (typeof window !== "undefined") {
+      return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${this.state.wsPath || "/ws"}`;
     }
     return null;
   };
@@ -92,7 +92,7 @@ class Playground extends Component {
     });
   };
 
-  _loadTasksForSelection = (backend, source, keepStatus = "") => {
+  _loadTasksForSelection = (source, keepStatus = "") => {
     this.setState({
       selectedItem: null,
       testResult: null,
@@ -102,103 +102,68 @@ class Playground extends Component {
       difficultyFilter: "ALL",
       serviceFilter: "ALL",
     });
-    if (backend === "python" && this._resolvedWsUrl()) {
-      this.setState({ loading: true, wsStatus: keepStatus || `Loading stateful tasks (${source})...` });
-      this._sendStatefulWsCommand({ action: "accessible-list", game: source }, 30000)
-        .then((data) => {
-          this.setState({
-            dropdownData: Array.isArray(data.tasks) ? data.tasks : [],
-            loading: false,
-            wsStatus: keepStatus,
-          });
-        })
-        .catch((error) => {
-          console.error(error);
-          this.setState({ loading: false, wsStatus: error.message || "" });
-        });
+    if (!localStorage.getItem("api_key")) {
+      alert("Please set the key first!");
       return;
     }
-
-    const aws = new Aws();
-    const urlWithQueryParams = aws.getApiUrl("game");
-    if (!urlWithQueryParams) {
-      return;
-    }
-    urlWithQueryParams.searchParams.append("mode", "");
-
-    fetch(urlWithQueryParams, {
-      headers: {
-        "x-api-key": localStorage.getItem("api_key")
-      }
-    })
-      .then((response) => response.json())
+    this.setState({ loading: true, wsStatus: keepStatus || `Loading stateful tasks (${source})...` });
+    this._sendStatefulWsCommand({ action: "accessible-list", game: source }, 30000)
       .then((data) => {
-        console.log(data);
-        this.setState({ dropdownData: Array.isArray(data) ? data : [], wsStatus: data?.message || "" });
+        this.setState({
+          dropdownData: Array.isArray(data.tasks) ? data.tasks : [],
+          loading: false,
+          wsStatus: keepStatus,
+        });
       })
       .catch((error) => {
         console.error(error);
+        this.setState({ loading: false, wsStatus: error.message || "" });
       });
-  };
-
-  handleBackendChange = (backendId) => {
-    const chosen = this.state.backends.find((b) => b.id === backendId);
-    const sources = chosen?.id === "python" && Array.isArray(chosen.sources) ? chosen.sources : [];
-    const nextSource =
-      sources.some((s) => s.id === this.state.selectedSource)
-        ? this.state.selectedSource
-        : (sources[0]?.id || this.state.selectedSource);
-    localStorage.setItem("aws-warrior:backend", backendId);
-    if (nextSource) localStorage.setItem("aws-warrior:python-source", nextSource);
-    this.setState({ selectedBackend: backendId, selectedSource: nextSource }, () => {
-      this._loadTasksForSelection(backendId, nextSource);
-    });
   };
 
   handleSourceChange = (sourceId) => {
     localStorage.setItem("aws-warrior:python-source", sourceId);
     this.setState({ selectedSource: sourceId }, () => {
-      this._loadTasksForSelection("python", sourceId);
+      this._loadTasksForSelection(sourceId);
     });
   };
 
   componentDidMount() {
+    if (!localStorage.getItem("api_key")) {
+      alert("Please set the key first!");
+      return;
+    }
     const aws = new Aws();
-    const shouldCheck = this.props.checkGraderOptions ?? Boolean(wsUrl);
+    const shouldCheck = this.props.checkGraderOptions ?? true;
     const optionsUrl = shouldCheck ? aws.getApiUrl("grader-options") : null;
-    if (optionsUrl && localStorage.getItem("api_key")) {
+    if (optionsUrl) {
       fetch(optionsUrl, {
         headers: { "x-api-key": localStorage.getItem("api_key") },
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((opts) => {
-          if (opts && Array.isArray(opts.backends) && opts.backends.length > 0) {
-            const backendIds = opts.backends.map((b) => b.id);
-            const selectedBackend = backendIds.includes(this.state.selectedBackend)
-              ? this.state.selectedBackend
-              : (opts.defaultBackend || backendIds[0]);
-            const py = opts.backends.find((b) => b.id === "python");
-            const sources = py?.sources || [];
+          const py = opts?.backends?.find((b) => b.id === "python");
+          const sources = Array.isArray(py?.sources) ? py.sources : [];
+          if (sources.length > 0) {
             const selectedSource = sources.some((s) => s.id === this.state.selectedSource)
               ? this.state.selectedSource
-              : (opts.defaultSource || sources[0]?.id || this.state.selectedSource);
-            localStorage.setItem("aws-warrior:backend", selectedBackend);
-            if (selectedSource) localStorage.setItem("aws-warrior:python-source", selectedSource);
+              : (opts.defaultSource || sources[0].id);
+            localStorage.setItem("aws-warrior:python-source", selectedSource);
             this.setState(
-              { backends: opts.backends, selectedBackend, selectedSource },
-              () => this._loadTasksForSelection(selectedBackend, selectedSource)
+              { sources, wsPath: py?.wsPath || "/ws", selectedSource },
+              () => this._loadTasksForSelection(selectedSource)
             );
             return;
           }
-          this._loadTasksForSelection(this.state.selectedBackend, this.state.selectedSource);
+          this._loadTasksForSelection(this.state.selectedSource);
         })
         .catch(() => {
-          this._loadTasksForSelection(this.state.selectedBackend, this.state.selectedSource);
+          this._loadTasksForSelection(this.state.selectedSource);
         });
       return;
     }
 
-    this._loadTasksForSelection(this.state.selectedBackend, this.state.selectedSource);
+    this._loadTasksForSelection(this.state.selectedSource);
   }
 
   handleDropdownChange = (event) => {
@@ -209,101 +174,59 @@ class Playground extends Component {
 
   handleTestButtonClick = () => {
     this.setState({ testResult: null });
-    // Handle the test button click here
-    console.log("Selected Item:", this.state.selectedItem);
-    if (this.state.selectedItem && this.state.dropdownData) {
-      const dropdownDataByName = this.state.dropdownData.find(
-        (item) => item.name === this.state.selectedItem
-      );
-      console.log("Dropdown Data by Name:", dropdownDataByName);
+    if (!this.state.selectedItem || !this.state.dropdownData) return;
+    const dropdownDataByName = this.state.dropdownData.find(
+      (item) => item.name === this.state.selectedItem
+    );
+    if (!dropdownDataByName) return;
 
-      if (this.state.selectedBackend === "python" && this._resolvedWsUrl()) {
-        const taskId = dropdownDataByName.task_id || dropdownDataByName.name;
-        const nextAction =
-          dropdownDataByName.status === "in_progress"
-            ? { action: "accessible-run", task_id: taskId, game: this.state.selectedSource }
-            : { action: "accessible-start", task_id: taskId, game: this.state.selectedSource };
-        this.setState({ loading: true, wsStatus: "Running phase..." });
-        this._sendStatefulWsCommand(nextAction)
-          .then((data) => {
-            const updated = this.state.dropdownData.map((item) =>
-              item.name === this.state.selectedItem
-                ? {
-                    ...item,
-                    instruction: data.task_description || item.instruction,
-                    status: data.status === "COMPLETED" ? "completed" : "in_progress",
-                    current_phase: data.current_phase,
-                  }
-                : item
-            );
-            const result = {
-              isSuccess: data.status === "COMPLETED",
-              testResults: {
-                [dropdownDataByName.filter || taskId]:
-                  data.points_earned ?? data.total_points ?? 0,
-              },
-              logUrl: data.report_url || "",
-              jsonResultUrl: data.report_url || "",
-              xmlResultUrl: data.report_url || "",
-            };
-            this.setState({
-              dropdownData:
-                data.status === "COMPLETED"
-                  ? updated.filter((i) => i.name !== this.state.selectedItem)
-                  : updated,
-              testResult: result,
-              loading: false,
-              wsStatus: data.message || "",
-            });
-          })
-          .catch((error) => {
-            console.error("Stateful WS Error:", error);
-            this.setState({ loading: false, wsStatus: error.message || "" });
-          });
-        return;
-      }
-
-      const aws = new Aws();
-      const urlWithQueryParams = aws.getApiUrl("grader");
-      if (!urlWithQueryParams) {
-        return;
-      }
-      urlWithQueryParams.searchParams.append(
-        "filter",
-        dropdownDataByName.filter
-      );
-      this.setState({ loading: true });
-      fetch(urlWithQueryParams, {
-        headers: {
-          "x-api-key": localStorage.getItem("api_key")
-        }
-      })
-        .then((response) => response.json())
-        .then((result) => {
-          this.setState({ testResult: result });
-          if (result.isSuccess) {
-            let index = this.state.dropdownData.findIndex(
-              (item) => item.name === this.state.selectedItem
-            );
-            console.log("Index:", index);
-            if (index !== -1) {
-              let newArray = [...this.state.dropdownData];
-              newArray.splice(index, 1);
-              this.setState({ dropdownData: newArray });
-            }
-          }
-          this.setState({ loading: false });
-        })
-        .catch((error) => {
-          console.error("Error:", error);
-          this.setState({ loading: false });
+    const taskId = dropdownDataByName.task_id || dropdownDataByName.name;
+    const nextAction =
+      dropdownDataByName.status === "in_progress"
+        ? { action: "accessible-run", task_id: taskId, game: this.state.selectedSource }
+        : { action: "accessible-start", task_id: taskId, game: this.state.selectedSource };
+    this.setState({ loading: true, wsStatus: "Running phase..." });
+    this._sendStatefulWsCommand(nextAction)
+      .then((data) => {
+        const updated = this.state.dropdownData.map((item) =>
+          item.name === this.state.selectedItem
+            ? {
+                ...item,
+                instruction: data.task_description || item.instruction,
+                status: data.status === "COMPLETED" ? "completed" : "in_progress",
+                current_phase: data.current_phase,
+              }
+            : item
+        );
+        const result = {
+          isSuccess: data.status === "COMPLETED",
+          testResults: {
+            [dropdownDataByName.filter || taskId]:
+              data.points_earned ?? data.total_points ?? 0,
+          },
+          logUrl: data.report_url || "",
+          jsonResultUrl: data.report_url || "",
+          xmlResultUrl: data.report_url || "",
+        };
+        this.setState({
+          dropdownData:
+            data.status === "COMPLETED"
+              ? updated.filter((i) => i.name !== this.state.selectedItem)
+              : updated,
+          testResult: result,
+          loading: false,
+          wsStatus: data.message || "",
         });
-    }
+      })
+      .catch((error) => {
+        console.error("Stateful WS Error:", error);
+        this.setState({ loading: false, wsStatus: error.message || "" });
+      });
   };
 
   handleResetTask = () => {
-    const { selectedItem, selectedSource, selectedBackend } = this.state;
-    if (selectedBackend !== "python" || !selectedItem) return;
+    const { selectedItem, selectedSource } = this.state;
+    if (!selectedItem) return;
     if (!window.confirm("Reset this stateful task? CloudFormation will delete old stacks in the background and your next run will use a fresh stack name.")) {
       return;
     }
@@ -312,7 +235,7 @@ class Playground extends Component {
       .then((data) => {
         const msg = data.message || "Task reset.";
         this.setState({ loading: false, wsStatus: msg, testResult: null });
-        this._loadTasksForSelection(selectedBackend, selectedSource, msg);
+        this._loadTasksForSelection(selectedSource, msg);
       })
       .catch((error) => {
         this.setState({ loading: false, wsStatus: error.message || "Reset failed." });
@@ -320,8 +243,8 @@ class Playground extends Component {
   };
 
   handleSkipTask = () => {
-    const { selectedItem, selectedSource, selectedBackend } = this.state;
-    if (selectedBackend !== "python" || !selectedItem) return;
+    const { selectedItem, selectedSource } = this.state;
+    if (!selectedItem) return;
     if (!window.confirm("Skip this stateful task (0 marks) and continue?")) {
       return;
     }
@@ -330,7 +253,7 @@ class Playground extends Component {
       .then((data) => {
         const msg = data.message || "Task skipped.";
         this.setState({ loading: false, wsStatus: msg, testResult: null, selectedItem: null });
-        this._loadTasksForSelection(selectedBackend, selectedSource, msg);
+        this._loadTasksForSelection(selectedSource, msg);
       })
       .catch((error) => {
         this.setState({ loading: false, wsStatus: error.message || "Skip failed." });
@@ -385,50 +308,28 @@ class Playground extends Component {
       return true;
     });
 
-    const pyBackend = this.state.backends.find((b) => b.id === "python");
-    const pySources = pyBackend?.sources || [];
-    const showBackendPicker = this.state.backends.length > 1;
-    const showSourcePicker =
-      this.state.selectedBackend === "python" &&
-      (pySources.length > 1 || (showBackendPicker && pySources.length > 0));
+    const pySources = this.state.sources || [];
+    const showSourcePicker = pySources.length > 1;
 
     return (
       <div>
         <h2>Tasks</h2>
-        {(showBackendPicker || showSourcePicker) && (
+        {showSourcePicker && (
           <div style={{ marginBottom: "1rem", display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-            {showBackendPicker && (
-              <Dropdown onSelect={this.handleBackendChange}>
-                <Dropdown.Toggle variant="secondary" id="dropdown-backend">
-                  Backend:{" "}
-                  {(this.state.backends.find((b) => b.id === this.state.selectedBackend)?.label) ||
-                    this.state.selectedBackend}
-                </Dropdown.Toggle>
-                <Dropdown.Menu>
-                  {this.state.backends.map((b) => (
-                    <Dropdown.Item key={b.id} eventKey={b.id}>
-                      {b.label || b.id}
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown>
-            )}
-            {showSourcePicker && (
-              <Dropdown onSelect={this.handleSourceChange}>
-                <Dropdown.Toggle variant="info" id="dropdown-source">
-                  Lab Pack:{" "}
-                  {(pySources.find((s) => s.id === this.state.selectedSource)?.label) ||
-                    this.state.selectedSource}
-                </Dropdown.Toggle>
-                <Dropdown.Menu>
-                  {pySources.map((s) => (
-                    <Dropdown.Item key={s.id} eventKey={s.id}>
-                      {s.label || s.id}
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown>
-            )}
+            <Dropdown onSelect={this.handleSourceChange}>
+              <Dropdown.Toggle variant="info" id="dropdown-source">
+                Lab Pack:{" "}
+                {(pySources.find((s) => s.id === this.state.selectedSource)?.label) ||
+                  this.state.selectedSource}
+              </Dropdown.Toggle>
+              <Dropdown.Menu>
+                {pySources.map((s) => (
+                  <Dropdown.Item key={s.id} eventKey={s.id}>
+                    {s.label || s.id}
+                  </Dropdown.Item>
+                ))}
+              </Dropdown.Menu>
+            </Dropdown>
           </div>
         )}
         {hasMetadataFilters && (
@@ -560,16 +461,12 @@ class Playground extends Component {
               />
             </div>
             <button onClick={this.handleTestButtonClick} className="btn btn-primary" disabled={loading}>Test</button>
-            {this.state.selectedBackend === "python" && (
-              <>
-                <button onClick={this.handleResetTask} className="btn btn-outline-warning ms-2" disabled={loading}>
-                  Reset Task
-                </button>
-                <button onClick={this.handleSkipTask} className="btn btn-outline-secondary ms-2" disabled={loading}>
-                  Skip Task
-                </button>
-              </>
-            )}
+            <button onClick={this.handleResetTask} className="btn btn-outline-warning ms-2" disabled={loading}>
+              Reset Task
+            </button>
+            <button onClick={this.handleSkipTask} className="btn btn-outline-secondary ms-2" disabled={loading}>
+              Skip Task
+            </button>
           </div>
         )}
         {testResult && (

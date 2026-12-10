@@ -1,0 +1,396 @@
+"""Unit tests for Python platform REST handlers replacing C# ServerlessAPI."""
+from decimal import Decimal
+import json
+from typing import Any, Dict, List
+
+from botocore.exceptions import ClientError
+import pytest
+
+from platform_api.aes_crypto import decrypt_string, encrypt_string
+from platform_api.app import (
+    handle_aws_account,
+    handle_get_last_failed_test,
+    handle_get_passed_test,
+    handle_keygen,
+    handle_keytest,
+    handle_reset_marks,
+)
+
+
+class _MemoryTable:
+    def __init__(self, items: List[Dict[str, Any]] | None = None, *, pk: str = "User", sk: str | None = None):
+        self.items: List[Dict[str, Any]] = list(items or [])
+        self.pk = pk
+        self.sk = sk
+        self.fail_on_put = False
+
+    def get_item(self, *, Key: Dict[str, Any]) -> Dict[str, Any]:
+        for item in self.items:
+            if all(item.get(k) == v for k, v in Key.items()):
+                return {"Item": dict(item)}
+        return {}
+
+    def put_item(self, *, Item: Dict[str, Any]) -> Dict[str, Any]:
+        if self.fail_on_put:
+            raise RuntimeError("DynamoDB put failed")
+        self.items = [
+            it
+            for it in self.items
+            if not (
+                it.get(self.pk) == Item.get(self.pk)
+                and (self.sk is None or it.get(self.sk) == Item.get(self.sk))
+            )
+        ]
+        self.items.append(dict(Item))
+        return {}
+
+    def delete_item(self, *, Key: Dict[str, Any]) -> Dict[str, Any]:
+        self.items = [
+            it for it in self.items if not all(it.get(k) == v for k, v in Key.items())
+        ]
+        return {}
+
+    def query(self, **kwargs: Any) -> Dict[str, Any]:
+        idx = kwargs.get("IndexName")
+        cond = kwargs.get("KeyConditionExpression")
+        # Extract target value from boto3 Key(...).eq(val)
+        attr = cond._values[0].name
+        val = cond._values[1]
+        matched = [dict(it) for it in self.items if it.get(attr) == val]
+        if idx is None and self.sk:
+            reverse = kwargs.get("ScanIndexForward") is False
+            matched.sort(key=lambda r: str(r.get(self.sk, "")), reverse=reverse)
+        limit = kwargs.get("Limit")
+        if limit is not None:
+            matched = matched[:limit]
+        return {"Items": matched}
+
+
+class _MemoryDynamo:
+    def __init__(self, tables: Dict[str, _MemoryTable]):
+        self.tables = tables
+
+    def Table(self, name: str) -> _MemoryTable:
+        return self.tables[name]
+
+
+class _FakeApiGw:
+    def __init__(self):
+        self.keys: List[Dict[str, Any]] = []
+        self.plan_keys: set[tuple[str, str]] = set()
+        self.deleted_ids: List[str] = []
+
+    def get_api_keys(self, **kwargs: Any) -> Dict[str, Any]:
+        name_q = kwargs.get("nameQuery")
+        items = [k for k in self.keys if not name_q or k["name"] == name_q]
+        return {"items": items}
+
+    def get_usage_plan_key(self, *, usagePlanId: str, keyId: str) -> Dict[str, Any]:
+        if (usagePlanId, keyId) in self.plan_keys:
+            return {"id": keyId}
+        raise ClientError({"Error": {"Code": "NotFoundException", "Message": "not found"}}, "GetUsagePlanKey")
+
+    def create_api_key(self, *, enabled: bool, name: str, value: str, stageKeys: Any) -> Dict[str, Any]:
+        kid = f"kid-{len(self.keys) + 1}"
+        item = {"id": kid, "name": name, "value": value, "enabled": enabled}
+        self.keys.append(item)
+        return item
+
+    def create_usage_plan_key(self, *, keyId: str, keyType: str, usagePlanId: str) -> Dict[str, Any]:
+        if (usagePlanId, keyId) in self.plan_keys:
+            raise ClientError({"Error": {"Code": "ConflictException", "Message": "exists"}}, "CreateUsagePlanKey")
+        self.plan_keys.add((usagePlanId, keyId))
+        return {"id": keyId}
+
+    def delete_api_key(self, *, apiKey: str) -> None:
+        self.deleted_ids.append(apiKey)
+        self.keys = [k for k in self.keys if k["id"] != apiKey]
+
+
+@pytest.mark.parametrize(
+    ("secret", "plain", "expected_b64"),
+    [
+        ("my-secret-hash", "student@example.com", "OYl0IcrHf5r4OKcKV1P0/XIN//54qQwFg/qD3SjZj2c="),
+        ("test-key-123", "alice.test+lab1@example.org", "T4yZM7e1/ht6hM5xzom+sknQNeervMWvxs6W75aTtFw="),
+        ("short", "a@example.net", "aa9ZtzGAzhwxGXlq6qyRPA=="),
+    ],
+)
+def test_aes_crypto_matches_csharp_and_node_golden_vectors(secret: str, plain: str, expected_b64: str):
+    assert encrypt_string(secret, plain) == expected_b64
+    assert decrypt_string(secret, expected_b64) == plain
+
+
+def test_keygen_creates_reuses_and_rolls_back_on_ddb_error():
+    lookup = _MemoryTable(pk="ApiKey")
+    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup})
+    apigw = _FakeApiGw()
+
+    # Unauthorized hash
+    bad = handle_keygen(
+        {"queryStringParameters": {"email": "alice@example.com", "hash": "wrong"}},
+        apigw_client=apigw,
+        dynamodb=ddb,
+        secret_hash="my-secret-hash",
+        rest_api_id="api-1",
+        usage_plan_id="plan-1",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert bad["statusCode"] == 401
+
+    # First call creates key & stores in lookup table
+    r1 = handle_keygen(
+        {"queryStringParameters": {"email": "student@example.com", "hash": "my-secret-hash"}},
+        apigw_client=apigw,
+        dynamodb=ddb,
+        secret_hash="my-secret-hash",
+        rest_api_id="api-1",
+        usage_plan_id="plan-1",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r1["statusCode"] == 200
+    assert r1["body"] == "OYl0IcrHf5r4OKcKV1P0/XIN//54qQwFg/qD3SjZj2c="
+    assert len(apigw.keys) == 1
+    assert lookup.get_item(Key={"ApiKey": r1["body"]})["Item"]["Email"] == "student@example.com"
+
+    # Second call reuses existing key
+    r2 = handle_keygen(
+        {"queryStringParameters": {"email": "student@example.com", "hash": "my-secret-hash"}},
+        apigw_client=apigw,
+        dynamodb=ddb,
+        secret_hash="my-secret-hash",
+        rest_api_id="api-1",
+        usage_plan_id="plan-1",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r2["statusCode"] == 200
+    assert r2["body"] == r1["body"]
+    assert len(apigw.keys) == 1
+
+    # DynamoDB failure rolls back newly created API key
+    lookup.fail_on_put = True
+    r3 = handle_keygen(
+        {"queryStringParameters": {"email": "bob@example.com", "hash": "my-secret-hash"}},
+        apigw_client=apigw,
+        dynamodb=ddb,
+        secret_hash="my-secret-hash",
+        rest_api_id="api-1",
+        usage_plan_id="plan-1",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r3["statusCode"] == 500
+    assert len(apigw.deleted_ids) == 1
+    assert len(apigw.keys) == 1
+
+
+def test_keytest_and_aws_account_registration_rules():
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}, {"ApiKey": "k-bob", "Email": "bob@example.com"}], pk="ApiKey")
+    accounts = _MemoryTable(pk="User")
+    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup, "AwsAccountTable": accounts})
+    apigw = _FakeApiGw()
+
+    kt_ok = handle_keytest(
+        {"headers": {"x-api-key": "k-alice"}, "queryStringParameters": {"email": "alice@example.com"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert kt_ok["statusCode"] == 200
+    assert json.loads(kt_ok["body"]) == {"valid": True, "email": "alice@example.com"}
+
+    # Expired STS credentials
+    def _expired(_ak, _sk, _st):
+        raise ClientError({"Error": {"Code": "ExpiredToken", "Message": "expired"}}, "GetCallerIdentity")
+
+    r_exp = handle_aws_account(
+        {
+            "headers": {"x-api-key": "k-alice"},
+            "queryStringParameters": {"aws_access_key": "AK", "aws_secret_access_key": "SK", "aws_session_token": "ST"},
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=_expired,
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_exp["statusCode"] == 200
+    assert json.loads(r_exp["body"]) == "The AWS credentials are expired"
+
+    # Newly registered
+    r_new = handle_aws_account(
+        {
+            "headers": {"x-api-key": "k-alice"},
+            "queryStringParameters": {"aws_access_key": "AK1", "aws_secret_access_key": "SK1", "aws_session_token": "ST1"},
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=lambda *_: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert json.loads(r_new["body"]) == "Your AWS account is 111122223333 and newly registered."
+
+    # Same account updates credentials
+    r_upd = handle_aws_account(
+        {
+            "headers": {"x-api-key": "k-alice"},
+            "queryStringParameters": {"aws_access_key": "AK2", "aws_secret_access_key": "SK2", "aws_session_token": "ST2"},
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=lambda *_: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert json.loads(r_upd["body"]) == "Your AWS account is 111122223333 and updated your key."
+
+    # Different account for same user blocked
+    r_chg = handle_aws_account(
+        {
+            "headers": {"x-api-key": "k-alice"},
+            "queryStringParameters": {"aws_access_key": "AK3", "aws_secret_access_key": "SK3", "aws_session_token": "ST3"},
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=lambda *_: "999988887777",
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert json.loads(r_chg["body"]) == "Your AWS account is 999988887777 and not allowed change aws account."
+
+    # Sharing AWS account with another student blocked
+    r_share = handle_aws_account(
+        {
+            "headers": {"x-api-key": "k-bob"},
+            "queryStringParameters": {"aws_access_key": "AK4", "aws_secret_access_key": "SK4", "aws_session_token": "ST4"},
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=lambda *_: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert json.loads(r_share["body"]) == "Your AWS account is 111122223333 and not allowed to share aws account."
+
+
+def test_marks_and_reset_marks_full_lifecycle():
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
+    passed = _MemoryTable(
+        [
+            {
+                "User": "alice@example.com",
+                "Test": "stateful:sample:002_sqs_fix_visibility_timeout",
+                "Marks": Decimal("10"),
+                "Time": "20261211051020",
+                "LogUrl": "https://s3/log2",
+                "JsonResultUrl": "https://s3/log2",
+                "XmlResultUrl": "https://s3/log2",
+            },
+            {
+                "User": "alice@example.com",
+                "Test": "stateful:sample:001_sqs_queue_basic",
+                "Marks": Decimal("10"),
+                "Time": "20261211050000",
+                "LogUrl": "https://s3/log1",
+                "JsonResultUrl": "https://s3/log1",
+                "XmlResultUrl": "https://s3/log1",
+            },
+        ],
+        pk="User",
+        sk="Test",
+    )
+    failed = _MemoryTable(
+        [
+            {
+                "User": "alice@example.com",
+                "TestTime": "20261211051500",
+                "Test": "stateful:sample:003_lambda_dynamodb_debug",
+                "Time": "20261211051500",
+                "LogUrl": "https://s3/fail",
+                "JsonResultUrl": "https://s3/fail",
+                "XmlResultUrl": "https://s3/fail",
+            }
+        ],
+        pk="User",
+        sk="TestTime",
+    )
+    tasks = _MemoryTable(
+        [{"email": "alice@example.com", "gameTask": "sample#001_sqs_queue_basic", "status": "COMPLETED"}],
+        pk="email",
+        sk="gameTask",
+    )
+    ddb = _MemoryDynamo(
+        {
+            "ApiKeyLookupTable": lookup,
+            "PassedTestTable": passed,
+            "FailedTestTable": failed,
+            "TaskStateTable": tasks,
+        }
+    )
+    apigw = _FakeApiGw()
+
+    r_pass = handle_get_passed_test(
+        {"headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        passed_table_name="PassedTestTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_pass["statusCode"] == 200
+    rows = json.loads(r_pass["body"])
+    assert [r["test"] for r in rows] == [
+        "stateful:sample:001_sqs_queue_basic",
+        "stateful:sample:002_sqs_fix_visibility_timeout",
+    ]
+    assert rows[0]["mark"] == 10
+    assert rows[0]["time"] == "2026-12-11T05:00:00"
+    assert rows[0]["logUrl"] == "https://s3/log1"
+
+    r_fail = handle_get_last_failed_test(
+        {"headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        failed_table_name="FailedTestTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_fail["statusCode"] == 200
+    last_fail = json.loads(r_fail["body"])
+    assert last_fail["test"] == "stateful:sample:003_lambda_dynamodb_debug"
+    assert last_fail["logUrl"] == "https://s3/fail"
+
+    # GET rejected on /resetmarks
+    r_bad_method = handle_reset_marks(
+        {"httpMethod": "GET", "headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        passed_table_name="PassedTestTable",
+        failed_table_name="FailedTestTable",
+        task_state_table_name="TaskStateTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_bad_method["statusCode"] == 405
+
+    # POST clears passed, failed, and task states
+    r_reset = handle_reset_marks(
+        {"httpMethod": "POST", "headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        passed_table_name="PassedTestTable",
+        failed_table_name="FailedTestTable",
+        task_state_table_name="TaskStateTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_reset["statusCode"] == 200
+    assert json.loads(r_reset["body"]) == {"isSuccess": True}
+    assert passed.items == []
+    assert failed.items == []
+    assert tasks.items == []
+
+    # After reset, getthelastfailedtest returns []
+    r_fail_after = handle_get_last_failed_test(
+        {"headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        failed_table_name="FailedTestTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert json.loads(r_fail_after["body"]) == []

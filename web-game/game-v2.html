@@ -26,7 +26,6 @@
       <div><span class="eyebrow">THE LEGEND OF</span><h1><img class="aws-title-logo" src="./resources/branding/aws-logo.webp" alt="AWS" width="400" height="360"> Warrior <span>V2</span></h1></div>
     </div>
     <nav aria-label="Game navigation">
-      <a href="./game.html">Play Classic</a>
       <a href="./voice-marks.html" target="_blank" rel="noopener noreferrer" aria-label="Voice marks (opens in a new tab)" title="Opens in a new tab; your game stays open">Voice marks</a>
       <button id="manual-button" type="button" aria-haspopup="dialog" aria-label="Combat manual / 戰鬥手冊" title="Combat manual / 戰鬥手冊">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -96,9 +95,9 @@
     </div>
     <span class="eyebrow">A NEW CHAPTER</span><h2>The Cloudlands await.</h2>
     <p id="loading-message">Preparing the village, forest and ancient ruins...</p>
-    <p id="graphics-help" hidden>Enable graphics acceleration in your browser settings and restart the browser. Close other 3D game tabs, or try another WebGL-capable browser with an up-to-date graphics driver. If WebGL is disabled, Classic will also need it enabled.</p>
+    <p id="graphics-help" hidden>Enable graphics acceleration in your browser settings and restart the browser. Close other 3D game tabs, or try another WebGL-capable browser with an up-to-date graphics driver.</p>
     <progress id="loading-progress" max="100" value="0">Loading</progress>
-    <div id="loading-actions" hidden><button id="reload-button" type="button">Try again</button><a href="./game.html">Return to Classic</a></div>
+    <div id="loading-actions" hidden><button id="reload-button" type="button">Try again</button><a href="/playground">Open Tasks</a></div>
   </section>
   <dialog id="task-dialog" class="v2-ui task-dialog" aria-labelledby="task-title">
     <span id="reader-kind" class="eyebrow">AWS TASK INSTRUCTIONS</span>
@@ -119,13 +118,9 @@
   <dialog id="key-dialog" class="v2-ui" aria-describedby="key-help">
     <form id="key-form">
       <span class="eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2>Set your API key</h2>
-      <p id="key-help">Classic and V2 share your key and marks. Your active V2 quest stays separate in this browser tab.</p>
+      <p id="key-help">Your key and marks are shared across AWS Warrior V2, Playground, and Marks. Your active quest is saved in this browser tab.</p>
       <label for="api-key">API key</label><input id="api-key" type="password" autocomplete="off" required>
       <div id="grader-mode-picker" hidden>
-        <div id="grader-backend-group">
-          <label for="grader-backend">Grader Backend</label>
-          <select id="grader-backend"></select>
-        </div>
         <div id="grader-source-group" hidden>
           <label for="grader-source">Stateful Lab Pack</label>
           <select id="grader-source"></select>

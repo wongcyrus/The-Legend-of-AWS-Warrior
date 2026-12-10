@@ -25,16 +25,53 @@ function storage(initial = {}) {
   };
 }
 
-function api(fetcher, initial = {}) {
+const PY_QUEST_KEY = `${QUEST_KEY}:python:sample`;
+
+function makeWsCtor(handler) {
+  return class FakeWs {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this._listeners = {};
+      queueMicrotask(() => {
+        this.readyState = 1;
+        for (const fn of this._listeners.open || []) fn();
+      });
+    }
+    addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
+    removeEventListener(type, fn) {
+      this._listeners[type] = (this._listeners[type] || []).filter(f => f !== fn);
+    }
+    close() { this.readyState = 3; }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      const reply = payload => {
+        for (const fn of [...(this._listeners.message || [])]) {
+          fn({ data: JSON.stringify(payload) });
+        }
+      };
+      const fail = () => {
+        for (const fn of [...(this._listeners.error || [])]) fn(new Error('WS error'));
+      };
+      Promise.resolve(handler(frame, reply, fail)).catch(fail);
+    }
+  };
+}
+
+function api(wsHandler, initial = {}, fetcher = undefined) {
   return new GameApi({
     baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
     storage: storage(initial),
-    keys: storage({ api_key: 'example-key', filter: 'classic-quest' }),
+    keys: storage({ api_key: 'example-key' }),
     fetcher,
+    WebSocketCtor: makeWsCtor(wsHandler),
   });
 }
 
-const task = { name: 'Tests.Vpc', filter: 'test=Vpc', instruction: 'Build a VPC.' };
+const task = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create SQS queue.' };
 const response = body => ({ ok: true, json: async () => body });
 
 test('talking without a key opens a clear reminder instead of contacting the NPC or reopening a saved task', () => {
@@ -566,124 +603,94 @@ test('tree trunks block actors without blocking their surrounding clearings', ()
   assert.equal(isWalkable(-84, -80, 1.5, trees), true);
 });
 
-test('V2 uses an isolated quest key and preserves the classic filter', async () => {
-  const client = api(async () => response([task]));
-  await client.requestQuest();
-  assert.deepEqual(client.quest, task);
-  assert.equal(client.keys.getItem('filter'), 'classic-quest');
-  assert.equal(client.storage.getItem('filter'), null);
-  assert.equal(client.storage.getItem(QUEST_KEY), JSON.stringify(task));
-});
-
-test('quest requests use original task requirements, not randomized NPC dialogue mode', async () => {
-  const original = {
-    ...task,
-    instruction: 'Create a VPC in us-east-1.\nUse CIDR 10.0.0.0/16.\nTag it Name=<AWS Warrior>.',
-  };
-  const client = api(async url => {
-    assert.equal(url.pathname, '/Prod/game');
-    assert.equal(url.search, '');
-    return response([original, { ...task, filter: 'test=Next' }]);
-  });
-  assert.deepEqual(await client.requestQuest(), { task: original });
-  assert.equal(client.quest.instruction, original.instruction);
-});
-
-test('refreshing a saved V2 quest replaces old rewritten dialogue with original instructions', async () => {
-  const client = api(async () => response([task]), {
-    [QUEST_KEY]: JSON.stringify({ ...task, instruction: 'Talk to another villager.' }),
+test('V2 isolates quest storage per Python lab pack', async () => {
+  const client = api((frame, reply) => {
+    reply({
+      type: 'game_status',
+      request_id: frame.requestId,
+      data: { status: 'OK', task_id: task.name, filter: task.filter, task_description: task.instruction },
+    });
   });
   await client.requestQuest();
   assert.deepEqual(client.quest, task);
+  assert.deepEqual(JSON.parse(client.storage.getItem(PY_QUEST_KEY)), task);
 });
 
-test('default fetch uses the global receiver required by browsers', async t => {
+test('default fetch uses the global receiver required by browsers for REST requests', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async function (url, options) {
     assert.equal(this, globalThis);
-    assert.equal(url.pathname, '/Prod/game');
+    assert.equal(url.pathname, '/Prod/grader-options');
     assert.equal(options.headers['x-api-key'], 'example-key');
-    return response([task]);
+    return response({ backends: [{ id: 'python', sources: [{ id: 'sample' }] }], defaultSource: 'sample' });
   });
   const client = new GameApi({
     baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
     storage: storage(),
     keys: storage({ api_key: 'example-key' }),
   });
-  await client.requestQuest();
-  assert.deepEqual(client.quest, task);
+  const opts = await client.fetchGraderOptions();
+  assert.equal(opts.backends[0].id, 'python');
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('API requests preserve the shared key, controller path and encoded filter', async () => {
-  let request;
-  const client = api(async (url, options) => {
-    request = { url, options };
-    return response({ isSuccess: false });
-  }, { [QUEST_KEY]: JSON.stringify(task) });
-  await client.gradeQuest();
-  assert.equal(request.url.pathname, '/Prod/grader');
-  assert.equal(request.url.searchParams.get('filter'), task.filter);
-  assert.equal(request.options.headers['x-api-key'], 'example-key');
-  assert.ok(request.options.signal instanceof AbortSignal);
-  assert.equal(request.options.cache, 'no-store');
-  assert.deepEqual(client.quest, task);
-});
-
-test('missing keys never trigger a network request', async () => {
-  const client = api(() => assert.fail('Unexpected network request'));
+test('missing keys never trigger a WebSocket request', async () => {
+  const client = api(() => assert.fail('Unexpected WS request'));
   client.keys.removeItem('api_key');
   await assert.rejects(client.requestQuest(), /Set your API key/);
 });
 
-test('dialogue responses do not overwrite an active quest', async () => {
-  const client = api(async () => response('Keep going, warrior!'),
-    { [QUEST_KEY]: JSON.stringify(task) });
-  assert.deepEqual(await client.requestQuest(), { message: 'Keep going, warrior!' });
-  assert.deepEqual(client.quest, task);
-});
-
-test('passing a quest clears only V2 quest state', async () => {
-  const client = api(async () => response({ isSuccess: true }),
-    { [QUEST_KEY]: JSON.stringify(task) });
+test('passing a quest clears V2 quest state', async () => {
+  const client = api((frame, reply) => {
+    reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED', message: 'Passed!' } });
+  }, { [PY_QUEST_KEY]: JSON.stringify(task) });
   await client.gradeQuest();
   assert.equal(client.quest, null);
-  assert.equal(client.keys.getItem('filter'), 'classic-quest');
 });
 
 test('failed grading retains the same instructions and filter for the next monster kill', async () => {
-  const calls = [];
-  const client = api(async url => {
-    calls.push(url);
-    if (url.pathname.endsWith('/game')) return response([task]);
-    return response({ isSuccess: calls.length > 2 });
+  let calls = 0;
+  const client = api((frame, reply) => {
+    calls++;
+    if (frame.intent === 'start') {
+      reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', task_id: task.name, filter: task.filter, task_description: task.instruction } });
+    } else if (calls === 2) {
+      reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'FAILED', message: 'Check failed' } });
+    } else {
+      reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED', message: 'Passed' } });
+    }
   });
   await client.requestQuest();
-  assert.deepEqual(await client.gradeQuest(), { isSuccess: false });
-  assert.deepEqual(client.quest, task);
-  assert.deepEqual(await client.gradeQuest(), { isSuccess: true });
+  const res1 = await client.gradeQuest();
+  assert.equal(res1.isSuccess, false);
+  assert.equal(client.quest.name, task.name);
+  assert.equal(client.quest.filter, task.filter);
+  const res2 = await client.gradeQuest();
+  assert.equal(res2.isSuccess, true);
   assert.equal(client.quest, null);
-  assert.equal(calls.length, 3);
-  assert.equal(calls[1].searchParams.get('filter'), task.filter);
-  assert.equal(calls[2].searchParams.get('filter'), task.filter);
+  assert.equal(calls, 3);
 });
 
 test('completing every task clears V2 quest state without suggesting another task', async () => {
-  const client = api(async () => response([]), { [QUEST_KEY]: JSON.stringify(task) });
+  const client = api((frame, reply) => {
+    reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED', message: 'You have completed all tasks!' } });
+  }, { [PY_QUEST_KEY]: JSON.stringify(task) });
   assert.deepEqual(await client.requestQuest(), { completed: true, message: 'You have completed all tasks!' });
   assert.equal(client.quest, null);
-  assert.equal(client.keys.getItem('filter'), 'classic-quest');
 });
 
 test('a marks reset clears the old quest in another V2 tab on its next access', () => {
-  const client = api(() => assert.fail('Unexpected request'), { [QUEST_KEY]: JSON.stringify(task) });
+  const client = api(() => assert.fail('Unexpected request'), { [PY_QUEST_KEY]: JSON.stringify(task) });
   client.keys.setItem(MARKS_RESET_KEY, 'reset-1');
   assert.equal(client.quest, null);
-  assert.equal(client.storage.getItem(QUEST_KEY), null);
+  assert.equal(client.storage.getItem(PY_QUEST_KEY), null);
   assert.equal(client.keys.getItem('api_key'), 'example-key');
 });
 
 test('quests accepted after a marks reset remain active', async () => {
-  const client = api(async () => response([task]), { [QUEST_KEY]: JSON.stringify(task) });
+  const client = api((frame, reply) => {
+    reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', task_id: task.name, filter: task.filter, task_description: task.instruction } });
+  }, { [PY_QUEST_KEY]: JSON.stringify(task) });
   client.keys.setItem(MARKS_RESET_KEY, 'reset-1');
   await client.requestQuest();
   assert.deepEqual(client.quest, task);
@@ -691,33 +698,36 @@ test('quests accepted after a marks reset remain active', async () => {
 
 test('a pending guide response cannot restore a quest after changing accounts', async () => {
   let finish;
-  const client = api(() => new Promise(resolve => { finish = resolve; }));
+  const client = api((frame, reply) => { finish = () => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', task_id: task.name, filter: task.filter, task_description: task.instruction } }); });
   const pending = client.requestQuest();
+  await new Promise(r => setTimeout(r, 5));
   client.keys.setItem('api_key', 'another-example-key');
-  finish(response([task]));
+  finish();
   await assert.rejects(pending, /API key changed/);
   assert.equal(client.quest, null);
 });
 
 test('a pending guide response cannot restore a quest after marks were reset', async () => {
   let finish;
-  const client = api(() => new Promise(resolve => { finish = resolve; }));
+  const client = api((frame, reply) => { finish = () => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', task_id: task.name, filter: task.filter, task_description: task.instruction } }); });
   const pending = client.requestQuest();
+  await new Promise(r => setTimeout(r, 5));
   client.keys.setItem(MARKS_RESET_KEY, 'reset-1');
-  finish(response([task]));
+  finish();
   await assert.rejects(pending, /marks were reset/);
   assert.equal(client.quest, null);
 });
 
 test('a pending grade cannot report old success or clear a new quest after reset', async () => {
   let finish;
-  const client = api(() => new Promise(resolve => { finish = resolve; }),
-    { [QUEST_KEY]: JSON.stringify(task) });
+  const client = api((frame, reply) => { finish = () => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED' } }); },
+    { [PY_QUEST_KEY]: JSON.stringify(task) });
   const pending = client.gradeQuest();
+  await new Promise(r => setTimeout(r, 5));
   client.keys.setItem(MARKS_RESET_KEY, 'reset-1');
   assert.equal(client.quest, null);
-  client.storage.setItem(QUEST_KEY, JSON.stringify(task));
-  finish(response({ isSuccess: true }));
+  client.storage.setItem(PY_QUEST_KEY, JSON.stringify(task));
+  finish();
   await assert.rejects(pending, /marks were reset/);
   assert.deepEqual(client.quest, task);
   assert.equal(client.grading, null);
@@ -725,22 +735,23 @@ test('a pending grade cannot report old success or clear a new quest after reset
 
 test('an old grading response cannot clear a newly accepted quest', async () => {
   let finish;
-  const client = api(() => new Promise(resolve => { finish = resolve; }),
-    { [QUEST_KEY]: JSON.stringify(task) });
+  const client = api((frame, reply) => { finish = () => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED' } }); },
+    { [PY_QUEST_KEY]: JSON.stringify(task) });
   const pending = client.gradeQuest();
-  const next = { ...task, filter: 'test=Next' };
-  client.storage.setItem(QUEST_KEY, JSON.stringify(next));
-  finish(response({ isSuccess: true }));
+  await new Promise(r => setTimeout(r, 5));
+  const next = { ...task, filter: 'stateful:sample:002_next' };
+  client.storage.setItem(PY_QUEST_KEY, JSON.stringify(next));
+  finish();
   await pending;
   assert.deepEqual(client.quest, next);
 });
 
 test('simultaneous monster kills share one in-flight grading request', async () => {
   let calls = 0;
-  const client = api(async () => {
+  const client = api((frame, reply) => {
     calls++;
-    return response({ isSuccess: false });
-  }, { [QUEST_KEY]: JSON.stringify(task) });
+    reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'FAILED', message: 'Not yet' } });
+  }, { [PY_QUEST_KEY]: JSON.stringify(task) });
   const first = client.gradeQuest();
   assert.equal(first, client.gradeQuest());
   await first;
@@ -749,61 +760,64 @@ test('simultaneous monster kills share one in-flight grading request', async () 
 
 test('a grading response cannot clear the quest after changing accounts', async () => {
   let finish;
-  const client = api(() => new Promise(resolve => { finish = resolve; }),
-    { [QUEST_KEY]: JSON.stringify(task) });
+  const client = api((frame, reply) => { finish = () => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED' } }); },
+    { [PY_QUEST_KEY]: JSON.stringify(task) });
   const pending = client.gradeQuest();
+  await new Promise(r => setTimeout(r, 5));
   client.keys.setItem('api_key', 'another-example-key');
-  finish(response({ isSuccess: true }));
+  finish();
   await pending;
   assert.deepEqual(client.quest, task);
 });
 
-test('network, HTTP and malformed responses preserve the quest for retry', async () => {
-  for (const fetcher of [
-    async () => { throw new Error('Offline'); },
-    async () => ({ ok: false, status: 403 }),
-    async () => response('Invalid result'),
+test('WS errors preserve the quest for retry', async () => {
+  for (const handler of [
+    (_frame, _reply, fail) => fail(),
+    (frame, reply) => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'ERROR', message: 'Backend down' } }),
   ]) {
-    const client = api(fetcher, { [QUEST_KEY]: JSON.stringify(task) });
+    const client = api(handler, { [PY_QUEST_KEY]: JSON.stringify(task) });
     await assert.rejects(client.gradeQuest());
     assert.deepEqual(client.quest, task);
     assert.equal(client.grading, null);
   }
 });
 
-test('timed-out requests abort cleanly without losing the active quest', async () => {
-  const client = api((_, options) => new Promise((resolve, reject) => {
-    options.signal.addEventListener('abort', () => {
-      const error = new Error('Aborted');
-      error.name = 'AbortError';
-      reject(error);
-    });
-  }), { [QUEST_KEY]: JSON.stringify(task) });
-  await assert.rejects(client.request('game', { mode: 'game' }, 5), /timed out/);
+test('timed-out REST requests abort cleanly without losing the active quest', async () => {
+  const client = api(
+    () => {},
+    { [PY_QUEST_KEY]: JSON.stringify(task) },
+    (_, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        const error = new Error('Aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    }),
+  );
+  await assert.rejects(client.request('grader-options', {}, 5), /timed out/);
   assert.deepEqual(client.quest, task);
 });
 
 test('invalid quest responses and corrupt saved state fail safely', async () => {
-  for (const data of [null, [null], [{}], ...['name', 'filter', 'instruction'].map(field => [{ ...task, [field]: ' ' }])]) {
-    const client = api(async () => response(data), { [QUEST_KEY]: '{invalid' });
-    assert.equal(client.quest, null);
-    await assert.rejects(client.requestQuest(), /No task instructions/);
-  }
+  const client = api((frame, reply) => {
+    reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', task_id: '', task_description: '' } });
+  }, { [PY_QUEST_KEY]: '{invalid' });
+  assert.equal(client.quest, null);
+  await assert.rejects(client.requestQuest(), /No task instructions/);
 });
 
 test('no active quest means no grading request', async () => {
-  const client = api(() => assert.fail('Unexpected network request'));
+  const client = api(() => assert.fail('Unexpected WS request'));
   assert.equal(await client.gradeQuest(), null);
 });
 
-test('both entry points stay separate and V2 assets include their licenses', () => {
+test('legacy game.html redirects to V2 and V2 assets include their licenses', () => {
   const classic = readFileSync(new URL('../game.html', import.meta.url), 'utf8');
   const beta = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(classic, /src="\.\/src\/main\.js"/);
-  assert.doesNotMatch(classic, /v2\/main/);
+  assert.match(classic, /game-v2\.html/);
   assert.match(beta, /src="\.\/v2\/main\.js\?v=[^"]+"/);
-  assert.match(beta, /href="\.\/game\.html"/);
-  assert.doesNotMatch(beta, /href="\.\/marks"/);
+  assert.doesNotMatch(beta, /Play Classic/);
+  assert.doesNotMatch(beta, /id="grader-backend"/);
   assert.match(beta, /id="sound-button"/);
   assert.match(beta, /id="sound-volume"/);
   assert.match(beta, /<dialog id="task-dialog"/);
@@ -931,10 +945,9 @@ test('GameApi WebSocket mode handles RUNNING updates, Turn 1 OK, and auto-reconn
   assert.match(statusUpdates[1], /Validating AWS resources/);
 });
 
-test('GameApi switches between C# and multiple Python sources and reconciles disabled options', async () => {
+test('GameApi switches between multiple Python lab packs and reconciles disabled sources', async () => {
   const keys = storage({
     api_key: 'test-key',
-    'aws-warrior:backend': 'csharp',
     'aws-warrior:python-source': 'game99',
   });
   const sess = storage();
@@ -963,7 +976,7 @@ test('GameApi switches between C# and multiple Python sources and reconciles dis
     },
   });
 
-  // Saved csharp + game99 are disabled/missing -> fetchGraderOptions falls back to python + game01.
+  // Saved game99 is missing -> fetchGraderOptions falls back to game01.
   const opts = await client.fetchGraderOptions();
   assert.equal(opts.backends.length, 1);
   assert.equal(client.backend, 'python');
@@ -972,13 +985,8 @@ test('GameApi switches between C# and multiple Python sources and reconciles dis
   assert.equal(client.questStorageKey, `${QUEST_KEY}:python:game01`);
 
   // Switching source zip isolates quest cache per source pack.
-  client.setBackend({ source: 'game02' });
+  client.setSource({ source: 'game02' });
   assert.equal(client.questStorageKey, `${QUEST_KEY}:python:game02`);
-
-  // Switching back to csharp disables WS transport and restores classic quest key.
-  client.setBackend({ backend: 'csharp' });
-  assert.equal(client.activeWsUrl, null);
-  assert.equal(client.questStorageKey, QUEST_KEY);
 });
 
 test('GameApi surfaces WS setup failure without saving a broken quest and supports reset/skip', async () => {

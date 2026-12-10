@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Playground from './Playground';
 
 const originalFetch = global.fetch;
+const originalWebSocket = global.WebSocket;
 
 beforeEach(() => {
   localStorage.clear();
@@ -13,6 +14,7 @@ beforeEach(() => {
 
 afterEach(() => {
   global.fetch = originalFetch;
+  global.WebSocket = originalWebSocket;
   jest.restoreAllMocks();
 });
 
@@ -22,15 +24,66 @@ test('does not request tasks without an API key', () => {
   expect(global.fetch).not.toHaveBeenCalled();
 });
 
-test('clears the loading spinner when grading fails', async () => {
+test('loads Python stateful tasks with metadata filters and clears spinner on WS error', async () => {
   localStorage.setItem('api_key', 'example-key');
-  global.fetch
-    .mockResolvedValueOnce({ json: async () => [{ name: 'Task', filter: 'test=Task', instruction: 'Try it' }] })
-    .mockRejectedValueOnce(new Error('Network unavailable'));
-  render(<Playground />);
-  fireEvent.click(screen.getByRole('button', { name: 'Select a Task' }));
-  fireEvent.click(await screen.findByText('Task'));
-  fireEvent.click(screen.getByRole('button', { name: 'Test' }));
-  await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+  global.fetch.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      backends: [{ id: 'python', wsPath: '/ws', sources: [{ id: 'sample', label: 'AWS Sample Pack' }] }],
+      defaultBackend: 'python',
+      defaultSource: 'sample',
+    }),
+  });
+
+  let callCount = 0;
+  class FakeWebSocket {
+    constructor() {
+      callCount++;
+      this._idx = callCount;
+      setTimeout(() => this.onopen?.(), 0);
+    }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      if (this._idx === 1) {
+        setTimeout(() => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: frame.requestId,
+              data: {
+                status: 'TASK_LIST',
+                tasks: [
+                  {
+                    name: '001_sqs_queue_basic',
+                    task_id: '001_sqs_queue_basic',
+                    title: 'Create SQS Queue',
+                    category: 'Messaging & Event-Driven',
+                    task_type: 'create',
+                    difficulty: 'beginner',
+                    estimated_minutes: 10,
+                    services: ['sqs'],
+                    instruction: 'Create queue',
+                  },
+                ],
+              },
+            }),
+          });
+        }, 0);
+      } else {
+        setTimeout(() => this.onerror?.(new Error('WS error')), 0);
+      }
+    }
+    close() {}
+  }
+  global.WebSocket = FakeWebSocket;
+
+  render(<Playground wsUrl="wss://example.com/ws" />);
+  const toggle = await screen.findByRole('button', { name: 'Select a Task' });
   await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByText('Create SQS Queue'));
+  expect((await screen.findAllByText('Messaging & Event-Driven')).length).toBeGreaterThanOrEqual(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Test' }));
+  await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+  expect(await screen.findByText('Stateful WebSocket error.')).toBeInTheDocument();
 });

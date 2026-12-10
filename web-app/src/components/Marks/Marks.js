@@ -5,7 +5,6 @@ import Dropdown from "react-bootstrap/Dropdown";
 import Aws from "../../lib/Aws";
 import { wsUrl, statefulGameId } from "../../Constant";
 
-const BACKEND_STORAGE_KEY = "aws-warrior:backend";
 const SOURCE_STORAGE_KEY = "aws-warrior:python-source";
 
 class Marks extends Component {
@@ -19,10 +18,8 @@ class Marks extends Component {
       loading: true,
       resetting: false,
       resetMessage: "",
-      enabledBackends: null,
-      backends: [],
-      selectedBackend:
-        localStorage.getItem(BACKEND_STORAGE_KEY) || (wsUrl ? "python" : "csharp"),
+      graderEnabled: true,
+      sources: [],
       selectedSource:
         localStorage.getItem(SOURCE_STORAGE_KEY) || statefulGameId || "sample",
     };
@@ -45,12 +42,6 @@ class Marks extends Component {
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.backends)) {
-          const enabledBackends = data.backends.map((b) => b.id);
-          const selectedBackend = enabledBackends.includes(this.state.selectedBackend)
-            ? this.state.selectedBackend
-            : (data.defaultBackend && enabledBackends.includes(data.defaultBackend)
-                ? data.defaultBackend
-                : enabledBackends[0] || this.state.selectedBackend);
           const pyBackend = data.backends.find((b) => b.id === "python");
           const sources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
           const selectedSource = sources.some((s) => s.id === this.state.selectedSource)
@@ -58,38 +49,19 @@ class Marks extends Component {
             : (data.defaultSource && sources.some((s) => s.id === data.defaultSource)
                 ? data.defaultSource
                 : sources[0]?.id || this.state.selectedSource);
-          if (enabledBackends.length > 0) {
-            localStorage.setItem(BACKEND_STORAGE_KEY, selectedBackend);
-          }
           if (selectedSource) {
             localStorage.setItem(SOURCE_STORAGE_KEY, selectedSource);
           }
           this.setState({
-            enabledBackends,
-            backends: data.backends,
-            selectedBackend,
+            graderEnabled: Boolean(pyBackend && sources.length > 0),
+            sources,
             selectedSource,
           });
         }
       })
       .catch(() => {
-        // Keep default buttons visible if grader-options is unavailable.
+        // Keep default button visible if grader-options is unavailable.
       });
-  };
-
-  handleBackendChange = (backendId) => {
-    if (!backendId) return;
-    const chosen = this.state.backends.find((b) => b.id === backendId);
-    const sources =
-      chosen?.id === "python" && Array.isArray(chosen.sources) ? chosen.sources : [];
-    const nextSource = sources.some((s) => s.id === this.state.selectedSource)
-      ? this.state.selectedSource
-      : (sources[0]?.id || this.state.selectedSource);
-    localStorage.setItem(BACKEND_STORAGE_KEY, backendId);
-    if (nextSource) {
-      localStorage.setItem(SOURCE_STORAGE_KEY, nextSource);
-    }
-    this.setState({ selectedBackend: backendId, selectedSource: nextSource });
   };
 
   handleSourceChange = (sourceId) => {
@@ -98,15 +70,9 @@ class Marks extends Component {
     this.setState({ selectedSource: sourceId });
   };
 
-  _matchesSelectedMode = (testName) => {
+  _matchesSelectedSource = (testName) => {
     const name = String(testName || "");
-    if (this.state.selectedBackend === "python") {
-      return name.startsWith(`stateful:${this.state.selectedSource}:`);
-    }
-    if (this.state.selectedBackend === "csharp") {
-      return !name.startsWith("stateful:");
-    }
-    return true;
+    return name.startsWith(`stateful:${this.state.selectedSource}:`);
   };
 
   loadMarks = () => {
@@ -214,31 +180,18 @@ class Marks extends Component {
     }
   };
 
-  handleButtonClick = (event) => {
-    event.preventDefault();
-    window.open("game.html", "_blank");
-  };
-
   render() {
     const {
       testResults,
       theLastFailedTest,
-      enabledBackends,
-      backends,
-      selectedBackend,
+      graderEnabled,
+      sources,
       selectedSource,
     } = this.state;
-    const showClassic = enabledBackends === null || enabledBackends.includes("csharp");
-    const showV2 = enabledBackends === null || enabledBackends.length > 0;
-    const pyBackend = backends.find((b) => b.id === "python");
-    const pySources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
-    const showBackendPicker = backends.length > 1;
-    const showSourcePicker =
-      selectedBackend === "python" &&
-      (pySources.length > 1 || (showBackendPicker && pySources.length > 0));
+    const showSourcePicker = sources.length > 1;
     const displayedResults =
-      backends.length > 0
-        ? testResults.filter((result) => this._matchesSelectedMode(result.test))
+      sources.length > 0
+        ? testResults.filter((result) => this._matchesSelectedSource(result.test))
         : testResults;
     const totalMarks = displayedResults.reduce(
       (sum, result) => sum + (Number(result.mark) || 0),
@@ -250,38 +203,21 @@ class Marks extends Component {
         <h2>Your Marks</h2>
         {this.state.error && <p role="alert">{this.state.error}</p>}
         {this.state.resetMessage && <p role="status">{this.state.resetMessage}</p>}
-        {(showBackendPicker || showSourcePicker) && (
+        {showSourcePicker && (
           <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
-            {showBackendPicker && (
-              <Dropdown onSelect={this.handleBackendChange}>
-                <Dropdown.Toggle variant="secondary" id="marks-dropdown-backend">
-                  Grader Backend:{" "}
-                  {backends.find((b) => b.id === selectedBackend)?.label || selectedBackend}
-                </Dropdown.Toggle>
-                <Dropdown.Menu>
-                  {backends.map((b) => (
-                    <Dropdown.Item key={b.id} eventKey={b.id} active={b.id === selectedBackend}>
-                      {b.label || b.id}
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown>
-            )}
-            {showSourcePicker && (
-              <Dropdown onSelect={this.handleSourceChange}>
-                <Dropdown.Toggle variant="info" id="marks-dropdown-source">
-                  Stateful Lab Pack:{" "}
-                  {pySources.find((s) => s.id === selectedSource)?.label || selectedSource}
-                </Dropdown.Toggle>
-                <Dropdown.Menu>
-                  {pySources.map((s) => (
-                    <Dropdown.Item key={s.id} eventKey={s.id} active={s.id === selectedSource}>
-                      {s.label || s.id}
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown>
-            )}
+            <Dropdown onSelect={this.handleSourceChange}>
+              <Dropdown.Toggle variant="info" id="marks-dropdown-source">
+                Stateful Lab Pack:{" "}
+                {sources.find((s) => s.id === selectedSource)?.label || selectedSource}
+              </Dropdown.Toggle>
+              <Dropdown.Menu>
+                {sources.map((s) => (
+                  <Dropdown.Item key={s.id} eventKey={s.id} active={s.id === selectedSource}>
+                    {s.label || s.id}
+                  </Dropdown.Item>
+                ))}
+              </Dropdown.Menu>
+            </Dropdown>
           </div>
         )}
         {process.env.REACT_APP_EXAM_MODE === "true" ? (
@@ -289,23 +225,16 @@ class Marks extends Component {
             Go to Tasks
           </a>
         ) : (
-          <>
-            {showClassic && (
-              <Button variant="outline-primary" onClick={this.handleButtonClick}>
-                Play Classic
-              </Button>
-            )}
-            {showV2 && (
-              <a
-                className={showClassic ? "btn btn-primary ms-2" : "btn btn-primary"}
-                href="game-v2.html"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Play AWS Warrior V2
-              </a>
-            )}
-          </>
+          graderEnabled && (
+            <a
+              className="btn btn-primary"
+              href="game-v2.html"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Play AWS Warrior V2
+            </a>
+          )
         )}
         <Button variant="outline-secondary" className="ms-2" onClick={this.loadMarks}
           disabled={this.state.loading || this.state.resetting}>

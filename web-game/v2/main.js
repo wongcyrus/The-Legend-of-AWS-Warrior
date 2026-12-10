@@ -1148,49 +1148,28 @@ class Game {
 
   async refreshGraderModePicker() {
     const picker = document.getElementById?.("grader-mode-picker");
-    const backendGroup = document.getElementById?.("grader-backend-group");
-    const backendEl = document.getElementById?.("grader-backend");
     const sourceGroup = document.getElementById?.("grader-source-group");
     const sourceEl = document.getElementById?.("grader-source");
-    if (!picker || !backendEl || !sourceEl || !this.api?.fetchGraderOptions) return;
+    if (!picker || !sourceEl || !this.api?.fetchGraderOptions) return;
 
     const options = await this.api.fetchGraderOptions();
-    if (!options || !Array.isArray(options.backends) || options.backends.length === 0) {
+    const pyBackend = options?.backends?.find(b => b.id === "python");
+    const sources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
+    if (sources.length <= 1) {
       picker.hidden = true;
       return;
     }
 
-    backendEl.innerHTML = "";
-    for (const backend of options.backends) {
+    sourceEl.innerHTML = "";
+    for (const src of sources) {
       const opt = document.createElement("option");
-      opt.value = backend.id;
-      opt.textContent = backend.label || backend.id;
-      backendEl.appendChild(opt);
+      opt.value = src.id;
+      opt.textContent = src.label || src.id;
+      sourceEl.appendChild(opt);
     }
-    backendEl.value = this.api.backend;
-    const multipleBackends = options.backends.length > 1;
-    if (backendGroup) backendGroup.hidden = !multipleBackends;
-
-    const syncSources = () => {
-      const chosen = options.backends.find(b => b.id === backendEl.value);
-      const sources = chosen?.id === "python" && Array.isArray(chosen.sources) ? chosen.sources : [];
-      sourceEl.innerHTML = "";
-      for (const src of sources) {
-        const opt = document.createElement("option");
-        opt.value = src.id;
-        opt.textContent = src.label || src.id;
-        sourceEl.appendChild(opt);
-      }
-      if (sources.length > 0) {
-        sourceEl.value = sources.some(s => s.id === this.api.game) ? this.api.game : sources[0].id;
-      }
-      const showSources = sources.length > 1 || (multipleBackends && sources.length > 0);
-      if (sourceGroup) sourceGroup.hidden = !showSources;
-      picker.hidden = !multipleBackends && !showSources;
-    };
-
-    backendEl.onchange = syncSources;
-    syncSources();
+    sourceEl.value = sources.some(s => s.id === this.api.game) ? this.api.game : sources[0].id;
+    if (sourceGroup) sourceGroup.hidden = false;
+    picker.hidden = false;
   }
 
   async syncProgress() {
@@ -1565,13 +1544,9 @@ class Game {
         this.showQuest();
       }
       localStorage.setItem("api_key", key);
-      const backendEl = document.getElementById("grader-backend");
       const sourceEl = document.getElementById("grader-source");
-      if (backendEl && backendEl.value) {
-        this.api.setBackend({
-          backend: backendEl.value,
-          source: backendEl.value === "python" && sourceEl?.value ? sourceEl.value : undefined,
-        });
+      if (sourceEl && sourceEl.value) {
+        this.api.setSource({ source: sourceEl.value });
         this.showQuest();
       }
       this.refreshGraderModePicker?.();

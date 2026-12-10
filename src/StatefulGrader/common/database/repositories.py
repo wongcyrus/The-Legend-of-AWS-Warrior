@@ -563,25 +563,12 @@ class GraderConfigRepository:
         ws_path: str = "/ws",
         fallback_sources: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Build student-safe enabled backend & Python source list (never exposes S3 URIs)."""
+        """Build student-safe enabled Python backend & source pack list (never exposes S3 URIs)."""
         backend_rows = {b["id"]: b for b in self.list_backends()}
-        csharp_row = backend_rows.get("csharp")
         python_row = backend_rows.get("python")
-
-        csharp_enabled = bool(csharp_row.get("enabled", True)) if csharp_row is not None else True
         python_enabled = bool(python_row.get("enabled", True)) if python_row is not None else True
 
         backends: List[Dict[str, Any]] = []
-        if csharp_enabled:
-            backends.append(
-                {
-                    "id": "csharp",
-                    "label": (csharp_row or {}).get("label") or "Classic AWS Lab (C# Stateless)",
-                    "description": (csharp_row or {}).get("description") or "Instant AWS resource verification tasks",
-                    "order": int((csharp_row or {}).get("order", 1)),
-                }
-            )
-
         accessible_sources: List[Dict[str, Any]] = []
         raw_sources = self.list_sources()
         if raw_sources:
@@ -612,7 +599,7 @@ class GraderConfigRepository:
                     "label": (python_row or {}).get("label") or "Stateful CloudFormation Lab (Python)",
                     "description": (python_row or {}).get("description")
                     or "Multi-phase setup, solve, check, and auto-cleanup",
-                    "order": int((python_row or {}).get("order", 2)),
+                    "order": int((python_row or {}).get("order", 1)),
                     "wsPath": ws_path,
                     "sources": accessible_sources,
                 }

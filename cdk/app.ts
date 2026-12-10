@@ -10,11 +10,7 @@ const voice = app.node.tryGetContext('voice') ?? 'false';
 if (voice !== 'true' && voice !== 'false') {
   throw new Error('voice must be true or false');
 }
-const stateful = app.node.tryGetContext('stateful') ?? 'true';
-if (stateful !== 'true' && stateful !== 'false') {
-  throw new Error('stateful must be true or false');
-}
-const deploySample = app.node.tryGetContext('deploySample') ?? stateful;
+const deploySample = app.node.tryGetContext('deploySample') ?? 'true';
 if (deploySample !== 'true' && deploySample !== 'false') {
   throw new Error('deploySample must be true or false');
 }
@@ -32,7 +28,6 @@ new WarriorStack(app, stackName, {
   },
   examMode: mode === 'exam',
   voiceEnabled: voice === 'true',
-  statefulGraderEnabled: stateful === 'true',
-  deploySampleRules: stateful === 'true' && deploySample === 'true',
+  deploySampleRules: deploySample === 'true',
   enableFaultInjection: enableFaultInjection === 'true',
 });

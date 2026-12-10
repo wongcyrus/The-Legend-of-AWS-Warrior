@@ -49,21 +49,21 @@ function verifyReferences(template: Template) {
   for (const id of edges.keys()) check(id, new Set());
 }
 
-function synth(exam: boolean, voice: boolean, stateful = false, deploySample = stateful) {
+function synth(exam: boolean, voice: boolean, deploySample = true) {
   const directory = mkdtempSync(join(tmpdir(), 'warrior-cdk-'));
   try {
     for (const asset of [
-      'backend', 'website', 'voice', 'voice-agent',
+      'website', 'voice', 'voice-agent',
       'stateful-grader', 'stateful-grader-layer', 'stateful-sample-assets',
     ]) {
       mkdirSync(join(directory, asset));
       writeFileSync(join(directory, asset, asset === 'stateful-sample-assets' ? 'sample.zip' : 'fixture.txt'), 'test asset');
     }
-    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice, stateful, deploySample }));
+    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice, deploySample }));
     const app = new App({ outdir: join(directory, 'out') });
     const stack = new WarriorStack(app, 'TestWarrior', {
       env: { account: '111111111111', region: 'us-east-1' },
-      examMode: exam, voiceEnabled: voice, statefulGraderEnabled: stateful,
+      examMode: exam, voiceEnabled: voice,
       deploySampleRules: deploySample, assetRoot: directory,
     });
     const template = Template.fromStack(stack);
@@ -75,32 +75,27 @@ function synth(exam: boolean, voice: boolean, stateful = false, deploySample = s
   }
 }
 
-test('deploys native backend and website together without SAM or endpoint parameters', () => {
+test('deploys native Python backend and website together without SAM, .NET, or endpoint parameters', () => {
   const template = synth(false, false);
   const json = template.toJSON();
   assert.equal(json.Transform, undefined);
   assert.equal(json.Parameters.SecretHash.NoEcho, true);
   assert.equal(json.Parameters.SecretHash.Default, undefined);
   assert.equal(json.Parameters.WebApiEndpoint, undefined);
+  assert.ok(!JSON.stringify(json).includes('dotnet8'));
+  template.resourceCountIs('AWS::StepFunctions::StateMachine', 0);
+  template.resourceCountIs('AWS::Scheduler::Schedule', 0);
   template.resourceCountIs('AWS::ApiGateway::Account', 0);
-  template.resourceCountIs('AWS::DynamoDB::Table', 5);
+  template.resourceCountIs('AWS::DynamoDB::Table', 10);
   template.hasResourceProperties('Custom::CDKBucketDeployment', {
     DestinationBucketName: { Ref: 'WebAppS3Bucket' },
     DistributionId: { Ref: 'CloudFrontDistribution' },
     DistributionPaths: ['/*'],
   });
-  template.hasResourceProperties('AWS::CloudFront::Distribution', {
-    DistributionConfig: {
-      CacheBehaviors: [{
-        PathPattern: 'Prod/*',
-        AllowedMethods: ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
-        CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
-        OriginRequestPolicyId: 'b689b0a8-53d0-40ab-baf2-68738e2966ac',
-        ViewerProtocolPolicy: 'https-only',
-        TargetOriginId: json.Resources.CloudFrontDistribution.Properties.DistributionConfig.CacheBehaviors[0].TargetOriginId,
-      }],
-    },
-  });
+  const behaviors = json.Resources.CloudFrontDistribution.Properties.DistributionConfig.CacheBehaviors as {
+    PathPattern: string;
+  }[];
+  assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws']);
   assert.ok(!JSON.stringify(json.Outputs).includes('SecretHash'));
 });
 
@@ -125,8 +120,13 @@ test('retains the route contracts, API-key requirements and function environment
   }][]) {
     if (resource.Type !== 'AWS::Serverless::Function' || resource.Condition) continue;
     const fn = template.toJSON().Resources[id];
+    assert.equal(fn.Properties.Runtime, 'python3.14');
     assert.equal(fn.Properties.Handler, resource.Properties.Handler);
-    assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
+    if (id !== 'ResetMarksFunction') {
+      assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
+    } else {
+      assert.ok(fn.Properties.Environment.Variables.TASK_STATE_TABLE);
+    }
     for (const event of Object.values(resource.Properties.Events ?? {})) {
       if (event.Properties.Method.toUpperCase() === 'OPTIONS') continue;
       const expectedKey = event.Properties.Auth?.ApiKeyRequired ??
@@ -139,9 +139,10 @@ test('retains the route contracts, API-key requirements and function environment
         JSON.stringify(method.Properties.Integration).includes(id)));
     }
   }
-  for (const table of Object.values(template.findResources('AWS::DynamoDB::Table')) as {
-    DeletionPolicy: string; UpdateReplacePolicy: string;
+    for (const table of Object.values(template.findResources('AWS::DynamoDB::Table')) as {
+    DeletionPolicy: string; UpdateReplacePolicy: string; Properties?: { TimeToLiveSpecification?: unknown };
   }[]) {
+    if (table.Properties?.TimeToLiveSpecification) continue;
     assert.equal(table.DeletionPolicy, 'Retain');
     assert.equal(table.UpdateReplacePolicy, 'Retain');
   }
@@ -197,30 +198,10 @@ test('voice deployment uses CDK assets and preserves encryption, async failures 
   assert.ok(!JSON.stringify(json.Resources.VoiceLogConfiguratorRole).includes('VoiceLogConfigurator-*'));
 });
 
-test('scheduler scans the deployed table and preserves pagination through grading', () => {
-  const template = synth(true, false);
-  const workflow = Object.values(template.findResources('AWS::StepFunctions::StateMachine'))[0] as {
-    Properties: { DefinitionString: {
-      'Fn::Join': [string, (string | { Ref: string } | { 'Fn::GetAtt': string[] })[]];
-    } };
-  };
-  const [separator, parts] = workflow.Properties.DefinitionString['Fn::Join'];
-  const definition = JSON.parse(parts.map(part => typeof part === 'string'
-    ? part : 'Ref' in part ? part.Ref : part['Fn::GetAtt'].join('.')).join(separator));
-  assert.equal(definition.States.Scan.Parameters.TableName, 'AwsAccountTable');
-  assert.equal(definition.States.Scan.Parameters['ExclusiveStartKey.$'], undefined);
-  assert.equal(definition.States.ScanNext.Parameters['ExclusiveStartKey.$'], '$.LastEvaluatedKey');
-  assert.equal(definition.States.Grade.ResultPath, null);
-  assert.equal(definition.States.More.Choices[0].Next, 'ScanNext');
-  template.hasResourceProperties('AWS::Scheduler::Schedule', {
-    State: { 'Fn::If': ['ScheduleEnabled', 'ENABLED', 'DISABLED'] },
-  });
-});
-
 test('rejects assets built for a different deployment mode', () => {
   const directory = mkdtempSync(join(tmpdir(), 'warrior-cdk-mode-'));
   try {
-    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam: false, voice: true }));
+    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam: false, voice: true, deploySample: true }));
     assert.throws(() => new WarriorStack(new App(), 'WrongMode', {
       assetRoot: directory, examMode: true, voiceEnabled: false,
     }), /Asset build does not match/);
@@ -229,7 +210,7 @@ test('rejects assets built for a different deployment mode', () => {
   }
 });
 
-test('adds Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws route when stateful=true', () => {
+test('deploys Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws route', () => {
   const template = synth(false, false, true);
   const json = template.toJSON();
   template.resourceCountIs('AWS::DynamoDB::Table', 10);
@@ -260,7 +241,7 @@ test('adds Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws 
   });
   template.hasResourceProperties('AWS::Lambda::LayerVersion', {
     CompatibleRuntimes: ['python3.14'],
-    Description: 'Python dependencies for AWS Warrior stateful WebSocket grader',
+    Description: 'Python dependencies for AWS Warrior stateful WebSocket grader and platform APIs',
   });
   template.resourceCountIs('AWS::Lambda::Alias', 1);
   const behaviors = json.Resources.CloudFrontDistribution.Properties.DistributionConfig.CacheBehaviors as {
@@ -280,11 +261,11 @@ test('adds Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws 
     DestinationBucketKeyPrefix: 'sources',
     Prune: false,
   });
-  template.resourceCountIs('Custom::AWS', 4);
+  template.resourceCountIs('Custom::AWS', 3);
 });
 
-test('omits sample rule deployment and sample seeders while keeping backend seeds when deploySample=false', () => {
-  const template = synth(false, false, true, false);
+test('omits sample rule deployment and sample seeders while keeping python backend seed when deploySample=false', () => {
+  const template = synth(false, false, false);
   const deployments = Object.values(template.findResources('Custom::CDKBucketDeployment')) as {
     Properties: { DestinationBucketName?: { Ref?: string } };
   }[];
@@ -292,5 +273,5 @@ test('omits sample rule deployment and sample seeders while keeping backend seed
     deployments.filter(d => d.Properties.DestinationBucketName?.Ref === 'GameSourceBucket').length,
     0,
   );
-  template.resourceCountIs('Custom::AWS', 2);
+  template.resourceCountIs('Custom::AWS', 1);
 });

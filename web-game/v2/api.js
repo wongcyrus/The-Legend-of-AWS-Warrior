@@ -1,6 +1,5 @@
 export const QUEST_KEY = "aws-warrior:v2:quest";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";
-export const BACKEND_KEY = "aws-warrior:backend";
 export const SOURCE_KEY = "aws-warrior:python-source";
 const RESET_SEEN_KEY = "aws-warrior:v2:marks-reset";
 
@@ -8,8 +7,7 @@ export class GameApi {
   constructor({
     baseUrl,
     wsUrl = null,
-    game = "game01",
-    backend = null,
+    game = "sample",
     onStatus = null,
     storage = sessionStorage,
     keys = localStorage,
@@ -18,10 +16,9 @@ export class GameApi {
   }) {
     this.baseUrl = baseUrl;
     this.wsUrl = wsUrl;
-    const savedBackend = keys?.getItem?.(BACKEND_KEY);
     const savedSource = keys?.getItem?.(SOURCE_KEY);
-    this.backend = backend || savedBackend || (wsUrl ? "python" : "csharp");
-    this.game = savedSource || game || "game01";
+    this.backend = "python";
+    this.game = savedSource || game || "sample";
     this.onStatus = onStatus;
     this.storage = storage;
     this.keys = keys;
@@ -34,18 +31,18 @@ export class GameApi {
   }
 
   get activeWsUrl() {
-    return this.backend === "python" ? this.wsUrl : null;
+    if (this.wsUrl) return this.wsUrl;
+    if (typeof window !== "undefined") {
+      return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`;
+    }
+    return null;
   }
 
   get questStorageKey() {
-    return this.backend === "python" ? `${QUEST_KEY}:python:${this.game}` : QUEST_KEY;
+    return `${QUEST_KEY}:python:${this.game}`;
   }
 
-  setBackend({ backend, source, wsUrl } = {}) {
-    if (backend === "csharp" || backend === "python") {
-      this.backend = backend;
-      this.keys?.setItem?.(BACKEND_KEY, backend);
-    }
+  setSource({ source, wsUrl } = {}) {
     if (typeof source === "string" && source.trim()) {
       this.game = source.trim();
       this.keys?.setItem?.(SOURCE_KEY, this.game);
@@ -59,6 +56,11 @@ export class GameApi {
     }
   }
 
+  // Backwards-compatible alias for callers passing { source, wsUrl }.
+  setBackend(options = {}) {
+    this.setSource(options);
+  }
+
   async fetchGraderOptions() {
     const key = this.keys.getItem("api_key")?.trim();
     if (!key) return null;
@@ -66,10 +68,6 @@ export class GameApi {
       const data = await this.request("grader-options", {}, 15000);
       if (!data || !Array.isArray(data.backends)) return null;
       this.graderOptions = data;
-      const enabledIds = data.backends.map(b => b.id);
-      if (enabledIds.length > 0 && !enabledIds.includes(this.backend)) {
-        this.setBackend({ backend: data.defaultBackend || enabledIds[0] });
-      }
       const pyBackend = data.backends.find(b => b.id === "python");
       if (pyBackend) {
         if (!this.wsUrl && pyBackend.wsPath && typeof window !== "undefined") {
@@ -77,7 +75,7 @@ export class GameApi {
         }
         const sourceIds = (pyBackend.sources || []).map(s => s.id);
         if (sourceIds.length > 0 && !sourceIds.includes(this.game)) {
-          this.setBackend({ source: data.defaultSource || sourceIds[0] });
+          this.setSource({ source: data.defaultSource || sourceIds[0] });
         }
       }
       return data;
@@ -235,73 +233,53 @@ export class GameApi {
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
-    if (this.activeWsUrl) {
-      const data = await this.sendWsCommand({ action: "talk", npc: "warrior", intent: "start" }, { timeoutMs: 360000 });
-      if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
-      if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
-      const reportUrl = typeof data.report_url === "string" ? data.report_url.trim() : "";
-      const metaFields = {
-        ...(data.title ? { title: data.title } : {}),
-        ...(data.category ? { category: data.category } : {}),
-        ...(data.task_type ? { taskType: data.task_type } : {}),
-        ...(data.difficulty ? { difficulty: data.difficulty } : {}),
-        ...(data.estimated_minutes ? { estimatedMinutes: data.estimated_minutes } : {}),
-        ...(data.setup_seconds_estimate ? { setupSecondsEstimate: data.setup_seconds_estimate } : {}),
-        ...(Array.isArray(data.services) && data.services.length ? { services: data.services } : {}),
-        ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills } : {}),
-      };
-      if (data.status === "FAILED" && ["check", "challenge"].includes(data.current_phase) && data.task_id && data.task_description) {
-        const resumed = {
-          filter: data.filter || `stateful:${this.game}:${data.task_id}`,
-          name: data.task_id,
-          instruction: data.task_description,
-          ...metaFields,
-          ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
-        };
-        this.storage.setItem(qKey, JSON.stringify(resumed));
-        return { task: resumed };
-      }
-      if (data.status === "FAILED") {
-        this.storage.removeItem(qKey);
-        return {
-          failed: true,
-          taskId: data.task_id || "",
-          message: data.message || "Task setup failed. Check AWS CloudFormation or click Reset/Skip task.",
-          reportUrl: data.report_url || "",
-        };
-      }
-      if (data.status === "COMPLETED" && !data.task_id) {
-        this.storage.removeItem(qKey);
-        return { completed: true, message: data.message || "You have completed all tasks!" };
-      }
-      const task = {
+    const data = await this.sendWsCommand({ action: "talk", npc: "warrior", intent: "start" }, { timeoutMs: 360000 });
+    if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
+    if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
+    const reportUrl = typeof data.report_url === "string" ? data.report_url.trim() : "";
+    const metaFields = {
+      ...(data.title ? { title: data.title } : {}),
+      ...(data.category ? { category: data.category } : {}),
+      ...(data.task_type ? { taskType: data.task_type } : {}),
+      ...(data.difficulty ? { difficulty: data.difficulty } : {}),
+      ...(data.estimated_minutes ? { estimatedMinutes: data.estimated_minutes } : {}),
+      ...(data.setup_seconds_estimate ? { setupSecondsEstimate: data.setup_seconds_estimate } : {}),
+      ...(Array.isArray(data.services) && data.services.length ? { services: data.services } : {}),
+      ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills } : {}),
+    };
+    if (data.status === "FAILED" && ["check", "challenge"].includes(data.current_phase) && data.task_id && data.task_description) {
+      const resumed = {
         filter: data.filter || `stateful:${this.game}:${data.task_id}`,
         name: data.task_id,
-        instruction: data.task_description || data.message || "",
+        instruction: data.task_description,
         ...metaFields,
         ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
       };
-      if (!task.name || !task.instruction) {
-        throw new Error(data.message || "No task instructions were returned. Please try again.");
-      }
-      this.storage.setItem(qKey, JSON.stringify(task));
-      return { task };
+      this.storage.setItem(qKey, JSON.stringify(resumed));
+      return { task: resumed };
     }
-    // Without game mode, the server returns the original AWS requirements, not NPC dialogue.
-    const data = await this.request("game", {});
-    if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
-    if (reset !== this.keys.getItem(MARKS_RESET_KEY)) {
-      throw new Error("Your marks were reset. Talk again to receive a new quest.");
-    }
-    if (typeof data === "string") return { message: data };
-    if (Array.isArray(data) && data.length === 0) {
+    if (data.status === "FAILED") {
       this.storage.removeItem(qKey);
-      return { completed: true, message: "You have completed all tasks!" };
+      return {
+        failed: true,
+        taskId: data.task_id || "",
+        message: data.message || "Task setup failed. Check AWS CloudFormation or click Reset/Skip task.",
+        reportUrl: data.report_url || "",
+      };
     }
-    const task = Array.isArray(data) ? data[0] : null;
-    if (!task || !["filter", "instruction", "name"].every(field =>
-      typeof task[field] === "string" && task[field].trim())) {
-      throw new Error("No task instructions were returned. Please try again.");
+    if (data.status === "COMPLETED" && !data.task_id) {
+      this.storage.removeItem(qKey);
+      return { completed: true, message: data.message || "You have completed all tasks!" };
+    }
+    const task = {
+      filter: data.filter || `stateful:${this.game}:${data.task_id}`,
+      name: data.task_id,
+      instruction: data.task_description || data.message || "",
+      ...metaFields,
+      ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
+    };
+    if (!task.name || !task.instruction) {
+      throw new Error(data.message || "No task instructions were returned. Please try again.");
     }
     this.storage.setItem(qKey, JSON.stringify(task));
     return { task };
@@ -314,13 +292,11 @@ export class GameApi {
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
-    const pending = this.activeWsUrl
-      ? this.sendWsCommand({ action: "talk", npc: "warrior", intent: "grade" }, { timeoutMs: 600000 }).then(data => ({
-          isSuccess: data.status === "COMPLETED",
-          logUrl: data.report_url || "",
-          message: data.message || "",
-        }))
-      : this.request("grader", { filter: quest.filter }, 180000);
+    const pending = this.sendWsCommand({ action: "talk", npc: "warrior", intent: "grade" }, { timeoutMs: 600000 }).then(data => ({
+      isSuccess: data.status === "COMPLETED",
+      logUrl: data.report_url || "",
+      message: data.message || "",
+    }));
     this.grading = pending
       .then(result => {
         if (reset !== this.keys.getItem(MARKS_RESET_KEY)) {
@@ -351,7 +327,6 @@ export class GameApi {
   }
 
   async resetQuest(taskId = "") {
-    if (!this.activeWsUrl) return null;
     const target = taskId || this.quest?.name || "";
     const data = await this.sendWsCommand(
       { action: "reset", ...(target ? { task_id: target } : {}) },
@@ -362,7 +337,6 @@ export class GameApi {
   }
 
   async skipQuest(taskId = "") {
-    if (!this.activeWsUrl) return null;
     const target = taskId || this.quest?.name || "";
     const data = await this.sendWsCommand(
       { action: "skip", ...(target ? { task_id: target } : {}) },
