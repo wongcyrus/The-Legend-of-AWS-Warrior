@@ -334,7 +334,7 @@ flowchart TB
   end
 
   subgraph InnerLoop2["Level 1 (Inner Loop: Node 2 ReAct + structured output)"]
-    T2["MCP Tools: aws___search_documentation<br/>& aws___read_documentation"]
+    T2["Tools: aws___search_documentation (MCP)<br/>+ read_aws_sources (Canonical Page Reader)"]
   end
 
   subgraph InnerLoop4["Level 1 (Inner Loop: Node 4 ReAct + structured output)"]
@@ -392,7 +392,7 @@ When the candidate question, rubric, or localization fails verification in `cali
 
 ### Node 2: `aws_docs_fact_checker` (`AwsDocsFactCheckerAgent`)
 - **Source**: [`src/VoiceAgent/question-generator.mjs#L598-L632`](../src/VoiceAgent/question-generator.mjs#L598-L632)
-- **Tools**: Live **AWS Knowledge MCP** tools ([`loadAwsKnowledgeMcpTools`](../src/VoiceAgent/question-generator.mjs#L267-L282) connected to `https://knowledge-mcp.global.api.aws`: `aws___search_documentation`, `aws___read_documentation`)
+- **Tools**: Live **AWS Knowledge MCP** discovery (`aws___search_documentation` via [`loadAwsKnowledgeMcpTools`](../src/VoiceAgent/question-generator.mjs#L382-L397) connected to `https://knowledge-mcp.global.api.aws`) paired with server-side canonical reader [`read_aws_sources`](../src/VoiceAgent/question-generator.mjs) (`aws___read_documentation` is excluded so the node never wastes its 2-call budget on a competing reader instead of populating `sourcePassages`).
 - **Output**: Zod-validated English question, rubric, and AWS documentation citations
 - **Plugins**: `ContextOffloader`
 - **Responsibility**:

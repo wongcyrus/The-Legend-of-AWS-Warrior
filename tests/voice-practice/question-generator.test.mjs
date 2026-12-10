@@ -1690,3 +1690,106 @@ test("Strands JS generator and batch job enforce US$50 default maxCostUsd cap an
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("aws___read_documentation is excluded from fact_checker alongside read_aws_sources and invalid citation errors list valid URLs", async () => {
+  const q = sampleGeneratedQuestion("s3", "bucket-policy", 1, null);
+  const mockSearchDoc = tool({
+    name: "aws___search_documentation",
+    description: "Mock AWS docs search",
+    inputSchema: { type: "object", properties: { search_phrase: { type: "string" } }, required: ["search_phrase"] },
+    callback: async () => ({ results: [{ title: "RDS Multi-AZ", url: sourceUrl }] }),
+  });
+  const mockMcpReadDoc = tool({
+    name: "aws___read_documentation",
+    description: "Competing MCP read tool that must be excluded",
+    inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+    callback: async () => ({ content: "should never be offered" }),
+  });
+
+  const factCheckerToolNames = [];
+  const feedbackSeen = [];
+  let badCitationSent = false;
+  const generator = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [mockSearchDoc, mockMcpReadDoc],
+    sourceReader: async url => ({ url, text: sourceText }),
+    maxAttempts: 1,
+    grader: async ({ transcript }) => ({
+      concepts: transcript.includes("synchronous standby")
+        ? [
+            { id: "standby-failover", verdict: "met", evidence: "synchronous standby" },
+            { id: "vs-read-replica", verdict: "met", evidence: "Read Replicas" },
+          ]
+        : [
+            { id: "standby-failover", verdict: "missing", evidence: "" },
+            { id: "vs-read-replica", verdict: "missing", evidence: "" },
+          ],
+      feedback: "Checked.",
+    }),
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("AwsDocsFactCheckerAgent")) {
+        const offered = (command.input.toolConfig?.tools ?? []).map(t => t.toolSpec?.name).filter(Boolean);
+        factCheckerToolNames.push(offered);
+        for (const msg of command.input.messages ?? []) {
+          for (const block of msg.content ?? []) {
+            if (block.toolResult?.content) {
+              feedbackSeen.push(JSON.stringify(block.toolResult.content));
+            }
+          }
+        }
+        const msgs = command.input.messages ?? [];
+        if (!msgs.some(m => m.content?.some(b => b.toolResult?.toolUseId === "search-doc"))) {
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "search-doc", name: "aws___search_documentation", input: { search_phrase: "RDS Multi-AZ" } },
+            }] } },
+          };
+        }
+        if (!msgs.some(m => m.content?.some(b => b.toolResult?.toolUseId === "read-src"))) {
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "read-src", name: "read_aws_sources", input: { urls: [sourceUrl] } },
+            }] } },
+          };
+        }
+        if (!badCitationSent) {
+          badCitationSent = true;
+          return structuredResponse(command, {
+            id: q.id,
+            serviceId: q.serviceId,
+            title: q.title,
+            enPrompt: q.prompts["en-US"],
+            concepts: q.concepts,
+            misconceptions: q.misconceptions,
+            acceptableAnswers: q.acceptableAnswers,
+            referenceAnswer: q.referenceAnswer,
+            awsDocCitations: ["https://docs.aws.amazon.com/nonexistent-prior-url.html"],
+            sourceClaims: sampleClaims(q).map(({ quote, ...rest }) => rest),
+          });
+        }
+      }
+      if (sys.includes("CalibrationCriticAgent")) {
+        return structuredResponse(command, { question: q, syntheticTranscripts: sampleSyntheticTranscripts });
+      }
+      return questionNodeResponse(command, q);
+    },
+  });
+
+  const res = await generator.generateOrRefreshQuestion({
+    serviceId: "s3",
+    label: "Amazon S3",
+    passage: "Amazon S3 object storage.",
+  });
+  assert.equal(res.question.id, q.id);
+  for (const offered of factCheckerToolNames) {
+    assert.equal(offered.includes("aws___read_documentation"), false, "Compete MCP reader must be excluded");
+    assert.ok(offered.includes("read_aws_sources"));
+  }
+  assert.ok(
+    feedbackSeen.some(msg => msg.includes("Valid URLs from this visit:") && msg.includes(sourceUrl)),
+    `Expected Valid URLs hint in feedback, saw: ${JSON.stringify(feedbackSeen)}`
+  );
+});

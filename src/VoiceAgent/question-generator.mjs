@@ -107,6 +107,11 @@ function validateWriterEvidence(output, state) {
   const records = state.toolInvocations.slice(state.docEvidenceStart)
     .filter(record => record.nodeId === "aws_docs_fact_checker" && record.status === "success");
   const sources = new Set(records.flatMap(record => [...evidenceUrls(record.result)]));
+  for (const passage of state.targetMeta.sourcePassages ?? []) {
+    for (const candidateUrl of [passage?.url, passage?.resolvedUrl]) {
+      if (candidateUrl) sources.add(candidateUrl);
+    }
+  }
   if (state.targetMeta.requireSourcePassages) {
     const invalid = !output.awsDocCitations.length || output.awsDocCitations.some(value => {
       try {
@@ -114,7 +119,14 @@ function validateWriterEvidence(output, state) {
         return url.protocol !== "https:" || !sources.has(url.href);
       } catch { return true; }
     });
-    if (invalid) throw new Error("Rubric evidence is missing: use only official AWS URLs from this writer visit's successful tools, not prior visits");
+    if (invalid) {
+      const validList = sources.size
+        ? `. Valid URLs from this visit: ${[...sources].slice(0, 6).join(", ")}`
+        : "";
+      throw new Error(
+        `Rubric evidence is missing: use only official AWS URLs from this writer visit's successful tools, not prior visits${validList}`
+      );
+    }
   }
   const claims = output.sourceClaims.map(claim => bindSourceEvidence(claim,
     state.targetMeta.sourcePassages, state.targetMeta.requireSourcePassages));
@@ -381,7 +393,7 @@ export function createNovaWebSearchTool({
 
 export async function loadAwsKnowledgeMcpTools({
   url = "https://knowledge-mcp.global.api.aws",
-  allowed = ["aws___search_documentation", "aws___read_documentation"],
+  allowed = ["aws___search_documentation"],
 } = {}) {
   const [mcpClient] = await McpClient.loadServers({
     awsKnowledge: {
@@ -870,12 +882,13 @@ Your job is to find the most common, practical cloud engineering interview quest
 }`,
     });
 
+    const writerDocTools = activeDocTools.filter(t => t?.name !== "aws___read_documentation");
     const awsDocsFactChecker = await createStrandsNodeAgent({
       id: "aws_docs_fact_checker",
       description: "Audits interview questions and answers against cited official AWS evidence.",
       modelId: resolvedModels.factChecker,
       send: nodeSend("factChecker"),
-      tools: activeDocTools.length ? [...activeDocTools, readSourcesTool] : [],
+      tools: activeDocTools.length ? [...writerDocTools, readSourcesTool] : [],
       invocationState,
       maxTurns: boundedMaxTurnsPerNode,
       traceAttributes,
