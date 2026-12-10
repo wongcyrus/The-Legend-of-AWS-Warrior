@@ -66,11 +66,57 @@ flowchart TB
 
 ---
 
-## 2. Deep-Dive Bedrock Costing & Per-Role Economics
+## 2. AWS Bedrock Model Selection, Titan Embed V2 & Strands Agents SDK Deep Dive
 
-### 2.1 The `13.75×` Fixer Escalation Tax
+When building a multi-agent workflow on AWS, **model routing, embedding design, and SDK hook architecture** matter just as much as prompts. Here is why we chose each AWS service and Strands pattern:
 
-We deliberately assign different Bedrock models to each agent role based on reasoning demand (priced live via AWS Price List API `pricing:GetProducts` in `us-east-1`, with static fallback rates):
+### 2.1 Why Heterogeneous Bedrock Model Routing (Plus Cross-Region Inference & Prompt Caching)
+
+Instead of routing every step to one expensive frontier model, [`agents/config.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/config.py) assigns a right-sized Amazon Bedrock model to each role via `StrandsModelConfig.create_model_for_role(role)`:
+
+| Role | Amazon Bedrock Model ID | Max Tokens | Why This Model? |
+| --- | --- | ---: | --- |
+| **Idea** | `us.amazon.nova-2-lite-v1:0` | `4,096` | Fast, low-cost (`$0.33/$2.75` per 1M) structured Pydantic output (`AwsTaskConcept`). Uses a **Cross-Region Inference Profile (`us.*`)** so Bedrock automatically routes across US regions to absorb burst throttling without custom failover code. |
+| **Generator** | `qwen.qwen3-coder-next` | `8,192` | High-throughput multi-file code/YAML specialist at **`$0.50/$1.20` per 1M** (`13.75×` cheaper output than Kimi K3)—ideal for authoring 12 files (CloudFormation YAML, Markdown, Python `boto3` pytest) and iterating with `$0` local validation tools. |
+| **Reviewer & Fixer** | `us.moonshotai.kimi-k3` | `8,192` / `12,000` | Deep reasoning model reserved strictly for read-only fairness audits and targeted fault-isolated patching. Uses **`us.*` Cross-Region Inference** plus **Bedrock Prompt Caching** (`$0.33/1M` cache read vs. `$3.30/1M` standard input—a **`10×` discount** on repeated multi-turn tool context). |
+| **Embeddings** | `amazon.titan-embed-text-v2:0` | `512` dims | Configurable 512-dim normalized vectors for semantic deduplication without needing a managed vector database. |
+
+> **Real Bedrock Converse API Gotcha (`_model_supports_temperature()`):** Reasoning models such as `us.moonshotai.kimi-k3` and `deepseek.r1` reject the `temperature` parameter on Bedrock Converse. `StrandsModelConfig` detects reasoning model IDs automatically and omits `temperature` from the Bedrock request payload while preserving `temperature=0.2` for non-reasoning roles.
+
+### 2.2 Zero-Vector-DB Semantic Deduplication with `amazon.titan-embed-text-v2:0`
+
+A classic over-engineering trap in agentic pipelines is provisioning OpenSearch Serverless or RDS pgvector just to deduplicate a few dozen curriculum tasks. In [`agents/task_dedup.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/task_dedup.py), `BedrockEmbedder` calls `bedrock-runtime:InvokeModel` directly with **Amazon Titan Text Embeddings V2**:
+
+```python
+body = json.dumps({
+    "inputText": text[:8000],
+    "dimensions": 512,   # Compact 512-dim (vs 1024/1536) cuts storage & latency
+    "normalize": True,   # Unit-length vectors ready for fast cosine similarity
+})
+response = bedrock_runtime.invoke_model(modelId="amazon.titan-embed-text-v2:0", body=body)
+```
+
+- **Why 512 dimensions + `normalize: True`?** 512 dimensions capture semantic paraphrases (e.g., *"Host a static site on S3"* vs. *"Configure S3 public website endpoint"*, flagged at `cosine >= 0.70`) while keeping our entire SHA-256 cached `task_embeddings.json` under ~200 KB with microsecond pure-Python cosine scoring and **$0/month idle database cost**.
+- **Graceful Degradation**: If Account A embedding calls ever throttle or fail, `BedrockEmbedder` logs a warning and falls back cleanly to exact normalized title + token Jaccard (`>= 0.65`) lexical checks without halting the workflow.
+
+### 2.3 Four Strands Agents SDK (`strands-agents`) Patterns That Made Production Possible
+
+1. **`strands.Agent` + `ContextOffloader` Directly vs. `strands-harness` (`create_harness()`)**: As recorded in [`ADR_STRANDS_HARNESS_VS_SDK.md`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/docs/ADR_STRANDS_HARNESS_VS_SDK.md), `strands-harness` shines for single-loop autonomous coding sessions; using `strands.Agent` directly gave us clean control over four separate Bedrock model configs, external deterministic gates (`cfn-lint`, 3-mode Account B pytest), SHA-256 review caching, and crash-atomic memory stores.
+2. **Deterministic Enforcement via Strands `HookProvider` (`LoggingToolHooks`)**: Relying on prompts alone to stop infinite tool loops fails under pressure. In [`agents/logging_middleware.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/logging_middleware.py), a Strands `HookProvider` intercepts `BeforeToolCallEvent`, `AfterToolCallEvent`, and `BeforeModelCallEvent` to:
+   - Cancel identical consecutive tool calls (`max_identical_calls=2`) and cap total calls per turn (`max_tool_calls=25`).
+   - Block no-op `edit_file` calls (`oldText == newText`) before wasting tokens.
+   - Automatically reset read-tool repeat counters (`validate_cfn_local`, `validate_task_local`, `read_text_file`) whenever a mutating tool (`write_file`, `edit_file`) runs—so agents can write, validate, patch, and re-validate cleanly.
+   - Emit live `tool_start` / `tool_end` / `tool_cancelled` callbacks to `trace_events.jsonl` and `live_progress.json`.
+3. **Dual MCP Transports + Strands `ContextOffloader`**: Generator and Fixer combine **stdio Filesystem MCP** (`@modelcontextprotocol/server-filesystem`) with **Streamable HTTP AWS Knowledge MCP** (`https://knowledge-mcp.global.api.aws` exposing `aws___search_documentation` and `aws___read_documentation`) wrapped in Strands **`ContextOffloader(InMemoryStorage(), max_result_tokens=2500, preview_tokens=1000)`**—grounding CloudFormation schemas in live AWS docs without letting huge documentation pages blow up context windows.
+4. **Native Strands OTLP + Live AWS Price List (`pricing:GetProducts`) & Cost Explorer (`ce:GetCostAndUsage`)**: `StrandsTelemetry` nests automatic `invoke_agent`, `execute_event_loop_cycle`, `chat`, and `execute_tool` OpenTelemetry spans inside our custom `workflow.iteration` / `phase.*` spans in **Jaeger v2 (`v2.23.0`)**, while `workflow/telemetry.py` queries AWS's live Price List API in `us-east-1` for accurate on-demand USD rates and `scripts/bedrock_cost_report.py` reconciles against actual billed Account A Cost Explorer usage (`Exclude: Credit, Refund`).
+
+---
+
+## 3. Deep-Dive Bedrock Costing & Per-Role Economics
+
+### 3.1 The `13.75×` Fixer Escalation Tax
+
+Here are the live on-demand Bedrock rates observed via the AWS Price List API (`us-east-1`, with static fallback rates):
 
 | Role | Model ID | Observed Rate (`in` / `out` per 1M tokens) | Prompt Cache (`read` / `write` per 1M) | Output Multiplier vs. Generator |
 | --- | --- | --- | --- | ---: |
@@ -80,7 +126,7 @@ We deliberately assign different Bedrock models to each agent role based on reas
 
 Notice the economics immediately: **1 output token from Kimi K3 Fixer costs as much as 13.75 output tokens from Qwen3 Coder Generator**—and every Fixer invocation also reads/writes large cached tool histories.
 
-### 2.2 Real Per-Task & Per-Role Cost Breakdown (`usage_trace.json`)
+### 3.2 Real Per-Task & Per-Role Cost Breakdown (`usage_trace.json`)
 
 Inspecting `reports/artifacts/<task_id>/usage_trace.json` across both our **pre-fix** cohort (`107`–`122`) and our **post-fix** passing cohort (`125`–`143`, including our first live balanced `debug` task `143_sns_debug_beginner`) exposes exactly where every cent goes:
 
@@ -100,14 +146,14 @@ Inspecting `reports/artifacts/<task_id>/usage_trace.json` across both our **pre-
 
 *(In the original `$5.00` cap sweep `125`–`140`, `6/6` tasks passed for **`$4.7515`** total = **`$0.7919/task`**, and iteration 7 stopped cleanly on the `$5` cap at `143_ssm_automation_beginner` `$0.2919` with zero corrupted files or orphaned stacks.)*
 
-### 2.3 Two Huge Economic Insights From Those Numbers
+### 3.3 Two Huge Economic Insights From Those Numbers
 
 1. **The Core Cost Law of Multi-Agent Generation**: Across all 7 post-fix passing tasks, **Kimi K3 Fixer consumed `58.7%` (`$3.29`) of the total bill** despite running on only `9` invocations, while Idea (`0.5%`) and Generator (`24.3%`) were tiny. Look at `128_sqs_beginner`: when Qwen3 Coder passes `@tool validate_task_local` and live pytest on the first shot (`0` Fixer calls), a fully verified 12-file AWS mission costs just **`$0.1764`**. Preventing a single Kimi K3 Fixer call saves **`$0.40–$0.70`** (`4×–6×` cheaper).
 2. **Reconciling `usage_trace.json` Against AWS Cost Explorer (`scripts/bedrock_cost_report.py`)**: After our pre-fix `$46.99` trace report, checking actual Account A Bedrock charges in AWS Cost Explorer (`ce:GetCostAndUsage`) revealed real billed spend was **only `~$4`**—nearly `10×` lower than what our pre-fix dashboard reported! That reconciliation immediately exposed **Bug #1** below.
 
 ---
 
-## 3. Seven Production Bug-Fix War Stories (Symptom → Trace Evidence → Fix → Result)
+## 4. Seven Production Bug-Fix War Stories (Symptom → Trace Evidence → Fix → Result)
 
 Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real failure caught in live Account B runs or Jaeger traces:
 
@@ -154,7 +200,7 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 ---
 
-## 4. Budget Caps, Crash-Atomic Memory, Jaeger v2 & Verified Test Matrix
+## 5. Budget Caps, Crash-Atomic Memory, Jaeger v2 & Verified Test Matrix
 
 - **Hard `--max-cost-usd` Budget Guardrail**: Checks cumulative Price List USD before every iteration, after Idea, before uncached Fairness Review, and before every Fixer retry. Reaching the cap raises `BudgetExceededError`, deletes any partial `aws-game-*` stacks, removes incomplete directories, and exits cleanly.
 - **Crash-Atomic Persistence**: `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json` all save via `NamedTemporaryFile` → `flush()` → `os.fsync()` → `os.replace()`. Even a server restart mid-generation leaves completed tasks and embeddings 100% intact.
@@ -176,7 +222,7 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 ---
 
-## 5. Related Repositories
+## 6. Related Repositories
 
 | Repository | Scope |
 | --- | --- |
