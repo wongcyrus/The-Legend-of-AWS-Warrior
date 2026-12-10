@@ -1,21 +1,30 @@
-# The Legend of AWS Warrior
+# The Legend of AWS Warrior V2
 
-The Legend of AWS Warrior is a project assignment with AWS Academy Learner Lab. Students need to play the game to get the instruction generated from AWS Bedrock by talking to the NPC girl and kill the monster to trigger unit test in AWS Lambda. Deployed with AWS CDK.
+![The Legend of AWS Warrior V2](docs/images/aws_warrior_v2_blog_part1_cover.png)
 
-[![The Legend of AWS Warrior - Explanation and demonstration](https://img.youtube.com/vi/xuCo3ZiFt-M/0.jpg)](https://www.youtube.com/watch?v=xuCo3ZiFt-M)
+**The Legend of AWS Warrior V2** is an open-source 3D Action RPG and Generative AI cloud engineering platform built for **AWS Academy Learner Lab** courses and deployed end-to-end with **AWS CDK**:
 
-[![廣東話 解說示範 The Legend of AWS Warrior Game](https://img.youtube.com/vi/nq4wNlL17Kk/0.jpg)](https://www.youtube.com/watch?v=nq4wNlL17Kk)
+- **4-Region 3D Open-World Action RPG (`Three.js r118`)**: Explore *Cloudlands Village*, *Frostpeak Highlands*, *Sunspire Desert*, and *The Forgotten Vault* featuring **302 discoverable AWS service landmarks**, **16 animated monster species + 4 regional bosses**, **15 melee weapons / 5 shields + Timed Perfect Parry**, dynamic **AZ Outage Alerts**, and **19 Anime × AWS Cloud Arts + 5-Art Ultimates** (**Global Deployment / 全域部署** and **Hyperscale Rumbling / 地鳴・超大規模踏境**).
+- **Dual Hands-On AWS Grading Backends (`CDK`)**: Deploys both the **.NET 8 Stateless Grader** (NUnitLite) and the **Python 3.14 Durable Stateful WebSocket Grader** ([`src/StatefulGrader`](src/StatefulGrader/README.md)) side-by-side (toggled live via DynamoDB `GraderConfigTable`), featuring `$0`-wait-cost AWS Lambda Durable Execution `context.wait()`, 3-archetype missions (`create`, `modify`, `debug`), `challenge -> check` retry rewind, and unmistakable V2 Pass/Fail banners + S3 HTML test reports.
+- **Trilingual Oral Practice & Autonomous Content Pipelines**: Read-only browser speech recognition (`en-US`, `zh-HK`, `zh-CN`) with **Ephemeral Mobile QR-Code Handoff** for mic-less lab PCs, graded by a **Zero-Trust Referee Lambda + Amazon Bedrock AgentCore Runtime** (`@strands-agents/harness` + **Amazon Nova 2 Lite** `us.amazon.nova-2-lite-v1:0`), backed by the **Strands JS Question Generator** (`src/VoiceAgent`, `src/VoicePractice`) and sibling **Strands Python AWS Game Rule Builder** (`aws-game-rule-builder`).
 
+## Gameplay Showcase & Key Guides
+
+- **Cloud Arts Showcase Video**: [All 19 Cloud Arts & Ultimates Showcase (`MP4`)](docs/videos/THE%20LEGEND%20OF%20AWS%20Warrior%20-%20All%2019%20Cloud%20Arts%20%26%20Ultimates%20Showcase.mp4) &middot; [Individual Cloud Art Videos (`docs/videos/`)](docs/videos/)
+- **Documentation**: [Player Guide (`PLAYER_GUIDE.md`)](PLAYER_GUIDE.md) &middot; [Stateful Python Grader (`src/StatefulGrader/README.md`)](src/StatefulGrader/README.md) &middot; [Question Generator Architecture (`docs/QUESTION_GENERATOR_AGENT.md`)](docs/QUESTION_GENERATOR_AGENT.md) &middot; [Voice Backend Operations (`src/VoicePractice/OPERATIONS.md`)](src/VoicePractice/OPERATIONS.md) &middot; [Central Config (`CONFIG.md`)](CONFIG.md)
 
 ## Tech Blog
-- **V1 Tech Blog**: [The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)
-- **V2 Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
+
+- **V2 6-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
   1. [**Part 1 — The Game**](docs/blog/PART1_THE_GAME.md): *Gamifying Cloud Architecture, Oral Interview Prep & 19 Anime × AWS Cloud Arts in a 3D Action RPG*
   2. [**Part 2 — The AWS Design**](docs/blog/PART2_AWS_DESIGN.md): *Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime & Single-Table DynamoDB Architecture*
   3. [**Part 3 — Gen Question**](docs/blog/PART3_GEN_QUESTION.md): *Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins & Live OpenTelemetry Tracing*
   4. [**Part 4 — Question Quality**](docs/blog/PART4_STRUCTURED_OUTPUT_AND_QUALITY.md): *From Valid JSON to Better Drafts with Strands Structured Output and Source-Backed Review*
   5. [**Part 5 — Hardening the Strands JS Question Generator**](docs/blog/PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md): *Per-Step Cost Deltas, Single-Reader Grounding, Early-Abort Retries & a US$50 Budget Cap*
   6. [**Part 6 — Autonomous AWS Game Rule Generation**](docs/blog/PART6_AWS_GAME_RULE_GENERATION.md): *Dual-Account Verification, Loop Cost Engineering, Learner Lab Guardrails & Tool-Agnostic Missions*
+- **V1 Background Articles**:
+  - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
+  - [AWS Community — *The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS*](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)
 
 ## Related Repositories
 
@@ -46,7 +55,7 @@ flowchart TB
     PC -.->|Short-lived QR transfer| Phone
     PC -->|HTTPS API requests / recognised speech text| API
     Phone -->|Recognised speech text| API
-    PC -.->|Optional WebSocket /ws| WS["API Gateway WebSocket<br/>Optional stateful grader"]
+    PC -->|WebSocket /ws| WS["API Gateway WebSocket<br/>Stateful Python grader"]
 
     subgraph Missions["Accounts, AWS missions and assessment"]
         Core[".NET 8 Lambda functions<br/>Accounts, quests, grading and marks"]
@@ -68,7 +77,7 @@ flowchart TB
     Identity["DynamoDB API-key lookup<br/>Canonical player identity"]
     Core --> Identity
 
-    subgraph Stateful["Optional Python 3.14 Stateful Grader (-c stateful=true)"]
+    subgraph Stateful["Python 3.14 Stateful Grader (enabled by default; opt out -c stateful=false)"]
         WsHandler["Python Lambda<br/>WebSocket router & throttle guard"]
         CmdFn["Durable Python Lambda<br/>Multi-phase setup/check/cleanup runner"]
         CfgFn["Python Lambda<br/>/grader-options & /admin/grader-config"]
@@ -92,7 +101,7 @@ flowchart TB
         Voice["Node.js 22 Lambda<br/>Voice sessions, wallet, casts and game saves"]
         Worker["Same Lambda, asynchronous invocation<br/>Grading worker"]
         Agent["Amazon Bedrock AgentCore Runtime"]
-        Model["Amazon Bedrock Nova Lite<br/>Read-aloud and Q&A transcript grading"]
+        Model["Amazon Bedrock Nova 2 Lite (us.amazon.nova-2-lite-v1:0)<br/>Read-aloud and Q&A transcript grading"]
         VoiceDB["DynamoDB VoicePracticeTable<br/>Approved question bank, sessions, attempts, grades<br/>Activity progress, MP wallets, casts, game saves"]
         Failure["SQS<br/>Failed async invocation destination"]
         Config["Bundled JSON configuration<br/>activities.json, languages.json, game-save.json"]
@@ -169,13 +178,13 @@ node src/VoicePractice/question-bank.mjs publish questions-export.json
 node src/VoicePractice/question-bank.mjs generate generated-questions.json rds,cloudfront,ecs --count=2
 node src/VoicePractice/question-bank.mjs refresh refreshed-questions.json s3,ec2
 
-# Run single-service generation with live Strands OpenTelemetry tracing (e.g. Jaeger on http://localhost:16686):
+# Run single-service generation with live Strands OpenTelemetry tracing (Jaeger v2 on http://localhost:16686, /api/v3/services) and US$50 budget cap:
 OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
   node src/VoicePractice/question-bank.mjs generate /tmp/s3-single-question.json s3 \
-  --count=1 --no-publish --force --otel --trace-console --trace-json=/tmp/s3-single-trace.json
+  --count=1 --no-publish --force --max-cost-usd=50 --otel --trace-console --trace-json=/tmp/s3-single-trace.json
 ```
 
-For the full multi-agent Loop Engineering architecture, `@strands-agents/harness` (`createHarness`, `GoalLoop`, `ContextOffloader`) plugins, multi-layer turn limits, and live OpenTelemetry tracing guide, see [**`docs/QUESTION_GENERATOR_AGENT.md`**](docs/QUESTION_GENERATOR_AGENT.md).
+For the full multi-agent Loop Engineering architecture, `@strands-agents/harness` (`createHarness`, `GoalLoop`, `ContextOffloader`) plugins, multi-layer turn limits, US`$50` cost guardrail, and live Jaeger v2 OpenTelemetry tracing guide, see [**`docs/QUESTION_GENERATOR_AGENT.md`**](docs/QUESTION_GENERATOR_AGENT.md) and [**Part 5 — Hardening the Strands JS Question Generator**](docs/blog/PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md).
 
 For **new questions**, use a unique ID, `status:"approved"`, `version:1` and
 `expectedRevision:null`. For **existing questions**, keep the exported ID and
@@ -196,14 +205,13 @@ for the content fields, service-specific exports, retirement and conflict handli
 This repository deploys with **AWS CDK** (`cdk/`) in a single deployment supporting:
 1. **Production (`CloudProjectMarkerCdk`)**: Full 3D RPG adventure game (Classic & AWS Warrior V2), NPC quest generation, and combat grading.
 2. **Exam Mode (`CloudProjectMarkerCdkExam`)**: Direct task playground (`/playground`) and grading without game assets.
-3. **Stateful Python WebSocket Grader (`-c stateful=true`)**: Optional side-by-side Python 3.14 WebSocket grader (`src/StatefulGrader`) with DB-driven `GraderConfigTable` toggles for C# vs Python backends and selectable game source zips.
+3. **Stateful Python WebSocket Grader (`-c stateful=true`)**: Enabled-by-default side-by-side Python 3.14 WebSocket grader (`src/StatefulGrader`, opt out with `--no-stateful` / `-c stateful=false`) with DB-driven `GraderConfigTable` toggles for C# vs Python backends and selectable game source zips.
 
 For central configuration details, see [**`CONFIG.md`**](CONFIG.md).
 
 ### Deploying with AWS CDK
 
-The `cdk/` app provisions the backend, optional voice runtime, optional stateful
-Python WebSocket grader, private website bucket, and CloudFront distribution in
+The `cdk/` app provisions the backend, optional voice runtime, stateful Python WebSocket grader (enabled by default), private website bucket, and CloudFront distribution in
 **one `cdk deploy`**. CDK publishes content-addressed Lambda, AgentCore, and
 website assets automatically; no manual artifact bucket upload or multi-phase
 deployment is needed. CloudFront forwards `/Prod/*` to API Gateway without
@@ -335,11 +343,11 @@ python3 -m http.server
 ```
 
 Open `http://localhost:8000/game-v2.html` for V2. Use WASD to move and turn,
-Shift to run, Space to attack, and E near a guide to get a task. Walk into a
+Shift to run, Space to attack, and G near a guide to get a task. Walk into a
 glowing gate to travel automatically; T remains an optional nearby-gate shortcut.
 Scroll over the world to zoom the camera; Shift + scroll switches weapons.
 You can explore without an API key; set a key to request and grade quests.
-Receive new tasks only by pressing E near a character with a golden marker.
+Receive new tasks only by pressing G near a character with a golden marker.
 Clicking characters or markers does not request tasks, and there is no task-fetch button.
 V2 includes synthesized footsteps, distinct sword/axe/punch sounds, dodges,
 monster warnings and attacks, spikes, travel gates, chests, healing, impacts,
@@ -394,7 +402,7 @@ Highlands mix slow, heavy-hitting Yetis with Highland Stags, Bamboo Guardians, S
 stationary Cacti (with aimed, dodgeable spikes) alongside Sunspire Wyverns, Cloud Hornets, Mirrorwater Crabs, Crimson Demons, Green Demons, and Skulls; the vault adds fast, fragile Bats alongside Void Stalkers, Vault Sentinels, Crimson Demons, Ghosts, Skulls, and Green Demons. Across all four maps, 16 animated CC0 Quaternius creature models and 4 distinct NPC Guide character models (`peasant_girl.fbx`, `KnightCharacter.glb`, `castle_guard_01.fbx`, and `RobotExpressive.glb`) bring the regions to life.
 Each region also features environmental modifiers (**Highland Tailwind** +12% movement speed in northern Frostpeak Highlands, **Sunspire Oasis** +2 HP/s regeneration in the desert oasis, and **Compute Overclock** +15% melee attack speed in the central Vault chamber) and periodic **AZ Outage Alert** world events (marked on the minimap; defeating 2 monsters near the outage within 45s restores the AZ for +20 HP and a 20s **High Availability Surge** granting +20% speed and attack haste).
 New monster models load on the first visit and are cached for later trips.
-Each destination has a guide and ordinary monsters that keep the same E-to-task,
+Each destination has a guide and ordinary monsters that keep the same G-to-task,
 kill-to-grade loop. Travel does not change the active task, key, marks, equipment,
 or cosmetic progress. Only the current map is built: old terrain, signs and
 map-specific GPU resources are disposed, while the shared asset templates and a
@@ -672,7 +680,9 @@ Run the local feature checks from the repository root:
 npm test --prefix src/VoicePractice
 npm test --prefix src/VoiceAgent
 npm test --prefix cdk
+(cd web-app && CI=true npm test -- --watchAll=false)
 node --test web-game/tests/*.test.mjs
+pytest src/StatefulGrader/tests -k "not live_ws and not test_live_sample" -v
 ```
 
 `node web-game/tests/voice-browser-integration.mjs` additionally runs the
