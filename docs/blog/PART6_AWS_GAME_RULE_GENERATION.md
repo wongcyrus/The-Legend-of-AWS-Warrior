@@ -31,7 +31,71 @@ To automate this safely without leaking assignment answers on GitHub or exposing
 
 ---
 
-## 2. What Does the Generator Actually Output? A Real 12-File Mission Walkthrough
+## 2. Inside the Real Prompts That Drive Generation (`Idea` + `Generator`)
+
+Before looking at the generated files, it helps to see **the actual prompts and Pydantic schemas** that instruct our agents. Two design principles keep generated missions portable, student-fair, and cheap: (1) **explicit Pydantic schemas** for archetypes, and (2) **strict separation** between internal CloudFormation harnesses and student-facing `instruction.md`.
+
+### 2.1 Idea Agent Prompt & Pydantic Schema (`agents/aws_task_idea_agent.py`, Nova 2 Lite)
+
+```python
+class TaskVariation(BaseModel):
+    task_id: str = Field(description="Task ID in format XXX_concept_name (e.g., 010_sqs_basic)")
+    difficulty: str = Field(description="Difficulty level: BEGINNER, INTERMEDIATE, or ADVANCED")
+    title: str
+    objective: str
+    key_skills: list[str]
+    estimated_time: int
+    task_type: Literal["create", "modify", "debug"] = Field(
+        default="create",
+        description="Task archetype: 'create' (build from scratch), 'modify' (update broken setup "
+                    "configuration), or 'debug' (fix broken setup resource verified by live challenge workload).",
+    )
+```
+
+```text
+=== IDEA_AGENT_INSTRUCTIONS (excerpt) ===
+1. Choose ONE AWS concept not yet covered (check context for existing/failed concepts).
+2. Generate exactly 3 variations: BEGINNER, INTERMEDIATE, ADVANCED.
+3. Each variation must let students solve it via any tool (AWS Console, CLI, SDK, or IaC)
+   and be verifiable directly via boto3.
+4. Design variations using one of the 3 stateful archetypes (`task_type`):
+   - `create`: student creates new resources from scratch (`setup.cfn.yaml` empty).
+   - `modify`: `setup.cfn.yaml` pre-creates misconfigured resources (wrong timeout,
+     encryption, retention, tag, etc.) and student updates them.
+   - `debug`: `setup.cfn.yaml` pre-creates a broken integration (e.g., bad Lambda env var,
+     missing permission, broken SQS/DynamoDB target) verified by a live `test_04_challenge.py`
+     trigger before `test_05_check.py` checks DB/queue/logs.
+5. Keep BEGINNER tasks fast-provisioning (<90s internal reference setup/cleanup).
+```
+
+### 2.2 Generator Agent Prompt (`agents/aws_task_generator_agent.py`, Qwen3 Coder Next)
+
+```text
+=== get_generator_instructions() (excerpt) ===
+You generate pure-Python stateful game tasks (setup -> ready -> answer -> check -> cleanup),
+where CloudFormation (`setup.cfn.yaml`, `answer.cfn.yaml`, `wrong_answer.cfn.yaml`) is ONLY
+for internal CI setup, reference solutions, and cleanup — NEVER a requirement shown to students.
+
+=== CRITICAL TOOL RULES ===
+- ALWAYS use `write_file` (NEVER `edit_file`) with ABSOLUTE paths.
+- After writing `setup.cfn.yaml`, `answer.cfn.yaml`, and `wrong_answer.cfn.yaml`, call
+  `validate_cfn_local(task_directory, filename)` to catch CFN syntax, Academy policy, and
+  portability errors locally at $0.
+- After writing all 12 files, ALWAYS call `validate_task_local(task_directory)` to verify
+  every file, `instruction.md` `{{var}}` placeholder, `session.json` schema, and
+  `test_05_check.py` AST before finishing; fix any reported issues immediately.
+
+=== TOOL-AGNOSTIC STUDENT INSTRUCTIONS ===
+- Students may solve using AWS Management Console, AWS CLI, SDK, CDK, Terraform, or CFN.
+- NEVER tell students to write/deploy a CloudFormation stack or declare `LabRoleArn` /
+  `LabInstanceProfileName`; refer directly to existing AWS Academy `LabRole` / `LabInstanceProfile`.
+- For `modify` / `debug` tasks, set `"answer_mode": "update_setup"` and `"task_type"` in
+  `session.json` (which automatically runs `cfn.update_stack(stack_name)` inside `deploy_answer()`).
+```
+
+---
+
+## 3. What Does the Generator Actually Output? Real Mission Walkthroughs (`debug` + `modify`)
 
 Without seeing an actual generated mission, "stateful CloudFormation game rule" sounds abstract. Below is a **real, self-contained mission** from [`aws-game-rule-sample/tests/sample/003_lambda_dynamodb_debug/`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/003_lambda_dynamodb_debug) — a **`debug`** archetype where AWS pre-provisions a DynamoDB table and a broken Lambda writer, the student fixes the misconfigured environment variable using any AWS tool they prefer, and the grader sends a live order event before checking DynamoDB.
 
@@ -54,7 +118,7 @@ Without seeing an actual generated mission, "stateful CloudFormation game rule" 
 └── test_06_cleanup.py       # Deletes task CloudFormation stacks after passing
 ```
 
-### 2.1 `session.json` — Deterministic Per-Student Randomization
+### 3.1 `session.json` — Deterministic Per-Student Randomization
 
 When a student talks to an NPC guide in AWS Warrior V2, `StatefulGrader` renders `session.json` with Jinja2 once and saves the rendered JSON in `TaskStateTable`. Every student gets unique stack and resource names (preventing collisions) plus a hidden `challenge_order_id` used only at grading time:
 
@@ -70,7 +134,7 @@ When a student talks to an NPC guide in AWS Warrior V2, `StatefulGrader` renders
 }
 ```
 
-### 2.2 `instruction.md` — Tool-Agnostic Student Brief
+### 3.2 `instruction.md` — Tool-Agnostic Student Briefs (`debug` & `modify`)
 
 Notice what is **missing** from `instruction.md`: there is no mention of CloudFormation templates, `LabRoleArn` parameters, `setup.cfn.yaml`, or `pytest`. Students can solve the mission via the **AWS Console, AWS CLI, SDK (`boto3`), CDK, Terraform, or CloudFormation** because `test_05_check.py` inspects the live AWS resource state directly:
 
@@ -96,7 +160,27 @@ When you defeat a monster to trigger grading, the grader will send a live test o
 item is written into DynamoDB table `{{table_name}}`.
 ```
 
-### 2.3 `setup.cfn.yaml` vs. `answer.cfn.yaml` vs. `wrong_answer.cfn.yaml`
+For comparison, here is the **`modify`** archetype's `instruction.md` from public [`002_sqs_fix_visibility_timeout`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/002_sqs_fix_visibility_timeout), where `setup.cfn.yaml` pre-provisions an SQS queue with `VisibilityTimeout: 10` and `answer.cfn.yaml` updates it in-place to `60`:
+
+```markdown
+# Fix Amazon SQS Visibility Timeout
+
+## Challenge Overview
+An Amazon SQS standard queue named `{{queue_name}}` has already been created in your AWS account,
+but its **Visibility Timeout** is currently configured too low (`10` seconds) for downstream
+workers to finish processing messages cleanly.
+
+## Your Task
+Update the existing Amazon SQS queue `{{queue_name}}` using any method (AWS Management Console,
+AWS CLI, SDK, or IaC) so that:
+- **Queue Name**: `{{queue_name}}`
+- **Visibility Timeout**: **`60` seconds**
+
+Do **not** delete and recreate the queue with a different name—simply modify the `VisibilityTimeout`
+setting on `{{queue_name}}` to `60`, then defeat a monster to verify your change.
+```
+
+### 3.3 `setup.cfn.yaml` vs. `answer.cfn.yaml` vs. `wrong_answer.cfn.yaml`
 
 All three CloudFormation templates share the exact same `OrdersTable` (`AWS::DynamoDB::Table`) and `OrderWriterFunction` (`AWS::Lambda::Function`) using `Parameter LabRoleArn` (never creating forbidden IAM roles in AWS Academy). The **only** difference is the Lambda environment variable:
 
@@ -146,7 +230,7 @@ Resources:
               return {"statusCode": 200, "order_id": str(event["order_id"]), "table": table_name}
 ```
 
-### 2.4 `test_02_ready.py`, `test_04_challenge.py` & `test_05_check.py`
+### 3.4 `test_02_ready.py`, `test_04_challenge.py` & `test_05_check.py`
 
 Instead of merely reading static JSON configuration, `debug` missions exercise **three distinct runtime verification phases**:
 
@@ -195,7 +279,7 @@ def test_check(json_input):
     assert resp["Item"].get("status", {}).get("S") == "processed"
 ```
 
-### 2.5 Why Every Generated Mission Must Pass 3-Mode Live Verification
+### 3.5 Why Every Generated Mission Must Pass 3-Mode Live Verification
 
 Before `aws-game-rule-builder` ever accepts a newly generated mission into `aws-game-rule-private/tests/game01/`, it runs **three separate live pytest executions** against Account B:
 
@@ -207,7 +291,7 @@ Before `aws-game-rule-builder` ever accepts a newly generated mission into `aws-
 
 ---
 
-## 3. Beyond Empty Setups: Balancing `create`, `modify`, and `debug` Archetypes
+## 4. Beyond Empty Setups: Balancing `create`, `modify`, and `debug` Archetypes + Live `$10` Batch Results
 
 Early generated tasks all shared one weakness: `setup.cfn.yaml` was always empty (`Resources: {}`), turning every mission into *"create resource X from scratch."* In our earlier Kubernetes grader design, `setup` deployed a broken pod/service and `answer` patched it via `kubectl apply`. On AWS CloudFormation, a second `create_stack` cannot modify a resource already owned by `setup.cfn.yaml` without colliding on physical resource names.
 
@@ -224,9 +308,24 @@ Inside `aws-game-rule-builder`, three guardrails keep generated packs balanced a
 - **3-Tier Semantic Deduplication (`agents/task_dedup.py`)**: Rejects duplicate or paraphrased mission ideas using normalized title matching, token Jaccard overlap (`>= 0.65`), and Bedrock `amazon.titan-embed-text-v2:0` 512-dim cosine similarity (`>= 0.70`, cached atomically in `task_embeddings.json`).
 - **Encoded AWS Academy Learner Lab Guardrails (`agents/academy_policy.py`)**: Statically enforces `VocLabPolicy1`, `VocLabPolicy2`, and `VocLabPolicy3` (regions restricted to `us-east-1` / `us-west-2`; zero IAM role/policy creation—must use pre-provisioned `LabRole` / `LabInstanceProfile`; blocks CodeBuild, S3 Object Lock, EC2 spot/cluster/oversized instances, EBS `>100 GB` or PIOPS, ASG `>4`, and oversized RDS classes).
 
+### Live `$10` Balanced Generation Run: 6 Brand-New Verified `modify` & `debug` Missions
+
+To verify archetype balancing end-to-end against real AWS Academy Account B, we ran a `$10` capped generation sweep against our private `game01` pack (which previously had `9 create / 0 modify / 0 debug` tasks). Hard archetype balancing steered **100% of the new batch (`6 / 6` passing tasks)** into non-empty `setup.cfn.yaml` + `"answer_mode": "update_setup"` missions:
+
+| Generated Mission ID | Student-Facing Title | Archetype | `setup.cfn.yaml` | `test_04_challenge.py` | Direct Cost |
+| --- | --- | --- | --- | --- | ---: |
+| `143_sns_debug_beginner` | *Debugging an SNS Topic That Never Triggers Lambda* | `debug` | Non-empty (`update_setup`) | Yes (live SNS publish → Lambda logs) | `$0.87` |
+| `149_ssm_automation_beginner` | *AWS SSM Automation Runbook Modification Task* | `modify` | Non-empty (`update_setup`) | No | `$1.99` |
+| `152_ecr_debug_beginner` | *Amazon ECR Repository Configuration Debug Challenge* | `debug` | Non-empty (`update_setup`) | Yes | `$1.02` |
+| `155_rds_modify_beginner` | *Fix a Misconfigured Amazon RDS Parameter Group* | `modify` | Non-empty (`update_setup`) | No | `$1.52` |
+| `158_efs_debug_beginner` | *Amazon EFS Lifecycle Management Debug Task* | `debug` | Non-empty (`update_setup`) | Yes | `$0.84` |
+| `161_s3_lifecycle_modify` | *Amazon S3 Lifecycle Policy Modification* | `modify`/`debug` | Non-empty (`update_setup`) | Yes | `$1.06` |
+
+- **Resulting Pack Balance**: `game01` expanded to **18 verified missions** (`9 create / 5 modify / 4 debug`), passing **`54 / 54` offline static tests in `2.91s`** with **`0` leftover `aws-game-*` stacks** in Account B after a clean budget-cap stop.
+
 ---
 
-## 4. Packaging Generated Missions for Classroom Deployment
+## 5. Packaging Generated Missions for Classroom Deployment
 
 Once `aws-game-rule-builder` verifies a mission across all three live Account B modes (`answer` PASS, `SKIP_ANSWER_TESTS=True` FAIL, `wrong_answer.cfn.yaml` FAIL) and saves it to the target repository, packaging it for **The Legend of AWS Warrior V2** stays completely decoupled from generation:
 
@@ -245,7 +344,7 @@ flowchart LR
 
 ---
 
-## 5. Related Repositories
+## 6. Related Repositories
 
 | Repository | Visibility | Role |
 | --- | --- | --- |
