@@ -15,13 +15,14 @@
 
 ## Tech Blog
 
-- **V2 6-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
+- **V2 7-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
   1. [**Part 1 — The Game**](docs/blog/PART1_THE_GAME.md): *Gamifying Cloud Architecture, Oral Interview Prep & 19 Anime × AWS Cloud Arts in a 3D Action RPG*
   2. [**Part 2 — The AWS Design**](docs/blog/PART2_AWS_DESIGN.md): *Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime & Single-Table DynamoDB Architecture*
   3. [**Part 3 — Gen Question**](docs/blog/PART3_GEN_QUESTION.md): *Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins & Live OpenTelemetry Tracing*
   4. [**Part 4 — Question Quality**](docs/blog/PART4_STRUCTURED_OUTPUT_AND_QUALITY.md): *From Valid JSON to Better Drafts with Strands Structured Output and Source-Backed Review*
   5. [**Part 5 — Hardening the Strands JS Question Generator**](docs/blog/PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md): *Per-Step Cost Deltas, Single-Reader Grounding, Early-Abort Retries & a US$50 Budget Cap*
-  6. [**Part 6 — Autonomous AWS Game Rule Generation**](docs/blog/PART6_AWS_GAME_RULE_GENERATION.md): *Dual-Account Verification, Loop Cost Engineering, Learner Lab Guardrails & Tool-Agnostic Missions*
+  6. [**Part 6 — Autonomous AWS Mission Generation**](docs/blog/PART6_AWS_GAME_RULE_GENERATION.md): *The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & Stateful Grading*
+  7. [**Part 7 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART7_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Four Cooperating Loops, Real Per-Role Bedrock Economics (`$46.99` → `$0.80/task`) & 7 Production Bug-Fix Stories*
 - **V1 Background Articles**:
   - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
   - [AWS Community — *The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS*](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)

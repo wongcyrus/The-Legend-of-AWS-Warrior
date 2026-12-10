@@ -1,0 +1,185 @@
+## The Legend of AWS Warrior V2 (Part 7 — Loop Engineering, Bedrock Cost Optimization & Production Bug Fixes): How Four Cooperating Loops Cut Rule Generation from $46.99 to $0.80/Task
+
+**By Cyrus Wong**
+*AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
+
+> **Scope (10 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **7 real production bugs** caught in live AWS Academy Learner Lab runs and Jaeger v2 traces.
+
+![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
+
+---
+
+## 1. The Complete Loop Engineering Architecture — and How Each Loop Helps the System
+
+Prompt engineering tells a single LLM call what you want. **Loop engineering** wraps multiple specialized models inside deterministic verification gates, bounded feedback channels, and cross-run memory so the system **converges on real-world AWS correctness at predictable cost**.
+
+Why did `aws-game-rule-builder` use **`strands.Agent` + `ContextOffloader` directly** instead of wrapping `strands-harness` (`create_harness()`)? Because our pipeline coordinates four role-specific Bedrock sessions, SHA-256 cached Fairness Reviews, 3-mode live Account B pytest runs, and crash-atomic `TaskLessonsMemory` persistence outside a single chat loop—documented in [`ADR_STRANDS_HARNESS_VS_SDK.md`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/docs/ADR_STRANDS_HARNESS_VS_SDK.md).
+
+```mermaid
+flowchart TB
+    subgraph L1["LOOP 1: Idea, Curriculum & Archetype Balancing (Account A — Nova 2 Lite + Titan Embed V2)"]
+        COV["Pre-computed 18-Service Coverage\n+ 3-Archetype Counts (create / modify / debug)"] --> IDEA["AwsTaskIdeaAgent (No fs_tools)\nClear History per Call"]
+        IDEA --> BAL{"Archetype Gap\nmax - min >= 2?"}
+        BAL -->|"Reject over-represented"| IDEA
+        BAL -->|"Balanced"| DEDUP{"3-Tier Novelty Gate\nTitle / Jaccard >= 0.65 /\nTitan Cosine >= 0.70?"}
+        DEDUP -->|"Duplicate (up to 4x retry)"| IDEA
+    end
+
+    DEDUP -->|"Novel Concept"| CAP1{"Spent < Budget Cap?\n(Default $50)"}
+    CAP1 -->|"No"| ABORT["BudgetExceededError\nDelete Partial Stacks & Dir"]
+
+    subgraph L2["LOOP 2: Inner $0 Self-Check Loop (Account A — Qwen3 Coder Next)"]
+        LESSONS["TaskLessonsMemory\n(8 Pinned + Distilled Rules)\n+ Inline update_setup Snippet\n+ AWS Knowledge MCP (ContextOffloader)"] --> GEN["AwsTaskGeneratorAgent\nWrite 12 Mission Files"]
+        GEN --> SELF["@tool validate_cfn_local & validate_task_local\n(cfn-lint, VocLabPolicy1/2/3,\n_CFN_IN_INSTRUCTION_RE, AST/Jinja)"]
+        SELF -->|"Fix lint/schema at $0\nBEFORE escalating!"| GEN
+    end
+
+    CAP1 -->|"Yes"| GEN
+    SELF -->|"Clean Local Pass"| GATE["Deterministic Static Gate\n(aws_task_validator.py + academy_policy.py)"]
+
+    subgraph L3["LOOP 3: Outer Verification, Fairness Cache & Fault-Isolated Fixer (Account A <-> Account B)"]
+        GATE -->|"Pass"| CACHE{"Fairness SHA-256\nCache Hit?"}
+        CACHE -->|"Hit ($0!)"| LIVE
+        CACHE -->|"Miss"| CAP2{"Spent < Cap?"} --> REV["Read-Only Kimi K3\nTaskFairnessReviewer"] --> LIVE
+        LIVE["Account B 3-Mode Live Pytest\n1. answer.cfn.yaml -> PASS\n2. SKIP_ANSWER_TESTS=True -> FAIL\n3. wrong_answer.cfn.yaml -> FAIL\n(Always cleanup aws-game-* stacks)"]
+        LIVE -->|"ALL 3 PASS"| SAVE["Commit Mission + Atomic Save\ntask_ideas_memory.json &\ntask_embeddings.json"]
+        GATE -->|"Fail"| SIG
+        REV -->|"Reject"| SIG
+        LIVE -->|"Fail"| SIG{"Same Normalized\n(stage, summary) x2?"}
+        SIG -->|"Yes"| EARLY["Early Abort\n(phase='early_abort')"]
+        SIG -->|"No"| DISTILL["$0 distill_lessons_from_failure()\n+ Append Attempt Ledger"]
+        DISTILL --> CAP3{"Spent < Cap?"} --> FIX["Isolated Kimi K3 Fixer\n(clear_history=True,\nNo Sibling search_files)"]
+        FIX --> GATE
+    end
+
+    DISTILL -.->|"LOOP 4: Cross-Run Learning\nAtomic task_lessons.json"| LESSONS
+```
+
+### How Each of the Four Cooperating Loops Helps the System
+
+| Loop | Role & Cost Profile | Deterministic Gate | Concrete Problem It Solves for the System |
+| --- | --- | --- | --- |
+| **Loop 1: Idea & Archetype Balancing** | `Nova 2 Lite` (`$0.004/task`) + `Titan Embed V2` | Service coverage + `_compute_archetype_coverage()` (`max - min < 2`) + 3-tier dedup (Title, Jaccard `>= 0.65`, Titan cosine `>= 0.70`) | Prevents repetitive "create an S3 bucket" tasks, guarantees balanced `create` / `modify` / `debug` variety across 18 AWS Academy services, and avoids wasting downstream generation dollars on duplicate ideas. |
+| **Loop 2: Inner `$0` Self-Check** | `Qwen3 Coder Next` (`$0.12–$0.30/task`) | `@tool validate_cfn_local` & `@tool validate_task_local` (`cfn-lint`, `VocLabPolicy1/2/3`, `_CFN_IN_INSTRUCTION_RE`, AST, Jinja2) | Catches 90%+ of syntax, placeholder, portability, and Learner Lab policy bugs **inside the cheap `$1.20/1M` Generator** at `$0` tool cost—stopping them from waking the **`13.75×` more expensive** Kimi K3 Fixer. |
+| **Loop 3: Outer Live Verification & Early-Abort Fixer** | `Kimi K3` Reviewer (`$0.02–$0.24`) + `Kimi K3` Fixer (`$0.25–$0.78`) + Account B | SHA-256 Fairness Review cache + 3-mode live AWS Account B pytest + Attempt Ledger + 2-cycle `early_abort` + `--max-cost-usd` cap | Proves every accepted mission works against real AWS APIs (and fails when unfixed or misconfigured), avoids re-running Fairness Review when core files didn't change, and cuts off hopeless retry loops after 2 identical failures instead of burning budget. |
+| **Loop 4: Cross-Run Pitfall Distillation** | **`$0` Python rule extractor** (`task_lessons.py`) | Atomic `task_lessons.json` (`8` pinned baseline rules + up to `7` distilled failure rules) | Turns yesterday's Fixer failure (e.g., Lambda handler names, API Gateway `DependsOn`, `update_setup` contracts) into tomorrow's Generator first-pass instinct—driving clean tasks down to **`$0.18` (`0` Fixer calls)**. |
+
+---
+
+## 2. Deep-Dive Bedrock Costing & Per-Role Economics
+
+### 2.1 The `13.75×` Fixer Escalation Tax
+
+We deliberately assign different Bedrock models to each agent role based on reasoning demand (priced live via AWS Price List API `pricing:GetProducts` in `us-east-1`, with static fallback rates):
+
+| Role | Model ID | Observed Rate (`in` / `out` per 1M tokens) | Prompt Cache (`read` / `write` per 1M) | Output Multiplier vs. Generator |
+| --- | --- | --- | --- | ---: |
+| **Idea** | `us.amazon.nova-2-lite-v1:0` | `$0.33` / `$2.75` | `$0.0825` / — | `2.29×` |
+| **Generator** | `qwen.qwen3-coder-next` | `$0.50` / `$1.20` | — | **`1.00×`** |
+| **Reviewer & Fixer** | `us.moonshotai.kimi-k3` | `$3.30` / `$16.50` | `$0.33` / `$4.125` | **`13.75×`** |
+
+Notice the economics immediately: **1 output token from Kimi K3 Fixer costs as much as 13.75 output tokens from Qwen3 Coder Generator**—and every Fixer invocation also reads/writes large cached tool histories.
+
+### 2.2 Real Per-Task & Per-Role Cost Breakdown (`usage_trace.json`)
+
+Inspecting `reports/artifacts/<task_id>/usage_trace.json` across both our **pre-fix** cohort (`107`–`122`) and our **post-fix** passing cohort (`125`–`143`, including our first live balanced `debug` task `143_sns_debug_beginner`) exposes exactly where every cent goes:
+
+| Task ID | Cohort / Archetype | Result | Total Cycles | Idea (`Nova 2`) | Generator (`Qwen3`) | Reviewer (`Kimi K3`) | Fixer (`Kimi K3`) | **Total USD** |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `107_stepfunctions_beginner` | Pre-fix (`create`) | PASS | `113` | `$0.0288` (`12`c) | `$0.4405` (`38`c) | `$0.4017` (`3`c) | `$1.7487` (`60`c) | `$2.6197` |
+| `122_apigateway_beginner` | Pre-fix (`create`) | FAIL | **`473`** | `$0.0510` (`17`c) | `$1.4451` (`137`c) | `$3.3423` (`36`c) | **`$11.6632`** (`283`c) | **`$16.5015`** |
+| *Pre-fix 6-task run (`107`–`122`)* | *Pre-fix total* | *`4/6` (`66.7%`)* | — | — | — | — | — | **`$46.9919`** *(tracked)* |
+| `125_ec2_ssm_beginner` | Post-fix (`create`) | **PASS** | `49` | `$0.0038` (`2`c) | `$0.2492` (`33`c) | `$0.1935` (`2`c) | `$0.4408` (`1×`, `12`c) | **`$0.8872`** |
+| `128_sqs_beginner` | Post-fix (`create`) | **PASS** | **`28`** | `$0.0040` (`2`c) | `$0.1502` (`25`c) | `$0.0222` (`1`c) | **`$0.0000` (`0×`)** | **`$0.1764`** |
+| `131_rds_beginner` | Post-fix (`create`) | **PASS** | `71` | `$0.0038` (`2`c) | `$0.2995` (`36`c) | `$0.1614` (`3`c) | `$0.7334` (`2×`, `30`c) | **`$1.1980`** |
+| `134_efs_beginner` | Post-fix (`create`) | **PASS** | `46` | `$0.0039` (`2`c) | `$0.2228` (`26`c) | `$0.1058` (`1`c) | `$0.4718` (`1×`, `17`c) | **`$0.8043`** |
+| `137_apigateway_beginner` | Post-fix (`create`) | **PASS** | `56` | `$0.0044` (`2`c) | `$0.1233` (`21`c) | `$0.2441` (`4`c) | `$0.7752` (`3×`, `29`c) | **`$1.1469`** |
+| `140_kinesis_beginner` | Post-fix (`create`) | **PASS** | `32` | `$0.0020` (`1`c) | `$0.1185` (`20`c) | `$0.1687` (`2`c) | `$0.2495` (`1×`, `9`c) | **`$0.5387`** |
+| `143_sns_debug_beginner` | Post-fix (`debug`) | **PASS** | `48` | `$0.0047` (`2`c) | `$0.1997` (`28`c) | `$0.0369` (`1`c) | `$0.6241` (`1×`, `17`c) | **`$0.8654`** |
+| **Post-fix 7-task total (`125`–`143`)** | **All Post-fix** | **`7/7` (`100%`)** | **`47.1` avg** | **`$0.0266` (`0.5%`)** | **`$1.3632` (`24.3%`)** | **`$0.9326` (`16.6%`)** | **`$3.2948` (`58.7%`)** | **`$5.6169` (`$0.80/task`)** |
+
+*(In the original `$5.00` cap sweep `125`–`140`, `6/6` tasks passed for **`$4.7515`** total = **`$0.7919/task`**, and iteration 7 stopped cleanly on the `$5` cap at `143_ssm_automation_beginner` `$0.2919` with zero corrupted files or orphaned stacks.)*
+
+### 2.3 Two Huge Economic Insights From Those Numbers
+
+1. **The Core Cost Law of Multi-Agent Generation**: Across all 7 post-fix passing tasks, **Kimi K3 Fixer consumed `58.7%` (`$3.29`) of the total bill** despite running on only `9` invocations, while Idea (`0.5%`) and Generator (`24.3%`) were tiny. Look at `128_sqs_beginner`: when Qwen3 Coder passes `@tool validate_task_local` and live pytest on the first shot (`0` Fixer calls), a fully verified 12-file AWS mission costs just **`$0.1764`**. Preventing a single Kimi K3 Fixer call saves **`$0.40–$0.70`** (`4×–6×` cheaper).
+2. **Reconciling `usage_trace.json` Against AWS Cost Explorer (`scripts/bedrock_cost_report.py`)**: After our pre-fix `$46.99` trace report, checking actual Account A Bedrock charges in AWS Cost Explorer (`ce:GetCostAndUsage`) revealed real billed spend was **only `~$4`**—nearly `10×` lower than what our pre-fix dashboard reported! That reconciliation immediately exposed **Bug #1** below.
+
+---
+
+## 3. Seven Production Bug-Fix War Stories (Symptom → Trace Evidence → Fix → Result)
+
+Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real failure caught in live Account B runs or Jaeger traces:
+
+### Bug #1 — Reused `Agent.messages` + Cumulative `accumulated_usage` Double-Counting
+- **Symptom**: During the pre-fix 6-task sweep (`107`–`122`), per-task tracked cost exploded linearly from `$2.62` → `$4.51` → `$9.18` → `$16.50` (`$46.99` total), while AWS Cost Explorer showed `~$4` actual spend.
+- **Trace Evidence**: `usage_trace.json` showed Generator cycles climbing from `38` (`107`) to `137` (`122`), Reviewer cycles from `1` to `13`, and Fixer cycles from `28` to `99`—because Strands' `result.metrics.accumulated_usage` sums *every prior invocation* on a reused `Agent` instance, AND `agent.messages` kept growing across tasks!
+- **Fix ([`workflow/runner.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/workflow/runner.py), [`workflow/telemetry.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/workflow/telemetry.py))**: Added `_reset_agent_hooks(agent, clear_history=True)` to clear `agent.messages` and reset `EventLoopMetrics()` before every task/phase invocation (`O(1)` prompt size), and updated `extract_detailed_usage()` to read `metrics.latest_agent_invocation` instead of `accumulated_usage`.
+- **Result**: Post-fix cycles stabilized at `28–71` (`47.1` avg) across long sweeps, and `usage_trace.json` now reconciles accurately against Cost Explorer.
+
+### Bug #2 — `AwsTaskIdeaAgent` Burning `12–17` Cycles Listing Directories
+- **Symptom**: Even simple idea selection (`us.amazon.nova-2-lite-v1:0`) cost `$0.029–$0.051` and took `12–17` cycles per task.
+- **Trace Evidence**: Jaeger spans showed Nova 2 Lite calling `list_directory` and `read_text_file` repeatedly on `tests/game01/` even though its prompt *already* received pre-computed service coverage and existing task IDs.
+- **Fix ([`agents/aws_task_idea_agent.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_idea_agent.py))**: Removed `fs_tools` from `AwsTaskIdeaAgent`.
+- **Result**: Idea cycles dropped from `12–17` down to **`1–2` cycles**, cutting Idea cost **`10×`** (`$0.051 → $0.004` per task).
+
+### Bug #3 — Trivial Lint Errors Waking `$16.50/1M` Kimi K3 Fixer
+- **Symptom**: Missing a single `{{variable}}` in `instruction.md`, a minor `cfn-lint` warning in `wrong_answer.cfn.yaml`, or an unchanged retry triggered a full Kimi K3 Fixer + Kimi K3 Fairness Review cycle (`+$0.50–$0.80` each).
+- **Fix ([`agents/aws_task_validator.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_validator.py), [`agents/task_lessons.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/task_lessons.py))**:
+  - Extended `validate_cfn_local` to cover `wrong_answer.cfn.yaml` and exposed `@tool validate_task_local(task_directory)` inside Qwen3 Coder and Kimi K3 Fixer so all 12 files self-check at **`$0`** before finishing a turn.
+  - Added SHA-256 Fairness Review caching (`_fairness_review_fingerprint` hashing `(session.json, instruction.md, setup.cfn.yaml, answer.cfn.yaml, test_05_check.py)`), so fixing `wrong_answer.cfn.yaml` skips re-running Fairness Review at `$0`.
+  - Added the **Attempt Ledger**, **2-Cycle Early Abort** (`phase="early_abort"` when two consecutive failures share the same normalized `(stage, summary)` signature), and crash-atomic `TaskLessonsMemory` (`8` pinned baseline rules + `$0` `distill_lessons_from_failure()`).
+- **Result**: `128_sqs_beginner` achieved a `$0.1764` 1-shot pass with `0` Fixer calls; pass rate jumped from `66.7%` (`4/6`) to **`100%` (`7/7`)**.
+
+### Bug #4 — The CloudFormation Leak in Student Instructions (`104_secretsmanager_beginner`) & `$0` Re-Embedding
+- **Symptom**: Playing `104_secretsmanager_beginner` live in AWS Warrior V2 revealed the prompt telling students: *"Deploy a CloudFormation stack... supply `LabRoleArn` via a CloudFormation template parameter."* Students shouldn't be forced to use CloudFormation when `test_05_check.py` checks live `boto3` state!
+- **Fix**: Added `_CFN_IN_INSTRUCTION_RE` in `aws_task_validator.py` (rejecting CFN-only wording like `cloudformation`, `LabRoleArn`, `Fn::Sub` unless the task explicitly targets CloudFormation) + banned `answer_stack_name` dependencies in `test_05_check.py` + added a pinned baseline lesson.
+- **Why Fixing 12 Existing Tasks Cost `$0` in Embeddings**: Auditing `agents/task_dedup.py` proved `task_embeddings.json` hashes `format_concept_for_embedding()` (concept title, domain, difficulty, criteria)—**not `instruction.md`**. Rewriting all 12 existing `instruction.md` files preserved every `{{variable}}` and graded assertion with **zero Bedrock re-embedding cost**.
+
+### Bug #5 — AWS Academy `VocLabPolicy1/2/3` & Silent `voc-cancel-cred` 4-Hour Expiry
+- **Symptom**: Generated tasks that created IAM roles failed in Account B; worse, when a 4-hour AWS Academy session expired mid-run, AWS did not always return `ExpiredToken`—it returned `AccessDenied` citing `policy/voc-cancel-cred`, which fooled the workflow into burning Fixer retries on an expired session!
+- **Fix ([`agents/academy_policy.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/academy_policy.py), [`workflow/preflight.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/workflow/preflight.py))**: Codified the real Learner Lab Associate CloudFormation policies (`VocLabPolicy1/2/3`) into static validation, forwarded both `LabRoleArn` and `LabInstanceProfileName`, and taught both `aws-game-rule-builder` and `StatefulGrader` to treat `policy/voc-cancel-cred` as `SessionExpiredError`.
+
+### Bug #6 — The 20-Call Fixer Sibling-Search Loop
+- **Symptom**: On our first `debug` archetype attempt (`143_sns_debug`), Fixer spent `$1.54` before hitting token expiry.
+- **Trace Evidence**: Live `trace_events.jsonl` and Jaeger spans showed Kimi K3 firing **20 consecutive `search_files` calls** across sibling directories trying to reverse-engineer how `answer_mode: "update_setup"` works.
+- **Fix ([`agents/aws_task_generator_agent.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_generator_agent.py), [`agents/aws_task_fixer_agent.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_fixer_agent.py))**: Injected a concise inline `update_setup` contract snippet directly into Generator's prompt and explicitly forbade Fixer from searching sibling task directories.
+- **Result**: The very next `debug` task (`143_sns_debug_beginner`) completed cleanly in **1 Fixer call (`$0.8654` total)** with zero sibling searches.
+
+### Bug #7 — `challenge -> check` Retry Rewind & Stale-Account Unhappy-Path Bugs
+- **Symptom**: While writing live unhappy-path E2E tests across `001` (`create`), `002` (`modify`), and `003` (`debug`), two real runtime bugs surfaced immediately:
+  1. In `003_lambda_dynamodb_debug`, if a student defeated a monster before fixing `TABLE_NAME`, `test_04_challenge.py` / `test_05_check.py` failed; if `challenge` had passed while `check` failed, retrying skipped `challenge` instead of re-invoking the newly fixed Lambda.
+  2. An orphaned `DELETE_FAILED` stack (`SSMParameter`) and a leftover manual SQS queue (`aws-game-condescending-bhaskara-965-408`) from an earlier run broke unhappy-path isolation.
+- **Fix ([`src/StatefulGrader/game_command_handler/app.py`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/game_command_handler/app.py))**: Added `_rewind_challenge_on_check_failure()` (rewinds `challenge` → `PENDING` on `check` failure without double-counting points and preserves failed `check` `report_url` on NPC resume), scoped `_wait_stacks_clear()` to test-owned stacks, and verified `test_live_sample_pack_three_archetypes_happy_and_unhappy_paths` passing live in **`439.23s`**.
+
+---
+
+## 4. Budget Caps, Crash-Atomic Memory, Jaeger v2 & Verified Test Matrix
+
+- **Hard `--max-cost-usd` Budget Guardrail**: Checks cumulative Price List USD before every iteration, after Idea, before uncached Fairness Review, and before every Fixer retry. Reaching the cap raises `BudgetExceededError`, deletes any partial `aws-game-*` stacks, removes incomplete directories, and exits cleanly.
+- **Crash-Atomic Persistence**: `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json` all save via `NamedTemporaryFile` → `flush()` → `os.fsync()` → `os.replace()`. Even a server restart mid-generation leaves completed tasks and embeddings 100% intact.
+- **Jaeger v2 Live OTLP Tracing**: Replaced EOL Jaeger v1 with **Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0`)**—Web UI on port `16686`, OTLP HTTP on `4318`, and `/api/v3/services` API—streaming nested `workflow.iteration` → `phase.*` → Strands `chat` / `execute_tool` spans alongside append-flushed `reports/trace_events.jsonl` and `reports/live_progress.json`.
+
+### Freshly Verified Ecosystem Test Coverage (10 December 2026)
+
+| Repository / Component | Command | Passed | Key Coverage |
+| --- | --- | --- | --- |
+| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **111 passed** | 3-archetype balancing, `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`8` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, `$50` `BudgetExceededError` |
+| **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** | Offline schema, Jinja2, multi-region `cfn-lint`, AST, portability across `001` (`create`), `002` (`modify`), `003` (`debug`) |
+| **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws and not test_live_sample" -v` | **34 passed** (`5` live WS deselected) | Durable CFN replay, `_rewind_challenge_on_check_failure`, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation *(live 3-archetype E2E verified `1 passed in 439.23s`)* |
+| **AWS Warrior V2 Frontend** | `node --test web-game/tests/v2.test.mjs` | **60 passed** | Pass & fail modal/banner/card-state flows + unsafe `javascript:` URL blocking |
+| **React Marks & Playground App** | `cd web-app && CI=true npm test -- --watchAll=false` | **48 passed** | 5 suites across Marks, Playground, Home, App, and AWS helpers |
+| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **9 passed** | `tsc --noEmit` + CDK template & asset contracts |
+| **Strands JS VoiceAgent & VoicePractice** | `npm test` / `node --test tests/voice-practice/*.test.*` | **149 passed** (`22` + `127`) | Trilingual oral question generator & AgentCore voice grader |
+
+*(All **420 offline tests** + **live 3-archetype Sample Pack WS E2E** verified passing on 10 December 2026.)*
+
+---
+
+## 5. Related Repositories
+
+| Repository | Scope |
+| --- | --- |
+| [**`aws-game-rule-builder`**](https://github.com/wongcyrus/aws-game-rule-builder) | Strands Python multi-agent builder (`ADR_STRANDS_HARNESS_VS_SDK.md`, `ARCHITECTURE.md`, `scripts/bedrock_cost_report.py`) |
+| [**`aws-game-rule-sample`**](https://github.com/wongcyrus/aws-game-rule-sample) | Public 3-archetype reference pack (`001`, `002`, `003`), `conftest.py`, `helper/aws_cfn_helper.py`, and `static_tests/` |
+| [**`The-Legend-of-AWS-Warrior`**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | 3D RPG frontend (`game-v2.html`), Python 3.14 Durable Stateful Grader (`src/StatefulGrader`), and AWS CDK infrastructure |

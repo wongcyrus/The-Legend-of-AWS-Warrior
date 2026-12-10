@@ -3,11 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Series Scope & Update (10 December 2026).** This post focuses exclusively on engineering fixes and live Jaeger trace findings in the **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoiceAgent) and [`src/VoicePractice`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoicePractice)) inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).
->
-> Looking for our separate **Strands Python AWS Game Rule Generator** (`aws-game-rule-builder`) and Learner Lab Stateful Grader work? See [**Part 6 — Autonomous AWS Game Rule Generation**](PART6_AWS_GAME_RULE_GENERATION.md).
->
-> Earlier Question Generator Posts: [Part 3 — Loop Engineering & OTel Tracing](PART3_GEN_QUESTION.md) | [Part 4 — Structured Output & Source-Backed Quality](PART4_STRUCTURED_OUTPUT_AND_QUALITY.md) | [Question Generator Architecture Guide](../QUESTION_GENERATOR_AGENT.md)
+> **Series Scope (10 December 2026).** This post focuses exclusively on engineering fixes and live Jaeger trace findings in the **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoiceAgent) and [`src/VoicePractice`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoicePractice)) inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).
 
 ![Hardening the Strands JS Question Generator Architecture](../images/aws_warrior_v2_part5_question_generator_hardening.jpg)
 
@@ -15,7 +11,7 @@
 
 ## 1. Auditing Strands JS After Live Question-Generation Trials
 
-In [Part 4](PART4_STRUCTURED_OUTPUT_AND_QUALITY.md), moving [`src/VoiceAgent/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoiceAgent/question-generator.mjs) from regex JSON parsing to Strands structured outputs and source-backed review eliminated schema drift, **but** live Jaeger traces and multi-service batch runs quickly uncovered five costly operational bugs:
+In our previous iteration, moving [`src/VoiceAgent/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoiceAgent/question-generator.mjs) from regex JSON parsing to Strands structured outputs and source-backed review eliminated schema drift, **but** live Jaeger traces and multi-service batch runs quickly uncovered five costly operational bugs:
 
 1. **Looped `Graph` nodes double-counted token usage**: `trace.usage` summed raw AWS SDK `response.usage` accurately at the top level, **but** `trace.steps[i].usage` read `NodeResultEvent.result.usage`. When a Strands `Graph` loops back into a node with `preserveContext: true`, `result.usage` reports cumulative `accumulatedUsage` across all visits—making per-step dashboards over-report token cost.
 2. **No Attempt Ledger or Early Abort on Identical Failures**: `evaluateCriticOutcome()` only handed the critic a single `lastCritique` string and kept retrying up to `boundedMaxAttempts` even when two consecutive turns failed identically.
@@ -86,7 +82,5 @@ Before removing `aws___read_documentation`, **4 of 6** Jaeger traces (`s3`, `ec2
 | --- | --- |
 | Strands JS Question Generator (`VoiceAgent`) | [`src/VoiceAgent/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoiceAgent/question-generator.mjs) |
 | Batch Job & Checkpoint Resume (`VoicePractice`) | [`src/VoicePractice/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoicePractice/question-generator.mjs) |
-| Question Generator Deep Dive | [`docs/QUESTION_GENERATOR_AGENT.md`](../QUESTION_GENERATOR_AGENT.md) |
-| Part 3 — Loop Engineering & OTel Setup | [`PART3_GEN_QUESTION.md`](PART3_GEN_QUESTION.md) |
-| Part 4 — Structured Output & Source-Backed Review | [`PART4_STRUCTURED_OUTPUT_AND_QUALITY.md`](PART4_STRUCTURED_OUTPUT_AND_QUALITY.md) |
-| **Part 6 — Strands Python AWS Game Rule Generator** *(separate project)* | [`PART6_AWS_GAME_RULE_GENERATION.md`](PART6_AWS_GAME_RULE_GENERATION.md) |
+| Question Generator Architecture Guide | [`docs/QUESTION_GENERATOR_AGENT.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/QUESTION_GENERATOR_AGENT.md) |
+| Main Repository | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
