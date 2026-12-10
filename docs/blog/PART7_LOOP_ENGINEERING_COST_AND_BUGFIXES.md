@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (10 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **7 real production bugs** caught in live AWS Academy Learner Lab runs and Jaeger v2 traces.
+> **Scope (10 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **9 real production bugs** caught in live AWS Academy Learner Lab runs and Jaeger v2 traces.
 
 ![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
 
@@ -200,7 +200,7 @@ Inspecting `reports/artifacts/<task_id>/usage_trace.json` across our **pre-fix**
 
 ---
 
-## 4. Seven Production Bug-Fix War Stories (Symptom → Trace Evidence → Fix → Result)
+## 4. Nine Production Bug-Fix War Stories (Symptom → Trace Evidence → Fix → Result)
 
 Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real failure caught in live Account B runs or Jaeger traces:
 
@@ -245,6 +245,17 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
   2. An orphaned `DELETE_FAILED` stack (`SSMParameter`) and a leftover manual SQS queue (`aws-game-condescending-bhaskara-965-408`) from an earlier run broke unhappy-path isolation.
 - **Fix ([`src/StatefulGrader/game_command_handler/app.py`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/game_command_handler/app.py))**: Added `_rewind_challenge_on_check_failure()` (rewinds `challenge` → `PENDING` on `check` failure without double-counting points and preserves failed `check` `report_url` on NPC resume), scoped `_wait_stacks_clear()` to test-owned stacks, and verified `test_live_sample_pack_three_archetypes_happy_and_unhappy_paths` passing live in **`439.23s`**.
 
+### Bug #8 — 18-Service Curriculum Saturation (`Duplicate concept name`)
+- **Symptom**: As soon as `164_glue_debug_beginner` (`$1.66`, passed all 3 live verification modes) filled the **18th of 18** AWS Academy curriculum services in `task_ideas_memory.json`, the very next iteration failed after 4/4 attempts with `ValueError: Idea agent failed to produce a novel AwsTaskConcept (Duplicate concept name matches 'kinesis')`.
+- **Root Cause**: `AwsTaskConcept.concept` originally asked Nova 2 Lite for `"Core AWS service/concept name"`, so once every service had at least one task, Nova 2 Lite picked bare service names (`"API Gateway"`, `"Kinesis"`, `"Step Functions"`) from the underrepresented list—immediately colliding with exact-title deduplication—while the rejection prompt contradicted it by saying *"Propose a genuinely different AWS service."*
+- **Fix ([`agents/aws_task_idea_agent.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_idea_agent.py), [`workflow/idea_generator.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/workflow/idea_generator.py))**: Required `concept` to be a **specific 3–6 word scenario/feature name** (never a bare service name), explicitly encouraged reusing covered services with genuinely different features or failure modes, and raised idea novelty retries from `4` to `6`.
+- **Result (Live-Verified Immediately)**: On the resumed run, Iteration 1 (`167_apigateway_usageplan_throttling_beginner`, *API Gateway Usage Plan Throttling*) and Iteration 2 (`170_eventbridge_scheduled_lambda_debug_beginner`, *EventBridge Scheduled Lambda Debug*) both passed Idea + Titan Embed V2 novelty on **Attempt 1 with zero duplicate rejections**, and `167` passed all 3 live Account B verification modes cleanly.
+
+### Bug #9 — Stubborn Tool-Cancel Loops & Static Jinja Placeholder Overflows
+- **Symptom**: Two subtle guardrail bugs appeared in early logs: (1) cancelling a repeated tool call in Strands `BeforeToolCallEvent` still allowed a stubborn model to re-request the exact same blocked tool on the next turn in a loop; and (2) replacing `{{random_name()}}` with verbose mock strings during offline `cfn-lint` overflowed AWS's 63-character S3/SQS/IAM name limits, causing false-positive lint failures.
+- **Fix ([`agents/logging_middleware.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/logging_middleware.py), [`static_tests/test_cfn_static.py`](https://github.com/wongcyrus/aws-game-rule-sample/blob/main/static_tests/test_cfn_static.py))**: Added a Strands **`BeforeModelCallEvent` guard** (`_consecutive_blocked` + `_budget_exhausted`) that terminates the agent turn cleanly (`[MODEL GUARD] Tool call limit or loop guard reached; ending turn.`), and switched offline static CFN checks to compact Jinja placeholders (`123`, `a1b2c3`, `sample`).
+- **Result**: Runaway tool retries now terminate immediately without burning model tokens, and offline static validation produces zero false-positive name-length errors across all 54+ checks.
+
 ---
 
 ## 5. Budget Caps, Crash-Atomic Memory, Jaeger v2 & Verified Test Matrix
@@ -257,7 +268,7 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 | Repository / Component | Command | Passed | Key Coverage |
 | --- | --- | --- | --- |
-| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **111 passed** | 3-archetype balancing, `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`8` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, `$50` `BudgetExceededError` |
+| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **112 passed** | 3-archetype balancing, multi-word scenario saturation guard, `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`8` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, `BeforeModelCallEvent` loop guard, `$50` `BudgetExceededError` |
 | **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** | Offline schema, Jinja2, multi-region `cfn-lint`, AST, portability across `001` (`create`), `002` (`modify`), `003` (`debug`) |
 | **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws and not test_live_sample" -v` | **34 passed** (`5` live WS deselected) | Durable CFN replay, `_rewind_challenge_on_check_failure`, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation *(live 3-archetype E2E verified `1 passed in 439.23s`)* |
 | **AWS Warrior V2 Frontend** | `node --test web-game/tests/v2.test.mjs` | **60 passed** | Pass & fail modal/banner/card-state flows + unsafe `javascript:` URL blocking |
@@ -265,7 +276,7 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 | **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **9 passed** | `tsc --noEmit` + CDK template & asset contracts |
 | **Strands JS VoiceAgent & VoicePractice** | `npm test` / `node --test tests/voice-practice/*.test.*` | **149 passed** (`22` + `127`) | Trilingual oral question generator & AgentCore voice grader |
 
-*(All **420 offline tests** + **live 3-archetype Sample Pack WS E2E** verified passing on 10 December 2026.)*
+*(All **421 offline tests** + **live 3-archetype Sample Pack WS E2E** verified passing on 10 December 2026.)*
 
 ---
 

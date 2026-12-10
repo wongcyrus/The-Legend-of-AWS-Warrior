@@ -116,7 +116,7 @@ When a student passes a mission—or clicks **Reset Task** / **Skip Task**—the
 
 ## 4. Handling Every Real-World Exception & Edge Case Without Deadlocks
 
-Running real CloudFormation stacks inside hundreds of student accounts surfaces ugly failure modes that never show up on a happy-path demo. Here are the **8 exception-handling patterns** engineered directly into `src/StatefulGrader`:
+Running real CloudFormation stacks inside hundreds of student accounts surfaces ugly failure modes that never show up on a happy-path demo. Here are the **9 exception-handling and operational reliability patterns** engineered directly into `src/StatefulGrader` and its CDK stack:
 
 ### 1. Immediate `0s` Mid-Setup Lock Preemption
 Normally, `WebSocketExecutionGuardTable` (`TTL 600s` for `talk`) prevents a student from double-triggering grading while a durable setup is suspended (`SuspendExecution` intentionally keeps the guard lease active across pauses). But what if a student wants to **Reset** or **Skip** a stuck 10-minute setup right now?
@@ -153,6 +153,12 @@ Running student-targeted `pytest` inside Account A's Lambda requires strict blas
 - **Complete Account A Env Stripping**: Before spawning the `pytest` subprocess, `StatefulGrader` strips **all** Account A Lambda IAM credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_PROFILE`) and injects *only* the student's Account B temporary keys from `AwsAccountTable` plus pre-rendered `AWS_GAME_SESSION_JSON`. Zero AWS secret keys are ever persisted in `TaskStateTable`.
 - **4-Hour AWS Academy `policy/voc-cancel-cred` Detection**: Detects both standard `ExpiredToken` / `InvalidClientTokenId` *and* AWS Academy's explicit deny (`policy/voc-cancel-cred`) as `ExpiredAwsSessionError`, returning a clear message telling the student to refresh their 4-hour Learner Lab credentials.
 - **Zip-Slip Safe Extraction (`_safe_extract_zip`)**: When unpacking rule packs from `GameSourceBucket`, every archive member path is resolved and verified to stay strictly inside the `/tmp` extraction root.
+
+### 9. Separating NPC Start/Resume Intent From Monster-Kill Grading & Clean Packaging / CDK Teardown
+Three subtle gameplay and infrastructure bugs caught during live classroom dry-runs are worth calling out for anyone building serverless AWS games:
+- **NPC `talk` Intent vs. Monster-Kill Grading (`web-game/v2/main.js`, `src/StatefulGrader`)**: Originally, pressing `G` near an NPC guide to re-read instructions and defeating a monster to submit for grading both sent identical `action: "talk"` requests—meaning students who walked back to the NPC to double-check a resource name accidentally triggered a failing live `check`! Distinguishing start/resume intent from monster-kill grading intent lets students safely re-read instructions (and their last failed S3 report link) anytime without wasting a grading run.
+- **Rule Zip Hygiene (`upload_game_source.py`)**: Packaging `tests/<game>/` explicitly excludes build-time verification artifacts like `wrong_answer_test_result.txt` so CI traces never leak into student runtime zips.
+- **Native CDK `CfnGatewayTarget` & Orphan API Key Cleanup (`cdk/lib/research-stack.ts`, `admin/delete_orphan_api_keys.sh`)**: Replacing custom-resource Lambda hooks for Bedrock AgentCore Gateway targets with native CloudFormation `CfnGatewayTarget` eliminated stack-deletion deadlocks during teardown, and `admin/delete_orphan_api_keys.sh` cleans up dynamically generated API Gateway keys left behind after deleting temporary dev stacks.
 
 ---
 

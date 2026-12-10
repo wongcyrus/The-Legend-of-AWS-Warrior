@@ -22,7 +22,7 @@
   4. [**Part 4 — Question Quality**](docs/blog/PART4_STRUCTURED_OUTPUT_AND_QUALITY.md): *From Valid JSON to Better Drafts with Strands Structured Output and Source-Backed Review*
   5. [**Part 5 — Hardening the Strands JS Question Generator**](docs/blog/PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md): *Per-Step Cost Deltas, Single-Reader Grounding, Early-Abort Retries & a US$50 Budget Cap*
   6. [**Part 6 — Autonomous AWS Mission Generation**](docs/blog/PART6_AWS_GAME_RULE_GENERATION.md): *The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification*
-  7. [**Part 7 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART7_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Four Cooperating Loops, Bedrock Model Routing & Titan Embed V2, Strands SDK Patterns, Real Per-Role Economics (`$46.99` → `$0.79–$1.22/task`) & 7 Bug-Fix Stories*
+  7. [**Part 7 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART7_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Four Cooperating Loops, Bedrock Model Routing & Titan Embed V2, Strands SDK Patterns, Real Per-Role Economics (`$46.99` → `$0.79–$1.22/task`) & 9 Bug-Fix Stories*
   8. [**Part 8 — Inside the Serverless Stateful Grader**](docs/blog/PART8_SERVERLESS_DURABLE_STATEFUL_GRADER.md): *Browser-to-WebSocket Lifecycle, Python 3.14 Lambda Durable Execution (`$0` Idle Wait), Async Cost Optimization & Deadlock-Free Exception Handling*
 - **V1 Background Articles**:
   - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
