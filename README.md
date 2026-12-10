@@ -1,6 +1,6 @@
 # The Legend of AWS Warrior V2
 
-![The Legend of AWS Warrior V2](docs/images/aws_warrior_v2_blog_part1_cover.png)
+[![The Legend of AWS Warrior V2 — Gameplay & Demo](https://img.youtube.com/vi/-BF7dOc9sNs/maxresdefault.jpg)](https://www.youtube.com/watch?v=-BF7dOc9sNs)
 
 **The Legend of AWS Warrior V2** is an open-source 3D Action RPG and Generative AI cloud engineering platform built for **AWS Academy Learner Lab** courses and deployed end-to-end with **AWS CDK**:
 
