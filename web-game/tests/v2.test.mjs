@@ -1148,3 +1148,157 @@ test('GameApi sends talk intent for start vs grade and resumes failed check-phas
   assert.equal(graded.isSuccess, true);
   assert.equal(client.quest, null);
 });
+
+test('GameApi persists lastLogUrl and lastCheckMessage on failed check and resume, then clears on pass', async () => {
+  const keys = storage({ api_key: 'k1' });
+  const sess = storage();
+  let mode = 'resume_failed';
+
+  class FakeSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = new Map();
+      queueMicrotask(() => this.emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    emit(type, evt) {
+      for (const fn of [...(this.listeners.get(type) || [])]) fn(evt);
+    }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      let reply;
+      if (frame.intent === 'start') {
+        reply = {
+          status: 'OK',
+          task_id: '001_sqs_queue_basic',
+          current_phase: 'check',
+          task_description: '# SQS Queue\nCreate `q-1`.',
+          report_url: mode === 'resume_failed' ? 'https://bucket.s3.amazonaws.com/fail-prev.html' : '',
+        };
+      } else if (mode === 'fail_grade') {
+        reply = {
+          status: 'FAILED',
+          task_id: '001_sqs_queue_basic',
+          current_phase: 'check',
+          message: "Validation failed in 'check' (TESTS_FAILED).",
+          report_url: 'https://bucket.s3.amazonaws.com/fail-new.html',
+        };
+      } else {
+        reply = { status: 'COMPLETED', task_id: '001_sqs_queue_basic', message: 'Validation passed!' };
+      }
+      queueMicrotask(() => this.emit('message', {
+        data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: reply }),
+      }));
+    }
+    close() { this.readyState = 3; }
+  }
+
+  const client = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
+    backend: 'python',
+    storage: sess,
+    keys,
+    WebSocketCtor: FakeSocket,
+  });
+
+  const resumed = await client.requestQuest();
+  assert.equal(resumed.task.lastLogUrl, 'https://bucket.s3.amazonaws.com/fail-prev.html');
+  assert.equal(client.quest.lastLogUrl, 'https://bucket.s3.amazonaws.com/fail-prev.html');
+
+  mode = 'fail_grade';
+  const failed = await client.gradeQuest();
+  assert.equal(failed.isSuccess, false);
+  assert.equal(client.quest.lastLogUrl, 'https://bucket.s3.amazonaws.com/fail-new.html');
+  assert.match(client.quest.lastCheckMessage, /TESTS_FAILED/);
+
+  mode = 'pass_grade';
+  const passed = await client.gradeQuest();
+  assert.equal(passed.isSuccess, true);
+  assert.equal(client.quest, null);
+});
+
+test('Game.prototype.grade re-opens question dialog with safe S3 unit test error log link when check fails', async () => {
+  const keys = storage({ api_key: 'k1', marks_reset: 'r1' });
+  const makeEl = () => ({ hidden: true, textContent: '', innerHTML: '', href: '', dataset: {}, classList: { add() {}, remove() {} }, scrollTop: 0 });
+  const els = {
+    'task-dialog': { open: false, dataset: {}, showModal() { this.open = true; }, close() { this.open = false; } },
+    'task-instructions': makeEl(),
+    'reader-kind': makeEl(),
+    'task-title': makeEl(),
+    'task-help': makeEl(),
+    'task-check-banner': makeEl(),
+    'task-check-message': makeEl(),
+    'task-check-log': makeEl(),
+    'reset-task': makeEl(),
+    'skip-task': makeEl(),
+    'result-link': makeEl(),
+    'quest-title': makeEl(),
+    'quest-description': makeEl(),
+    'quest-state': makeEl(),
+    'instructions-button': makeEl(),
+    'mission-services': { ...makeEl(), replaceChildren() {}, childElementCount: 0 },
+  };
+  const document = { getElementById: id => els[id] || makeEl(), createElement: () => makeEl() };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: keys,
+    document,
+    MARKS_RESET_KEY: 'marks_reset',
+    renderMarkdown: text => `<p>${text}</p>`,
+    missionServices: () => [],
+    AWS_SERVICES: {},
+    URL,
+  });
+
+  const quest = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue q-1' };
+  const game = {
+    api: {
+      quest,
+      activeWsUrl: 'wss://example.com/ws',
+      grading: null,
+      gradeQuest: async () => ({
+        isSuccess: false,
+        logUrl: 'https://s3.amazonaws.com/test/report.html',
+        message: "Validation failed in 'check' (TESTS_FAILED).",
+      }),
+    },
+    progress: { version: 1 },
+    progressChanging: false,
+    sound: { play() {} },
+    guard: { release() {} },
+    dodge: { remaining: 0 },
+    status: () => {},
+    showQuest: Game.prototype.showQuest,
+    showInstructions: Game.prototype.showInstructions,
+    showReader: Game.prototype.showReader,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+  };
+
+  await Game.prototype.grade.call(game);
+  assert.equal(els['task-dialog'].open, true);
+  assert.equal(els['reader-kind'].textContent, 'CHECK FAILED · REVIEW TASK & TEST LOG');
+  assert.equal(els['task-check-banner'].hidden, false);
+  assert.match(els['task-check-message'].textContent, /TESTS_FAILED/);
+  assert.equal(els['task-check-log'].hidden, false);
+  assert.equal(els['task-check-log'].href, 'https://s3.amazonaws.com/test/report.html');
+  assert.equal(els['result-link'].hidden, false);
+  assert.equal(els['result-link'].href, 'https://s3.amazonaws.com/test/report.html');
+  assert.match(els['task-instructions'].innerHTML, /Create queue q-1/);
+
+  // Unsafe javascript: URLs must be rejected and hidden.
+  game.api.gradeQuest = async () => ({ isSuccess: false, logUrl: 'javascript:alert(1)', message: 'Check failed' });
+  await Game.prototype.grade.call(game);
+  assert.equal(els['task-check-log'].hidden, true);
+  assert.equal(els['result-link'].hidden, true);
+});

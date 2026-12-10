@@ -239,11 +239,13 @@ export class GameApi {
       const data = await this.sendWsCommand({ action: "talk", npc: "warrior", intent: "start" }, { timeoutMs: 360000 });
       if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
       if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
+      const reportUrl = typeof data.report_url === "string" ? data.report_url.trim() : "";
       if (data.status === "FAILED" && ["check", "challenge"].includes(data.current_phase) && data.task_id && data.task_description) {
         const resumed = {
           filter: data.filter || `stateful:${this.game}:${data.task_id}`,
           name: data.task_id,
           instruction: data.task_description,
+          ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
         };
         this.storage.setItem(qKey, JSON.stringify(resumed));
         return { task: resumed };
@@ -265,6 +267,7 @@ export class GameApi {
         filter: data.filter || `stateful:${this.game}:${data.task_id}`,
         name: data.task_id,
         instruction: data.task_description || data.message || "",
+        ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
       };
       if (!task.name || !task.instruction) {
         throw new Error(data.message || "No task instructions were returned. Please try again.");
@@ -317,6 +320,17 @@ export class GameApi {
         if (result.isSuccess && this.quest?.filter === quest.filter &&
             this.keys.getItem("api_key") === key) {
           this.storage.removeItem(qKey);
+        } else if (!result.isSuccess && this.quest?.filter === quest.filter &&
+            this.keys.getItem("api_key") === key) {
+          const logUrl = typeof result.logUrl === "string" ? result.logUrl.trim() : "";
+          const checkMessage = typeof result.message === "string" ? result.message.trim() : "";
+          if (logUrl || checkMessage) {
+            this.storage.setItem(qKey, JSON.stringify({
+              ...this.quest,
+              ...(logUrl ? { lastLogUrl: logUrl } : {}),
+              ...(checkMessage ? { lastCheckMessage: checkMessage } : {}),
+            }));
+          }
         }
         return result;
       })

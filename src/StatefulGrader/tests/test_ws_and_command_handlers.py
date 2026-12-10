@@ -308,5 +308,6 @@ def test_ws_handler_forwards_intent_and_start_talk_resumes_check_phase(tmp_path:
                                    verify_creds_fn=lambda c: c, send_ws=lambda *_: None)
     assert resumed["status"] == "OK"
     assert resumed["current_phase"] == "check"
+    assert resumed["report_url"] == "https://s3/fail.html"
     assert "Create bucket b-alice" in resumed["task_description"]
     assert runner.calls == ["setup", "ready", "check"]  # check must NOT re-run on intent='start'!

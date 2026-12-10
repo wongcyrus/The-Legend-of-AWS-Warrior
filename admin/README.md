@@ -342,6 +342,17 @@ vim email.txt
 
 ---
 
+### Clean up orphaned API keys after stack deletions
+```bash
+# 1. Dry-run (default): list API keys not attached to any Usage Plan in the region
+./delete_orphan_api_keys.sh --region us-east-1
+
+# 2. Delete the orphaned keys (with throttling retry/backoff; keeps attached keys untouched)
+./delete_orphan_api_keys.sh --region us-east-1 --execute
+```
+
+---
+
 ### Debug API key issues
 ```bash
 # List current API keys to verify they exist

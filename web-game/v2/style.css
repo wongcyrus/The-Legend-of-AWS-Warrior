@@ -139,6 +139,11 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .task-dialog[open] { display: flex; flex-direction: column; gap: 16px; width: min(960px, calc(100vw - 40px)); height: min(820px, calc(100dvh - 40px)); max-width: none; max-height: calc(100dvh - 40px); padding: 28px; }
 .task-dialog h2 { margin: 0; overflow-wrap: anywhere; max-height: 15vh; overflow-y: auto; flex-shrink: 0; }
 .task-dialog .eyebrow, .task-dialog > p, .task-dialog .dialog-actions { flex-shrink: 0; margin: 0; }
+.task-check-banner { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 10px 14px; border-radius: 6px; border: 1px solid #e08a4c; background: rgba(68, 30, 22, 0.72); }
+.task-check-banner[hidden] { display: none !important; }
+.task-check-banner p { margin: 0; font-size: 13px; line-height: 1.5; color: #ffe5c4; flex: 1 1 260px; }
+.task-check-log { display: inline-block; padding: 7px 12px; border-radius: 5px; font-size: 12.5px; font-weight: 700; color: #102025; background: #ffd381; text-decoration: none; white-space: nowrap; }
+.task-check-log:hover { background: #ffe2a8; }
 .task-instructions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.8; }
 .task-instructions.is-markdown { white-space: normal; font-size: 15px; line-height: 1.7; color: #e2eee7; }
 .task-instructions.is-markdown > :first-child { margin-top: 0; }

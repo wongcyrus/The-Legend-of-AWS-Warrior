@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261210-resume-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261210-check-log-1";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261029-monster-density-1";
@@ -2139,14 +2139,36 @@ class Game {
       if (quest) this.showInstructions();
       else dialog.close();
     }
-    document.getElementById("result-link").hidden = true;
+    const resultLink = document.getElementById("result-link");
+    if (resultLink) {
+      const safeLogUrl = this._safeHttpUrl(quest?.lastLogUrl);
+      resultLink.hidden = !safeLogUrl;
+      if (safeLogUrl) resultLink.href = safeLogUrl;
+    }
   }
 
-  showInstructions() {
+  _safeHttpUrl(raw) {
+    if (typeof raw !== "string" || !raw.trim()) return "";
+    try {
+      const parsed = new URL(raw);
+      return ["https:", "http:"].includes(parsed.protocol) ? parsed.href : "";
+    } catch {
+      return "";
+    }
+  }
+
+  showInstructions(options = {}) {
     this.guard.release();
     const quest = this.api.quest;
     if (!quest) return;
-    this.showReader(quest.name.split(".").pop().replace(/_/g, " "), quest.instruction, "task");
+    const logUrl = options.logUrl ?? quest.lastLogUrl ?? "";
+    const checkMessage = options.checkMessage ?? quest.lastCheckMessage ?? "";
+    const checkFailed = Boolean(options.checkFailed || logUrl || checkMessage);
+    this.showReader(quest.name.split(".").pop().replace(/_/g, " "), quest.instruction, "task", {
+      checkFailed,
+      checkMessage,
+      logUrl,
+    });
   }
 
   showConversation(message = this.conversation) {
@@ -2157,7 +2179,7 @@ class Game {
     this.showReader("Conversation with your guide", message, "conversation");
   }
 
-  showReader(title, text, kind) {
+  showReader(title, text, kind, options = {}) {
     this.dodge.remaining = 0;
     const dialog = document.getElementById("task-dialog");
     const content = document.getElementById("task-instructions");
@@ -2173,9 +2195,24 @@ class Game {
       content.scrollTop = 0;
     }
     dialog.dataset.kind = kind;
+    const safeLogUrl = kind === "task" ? this._safeHttpUrl(options.logUrl) : "";
+    const showCheckBanner = kind === "task" && Boolean(options.checkFailed || options.checkMessage || safeLogUrl);
+    const checkBanner = document.getElementById("task-check-banner");
+    const checkMessageEl = document.getElementById("task-check-message");
+    const checkLogLink = document.getElementById("task-check-log");
+    if (checkBanner) checkBanner.hidden = !showCheckBanner;
+    if (checkMessageEl) {
+      checkMessageEl.textContent = showCheckBanner
+        ? (options.checkMessage || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.")
+        : "";
+    }
+    if (checkLogLink) {
+      checkLogLink.hidden = !safeLogUrl;
+      if (safeLogUrl) checkLogLink.href = safeLogUrl;
+    }
     document.getElementById("reader-kind").textContent =
       kind === "task"
-        ? "AWS TASK INSTRUCTIONS"
+        ? (showCheckBanner ? "CHECK FAILED · REVIEW TASK & TEST LOG" : "AWS TASK INSTRUCTIONS")
         : kind === "setup-error"
           ? "TASK SETUP FAILED"
           : "NPC CONVERSATION";
@@ -2314,12 +2351,17 @@ class Game {
         ? "Validation passed! Your AWS marks are saved. Visit a guide for the next mission."
         : "Changes needed. Fix your AWS resources, then defeat another monster to retry. Your mission instructions are still saved.");
       const link = document.getElementById("result-link");
-      try {
-        const url = new URL(result.logUrl);
-        link.hidden = !["https:", "http:"].includes(url.protocol);
-        if (!link.hidden) link.href = url.href;
-      } catch {
-        link.hidden = true;
+      const safeLogUrl = this._safeHttpUrl(result.logUrl);
+      if (link) {
+        link.hidden = !safeLogUrl;
+        if (safeLogUrl) link.href = safeLogUrl;
+      }
+      if (!result.isSuccess) {
+        this.showInstructions({
+          checkFailed: true,
+          checkMessage: result.message || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
+          logUrl: safeLogUrl,
+        });
       }
     } catch (error) {
       if (account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||

@@ -852,9 +852,21 @@ def execute_game_command_with_control(
 
         # Resuming/viewing an already-set-up task via NPC talk should return its instructions without grading.
         if intent == "start" and state.current_phase_id in {"challenge", "check"}:
+            phase_state = state.get_phase_state(state.current_phase_id)
+            last_fail_report = (
+                phase_state.report_url
+                if (phase_state and phase_state.status == PhaseStatus.FAILED and phase_state.report_url)
+                else ""
+            )
             return done(
                 _attach_progress_summary(
-                    _base_payload(state, manifest, status="OK", message=manifest.description),
+                    _base_payload(
+                        state,
+                        manifest,
+                        status="OK",
+                        message=manifest.description,
+                        report_url=last_fail_report,
+                    ),
                     svc,
                     email,
                     game,
