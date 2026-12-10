@@ -136,8 +136,13 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     (repo / "conftest.py").write_text("# conftest\n", encoding="utf-8")
     (repo / "helper" / "aws_cfn_helper.py").write_text("# helper\n", encoding="utf-8")
     (repo / "tests" / "game01" / "101_vpc" / "session.json").write_text("{}", encoding="utf-8")
+    (repo / "tests" / "game01" / "101_vpc" / "metadata.json").write_text('{"title":"VPC"}', encoding="utf-8")
+    (repo / "tests" / "game01" / "catalog.json").write_text("{}", encoding="utf-8")
     (repo / "tests" / "game01" / "task_ideas_memory.json").write_text("{}", encoding="utf-8")
     (repo / "tests" / "game01" / "__pycache__" / "x.pyc").write_bytes(b"pyc")
+    (repo / "reports").mkdir(parents=True)
+    (repo / "reports" / "trace_events.jsonl").write_text("{}\n", encoding="utf-8")
+    (repo / "reports" / "pack_verification_report_game01.json").write_text("{}", encoding="utf-8")
     (repo / ".env").write_text("SECRET=1", encoding="utf-8")
     (repo / "awsTestConfig.json").write_text("{}", encoding="utf-8")
 
@@ -148,6 +153,10 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     assert "conftest.py" in names
     assert "helper/aws_cfn_helper.py" in names
     assert "tests/game01/101_vpc/session.json" in names
+    assert "tests/game01/101_vpc/metadata.json" in names
+    assert "tests/game01/catalog.json" not in names
     assert "tests/game01/task_ideas_memory.json" not in names
+    assert "reports/trace_events.jsonl" not in names
+    assert "reports/pack_verification_report_game01.json" not in names
     assert "awsTestConfig.json" not in names
     assert ".env" not in names

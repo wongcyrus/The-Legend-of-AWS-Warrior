@@ -30,6 +30,7 @@ _EXCLUDED_DIR_NAMES = {
 _EXCLUDED_FILE_NAMES = {
     ".env",
     "awsTestConfig.json",
+    "catalog.json",
     "task_embeddings.json",
     "test_result.txt",
     "no_answer_test_result.txt",
@@ -74,7 +75,7 @@ def build_game_source_zip(
                 rel = file_path.relative_to(source_repo)
                 if any(part in _EXCLUDED_DIR_NAMES for part in rel.parts):
                     continue
-                if rel.name in _EXCLUDED_FILE_NAMES or rel.suffix in {".pyc", ".pyo"}:
+                if rel.name in _EXCLUDED_FILE_NAMES or rel.suffix in {".pyc", ".pyo", ".log"}:
                     continue
                 if rel.name == "task_ideas_memory.json" or rel.name.startswith("task_ideas_memory.bak"):
                     continue
