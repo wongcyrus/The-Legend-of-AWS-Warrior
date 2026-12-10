@@ -118,7 +118,8 @@ That phrasing confused CI automation with the student assignment. Internally, `a
 
 Generating and grading AWS resources cleanly only helps students if **in-game feedback** is unmistakable when they defeat a monster:
 
-- **Python 3.14 Lambda Durable Grader (`src/StatefulGrader`)**: `setup` suspends via `context.wait()` between `10s–30s` polling intervals (`$0` compute while suspended), streams live CloudFormation events over `/ws`, enforces zip-slip safe extraction, and uploads HTML `pytest` reports to S3 even on check failure.
+- **3-Task Archetypes (`create`, `modify`, `debug`) & Sample Pack**: `aws-game-rule-builder` now balances generation across `create` (`setup.cfn.yaml` empty), `modify` (`setup.cfn.yaml` pre-creates misconfigured settings + `"answer_mode": "update_setup"` calling `cfn.update_stack` via `aws_cfn_helper.py`), and `debug` (`setup.cfn.yaml` pre-creates broken integration + `test_02_ready.py` polling + `test_04_challenge.py` live workload + `test_05_check.py`). `aws-game-rule-sample` showcases all three via `001_sqs_queue_basic` (`create`), `002_sqs_fix_visibility_timeout` (`modify`), and `003_lambda_dynamodb_debug` (`debug`), while moving `101` & `104` into `game01`.
+- **Python 3.14 Lambda Durable Grader (`src/StatefulGrader`)**: `setup` suspends via `context.wait()` between `10s–30s` polling intervals (`$0` compute while suspended), streams live CloudFormation events over `/ws`, enforces zip-slip safe extraction, uploads HTML `pytest` reports to S3 even on check failure, and rewinds a passed `challenge` phase (`_rewind_challenge_on_check_failure`) when `check` fails so retries re-trigger `test_04_challenge.py` without double-counting points.
 - **Unambiguous Mission Feedback in `web-game/game-v2.html` (`v2/main.js`, `v2/style.css`)**:
   - **Check Failed**: Immediately re-opens the mission dialog with `#task-check-banner`, the exact `TESTS_FAILED` message, a safe `http(s)` **View Unit Test Error Log (S3 Report)** link, top-center `#mission-result-banner` (`NEEDS FIX ✕`), and red `.quest-card.state-failed` highlighting—while preserving `lastLogUrl` across page reloads.
   - **Mission Passed**: Opens a dedicated green **Mission Passed (`MISSION PASSED · MARKS SAVED`)** dialog with a **View My Marks** button (`/marks`) and S3 test report link, displays a 5-second top-center `#mission-result-banner` (`PASSED ✓`), and highlights `#quest-state` as `PASSED ✓` so students never wonder whether their mission passed or failed.
@@ -129,14 +130,14 @@ Generating and grading AWS resources cleanly only helps students if **in-game fe
 
 | Repository / Component | Command | Passed | Notes |
 | --- | --- | --- | --- |
-| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **109 passed** (`0` failed) | Includes `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`7` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, and `$50` `BudgetExceededError` |
-| **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** (`0` failed) | Offline schema, Jinja2, multi-region `cfn-lint`, AST, and portability across all 3 sample missions |
-| **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws" -v` | **33 passed** (`4` live WS tests deselected) | Durable CFN replay, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation |
+| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **111 passed** (`0` failed) | Includes 3-archetype balancing (`create`/`modify`/`debug`), `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`8` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, and `$50` `BudgetExceededError` |
+| **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** (`0` failed) | Offline schema, Jinja2, multi-region `cfn-lint`, AST, and portability across all 3 sample missions (`001`, `002`, `003`) |
+| **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws" -v` | **34 passed** (`4` live WS tests deselected) | Durable CFN replay, `challenge -> check` retry rewind, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation |
 | **AWS Warrior V2 Frontend** | `node --test web-game/tests/v2.test.mjs` | **60 passed** (`0` failed) | Pass & fail `Game.prototype.grade` modal/banner/card-state flows + unsafe `javascript:` URL blocking |
 | **React Marks & Playground App** | `cd web-app && CI=true npm test -- --watchAll=false` | **48 passed** (`0` failed) | 5 suites across Marks, Playground, Home, App, and AWS helpers |
 | **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **9 passed** (`0` failed) | `tsc --noEmit` + CDK template & asset contracts |
 
-*(Combined with [`Part 5`'s](PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md) `22` VoiceAgent + `127` VoicePractice tests, all **417 offline tests** across the ecosystem pass on 10 December 2026.)*
+*(Combined with [`Part 5`'s](PART5_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md) `22` VoiceAgent + `127` VoicePractice tests, all **420 offline tests** across the ecosystem pass on 10 December 2026.)*
 
 ---
 

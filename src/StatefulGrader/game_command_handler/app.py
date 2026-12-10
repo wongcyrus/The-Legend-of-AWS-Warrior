@@ -152,6 +152,23 @@ def _advance_answer_phase(task_service: TaskService, state: TaskState, manifest:
     return True
 
 
+def _rewind_challenge_on_check_failure(
+    task_service: TaskService, state: TaskState, manifest: TaskManifest, failed_phase_id: str
+) -> bool:
+    """Rewind a passed 'challenge' phase to PENDING when 'check' fails so retries re-trigger challenge."""
+    if failed_phase_id != "check" or not manifest.get_phase("challenge"):
+        return False
+    ch_state = state.get_phase_state("challenge")
+    if ch_state and ch_state.status == PhaseStatus.PASSED:
+        if ch_state.points_earned:
+            state.total_points = max(0, state.total_points - ch_state.points_earned)
+            ch_state.points_earned = 0
+        ch_state.status = PhaseStatus.PENDING
+    state.current_phase_id = "challenge"
+    task_service.task_repo.save(state)
+    return True
+
+
 def _load_verified_creds(
     email: str,
     account_repo: AwsAccountRepository,
@@ -722,6 +739,7 @@ def execute_game_command_with_control(
         manifest = res["manifest"]
         _advance_answer_phase(svc, state, manifest)
         if not res["success"]:
+            _rewind_challenge_on_check_failure(svc, state, manifest, res["phase_id"])
             payload = _base_payload(
                 state,
                 manifest,
@@ -853,11 +871,12 @@ def execute_game_command_with_control(
         # Resuming/viewing an already-set-up task via NPC talk should return its instructions without grading.
         if intent == "start" and state.current_phase_id in {"challenge", "check"}:
             phase_state = state.get_phase_state(state.current_phase_id)
-            last_fail_report = (
-                phase_state.report_url
-                if (phase_state and phase_state.status == PhaseStatus.FAILED and phase_state.report_url)
-                else ""
-            )
+            check_state = state.get_phase_state("check")
+            last_fail_report = ""
+            for cand in (phase_state, check_state):
+                if cand and cand.status == PhaseStatus.FAILED and cand.report_url:
+                    last_fail_report = cand.report_url
+                    break
             return done(
                 _attach_progress_summary(
                     _base_payload(
@@ -889,6 +908,7 @@ def execute_game_command_with_control(
             manifest = res["manifest"]
             last_report = res["report_url"]
             if not res["success"]:
+                _rewind_challenge_on_check_failure(svc, state, manifest, res["phase_id"])
                 payload = _base_payload(
                     state,
                     manifest,

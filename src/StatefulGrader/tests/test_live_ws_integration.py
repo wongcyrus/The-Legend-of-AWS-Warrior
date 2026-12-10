@@ -352,8 +352,8 @@ def test_live_stateful_ws_end_to_end():
     assert task_list["status"] == "TASK_LIST"
     task_ids = [t["task_id"] for t in task_list.get("tasks", [])]
     assert "001_sqs_queue_basic" in task_ids
-    assert "101_cloudwatch_alarms_beginner" in task_ids
-    assert "104_secretsmanager_beginner" in task_ids
+    assert "002_sqs_fix_visibility_timeout" in task_ids
+    assert "003_lambda_dynamodb_debug" in task_ids
 
     # 5. Turn 1: talk -> setup + ready (skip answer) -> OK at check with rendered instructions.
     turn1, running1 = asyncio.run(
@@ -1025,3 +1025,319 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
         )
 
     assert _list_account_b_game_stacks(acct_b) == []
+
+
+def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
+    """Live E2E across all 3 Sample Pack archetypes (create, modify, debug) with happy & unhappy paths."""
+    import io
+    import zipfile
+
+    outputs = _get_stack_outputs(_STACK_NAME, _REGION)
+    acct_b = _load_account_b_config()
+    region_b = acct_b.get("Region") or "us-east-1"
+
+    keygen_url = outputs["KeygenApiEndpoint"]
+    website_url = outputs["WebsiteUrl"].rstrip("/")
+    cf_domain = outputs["WebAppDomain"]
+    cf_ws_url = f"wss://{cf_domain}/ws"
+    task_state_table_name = outputs["TaskStateTableName"]
+    passed_table_name = outputs["PassedTestTable"]
+    failed_table_name = outputs["FailedTestTable"]
+    key_lookup_table = outputs["ApiKeyLookupTable"]
+
+    if _SECRET_HASH:
+        keygen_resp = requests.get(
+            keygen_url,
+            params={"hash": _SECRET_HASH, "email": _TEST_EMAIL},
+            timeout=30,
+        )
+        assert keygen_resp.status_code == 200, keygen_resp.text
+        api_key = keygen_resp.text.strip().strip('"')
+    else:
+        api_key = _API_KEY
+
+    ddb = boto3.resource("dynamodb", region_name=_REGION)
+    lookup = ddb.Table(key_lookup_table).get_item(Key={"ApiKey": api_key}).get("Item") or {}
+    owner_email = lookup.get("Email") or _TEST_EMAIL
+
+    acct_resp = None
+    for _ in range(15):
+        acct_resp = requests.get(
+            f"{website_url}/Prod/awsaccount",
+            params={
+                "aws_access_key": acct_b["AccessKeyId"],
+                "aws_secret_access_key": acct_b["SecretAccessKey"],
+                "aws_session_token": acct_b["SessionToken"],
+            },
+            headers={"x-api-key": api_key},
+            timeout=30,
+        )
+        if acct_resp.status_code == 200:
+            break
+        time.sleep(5)
+    assert acct_resp is not None and acct_resp.status_code == 200
+    assert "expired" not in acct_resp.text.lower()
+
+    sess_b = boto3.Session(
+        aws_access_key_id=acct_b["AccessKeyId"],
+        aws_secret_access_key=acct_b["SecretAccessKey"],
+        aws_session_token=acct_b["SessionToken"],
+        region_name=region_b,
+    )
+    sqs_b = sess_b.client("sqs", region_name=region_b)
+    lam_b = sess_b.client("lambda", region_name=region_b)
+    ddb_b = sess_b.client("dynamodb", region_name=region_b)
+
+    def _assert_s3_html_report(url: str) -> str:
+        assert url.startswith("https://"), f"Expected S3 presigned URL, got: {url}"
+        resp = requests.get(url, timeout=30)
+        assert resp.status_code == 200, f"Report download failed ({resp.status_code})"
+        assert "<html" in resp.text.lower()
+        return resp.text
+
+    def _wait_stacks_clear(target_stacks: List[str] | None = None) -> None:
+        remaining: List[str] = []
+        for _ in range(30):
+            all_active = set(_list_account_b_game_stacks(acct_b))
+            remaining = sorted(all_active & set(target_stacks)) if target_stacks is not None else sorted(all_active - pre_existing_stacks)
+            if not remaining:
+                return
+            time.sleep(5)
+        raise AssertionError(f"Lingering aws-game-* stacks in Account B: {remaining}")
+
+    pre_existing_stacks = set(_list_account_b_game_stacks(acct_b))
+    created_queue_urls: List[str] = []
+    created_stacks: List[str] = []
+    try:
+        assert requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30).status_code == 200
+        rst_init, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120)
+        )
+        assert rst_init["status"] == "RESET_ALL"
+        _wait_stacks_clear()
+
+        task_list, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": _GAME}, timeout_seconds=60)
+        )
+        assert task_list["status"] == "TASK_LIST"
+        task_ids = [t["task_id"] for t in task_list.get("tasks", [])]
+        assert task_ids[:3] == [
+            "001_sqs_queue_basic",
+            "002_sqs_fix_visibility_timeout",
+            "003_lambda_dynamodb_debug",
+        ]
+
+        # === ARCHETYPE 1: create (001_sqs_queue_basic) ===
+        t1, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t1["status"] == "OK" and t1["task_id"] == "001_sqs_queue_basic"
+        assert t1["current_phase"] == "check"
+        st1 = ddb.Table(task_state_table_name).get_item(
+            Key={"email": owner_email, "gameTask": f"{_GAME}#001_sqs_queue_basic"}
+        )["Item"]["session_data"]
+        try:
+            stale_q = sqs_b.get_queue_url(QueueName=st1["queue_name"])["QueueUrl"]
+            sqs_b.delete_queue(QueueUrl=stale_q)
+            time.sleep(62)
+        except sqs_b.exceptions.QueueDoesNotExist:
+            pass
+
+        # Unhappy 1a: missing queue -> FAILED + HTML report + FailedTestTable
+        time.sleep(3)
+        t1_fail, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t1_fail["status"] == "FAILED" and t1_fail.get("test_result") == "TESTS_FAILED"
+        t1_report = t1_fail.get("report_url", "")
+        _assert_s3_html_report(t1_report)
+        failed_rows = ddb.Table(failed_table_name).query(
+            KeyConditionExpression=boto3.dynamodb.conditions.Key("User").eq(owner_email),
+            ScanIndexForward=False,
+            Limit=1,
+        ).get("Items", [])
+        assert failed_rows and failed_rows[0]["Test"] == f"stateful:{_GAME}:001_sqs_queue_basic"
+
+        # Unhappy 1b: NPC resume preserves failed report_url without re-running check
+        time.sleep(3)
+        t1_resume, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=120)
+        )
+        assert t1_resume["status"] == "OK" and t1_resume["current_phase"] == "check"
+        assert t1_resume.get("report_url") == t1_report
+
+        # Happy 1: create queue directly via boto3 (no CFN stack!)
+        q1_url = sqs_b.create_queue(QueueName=st1["queue_name"])["QueueUrl"]
+        created_queue_urls.append(q1_url)
+        time.sleep(3)
+        t1_pass, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t1_pass["status"] == "COMPLETED"
+        assert int(t1_pass.get("points_earned", 0)) > 0
+        assert ddb.Table(passed_table_name).get_item(
+            Key={"User": owner_email, "Test": f"stateful:{_GAME}:001_sqs_queue_basic"}
+        ).get("Item") is not None
+        sqs_b.delete_queue(QueueUrl=q1_url)
+        created_queue_urls.clear()
+
+        # === ARCHETYPE 2: modify (002_sqs_fix_visibility_timeout) ===
+        time.sleep(3)
+        t2, t2_running = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=360)
+        )
+        assert t2["status"] == "OK" and t2["task_id"] == "002_sqs_fix_visibility_timeout"
+        assert t2["current_phase"] == "check"
+        assert t2_running
+        st2 = ddb.Table(task_state_table_name).get_item(
+            Key={"email": owner_email, "gameTask": f"{_GAME}#002_sqs_fix_visibility_timeout"}
+        )["Item"]["session_data"]
+        created_stacks.append(st2["stack_name"])
+        q2_url = sqs_b.get_queue_url(QueueName=st2["queue_name"])["QueueUrl"]
+        assert sqs_b.get_queue_attributes(QueueUrl=q2_url, AttributeNames=["VisibilityTimeout"])["Attributes"]["VisibilityTimeout"] == "10"
+
+        # Unhappy 2a: unchanged (10s) -> FAILED
+        time.sleep(3)
+        t2_fail1, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t2_fail1["status"] == "FAILED"
+        _assert_s3_html_report(t2_fail1.get("report_url", ""))
+
+        # Unhappy 2b: wrong modification (30s) -> FAILED
+        sqs_b.set_queue_attributes(QueueUrl=q2_url, Attributes={"VisibilityTimeout": "30"})
+        time.sleep(3)
+        t2_fail2, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t2_fail2["status"] == "FAILED"
+        _assert_s3_html_report(t2_fail2.get("report_url", ""))
+
+        # Happy 2: correct modification (60s) -> COMPLETED + cleanup
+        sqs_b.set_queue_attributes(QueueUrl=q2_url, Attributes={"VisibilityTimeout": "60"})
+        time.sleep(3)
+        t2_pass, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
+        )
+        assert t2_pass["status"] == "COMPLETED"
+        assert ddb.Table(passed_table_name).get_item(
+            Key={"User": owner_email, "Test": f"stateful:{_GAME}:002_sqs_fix_visibility_timeout"}
+        ).get("Item") is not None
+        _wait_stacks_clear([st2["stack_name"]])
+
+        # === ARCHETYPE 3: debug + test_04_challenge (003_lambda_dynamodb_debug) ===
+        time.sleep(3)
+        t3, t3_running = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=360)
+        )
+        assert t3["status"] == "OK" and t3["task_id"] == "003_lambda_dynamodb_debug"
+        assert t3["current_phase"] == "challenge"
+        assert t3_running
+        st3 = ddb.Table(task_state_table_name).get_item(
+            Key={"email": owner_email, "gameTask": f"{_GAME}#003_lambda_dynamodb_debug"}
+        )["Item"]["session_data"]
+        created_stacks.append(st3["stack_name"])
+        assert ddb_b.describe_table(TableName=st3["table_name"])["Table"]["TableStatus"] == "ACTIVE"
+        fn_cfg = lam_b.get_function_configuration(FunctionName=st3["function_name"])
+        assert fn_cfg["Environment"]["Variables"]["TABLE_NAME"] == "wrong-table-name"
+
+        # Unhappy 3a: challenge fails when Lambda still points to wrong-table-name
+        time.sleep(3)
+        t3_fail_ch, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t3_fail_ch["status"] == "FAILED"
+        assert t3_fail_ch["current_phase"] == "challenge"
+        _assert_s3_html_report(t3_fail_ch.get("report_url", ""))
+
+        # Unhappy 3b: challenge returns 200 without writing DynamoDB -> check FAILS -> REWINDS to challenge!
+        noop_buf = io.BytesIO()
+        with zipfile.ZipFile(noop_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "index.py",
+                "def lambda_handler(event, context):\n"
+                "    return {'statusCode': 200, 'order_id': str(event.get('order_id', ''))}\n",
+            )
+        lam_b.update_function_code(FunctionName=st3["function_name"], ZipFile=noop_buf.getvalue())
+        lam_b.get_waiter("function_updated_v2").wait(FunctionName=st3["function_name"])
+
+        time.sleep(3)
+        t3_fail_chk, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+        )
+        assert t3_fail_chk["status"] == "FAILED"
+        assert t3_fail_chk["current_phase"] == "challenge", f"Expected rewind to challenge, got: {t3_fail_chk}"
+        t3_chk_report = t3_fail_chk.get("report_url", "")
+        _assert_s3_html_report(t3_chk_report)
+
+        # Resume via NPC after rewind must still surface the failed check S3 report URL
+        time.sleep(3)
+        t3_resume, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=120)
+        )
+        assert t3_resume["status"] == "OK" and t3_resume["current_phase"] == "challenge"
+        assert t3_resume.get("report_url") == t3_chk_report
+
+        # Happy 3: restore working Lambda code + set TABLE_NAME -> re-runs challenge -> check -> COMPLETED (40 pts)
+        good_buf = io.BytesIO()
+        with zipfile.ZipFile(good_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "index.py",
+                "import os\nimport boto3\ndynamodb = boto3.client('dynamodb')\n"
+                "def lambda_handler(event, context):\n"
+                "    table_name = os.environ['TABLE_NAME']\n"
+                "    order_id = str(event['order_id'])\n"
+                "    status = str(event.get('status', 'processed'))\n"
+                "    dynamodb.put_item(TableName=table_name, Item={'id': {'S': order_id}, 'status': {'S': status}})\n"
+                "    return {'statusCode': 200, 'order_id': order_id, 'table': table_name}\n",
+            )
+        lam_b.update_function_code(FunctionName=st3["function_name"], ZipFile=good_buf.getvalue())
+        lam_b.get_waiter("function_updated_v2").wait(FunctionName=st3["function_name"])
+        lam_b.update_function_configuration(
+            FunctionName=st3["function_name"],
+            Environment={"Variables": {"TABLE_NAME": st3["table_name"]}},
+        )
+        lam_b.get_waiter("function_updated_v2").wait(FunctionName=st3["function_name"])
+
+        time.sleep(3)
+        t3_pass, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
+        )
+        assert t3_pass["status"] == "COMPLETED"
+        assert int(t3_pass["points_earned"]) == 40
+        assert ddb.Table(passed_table_name).get_item(
+            Key={"User": owner_email, "Test": f"stateful:{_GAME}:003_lambda_dynamodb_debug"}
+        ).get("Item") is not None
+        _wait_stacks_clear([st3["stack_name"]])
+
+        # Verify GET /Prod/getpassedtest recorded all 3 tasks
+        marks_resp = requests.get(f"{website_url}/Prod/getpassedtest", headers={"x-api-key": api_key}, timeout=30)
+        assert marks_resp.status_code == 200
+        passed_keys = {r.get("test") for r in marks_resp.json()}
+        assert {
+            f"stateful:{_GAME}:001_sqs_queue_basic",
+            f"stateful:{_GAME}:002_sqs_fix_visibility_timeout",
+            f"stateful:{_GAME}:003_lambda_dynamodb_debug",
+        } <= passed_keys
+
+        # Unhappy recovery: reset-all -> start 001 -> skip -> reset-all
+        asyncio.run(_ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120))
+        time.sleep(3)
+        asyncio.run(_ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=120))
+        skip_res, _ = asyncio.run(
+            _ws_command(cf_ws_url, {"action": "skip", "apiKey": api_key, "game": _GAME, "task_id": "001_sqs_queue_basic"}, timeout_seconds=60)
+        )
+        assert skip_res["status"] == "OK" and skip_res.get("skipped_task_id") == "001_sqs_queue_basic"
+    finally:
+        for q_url in created_queue_urls:
+            try:
+                sqs_b.delete_queue(QueueUrl=q_url)
+            except Exception:
+                pass
+        try:
+            asyncio.run(_ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120))
+        except Exception:
+            pass
+        requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+
+    _wait_stacks_clear(created_stacks)

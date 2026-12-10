@@ -311,3 +311,83 @@ def test_ws_handler_forwards_intent_and_start_talk_resumes_check_phase(tmp_path:
     assert resumed["report_url"] == "https://s3/fail.html"
     assert "Create bucket b-alice" in resumed["task_description"]
     assert runner.calls == ["setup", "ready", "check"]  # check must NOT re-run on intent='start'!
+
+
+def test_challenge_and_check_fail_rewinds_to_challenge_and_reruns_on_retry(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    task_dir = tmp_path / "game01" / "tests" / "game01" / "003_lambda_dynamodb_debug"
+    task_dir.mkdir(parents=True)
+    (task_dir / "session.json").write_text(json.dumps({"table_name": "t-{{student_id()}}"}), encoding="utf-8")
+    (task_dir / "instruction.md").write_text("Fix table {{table_name}}", encoding="utf-8")
+    for fname in (
+        "test_01_setup.py",
+        "test_02_ready.py",
+        "test_03_answer.py",
+        "test_04_challenge.py",
+        "test_05_check.py",
+        "test_06_cleanup.py",
+    ):
+        (task_dir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    class DebugRetryRunner:
+        def __init__(self):
+            self.calls = []
+
+        def run_phase(self, *, phase_id, **_kwargs):
+            self.calls.append(phase_id)
+            if phase_id == "check" and self.calls.count("check") == 1:
+                return (TestResult.TESTS_FAILED, "https://s3/fail-check.html")
+            return (TestResult.OK, "")
+
+    runner = DebugRetryRunner()
+    task_repo = _MemoryTaskRepo()
+    passed_repo = _MemoryPassedRepo()
+    svc = TaskService(
+        task_repo=task_repo,
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=passed_repo,
+        failed_repo=_MemoryFailedRepo(),
+        test_runner=runner,
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+
+    turn1 = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert turn1["status"] == "OK"
+    assert turn1["current_phase"] == "challenge"
+
+    fail_try = execute_game_command(
+        action="talk", intent="grade", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert fail_try["status"] == "FAILED"
+    assert fail_try["current_phase"] == "challenge"
+    assert fail_try["report_url"] == "https://s3/fail-check.html"
+    assert runner.calls == ["setup", "ready", "challenge", "check"]
+
+    # Points for challenge must be rewound until both challenge and check pass cleanly (leaving only ready=5).
+    mid_state = task_repo.get("alice@example.com", "game01", "003_lambda_dynamodb_debug")
+    assert mid_state.total_points == 5
+
+    resumed = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert resumed["status"] == "OK"
+    assert resumed["current_phase"] == "challenge"
+    assert resumed["report_url"] == "https://s3/fail-check.html"
+
+    # Retrying after fix must re-execute challenge then check without double-counting points.
+    pass_try = execute_game_command(
+        action="talk", intent="grade", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert pass_try["status"] == "COMPLETED"
+    assert pass_try["points_earned"] == 40  # ready(5) + challenge(15) + check(20)
+    assert runner.calls == ["setup", "ready", "challenge", "check", "challenge", "check", "cleanup"]

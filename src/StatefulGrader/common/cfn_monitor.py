@@ -270,7 +270,10 @@ def start_setup_stack_async(
     kwargs: Dict[str, Any] = {"StackName": stack_name, "TemplateBody": template_body}
     params = _matching_parameters(
         template_body,
-        {"LabRoleArn": str(session_data.get("lab_role_arn") or creds.lab_role_arn or "")},
+        {
+            "LabRoleArn": str(session_data.get("lab_role_arn") or creds.lab_role_arn or ""),
+            "LabInstanceProfileName": "LabInstanceProfile",
+        },
     )
     if params:
         kwargs["Parameters"] = params
