@@ -461,13 +461,12 @@ Strands provides two complementary native observability layers wired into [`src/
 ### CLI Usage & Live Jaeger UI Walkthrough
 
 ```bash
-# 1. Start the official Jaeger all-in-one OTLP collector & Web UI (http://localhost:16686)
+# 1. Start the official Jaeger v2 OTLP collector & Web UI (http://localhost:16686)
 docker run -d --rm --name strands-jaeger \
-  -e COLLECTOR_OTLP_ENABLED=true \
   -p 16686:16686 \
   -p 4317:4317 \
   -p 4318:4318 \
-  jaegertracing/all-in-one:latest
+  jaegertracing/jaeger:latest
 
 # 2. Generate 1 calibrated S3 question with live Strands OpenTelemetry streaming to Jaeger UI
 OTEL_TRACES_EXPORTER=otlp \
