@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-in-game-portal-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-marks-pack-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -23,7 +23,13 @@ import {
   filterMarksBySource,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261211-in-game-portal-1";
+} from "./account-api.js?v=20261211-marks-pack-1";
+import {
+  fetchVoiceMarksData,
+  formatVoiceMarkDate,
+  describeVoiceActivity,
+  filterVoiceActivities,
+} from "./voice-marks.js?v=20261211-in-game-ui-1";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
@@ -1282,18 +1288,21 @@ class Game {
     return true;
   }
 
-  async refreshGraderModePicker() {
+  async refreshGraderModePicker(apiKeyOverride = "") {
     const picker = document.getElementById?.("grader-mode-picker");
     const sourceGroup = document.getElementById?.("grader-source-group");
     const sourceEl = document.getElementById?.("grader-source");
-    if (!picker || !sourceEl || !this.api?.fetchGraderOptions) return;
+    if (!picker || !sourceEl || !this.api?.fetchGraderOptions) return [];
 
-    const options = await this.api.fetchGraderOptions();
+    const options = await this.api.fetchGraderOptions(apiKeyOverride);
     const pyBackend = options?.backends?.find(b => b.id === "python");
     const sources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
     if (sources.length <= 1) {
       picker.hidden = true;
-      return;
+      if (sources.length === 1) {
+        this.api?.setSource?.({ source: sources[0].id });
+      }
+      return sources;
     }
 
     sourceEl.innerHTML = "";
@@ -1303,9 +1312,14 @@ class Game {
       opt.textContent = src.label || src.id;
       sourceEl.appendChild(opt);
     }
-    sourceEl.value = sources.some(s => s.id === this.api.game) ? this.api.game : sources[0].id;
+    const saved = localStorage.getItem(SOURCE_STORAGE_KEY);
+    const preferred = saved && sources.some(s => s.id === saved)
+      ? saved
+      : (sources.some(s => s.id === options?.defaultSource) ? options.defaultSource : sources[0].id);
+    sourceEl.value = preferred;
     if (sourceGroup) sourceGroup.hidden = false;
     picker.hidden = false;
+    return sources;
   }
 
   async syncProgress() {
@@ -1678,18 +1692,124 @@ class Game {
     const marksDialog = document.getElementById("marks-dialog");
     if (marksDialog) {
       document.getElementById("marks-close").onclick = () => marksDialog.close();
-      document.getElementById("marks-refresh").onclick = () => this.loadInGameMarks();
+      const closeX = document.getElementById("marks-close-x");
+      if (closeX) closeX.onclick = () => marksDialog.close();
+      const refreshMarksBtn = document.getElementById("marks-refresh");
+      if (refreshMarksBtn) refreshMarksBtn.onclick = () => this.loadInGameMarks();
       document.getElementById("marks-reset").onclick = () => this.resetInGameMarks();
-      document.getElementById("marks-source-select").onchange = event => {
-        const src = event.target?.value || "";
-        if (src) {
-          localStorage.setItem(SOURCE_STORAGE_KEY, src);
-          this.api?.setSource?.({ source: src });
-          this.showQuest?.();
+      document.getElementById("marks-source-select").onchange = () => this.renderInGameMarks();
+      const tabAws = document.getElementById("marks-tab-aws");
+      const tabVoice = document.getElementById("marks-tab-voice");
+      if (tabAws) tabAws.onclick = () => this.selectMarksTab("aws");
+      if (tabVoice) tabVoice.onclick = () => this.selectMarksTab("voice");
+      const tablist = marksDialog.querySelector?.('.marks-tablist[role="tablist"]');
+      if (tablist) {
+        tablist.addEventListener("keydown", event => {
+          const tabs = [tabAws, tabVoice].filter(Boolean);
+          const idx = tabs.indexOf(event.target);
+          if (idx === -1) return;
+          let next = -1;
+          if (event.key === "ArrowRight") next = (idx + 1) % tabs.length;
+          else if (event.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+          else if (event.key === "Home") next = 0;
+          else if (event.key === "End") next = tabs.length - 1;
+          if (next >= 0) {
+            event.preventDefault();
+            tabs[next].focus();
+            this.selectMarksTab(tabs[next].id === "marks-tab-voice" ? "voice" : "aws");
+          }
+        });
+      }
+      const voiceSearch = document.getElementById("in-game-voice-search");
+      const voiceType = document.getElementById("in-game-voice-type");
+      const voiceFilter = document.getElementById("in-game-voice-filter");
+      if (voiceSearch) voiceSearch.addEventListener("input", () => this.renderInGameVoiceMarks());
+      if (voiceType) voiceType.addEventListener("change", () => this.renderInGameVoiceMarks());
+      if (voiceFilter) voiceFilter.addEventListener("change", () => this.renderInGameVoiceMarks());
+      marksDialog.addEventListener("close", () => {
+        if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement.focus();
+      });
+    }
+    const reportDialog = document.getElementById("report-dialog");
+    if (reportDialog) {
+      const reportClose = document.getElementById("report-close");
+      const reportReload = document.getElementById("report-reload");
+      const reportFrame = document.getElementById("report-frame");
+      const reportStatus = document.getElementById("report-status");
+      if (reportClose) reportClose.onclick = () => reportDialog.close();
+      if (reportReload) {
+        reportReload.onclick = () => {
+          if (!reportFrame || !this._activeReportUrl) return;
+          if (reportStatus) {
+            reportStatus.hidden = false;
+            reportStatus.textContent = "Reloading report...";
+          }
+          reportFrame.src = this._activeReportUrl;
+        };
+      }
+      if (reportFrame) {
+        reportFrame.addEventListener("load", () => {
+          if (reportFrame.src && reportFrame.src !== "about:blank" && reportStatus) {
+            reportStatus.hidden = true;
+            reportStatus.textContent = "";
+          }
+        });
+      }
+      reportDialog.addEventListener("close", () => {
+        this._activeReportUrl = "";
+        if (reportFrame) reportFrame.src = "about:blank";
+        if (reportStatus) {
+          reportStatus.hidden = true;
+          reportStatus.textContent = "";
         }
-        this.renderInGameMarks();
+        if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement.focus();
+      });
+    }
+    if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+      const isOutsideDialog = (event, dlg) => {
+        const r = dlg.getBoundingClientRect();
+        return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
       };
-      marksDialog.addEventListener("close", () => this.renderer?.domElement.focus());
+      for (const dlg of document.querySelectorAll?.('dialog[closedby="any"]') || []) {
+        let pressedOutside = false;
+        dlg.addEventListener("pointerdown", event => { pressedOutside = isOutsideDialog(event, dlg); });
+        dlg.addEventListener("pointerup", event => {
+          if (pressedOutside && isOutsideDialog(event, dlg)) dlg.close();
+          pressedOutside = false;
+        });
+      }
+    }
+    for (const docLink of document.querySelectorAll?.('.credits a[data-in-game-doc="1"]') || []) {
+      docLink.addEventListener("click", event => {
+        event.preventDefault();
+        this.openReportDialog(docLink.getAttribute("href") || docLink.href, docLink.textContent || "Documentation", "GAME INFO & LICENSES");
+      });
+    }
+    const bindInGameReportLink = (el, title) => {
+      if (!el) return;
+      el.addEventListener("click", event => {
+        const href = el.getAttribute("href") || el.href;
+        if (!href) return;
+        event.preventDefault();
+        this.openReportDialog(href, title);
+      });
+    };
+    bindInGameReportLink(document.getElementById("result-link"), "Unit Test Report");
+    bindInGameReportLink(document.getElementById("task-check-log"), "Unit Test Report");
+    bindInGameReportLink(document.getElementById("marks-last-failed-log"), "Last Failed Check Report");
+    let keyLookupTimer = null;
+    const apiKeyInput = document.getElementById("api-key");
+    if (apiKeyInput) {
+      const scheduleLookup = () => {
+        if (keyLookupTimer) clearTimeout(keyLookupTimer);
+        const candidate = apiKeyInput.value.trim();
+        if (candidate.length < 16) return;
+        keyLookupTimer = setTimeout(() => {
+          this.refreshGraderModePicker(candidate);
+        }, 250);
+      };
+      apiKeyInput.addEventListener?.("input", scheduleLookup);
+      apiKeyInput.addEventListener?.("change", scheduleLookup);
     }
     const closeDialog = () => {
       dialog.close();
@@ -1704,6 +1824,9 @@ class Game {
         if (bannerLink.dataset?.openMarks === "1") {
           event.preventDefault();
           this.openMarksDialog();
+        } else if (bannerLink.href) {
+          event.preventDefault();
+          this.openReportDialog(bannerLink.href, "Grading Report");
         }
       };
     }
@@ -2567,12 +2690,29 @@ class Game {
       this.showQuest?.();
     }
     localStorage.setItem("api_key", key);
+    const pickerEl = document.getElementById("grader-mode-picker");
     const sourceEl = document.getElementById("grader-source");
+    const hadExplicitPack = Boolean(localStorage.getItem(SOURCE_STORAGE_KEY));
+    const needPackFetch = Boolean(pickerEl?.hidden) || !sourceEl?.options?.length;
+    const fetchedSources = needPackFetch && this.refreshGraderModePicker
+      ? await this.refreshGraderModePicker(key)
+      : [];
+    if (Array.isArray(fetchedSources) && fetchedSources.length > 1 && !hadExplicitPack) {
+      this.refreshVoiceWallet();
+      window.dispatchEvent(new Event("voice-owner-changed"));
+      this.updateKeyButtonState?.();
+      this.syncProgress?.();
+      setCredStatus("Key saved! Choose your Lab Pack above and click Save.", false);
+      sourceEl?.focus?.();
+      return false;
+    }
     if (sourceEl?.value) {
       this.api?.setSource?.({ source: sourceEl.value });
+      localStorage.setItem(SOURCE_STORAGE_KEY, sourceEl.value);
       this.showQuest?.();
+    } else if (!needPackFetch) {
+      this.refreshGraderModePicker?.(key);
     }
-    this.refreshGraderModePicker?.();
     this.refreshVoiceWallet();
     window.dispatchEvent(new Event("voice-owner-changed"));
     this.updateKeyButtonState?.();
@@ -2613,10 +2753,10 @@ class Game {
     }
   }
 
-  async openMarksDialog() {
+  async openMarksDialog(initialTab = "aws") {
     const key = localStorage.getItem("api_key")?.trim();
     if (!key) {
-      const msg = "Set your API key first to view your AWS marks.";
+      const msg = "Set your API key first to view your AWS marks and voice scores.";
       this.status?.(msg);
       this.showKeyDialog?.(msg);
       return;
@@ -2627,9 +2767,199 @@ class Game {
       const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
       Object.keys(keys).forEach(k => { keys[k] = false; });
     }
+    this._voiceMarksLoadedKey = null;
+    this.selectMarksTab(initialTab);
     const dialog = document.getElementById("marks-dialog");
     if (dialog && !dialog.open) dialog.showModal();
-    await this.loadInGameMarks();
+    if (initialTab === "voice") {
+      await this.loadInGameVoiceMarks();
+    } else {
+      await this.loadInGameMarks();
+    }
+  }
+
+  selectMarksTab(tabId = "aws") {
+    const active = tabId === "voice" ? "voice" : "aws";
+    this._activeMarksTab = active;
+    const tabAws = document.getElementById("marks-tab-aws");
+    const tabVoice = document.getElementById("marks-tab-voice");
+    const panelAws = document.getElementById("marks-panel-aws");
+    const panelVoice = document.getElementById("marks-panel-voice");
+    const resetBtn = document.getElementById("marks-reset");
+    const setTab = (tab, selected) => {
+      if (!tab) return;
+      tab.setAttribute?.("aria-selected", selected ? "true" : "false");
+      tab.ariaSelected = selected ? "true" : "false";
+      if ("tabIndex" in tab || typeof tab.setAttribute === "function") {
+        tab.tabIndex = selected ? 0 : -1;
+      }
+      tab.toggleAttribute?.("focusgroupstart", selected);
+    };
+    setTab(tabAws, active === "aws");
+    setTab(tabVoice, active === "voice");
+    if (panelAws) panelAws.hidden = active !== "aws";
+    if (panelVoice) panelVoice.hidden = active !== "voice";
+    if (resetBtn) resetBtn.hidden = active !== "aws";
+    if (active === "voice") {
+      const key = localStorage.getItem("api_key")?.trim();
+      if (key && this._voiceMarksLoadedKey !== key && document.getElementById("marks-dialog")?.open) {
+        this.loadInGameVoiceMarks();
+      }
+    }
+  }
+
+  async loadInGameVoiceMarks() {
+    const key = localStorage.getItem("api_key")?.trim();
+    const statusEl = document.getElementById("in-game-voice-status");
+    const searchEl = document.getElementById("in-game-voice-search");
+    const typeEl = document.getElementById("in-game-voice-type");
+    const filterEl = document.getElementById("in-game-voice-filter");
+    if (!key) return;
+    if (searchEl) searchEl.disabled = true;
+    if (typeEl) typeEl.disabled = true;
+    if (filterEl) filterEl.disabled = true;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Loading voice scores...";
+    }
+    try {
+      const data = await fetchVoiceMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
+      this._voiceMarksState = data;
+      this._voiceMarksLoadedKey = key;
+      if (searchEl) searchEl.disabled = false;
+      if (typeEl) typeEl.disabled = false;
+      if (filterEl) filterEl.disabled = false;
+      if (statusEl) {
+        statusEl.hidden = true;
+        statusEl.textContent = "";
+      }
+      this.renderInGameVoiceMarks();
+    } catch (error) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = error?.message || "Unable to load voice scores.";
+      }
+    }
+  }
+
+  renderInGameVoiceMarks() {
+    const state = this._voiceMarksState;
+    if (!state) return;
+    const walletEl = document.getElementById("in-game-voice-wallet");
+    const summaryEl = document.getElementById("in-game-voice-summary");
+    const countEl = document.getElementById("in-game-voice-count");
+    const emptyEl = document.getElementById("in-game-voice-empty");
+    const wrapEl = document.getElementById("in-game-voice-table-wrap");
+    const tbody = document.getElementById("in-game-voice-body");
+    const legacyEl = document.getElementById("in-game-voice-legacy");
+    const legacyBody = document.getElementById("in-game-voice-legacy-body");
+    const query = document.getElementById("in-game-voice-search")?.value || "";
+    const taskType = document.getElementById("in-game-voice-type")?.value || "all";
+    const filter = document.getElementById("in-game-voice-filter")?.value || "all";
+
+    if (walletEl && state.wallet) {
+      walletEl.textContent = `MP: ${state.wallet.balance} / ${state.wallet.max} · Earned: ${state.wallet.earned} MP · Spent: ${state.wallet.spent} MP`;
+    }
+    const activities = Array.isArray(state.activities) ? state.activities : [];
+    const completed = activities.filter(a => a.completed).length;
+    if (summaryEl) {
+      summaryEl.textContent = `${completed} of ${activities.length} voice activities completed`;
+    }
+    const shown = filterVoiceActivities(activities, { query, filter, taskType });
+    if (countEl) {
+      countEl.textContent = `Showing ${shown.length} of ${activities.length} voice activities`;
+    }
+    if (emptyEl) {
+      emptyEl.textContent = activities.length
+        ? "No voice activities match your filters."
+        : "No voice activities available yet.";
+      emptyEl.hidden = shown.length > 0;
+    }
+    if (wrapEl) wrapEl.hidden = shown.length === 0;
+    if (tbody) {
+      tbody.replaceChildren?.();
+      for (const activity of shown) {
+        const d = describeVoiceActivity(activity);
+        const tr = document.createElement("tr");
+        const thActivity = document.createElement("th");
+        thActivity.scope = "row";
+        thActivity.textContent = d.activityName;
+        const makeCell = (label, text) => {
+          const td = document.createElement("td");
+          td.setAttribute?.("data-label", label);
+          td.textContent = text;
+          return td;
+        };
+        tr.append(
+          thActivity,
+          makeCell("Status", d.statusText),
+          makeCell("Grade", d.grades),
+          makeCell("Feedback", d.feedback),
+          makeCell("MP", d.reward),
+          makeCell("Completed", d.completedText),
+        );
+        tbody.appendChild(tr);
+      }
+    }
+    const services = Array.isArray(state.services) ? state.services : [];
+    const hasLegacy = services.some(s => s.completed);
+    if (legacyEl) legacyEl.hidden = !hasLegacy;
+    if (legacyBody && hasLegacy) {
+      legacyBody.replaceChildren?.();
+      for (const s of services) {
+        const tr = document.createElement("tr");
+        const th = document.createElement("th");
+        th.scope = "row";
+        th.textContent = s.label;
+        const tdStatus = document.createElement("td");
+        tdStatus.setAttribute?.("data-label", "Status");
+        tdStatus.textContent = s.completed ? "Completed (ungraded)" : "Not yet completed";
+        const tdTime = document.createElement("td");
+        tdTime.setAttribute?.("data-label", "Completed");
+        tdTime.textContent = s.completed ? formatVoiceMarkDate(s.completedAt) : "-";
+        tr.append(th, tdStatus, tdTime);
+        legacyBody.appendChild(tr);
+      }
+    }
+  }
+
+  _resolveReportUrl(raw) {
+    const direct = this._safeHttpUrl?.(raw) || _accountSafeHttpUrl?.(raw) || "";
+    if (direct) return direct;
+    if (typeof raw === "string" && (raw.startsWith("./") || raw.startsWith("/"))) {
+      try {
+        const base = typeof globalThis.location?.href === "string" ? globalThis.location.href : "https://example.invalid/";
+        const resolved = new URL(raw, base);
+        if (["https:", "http:"].includes(resolved.protocol)) return resolved.href;
+      } catch {}
+    }
+    return "";
+  }
+
+  openReportDialog(url, title = "Grading Report", eyebrow = "TEST REPORT") {
+    const safeUrl = this._resolveReportUrl(url);
+    if (!safeUrl) return false;
+    this.guard?.release?.();
+    if (this.dodge) this.dodge.remaining = 0;
+    if (this.player) {
+      const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
+      Object.keys(keys).forEach(k => { keys[k] = false; });
+    }
+    const dialog = document.getElementById("report-dialog");
+    const eyebrowEl = document.getElementById("report-dialog-eyebrow");
+    const titleEl = document.getElementById("report-dialog-title");
+    const statusEl = document.getElementById("report-status");
+    const frame = document.getElementById("report-frame");
+    this._activeReportUrl = safeUrl;
+    if (eyebrowEl) eyebrowEl.textContent = eyebrow;
+    if (titleEl) titleEl.textContent = title;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Loading report inside game...";
+    }
+    if (frame) frame.src = safeUrl;
+    if (dialog && !dialog.open) dialog.showModal();
+    return true;
   }
 
   async loadInGameMarks() {
@@ -2652,18 +2982,22 @@ class Game {
       const sourceWrap = document.getElementById("marks-source-wrap");
       const sourceSelect = document.getElementById("marks-source-select");
       if (sourceWrap && sourceSelect) {
-        if (sources.length > 0) {
+        if (sources.length > 1) {
           sourceSelect.replaceChildren?.();
+          const allOpt = document.createElement("option");
+          allOpt.value = "ALL";
+          allOpt.textContent = "All Lab Packs";
+          sourceSelect.appendChild(allOpt);
           for (const s of sources) {
             const opt = document.createElement("option");
             opt.value = s.id;
             opt.textContent = s.label || s.id;
             sourceSelect.appendChild(opt);
           }
-          const active = sources.some(s => s.id === this.api?.game) ? this.api.game : sources[0].id;
-          sourceSelect.value = active;
-          sourceWrap.hidden = sources.length <= 1;
+          sourceSelect.value = "ALL";
+          sourceWrap.hidden = false;
         } else {
+          sourceSelect.replaceChildren?.();
           sourceWrap.hidden = true;
         }
       }
@@ -2688,12 +3022,14 @@ class Game {
   renderInGameMarks() {
     const state = this._marksState || { passed: [], lastFailed: null, sources: [] };
     const sourceSelect = document.getElementById("marks-source-select");
-    const selectedSource = sourceSelect?.value || this.api?.game || "";
-    const filtered = filterMarksBySource(state.passed, selectedSource, state.sources);
+    const selectedSource = sourceSelect?.value || "ALL";
+    const filtered = selectedSource === "ALL"
+      ? (Array.isArray(state.passed) ? state.passed : [])
+      : filterMarksBySource(state.passed, selectedSource, state.sources);
     const totalMarks = filtered.reduce((sum, item) => sum + (Number(item?.mark) || 0), 0);
     const summaryEl = document.getElementById("marks-summary");
     if (summaryEl) {
-      summaryEl.textContent = `Passed missions: ${filtered.length} · Total marks: ${totalMarks}`;
+      summaryEl.textContent = `${filtered.length} passed · ${totalMarks} total marks`;
     }
 
     const failCard = document.getElementById("marks-last-failed");
@@ -2722,27 +3058,45 @@ class Game {
     if (tbody) {
       tbody.replaceChildren?.();
       for (const item of filtered) {
+        const rawName = String(item?.test || "");
+        const parts = rawName.split(":");
+        const packName = parts[0] === "stateful" && parts.length >= 3 ? parts[1] : "classic";
+        const displayTask = (parts[0] === "stateful" && parts.length >= 3 ? parts.slice(2).join(":") : rawName)
+          .replace(/_/g, " ");
+
         const tr = document.createElement("tr");
         const tdTask = document.createElement("th");
         tdTask.scope = "row";
-        tdTask.textContent = String(item?.test || "");
+        tdTask.textContent = displayTask;
+        const tdPack = document.createElement("td");
+        tdPack.setAttribute?.("data-label", "Pack");
+        const packTag = document.createElement("span");
+        packTag.className = "marks-pack-tag";
+        packTag.textContent = packName;
+        tdPack.appendChild(packTag);
         const tdMark = document.createElement("td");
+        tdMark.setAttribute?.("data-label", "Marks");
         tdMark.textContent = String(item?.mark ?? 0);
         const tdTime = document.createElement("td");
+        tdTime.setAttribute?.("data-label", "Time");
         tdTime.textContent = String(item?.time || "");
         const tdLog = document.createElement("td");
+        tdLog.setAttribute?.("data-label", "Report");
         const safeUrl = _accountSafeHttpUrl(item?.logUrl);
         if (safeUrl) {
           const a = document.createElement("a");
           a.href = safeUrl;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.textContent = "S3 Report";
+          a.className = "report-link-btn";
+          a.textContent = "View Report";
+          a.onclick = event => {
+            event?.preventDefault?.();
+            this.openReportDialog?.(safeUrl, `${displayTask} — Report`);
+          };
           tdLog.appendChild(a);
         } else {
           tdLog.textContent = "-";
         }
-        tr.append(tdTask, tdMark, tdTime, tdLog);
+        tr.append(tdTask, tdPack, tdMark, tdTime, tdLog);
         tbody.appendChild(tr);
       }
     }
@@ -3309,7 +3663,7 @@ class Game {
       this.renderer.render(this.scene, this.camera);
       return;
     }
-    if (document.getElementById("marks-dialog")?.open) {
+    if (document.getElementById("marks-dialog")?.open || document.getElementById("report-dialog")?.open) {
       this.clock.getDelta();
       this.renderer.render(this.scene, this.camera);
       return;

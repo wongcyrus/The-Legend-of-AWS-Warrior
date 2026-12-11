@@ -1,6 +1,116 @@
 import { baseUrl } from "../src/constant.js";
 import { validWallet } from "./magic.js?v=20261028-voice-mp-1";
 
+export function formatVoiceMarkDate(value) {
+  return Number.isFinite(value) && value > 0
+    ? new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Hong_Kong",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(value * 1000))
+    : "-";
+}
+
+export function describeVoiceActivity(activity) {
+  const graded = Number.isFinite(activity.bestScore) || Number.isFinite(activity.latestScore);
+  const attempted = graded;
+  const grades = graded
+    ? `Best: ${activity.bestScore ?? "-"} / 100; latest: ${activity.latestScore ?? "-"} / 100`
+    : activity.completed ? "Ungraded participation" : "Not graded";
+  const reward = activity.mpAwarded != null && graded
+    ? `${activity.mpAwarded} MP`
+    : activity.completed && !graded ? "No graded reward recorded" : "-";
+  const type = activity.type ?? "read_aloud";
+  const isQa = type === "question_answer";
+  const qaTitle = activity.title || activity.questionId;
+  const activityName = isQa
+    ? `${activity.label} - ${qaTitle ? `Q&A: ${qaTitle}` : "Q&A"}${activity.available === false ? " (unavailable)" : ""}`
+    : `${activity.label} - Read aloud`;
+  const statusText = activity.completed
+    ? isQa && activity.exhausted ? "Completed (service Q&A exhausted)"
+      : isQa && activity.exhausted === false ? "Completed (more Q&A available)"
+      : "Completed"
+    : graded ? "In progress"
+    : isQa ? "Not yet answered (Q&A available)" : "Not yet completed";
+  return {
+    type,
+    attempted,
+    graded,
+    activityName,
+    statusText,
+    grades,
+    reward,
+    feedback: activity.feedback || "-",
+    completedText: activity.completed ? formatVoiceMarkDate(activity.completedAt) : "-",
+  };
+}
+
+export function filterVoiceActivities(activities, { query = "", filter = "all", taskType = "all" } = {}) {
+  const normalizedQuery = String(query || "").trim().toLowerCase();
+  return (Array.isArray(activities) ? activities : []).filter(activity => {
+    const attempted = Number.isFinite(activity.bestScore) || Number.isFinite(activity.latestScore);
+    const matchesFilter = filter === "attempted" ? attempted
+      : filter === "passed" ? activity.completed
+      : filter === "needs-retry" ? attempted && !activity.completed
+      : filter === "not-started" ? !activity.completed && !attempted
+      : true;
+    const matchesType = taskType === "all" || (activity.type ?? "read_aloud") === taskType;
+    const matchesQuery = !normalizedQuery ||
+      activity.label.toLowerCase().includes(normalizedQuery) ||
+      (activity.title ?? "").toLowerCase().includes(normalizedQuery) ||
+      activity.serviceId.toLowerCase().includes(normalizedQuery);
+    return matchesFilter && matchesType && matchesQuery;
+  });
+}
+
+export async function fetchVoiceMarksData({
+  baseUrl: targetBaseUrl = baseUrl,
+  apiKey,
+  fetcher = (...args) => globalThis.fetch(...args),
+} = {}) {
+  const response = await fetcher(new URL("voice/completions", targetBaseUrl), {
+    headers: { "x-api-key": apiKey },
+    cache: "no-store",
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 401 || response.status === 403
+        ? "Your API key was rejected. Check that you entered the same key as the game."
+        : "Could not load voice marks. Please try again.",
+    );
+  }
+  const data = await response.json();
+  const scoreValid = score => score == null || (Number.isFinite(score) && score >= 0 && score <= 100);
+  if (
+    !validWallet(data.wallet) ||
+    !Array.isArray(data.activities) ||
+    data.activities.some(activity =>
+      typeof activity.activityId !== "string" ||
+      typeof activity.serviceId !== "string" ||
+      typeof activity.label !== "string" ||
+      (activity.type !== undefined && !["read_aloud", "question_answer"].includes(activity.type)) ||
+      (activity.title !== undefined && typeof activity.title !== "string") ||
+      !Number.isInteger(activity.round) || activity.round < 1 ||
+      typeof activity.completed !== "boolean" ||
+      !scoreValid(activity.bestScore) || !scoreValid(activity.latestScore) ||
+      (activity.feedback != null && typeof activity.feedback !== "string") ||
+      (activity.mpAwarded != null && (!Number.isSafeInteger(activity.mpAwarded) || activity.mpAwarded < 0)) ||
+      (activity.completed && (!Number.isFinite(activity.completedAt) || activity.completedAt <= 0))
+    ) ||
+    !Array.isArray(data.services) ||
+    data.services.length !== 6 ||
+    data.services.some(service =>
+      typeof service.label !== "string" ||
+      typeof service.completed !== "boolean" ||
+      (service.completed && (!Number.isFinite(service.completedAt) || service.completedAt <= 0))
+    )
+  ) {
+    throw new Error("The server returned an invalid result. Please check again.");
+  }
+  return { wallet: data.wallet, services: data.services, activities: data.activities };
+}
+
 export function bindVoiceMarks({ document = globalThis.document, storage = globalThis.localStorage,
   fetcher = (...args) => globalThis.fetch(...args), eventTarget = globalThis } = {}) {
   const get = id => document.getElementById(id);
@@ -34,17 +144,11 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
   const renderActivities = () => {
     if (loadedKey === null) return;
     if (key.value.trim() !== loadedKey) { clear(); return; }
-    const query = search.value.trim().toLowerCase();
-    const shown = cachedActivities.filter(({ activity }) => {
-      const attempted = Number.isFinite(activity.bestScore) || Number.isFinite(activity.latestScore);
-      const matchesFilter = filter.value === "attempted" ? attempted :
-        filter.value === "passed" ? activity.completed :
-        filter.value === "needs-retry" ? attempted && !activity.completed :
-        filter.value === "not-started" ? !activity.completed && !attempted : true;
-      return matchesFilter && (taskType.value === "all" || (activity.type ?? "read_aloud") === taskType.value) &&
-        (activity.label.toLowerCase().includes(query) || (activity.title ?? "").toLowerCase().includes(query) ||
-        activity.serviceId.toLowerCase().includes(query));
-    });
+    const matching = new Set(filterVoiceActivities(
+      cachedActivities.map(item => item.activity),
+      { query: search.value, filter: filter.value, taskType: taskType.value },
+    ));
+    const shown = cachedActivities.filter(({ activity }) => matching.has(activity));
     get("voice-marks-activities").replaceChildren(...shown.map(({ row }) => row));
     count.textContent = `Showing ${shown.length} of ${cachedActivities.length} voice activities`;
     empty.textContent = cachedActivities.length
@@ -71,35 +175,8 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
     button.disabled = true;
     status.textContent = "Checking saved grades and MP...";
     try {
-      const response = await fetcher(new URL("voice/completions", baseUrl), {
-        headers: { "x-api-key": apiKey }, cache: "no-store", signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok) throw new Error(response.status === 401 || response.status === 403
-        ? "Your API key was rejected. Check that you entered the same key as the game."
-        : "Could not load voice marks. Please try again.");
-      const data = await response.json();
+      const data = await fetchVoiceMarksData({ baseUrl, apiKey, fetcher });
       if (request !== revision || key.value.trim() !== apiKey) return;
-      const scoreValid = score => score == null || (Number.isFinite(score) && score >= 0 && score <= 100);
-      if (!validWallet(data.wallet) || !Array.isArray(data.activities) ||
-          data.activities.some(activity => typeof activity.activityId !== "string" ||
-            typeof activity.serviceId !== "string" || typeof activity.label !== "string" ||
-            (activity.type !== undefined && !["read_aloud", "question_answer"].includes(activity.type)) ||
-            (activity.title !== undefined && typeof activity.title !== "string") ||
-            !Number.isInteger(activity.round) || activity.round < 1 ||
-            typeof activity.completed !== "boolean" ||
-            !scoreValid(activity.bestScore) || !scoreValid(activity.latestScore) ||
-            (activity.feedback != null && typeof activity.feedback !== "string") ||
-            (activity.mpAwarded != null && (!Number.isSafeInteger(activity.mpAwarded) || activity.mpAwarded < 0)) ||
-            (activity.completed && (!Number.isFinite(activity.completedAt) || activity.completedAt <= 0))) ||
-          !Array.isArray(data.services) || data.services.length !== 6 ||
-          data.services.some(service => typeof service.label !== "string" ||
-            typeof service.completed !== "boolean" || (service.completed &&
-            (!Number.isFinite(service.completedAt) || service.completedAt <= 0)))) {
-        throw new Error("The server returned an invalid result. Please check again.");
-      }
-      const date = value => Number.isFinite(value) && value > 0 ? new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Hong_Kong", dateStyle: "medium", timeStyle: "short",
-      }).format(new Date(value * 1000)) : "-";
       const makeRow = (values, labels) => {
         const row = document.createElement("tr");
         for (const [index, text] of values.entries()) {
@@ -112,30 +189,14 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
       };
       const rows = data.services.map(service => makeRow([
         service.label, service.completed ? "Completed (ungraded participation)" : "Not yet completed",
-        service.completed ? date(service.completedAt) : "-",
+        service.completed ? formatVoiceMarkDate(service.completedAt) : "-",
       ]));
       cachedActivities = data.activities.map(activity => {
-        const graded = Number.isFinite(activity.bestScore) || Number.isFinite(activity.latestScore);
-        const grades = graded
-          ? `Best: ${activity.bestScore ?? "-"} / 100; latest: ${activity.latestScore ?? "-"} / 100`
-          : activity.completed ? "Ungraded participation" : "Not graded";
-        const reward = activity.mpAwarded != null && graded ? `${activity.mpAwarded} MP` :
-          activity.completed && !graded ? "No graded reward recorded" : "-";
-        const isQa = activity.type === "question_answer";
-        const qaTitle = activity.title || activity.questionId;
-        const activityName = isQa
-          ? `${activity.label} - ${qaTitle ? `Q&A: ${qaTitle}` : "Q&A"}${activity.available === false ? " (unavailable)" : ""}`
-          : `${activity.label} - Read aloud`;
-        const statusText = activity.completed
-          ? isQa && activity.exhausted ? "Completed (service Q&A exhausted)"
-            : isQa && activity.exhausted === false ? "Completed (more Q&A available)"
-            : "Completed"
-          : graded ? "In progress"
-          : isQa ? "Not yet answered (Q&A available)" : "Not yet completed";
+        const d = describeVoiceActivity(activity);
         const row = makeRow([
-          activityName, String(activity.round),
-          statusText,
-          grades, activity.feedback || "-", reward, activity.completed ? date(activity.completedAt) : "-",
+          d.activityName, String(activity.round),
+          d.statusText,
+          d.grades, d.feedback, d.reward, d.completedText,
         ], ["Activity", "Round", "Status", "Grade", "Feedback", "MP awarded", "Completed (Hong Kong)"]);
         return { activity, row };
       });

@@ -45,14 +45,13 @@ const marks = () => ({
   ],
 });
 
-test("marks open separately without replacing the active game tab", () => {
+test("voice scores open inside the in-game My Marks modal tab while standalone voice-marks.html remains intact", () => {
   const game = readFileSync(new URL("../game-v2.html", import.meta.url), "utf8");
   const marks = readFileSync(new URL("../voice-marks.html", import.meta.url), "utf8");
-  const link = game.match(/<a\b[^>]*href="\.\/voice-marks\.html"[^>]*>/)?.[0];
-  assert.ok(link);
-  assert.match(link, /target="_blank"/);
-  assert.match(link, /rel="noopener noreferrer"/);
-  assert.match(link, /aria-label="Voice marks \(opens in a new tab\)"/);
+  assert.doesNotMatch(game, /href="\.\/voice-marks\.html"/);
+  assert.match(game, /id="marks-dialog"[^>]*closedby="any"/);
+  assert.match(game, /id="marks-tab-voice"[^>]*role="tab"[^>]*>Voice Scores<\/button>/);
+  assert.match(game, /id="marks-panel-voice"[^>]*role="tabpanel"/);
   assert.match(marks, /close this tab or switch back to your game tab/);
 });
 

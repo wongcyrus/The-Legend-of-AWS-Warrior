@@ -29,7 +29,7 @@ export function safeHttpUrl(raw) {
 
 export function filterMarksBySource(results, sourceId, sources = []) {
   const list = Array.isArray(results) ? results : [];
-  if (!sourceId || !Array.isArray(sources) || sources.length === 0) {
+  if (!sourceId || sourceId === "ALL" || !Array.isArray(sources) || sources.length === 0) {
     return list;
   }
   return list.filter(result => String(result?.test || "").startsWith(`stateful:${sourceId}:`));

@@ -11,6 +11,11 @@ import {
   resetStudentMarks,
   safeHttpUrl,
 } from '../v2/account-api.js';
+import {
+  formatVoiceMarkDate,
+  describeVoiceActivity,
+  filterVoiceActivities,
+} from '../v2/voice-marks.js';
 
 function storage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -123,11 +128,20 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     textContent: '',
     value: '',
     href: '',
+    src: '',
+    tabIndex: 0,
+    ariaSelected: 'false',
+    attributes: {},
     children: [],
     classList: {
       set: new Set(),
       toggle(c, f) { if (f === undefined) { this.set.has(c) ? this.set.delete(c) : this.set.add(c); } else if (f) this.set.add(c); else this.set.delete(c); },
       contains(c) { return this.set.has(c); },
+    },
+    setAttribute(name, val) { this.attributes[name] = val; },
+    toggleAttribute(name, force) {
+      if (force) this.attributes[name] = '';
+      else delete this.attributes[name];
     },
     replaceChildren(...nodes) { this.children = nodes; },
     appendChild(node) { this.children.push(node); return node; },
@@ -142,12 +156,19 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     'key-button': makeEl(),
     'cancel-key': makeEl(),
     'save-key-submit': makeEl(),
+    'grader-mode-picker': makeEl({ hidden: true }),
+    'grader-source-group': makeEl({ hidden: true }),
+    'grader-source': { ...makeEl(), options: [] },
     'api-key': makeEl({ value: 'student-key' }),
     'aws-credentials': makeEl({ value: '' }),
     'aws-credentials-status': makeEl({ hidden: true }),
     'conversation-button': makeEl(),
     'task-dialog': { ...makeEl(), open: false, showModal() { this.open = true; }, close() { this.open = false; } },
     'marks-dialog': { ...makeEl(), open: false, showModal() { this.open = true; }, close() { this.open = false; } },
+    'marks-tab-aws': makeEl({ id: 'marks-tab-aws', ariaSelected: 'true' }),
+    'marks-tab-voice': makeEl({ id: 'marks-tab-voice', ariaSelected: 'false' }),
+    'marks-panel-aws': makeEl({ hidden: false }),
+    'marks-panel-voice': makeEl({ hidden: true }),
     'marks-status': makeEl(),
     'marks-summary': makeEl(),
     'marks-source-wrap': makeEl(),
@@ -160,6 +181,23 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     'marks-passed-body': makeEl(),
     'marks-refresh': makeEl(),
     'marks-reset': makeEl(),
+    'in-game-voice-status': makeEl({ hidden: true }),
+    'in-game-voice-search': makeEl({ value: '' }),
+    'in-game-voice-type': makeEl({ value: 'all' }),
+    'in-game-voice-filter': makeEl({ value: 'all' }),
+    'in-game-voice-wallet': makeEl(),
+    'in-game-voice-summary': makeEl(),
+    'in-game-voice-count': makeEl(),
+    'in-game-voice-empty': makeEl({ hidden: true }),
+    'in-game-voice-table-wrap': makeEl({ hidden: true }),
+    'in-game-voice-body': makeEl(),
+    'in-game-voice-legacy': makeEl({ hidden: true }),
+    'in-game-voice-legacy-body': makeEl(),
+    'report-dialog': { ...makeEl(), open: false, showModal() { this.open = true; }, close() { this.open = false; } },
+    'report-dialog-eyebrow': makeEl(),
+    'report-dialog-title': makeEl(),
+    'report-status': makeEl({ hidden: true }),
+    'report-frame': makeEl(),
   };
 
   const document = {
@@ -168,11 +206,13 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
   };
 
   let saveCalls = 0;
+  let voiceFetchCalls = 0;
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
     localStorage: local,
     sessionStorage: sess,
     document,
+    URL,
     window: { dispatchEvent() {} },
     Event: class {},
     baseUrl: 'https://example.com/Prod/',
@@ -186,32 +226,97 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
       return 'AWS account linked: 123456789012';
     },
     fetchMarksData: async () => ({
-      passed: [{ test: 'stateful:sample:001_sqs', mark: 25, time: '2026-12-11', logUrl: 'https://s3.example/p.html' }],
+      passed: [
+        { test: 'stateful:sample:001_sqs', mark: 25, time: '2026-12-11', logUrl: 'https://s3.example/p.html' },
+        { test: 'stateful:game01:104_secretsmanager', mark: 40, time: '2026-12-11', logUrl: 'https://s3.example/g1.html' },
+      ],
       lastFailed: { test: 'stateful:sample:002_s3', time: '2026-12-11', logUrl: 'https://s3.example/f.html' },
     }),
+    fetchVoiceMarksData: async () => {
+      voiceFetchCalls++;
+      return {
+        wallet: { balance: 35, max: 100, earned: 40, spent: 5, revision: 2 },
+        services: ['Amazon S3', 'Amazon EC2', 'AWS IAM', 'Amazon VPC', 'AWS Lambda', 'Amazon DynamoDB'].map((label, i) => ({
+          label,
+          completed: i === 0,
+          completedAt: i === 0 ? 1793191336 : null,
+        })),
+        activities: [
+          { activityId: 's3-1', serviceId: 's3', label: 'Amazon S3', round: 1, completed: true, bestScore: 92, latestScore: 92, feedback: 'Great explanation.', mpAwarded: 15, completedAt: 1793191336 },
+          { activityId: 'qa:ec2:size', serviceId: 'ec2', label: 'Amazon EC2', type: 'question_answer', title: 'Right-sizing', round: 1, completed: false, bestScore: 45, latestScore: 45, feedback: 'Mention t4g.', mpAwarded: 0, completedAt: null, available: true, exhausted: false },
+        ],
+      };
+    },
+    formatVoiceMarkDate,
+    describeVoiceActivity,
+    filterVoiceActivities,
     filterMarksBySource,
     _accountSafeHttpUrl: safeHttpUrl,
   });
 
+  const setSources = [];
   const game = {
     api: {
       baseUrl: 'https://example.com/Prod/',
       game: 'sample',
-      graderOptions: { backends: [{ id: 'python', sources: [{ id: 'sample', label: 'Sample Pack' }] }] },
+      setSource: opts => { setSources.push(opts.source); game.api.game = opts.source; },
+      fetchGraderOptions: async () => ({
+        backends: [{
+          id: 'python',
+          sources: [
+            { id: 'sample', label: 'AWS Sample Pack' },
+            { id: 'game01', label: 'AWS Fundamentals (game01)' },
+          ],
+        }],
+        defaultSource: 'sample',
+      }),
+      graderOptions: {
+        backends: [{
+          id: 'python',
+          sources: [
+            { id: 'sample', label: 'AWS Sample Pack' },
+            { id: 'game01', label: 'AWS Fundamentals (game01)' },
+          ],
+        }],
+      },
     },
     guard: { release() {} },
     dodge: { remaining: 0 },
     status: () => {},
     refreshVoiceWallet: () => {},
+    refreshGraderModePicker: async overrideKey => {
+      const opts = await game.api.fetchGraderOptions(overrideKey);
+      const srcs = opts.backends[0].sources;
+      els['grader-source'].options = srcs.map(s => ({ value: s.id }));
+      els['grader-source'].value = 'sample';
+      els['grader-mode-picker'].hidden = false;
+      els['grader-source-group'].hidden = false;
+      return srcs;
+    },
     updateKeyButtonState: Game.prototype.updateKeyButtonState,
+    selectMarksTab: Game.prototype.selectMarksTab,
     loadInGameMarks: Game.prototype.loadInGameMarks,
     renderInGameMarks: Game.prototype.renderInGameMarks,
+    loadInGameVoiceMarks: Game.prototype.loadInGameVoiceMarks,
+    renderInGameVoiceMarks: Game.prototype.renderInGameVoiceMarks,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+    _resolveReportUrl: Game.prototype._resolveReportUrl,
+    openReportDialog: Game.prototype.openReportDialog,
   };
 
-  // 1. Key-only save closes dialog without calling /awsaccount
+  // 1a. When multiple Lab Packs exist and none is saved yet, first Save pauses to let student pick Lab Pack
+  assert.equal(await Game.prototype.submitKeyDialog.call(game), false);
+  assert.equal(keyDialog.open, true);
+  assert.equal(els['grader-mode-picker'].hidden, false);
+  assert.match(els['aws-credentials-status'].textContent, /Choose your Lab Pack/);
+
+  // 1b. Student picks game01 and clicks Save -> saves game01 and closes dialog cleanly
+  els['grader-source'].value = 'game01';
   assert.equal(await Game.prototype.submitKeyDialog.call(game), true);
   assert.equal(saveCalls, 0);
   assert.equal(local.getItem('api_key'), 'student-key');
+  assert.equal(local.getItem('aws-warrior:python-source'), 'game01');
+  assert.equal(setSources.at(-1), 'game01');
   assert.equal(keyDialog.open, false);
 
   // 2. Incomplete credentials keep dialog open and show error
@@ -229,11 +334,45 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
   assert.equal(els['aws-credentials'].value, '');
   assert.equal(keyDialog.open, false);
 
+  // 4. My Marks defaults to AWS Labs ("ALL" Lab Packs) and supports clicking report links inside #report-dialog
   await Game.prototype.openMarksDialog.call(game);
   assert.equal(els['marks-dialog'].open, true);
-  assert.match(els['marks-summary'].textContent, /Passed missions: 1 · Total marks: 25/);
+  assert.equal(els['marks-source-select'].value, 'ALL');
+  assert.match(els['marks-summary'].textContent, /2 passed · 65 total marks/);
   assert.equal(els['marks-last-failed'].hidden, false);
-  assert.equal(els['marks-passed-body'].children.length, 1);
+  assert.equal(els['marks-passed-body'].children.length, 2);
+  assert.equal(els['marks-reset'].hidden, false);
+
+  // Clicking a table row's S3 report opens in-game #report-dialog without opening a new tab
+  const firstRowReportLink = els['marks-passed-body'].children[0].children[4].children[0];
+  assert.equal(firstRowReportLink.target, undefined);
+  let prevented = false;
+  firstRowReportLink.onclick({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(els['report-dialog'].open, true);
+  assert.equal(els['report-frame'].src, 'https://s3.example/p.html');
+
+  // Unsafe javascript: report URLs are rejected
+  assert.equal(Game.prototype.openReportDialog.call(game, 'javascript:alert(1)', 'Bad'), false);
+
+  // 5. Switching to Voice Scores tab loads voice scores, hides Reset Marks, and supports local filtering
+  Game.prototype.selectMarksTab.call(game, 'voice');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(voiceFetchCalls, 1);
+  assert.equal(els['marks-panel-aws'].hidden, true);
+  assert.equal(els['marks-panel-voice'].hidden, false);
+  assert.equal(els['marks-reset'].hidden, true);
+  assert.match(els['in-game-voice-wallet'].textContent, /MP: 35 \/ 100/);
+  assert.equal(els['in-game-voice-body'].children.length, 2);
+
+  els['in-game-voice-type'].value = 'question_answer';
+  Game.prototype.renderInGameVoiceMarks.call(game);
+  assert.equal(els['in-game-voice-body'].children.length, 1);
+
+  Game.prototype.selectMarksTab.call(game, 'aws');
+  assert.equal(els['marks-panel-aws'].hidden, false);
+  assert.equal(els['marks-panel-voice'].hidden, true);
+  assert.equal(els['marks-reset'].hidden, false);
 });
 
 test('standalone index.html, marks.html, and tasks.html wire up module entry points without CRA dependencies', () => {
@@ -241,21 +380,41 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   const marksHtml = readFileSync(new URL('../marks.html', import.meta.url), 'utf8');
   const tasksHtml = readFileSync(new URL('../tasks.html', import.meta.url), 'utf8');
   const gameV2Html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const styleCss = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
 
   assert.match(indexHtml, /\/marks/);
   assert.match(indexHtml, /\/playground/);
   assert.match(indexHtml, /examMode \? "\.\/tasks\.html" : "\.\/game-v2\.html"/);
   assert.match(marksHtml, /src="\.\/v2\/marks-page\.js\?v=[^"]+"/);
   assert.match(tasksHtml, /src="\.\/v2\/tasks-page\.js\?v=[^"]+"/);
-  assert.match(gameV2Html, /id="marks-button"[^>]*>AWS Lab Marks</);
+  assert.match(gameV2Html, /id="marks-button"[^>]*>My Marks</);
   assert.match(gameV2Html, /id="key-button"[^>]*>Account &amp; Keys</);
   assert.match(gameV2Html, /id="sound-button"[^>]*>Sound: On</);
-  assert.match(gameV2Html, /Voice Scores<\/a>/);
   assert.match(gameV2Html, /id="marks-dialog"/);
+  assert.match(gameV2Html, /id="marks-tab-aws"/);
+  assert.match(gameV2Html, /id="marks-tab-voice"/);
+  assert.match(gameV2Html, /id="report-dialog"[^>]*closedby="any"/);
+  assert.match(gameV2Html, /id="report-frame"[^>]*sandbox="allow-scripts"/);
+  assert.doesNotMatch(gameV2Html, /AWS PROJECT MARKS/);
+  assert.doesNotMatch(gameV2Html, /Open in Tab/);
+  assert.doesNotMatch(gameV2Html, /id="marks-refresh"/);
   assert.match(gameV2Html, /id="aws-credentials"/);
   assert.match(gameV2Html, /id="save-key-submit"[^>]*>Save</);
   assert.doesNotMatch(gameV2Html, /id="save-aws-credentials"/);
   assert.match(gameV2Html, /href="\.\/tasks\.html"/);
+
+  // Only external third-party links (AWS docs and Kenney/CC0) may open in a new tab
+  const blankLinks = [...gameV2Html.matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)].map(m => m[0]);
+  assert.equal(blankLinks.length, 2);
+  assert.ok(blankLinks.some(tag => /id="service-source"/.test(tag)));
+  assert.ok(blankLinks.some(tag => /kenney\.nl/.test(tag)));
+
+  // Modern CSS dialog scroll containment and single-scroll modal layout
+  assert.match(styleCss, /dialog:modal\s*\{\s*overscroll-behavior:\s*contain/);
+  assert.match(styleCss, /dialog::backdrop\s*\{[^}]*overflow:\s*hidden;\s*overscroll-behavior:\s*contain/);
+  assert.match(styleCss, /\.task-dialog\[open\]\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(styleCss, /\.report-dialog\[open\]\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(styleCss, /@container\s*\(width < 700px\)/);
 });
 
 test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_key is absent and updateKeyButtonState reflects state', () => {

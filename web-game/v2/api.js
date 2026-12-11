@@ -61,11 +61,11 @@ export class GameApi {
     this.setSource(options);
   }
 
-  async fetchGraderOptions() {
-    const key = this.keys.getItem("api_key")?.trim();
+  async fetchGraderOptions(apiKeyOverride = "") {
+    const key = (apiKeyOverride || this.keys.getItem("api_key") || "").trim();
     if (!key) return null;
     try {
-      const data = await this.request("grader-options", {}, 15000);
+      const data = await this.request("grader-options", {}, 15000, apiKeyOverride);
       if (!data || !Array.isArray(data.backends)) return null;
       this.graderOptions = data;
       const pyBackend = data.backends.find(b => b.id === "python");
@@ -74,8 +74,9 @@ export class GameApi {
           this.wsUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${pyBackend.wsPath}`;
         }
         const sourceIds = (pyBackend.sources || []).map(s => s.id);
-        if (sourceIds.length > 0 && !sourceIds.includes(this.game)) {
-          this.setSource({ source: data.defaultSource || sourceIds[0] });
+        const savedSource = this.keys.getItem(SOURCE_KEY)?.trim() || "";
+        if (sourceIds.length > 0 && ((savedSource && !sourceIds.includes(this.game)) || sourceIds.length === 1)) {
+          this.setSource({ source: sourceIds.includes(data.defaultSource) ? data.defaultSource : sourceIds[0] });
         }
       }
       return data;
@@ -104,8 +105,8 @@ export class GameApi {
     }
   }
 
-  async request(controller, parameters, timeout = 20000) {
-    const key = this.keys.getItem("api_key")?.trim();
+  async request(controller, parameters, timeout = 20000, apiKeyOverride = "") {
+    const key = (apiKeyOverride || this.keys.getItem("api_key") || "").trim();
     if (!key) throw new Error("Set your API key to talk to a guide and start grading.");
     const url = new URL(controller, this.baseUrl);
     for (const [name, value] of Object.entries(parameters)) url.searchParams.set(name, value);

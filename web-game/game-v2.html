@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261211-offline-cache-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-ui-1">
   <script type="importmap">
     {
       "imports": {
@@ -31,8 +31,7 @@
       <div><span class="eyebrow">THE LEGEND OF</span><h1><img class="aws-title-logo" src="./resources/branding/aws-logo.webp" alt="AWS" width="400" height="360"> Warrior <span>V2</span></h1></div>
     </div>
     <nav aria-label="Game navigation">
-      <button id="marks-button" type="button" aria-haspopup="dialog" title="View your passed AWS lab tasks, scores, and error logs">AWS Lab Marks</button>
-      <a href="./voice-marks.html" target="_blank" rel="noopener noreferrer" aria-label="Voice marks (opens in a new tab)" title="View Voice Practice scores and MP history (opens in a new tab)">Voice Scores</a>
+      <button id="marks-button" type="button" aria-haspopup="dialog" title="View your AWS lab marks, voice practice scores, and test reports">My Marks</button>
       <button id="manual-button" type="button" aria-haspopup="dialog" aria-label="Combat manual / 戰鬥手冊" title="Combat manual / 戰鬥手冊">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <path d="M12 5C9 3 5 3 2 4v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1Z"/>
@@ -61,7 +60,7 @@
     <div class="mission-result-actions">
       <button id="mission-result-notify" type="button" class="mission-banner-btn is-secondary" hidden>Notify me</button>
       <button id="mission-result-open" type="button" class="mission-banner-btn" hidden>Open details</button>
-      <a id="mission-result-link" class="mission-banner-btn is-secondary" target="_blank" rel="noopener noreferrer" hidden>View log</a>
+      <a id="mission-result-link" class="mission-banner-btn is-secondary" hidden>View log</a>
       <button id="mission-result-close" type="button" class="mission-banner-close" aria-label="Dismiss grading notification">&times;</button>
     </div>
   </div>
@@ -77,7 +76,7 @@
       <button id="last-result-pill" type="button" class="last-result-pill" hidden></button>
     </div>
     <p id="status" role="status" aria-live="polite">Set your API key to connect chat and quest grading. You can explore without a key.</p>
-    <a id="result-link" target="_blank" rel="noopener noreferrer" hidden>View test log</a>
+    <a id="result-link" hidden>View test log</a>
   </aside>
   <aside class="v2-ui minimap"><canvas id="map" width="200" height="200" aria-label="Map of the village, forest, lake and ruins"></canvas><span id="map-label">THE CLOUDLANDS &middot; N &uarr;</span></aside>
   <div class="v2-ui player-hud">
@@ -103,7 +102,7 @@
     <p id="explore-hint" hidden></p>
   </div>
   <footer class="v2-ui controls"><span><kbd>W A S D</kbd> Move &amp; turn</span><span><kbd>Shift</kbd> Run</span><span data-control-action="attack" role="button" tabindex="0" title="Click or press Space to attack"><kbd>Space</kbd> Attack</span><span data-control-action="magic" role="button" tabindex="0" title="Click or press X to cast selected Cloud Arts"><kbd>X</kbd> Magic</span><span><kbd>3-7</kbd> Arts</span><span><kbd>R</kbd> Block</span><span data-control-action="dodge" role="button" tabindex="0" title="Click or press Q to dodge"><kbd>Q</kbd> Dodge</span><span data-control-action="task" role="button" tabindex="0" title="Click or press G near a guide to get a task"><kbd>G</kbd> Get task</span><span data-control-action="weapon" role="button" tabindex="0" title="Click or press C / V to cycle weapons and shields"><kbd>C / V</kbd> Cycle gear</span><span><kbd>Scroll</kbd> Zoom &middot; <kbd>Shift + scroll</kbd> Weapon</span></footer>
-  <div class="v2-ui credits">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json">Sources</a></div>
+  <div class="v2-ui credits">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" data-in-game-doc="1" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json" data-in-game-doc="1">Sources</a></div>
   <section id="loading" class="loading" aria-label="Loading the enhanced world">
     <div class="brand-logos loading-logos">
       <img src="./resources/branding/hkiit-logo.png" alt="HKIIT" width="230" height="219" fetchpriority="high">
@@ -128,7 +127,7 @@
     <h2 id="task-title"></h2>
     <div id="task-check-banner" class="task-check-banner" role="alert" hidden>
       <p id="task-check-message"></p>
-      <a id="task-check-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Unit Test Error Log (S3 Report)</a>
+      <a id="task-check-log" class="task-check-log" hidden>View Unit Test Error Log (S3 Report)</a>
     </div>
     <div id="task-instructions" class="task-instructions" tabindex="0" role="region" aria-labelledby="task-title"></div>
     <p id="task-help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
@@ -158,39 +157,103 @@
       <div class="dialog-actions"><button type="button" id="cancel-key">Explore without key</button><button type="submit" id="save-key-submit">Save</button></div>
     </form>
   </dialog>
-  <dialog id="marks-dialog" class="v2-ui task-dialog marks-dialog" aria-labelledby="marks-dialog-title">
-    <div class="task-dialog-header">
-      <span class="eyebrow">AWS PROJECT MARKS</span>
-      <div id="marks-source-wrap" class="marks-source-wrap" hidden>
-        <label for="marks-source-select">Lab Pack</label>
-        <select id="marks-source-select"></select>
+  <dialog id="marks-dialog" class="v2-ui task-dialog marks-dialog" closedby="any" aria-labelledby="marks-dialog-title">
+    <div class="marks-dialog-header">
+      <h2 id="marks-dialog-title">My Marks</h2>
+      <button id="marks-close-x" type="button" class="dialog-close-x" aria-label="Close marks">&times;</button>
+    </div>
+    <div class="marks-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Marks categories">
+      <button type="button" id="marks-tab-aws" role="tab" aria-selected="true" focusgroupstart>AWS Labs</button>
+      <button type="button" id="marks-tab-voice" role="tab" aria-selected="false" tabindex="-1">Voice Scores</button>
+    </div>
+    <div id="marks-panel-aws" class="marks-panel" role="tabpanel" aria-labelledby="marks-tab-aws">
+      <div class="marks-toolbar">
+        <p id="marks-summary" class="marks-summary">Loading your AWS mission marks...</p>
+        <div id="marks-source-wrap" class="marks-source-wrap" hidden>
+          <label for="marks-source-select">Show</label>
+          <select id="marks-source-select"></select>
+        </div>
+      </div>
+      <p id="marks-status" class="marks-status" role="status" aria-live="polite" hidden></p>
+      <div id="marks-last-failed" class="task-check-banner marks-last-failed" hidden>
+        <p id="marks-last-failed-text"></p>
+        <a id="marks-last-failed-log" class="task-check-log" hidden>View Error Log (S3)</a>
+      </div>
+      <div id="marks-scroll" class="marks-panel-scroll" tabindex="0" role="region" aria-label="Completed AWS missions">
+        <p id="marks-empty" class="marks-empty-msg" hidden>No completed AWS tasks yet. Press G near a guide with a golden marker to start.</p>
+        <div id="marks-table-wrap" class="responsive-table-wrap" hidden>
+          <table>
+            <thead><tr><th scope="col">Task</th><th scope="col">Pack</th><th scope="col">Marks</th><th scope="col">Time</th><th scope="col">Report</th></tr></thead>
+            <tbody id="marks-passed-body"></tbody>
+          </table>
+        </div>
       </div>
     </div>
-    <h2 id="marks-dialog-title">My AWS Marks</h2>
-    <p id="marks-summary" class="marks-summary">Loading your AWS mission marks...</p>
-    <p id="marks-status" class="marks-status" role="status" aria-live="polite" hidden></p>
-    <div id="marks-last-failed" class="task-check-banner marks-last-failed" hidden>
-      <p id="marks-last-failed-text"></p>
-      <a id="marks-last-failed-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Error Log (S3)</a>
-    </div>
-    <div id="marks-scroll" class="combat-manual-content" tabindex="0" role="region" aria-label="Completed AWS missions">
-      <p id="marks-empty" hidden>No passed AWS missions recorded for this lab pack yet.</p>
-      <div id="marks-table-wrap" class="manual-table" hidden>
-        <table>
-          <thead><tr><th scope="col">Task</th><th scope="col">Marks</th><th scope="col">Time</th><th scope="col">Report</th></tr></thead>
-          <tbody id="marks-passed-body"></tbody>
-        </table>
+    <div id="marks-panel-voice" class="marks-panel" role="tabpanel" aria-labelledby="marks-tab-voice" hidden>
+      <div class="marks-toolbar marks-voice-toolbar">
+        <div class="marks-voice-meta">
+          <p id="in-game-voice-wallet" class="marks-voice-wallet"></p>
+          <p id="in-game-voice-summary" class="marks-summary"></p>
+        </div>
+        <div class="voice-filter-row">
+          <input id="in-game-voice-search" type="search" placeholder="Search AWS service or topic..." aria-label="Search voice activities">
+          <select id="in-game-voice-type" aria-label="Activity type">
+            <option value="all">All types</option>
+            <option value="read_aloud">Read aloud</option>
+            <option value="question_answer">Q&amp;A</option>
+          </select>
+          <select id="in-game-voice-filter" aria-label="Activity status">
+            <option value="all">All status</option>
+            <option value="attempted">Attempted</option>
+            <option value="passed">Passed</option>
+            <option value="needs-retry">Needs retry</option>
+            <option value="not-started">Not started</option>
+          </select>
+        </div>
+        <p id="in-game-voice-count" class="marks-voice-count" role="status" aria-live="polite"></p>
+      </div>
+      <p id="in-game-voice-status" class="marks-status" role="status" aria-live="polite" hidden></p>
+      <div id="in-game-voice-scroll" class="marks-panel-scroll" tabindex="0" role="region" aria-label="Voice practice scores">
+        <p id="in-game-voice-empty" class="marks-empty-msg" hidden></p>
+        <div id="in-game-voice-table-wrap" class="responsive-table-wrap voice-scores-table-wrap" hidden>
+          <table>
+            <thead><tr><th scope="col">Activity</th><th scope="col">Status</th><th scope="col">Grade</th><th scope="col">Feedback</th><th scope="col">MP</th><th scope="col">Completed</th></tr></thead>
+            <tbody id="in-game-voice-body"></tbody>
+          </table>
+        </div>
+        <details id="in-game-voice-legacy" class="voice-legacy-details" hidden>
+          <summary>Earlier ungraded participation (6 services)</summary>
+          <div class="responsive-table-wrap">
+            <table>
+              <thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Completed</th></tr></thead>
+              <tbody id="in-game-voice-legacy-body"></tbody>
+            </table>
+          </div>
+        </details>
       </div>
     </div>
-    <div class="dialog-actions">
-      <a class="task-marks-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Scores</a>
-      <a class="mission-banner-btn is-secondary" href="./marks.html" target="_blank" rel="noopener noreferrer">Open in Tab</a>
-      <button id="marks-refresh" type="button">Refresh</button>
+    <div class="dialog-actions marks-dialog-actions">
       <button id="marks-reset" type="button" class="danger-btn">Reset Marks</button>
-      <button id="marks-close" type="button">Back to game</button>
+      <button id="marks-close" type="button">Close</button>
     </div>
   </dialog>
-  <dialog id="service-dialog" class="v2-ui service-dialog" aria-labelledby="service-title">
+  <dialog id="report-dialog" class="v2-ui report-dialog" closedby="any" aria-labelledby="report-dialog-title">
+    <div class="report-dialog-header">
+      <div class="report-dialog-heading">
+        <span id="report-dialog-eyebrow" class="eyebrow">TEST REPORT</span>
+        <h2 id="report-dialog-title">Grading Report</h2>
+      </div>
+      <div class="report-dialog-actions">
+        <button id="report-reload" type="button">Reload</button>
+        <button id="report-close" type="button" autofocus>Close</button>
+      </div>
+    </div>
+    <p id="report-status" class="report-status" role="status" aria-live="polite" hidden></p>
+    <div class="report-frame-wrap">
+      <iframe id="report-frame" class="report-frame" title="Test grading report" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+    </div>
+  </dialog>
+  <dialog id="service-dialog" class="v2-ui service-dialog" closedby="any" aria-labelledby="service-title">
     <div class="card-heading"><span id="service-category" class="eyebrow"></span><span id="service-qa-badge" class="service-qa-badge" hidden></span><span id="service-read-state"></span></div>
     <section id="service-content" class="service-detail" tabindex="0" aria-label="Service introduction and example">
       <img id="service-icon" alt="" width="96" height="96">
@@ -243,7 +306,7 @@
       <button id="voice-desktop-close" type="button">Back to service</button>
     </div>
   </dialog>
-  <dialog id="combat-manual" class="v2-ui task-dialog" aria-labelledby="manual-title">
+  <dialog id="combat-manual" class="v2-ui task-dialog" closedby="any" aria-labelledby="manual-title">
     <span class="eyebrow">WARRIOR FIELD GUIDE</span>
     <h2 id="manual-title">Weapons, shields and magic</h2>
     <div id="manual-content" class="combat-manual-content" tabindex="0" role="region" aria-label="Combat instructions and power tables">
@@ -295,7 +358,7 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261211-offline-cache-1" type="module"></script>
+  <script src="./v2/main.js?v=20261211-in-game-ui-1" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
