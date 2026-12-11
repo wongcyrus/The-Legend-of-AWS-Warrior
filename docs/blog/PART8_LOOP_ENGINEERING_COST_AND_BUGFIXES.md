@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 (Part 7 — Loop Engineering, Bedrock Cost Optimization & Production Bug Fixes): How Four Cooperating Loops Cut Rule Generation from $46.99 to $0.79–$1.22/Task
+## The Legend of AWS Warrior V2 (Part 8 — Loop Engineering, Bedrock Cost Optimization & Production Bug Fixes): How Four Cooperating Loops Cut Rule Generation from $46.99 to $0.79–$1.22/Task
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*

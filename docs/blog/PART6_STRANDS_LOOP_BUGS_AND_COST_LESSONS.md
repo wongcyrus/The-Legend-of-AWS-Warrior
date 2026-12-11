@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 (Part 5 - Hardening the Strands JS Question Generator): Per-Step Cost Deltas, Single-Reader Grounding, Early-Abort Retries & a US$50 Budget Cap
+## The Legend of AWS Warrior V2 (Part 6 - Hardening the Strands JS Question Generator): Per-Step Cost Deltas, Single-Reader Grounding, Early-Abort Retries & a US$50 Budget Cap
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*

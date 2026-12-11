@@ -1,0 +1,172 @@
+## The Legend of AWS Warrior V2 (Part 5 — Playing Real AWS Labs Inside a 3D Action RPG): Walkable NPC Guides, Live CloudFormation Banners, Monster-Kill Grading & Zero-Tab Classroom UX
+
+**By Cyrus Wong**
+*AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
+
+> **Scope (11 December 2026).** Traditional cloud labs ask students to read a static PDF, click through five browser tabs, and stare at a plain-text pass/fail log. This post walks through **what it actually feels like to play real hands-on AWS missions inside [The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)**—from spawning into an offline-ready 3D open world and taking quests from 13 roaming NPC guides, to fixing live AWS resources in your own Learner Lab account and slaying a monster to trigger automated Python grading.
+
+![The Legend of AWS Warrior V2 — Playing Hands-On AWS Missions in a 3D Action RPG](../images/aws_warrior_v2_part5_aws_missions_rpg_cover.jpg)
+
+---
+
+## 1. The Hook: Why Cloud Lab Checklists Put Students to Sleep (and What Happens When a Boss Fight Grades Your AWS Account)
+
+Every cloud educator knows the classroom pattern: you hand out a 6-page lab worksheet, students open the AWS Management Console, open a separate submission portal, open another tab for error logs, lose track of which Learner Lab session expired, and treat every lab like a chore to finish as fast as possible.
+
+Now imagine flipping that loop upside down:
+
+- You drop directly into a **4-region 3D Action RPG** right at the root URL `/`—no launcher, no install, no CDN hiccups on crowded classroom Wi-Fi.
+- You sprint up to a glowing **golden NPC guide** in Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press **`G`**. Behind the scenes, AWS CloudFormation spins up a live, randomized challenge inside *your own* AWS Academy Learner Lab account while a live timer streams progress across the top of your screen.
+- You jump into your real AWS account—using **AWS Console, AWS CLI, SDK (`boto3`), CDK, Terraform, or CloudFormation**, whichever tool you like—to build, reconfigure, or debug real AWS infrastructure.
+- Then you return to the 3D world, draw a Claymore (or weave a multi-art **Anime × AWS Cloud Art**), and **defeat a monster to submit your work for live Python (`pytest`) grading**.
+- Pass the check, and you don't just get a checkmark in DynamoDB: you immediately earn **`+20 MP`** (fueling bigger Cloud Arts!), **`+20 Max HP`**, **`+5 Power`**, **`+100 XP`**, a full heal, a newly repaired village building, and an unlock toward glowing emerald, gold, and crystal weapon finishes.
+
+[![The Legend of AWS Warrior V2 — Gameplay & Demo](https://img.youtube.com/vi/-BF7dOc9sNs/maxresdefault.jpg)](https://www.youtube.com/watch?v=-BF7dOc9sNs)
+
+*(Watch the 3D RPG combat, realms, and Cloud Arts in action above—then let's walk step-by-step through a complete hands-on AWS mission from login to Lab Pack Victory!)*
+
+---
+
+## 2. Anatomy of One Complete AWS Mission Playthrough
+
+Everything in AWS Warrior V2 is engineered around a **Zero-New-Tab Quest Loop**: students stay immersed inside the 3D game for credentials, mission briefs, live CloudFormation progress, combat grading, interactive `pytest-html` reports, and marks—leaving the game *only* to build inside their real AWS Console or terminal.
+
+```mermaid
+flowchart TB
+    START["1. Load / (Instant Bare-Domain Entry)\nVendored Three.js + Offline Service Worker"] --> KEYS["2. Account & Keys (#key-dialog)\nStudent API Key + Lab Pack Picker +\n4-Hour Learner Lab STS Countdown Pill"]
+    KEYS --> GUIDE["3. Explore 4 Realms & Approach Golden Guide\n13 Roaming NPCs (30-Min Cooldown + 13-Guide Wrap)"]
+    GUIDE -->|"Press G (Mission-First!)"| SETUP["4. Live SETTING UP... Banner\nStrict NPC Busy Lockout + Disabled G Button\nReal-Time CloudFormation Events over /ws"]
+    SETUP --> BRIEF["5. AWS Task Instructions Dialog\nOne-Click AWS Resource Copy Chips +\nTask Font Controls (A- / 100% / A+ / Default)"]
+    BRIEF --> BUILD["6. Build / Modify / Debug in Real AWS\nConsole, CLI, SDK, CDK, Terraform, or CFN\n(Zero Tool Lock-In!)"]
+    BUILD --> SLAY["7. Return to 3D World & Slay Any Monster!\n15 Weapons, Timed Perfect Parry, 19 Cloud Arts,\n40 Kenney SFX + Auto-Revive if Defeated"]
+    SLAY --> GRADE["8. Live GRADING... Banner & Timer\nBackground Python pytest Against Account B"]
+    GRADE -->|"PASSED!"| WIN["9A. Instant RPG Rewards & Marks\n+20 MP, +20 Max HP, +5 Power, +100 XP,\nVillage House Repaired + Saved View Report Link"]
+    WIN -->|"Final Task in Pack"| TROPHY["Lab Pack Mastery Celebration!\n3D Golden Particle Burst + PACK COMPLETE Banner"]
+    WIN -->|"More Tasks Left"| GUIDE
+    GRADE -->|"NEEDS FIX"| FIX["9B. Zero-Tab Debugging\nOpen Task / View Report (#report-dialog)\nInteractive pytest-html v4.2.0 Inside Game"]
+    FIX -->|"Fix & Re-Slay"| BUILD
+    FIX -.->|"Stuck? Far-Left Guarded Actions"| SAFE["Reset task / Skip task\nNative #confirm-dialog -> Live CLEANING UP..."]
+```
+
+Let's walk through each stage of the journey and see why every small UX detail matters in a real classroom.
+
+---
+
+### Stage 1: Instant Bare-Domain Entry, Classroom Wi-Fi Resilience & Live 4-Hour AWS Session Pill
+
+Conference Wi-Fi and university lecture halls are notorious for dropping external CDNs right when 40 students load a 3D web app at the same second. AWS Warrior V2 removes every piece of friction on first load:
+
+- **Direct `/` Entry & Self-Hosted Offline Engine**: Visiting the bare CloudFront root `/` boots `game-v2.html` directly—no landing-page detour. All `Three.js r118.1` modules are vendored locally, cached by an offline-first Service Worker (`web-game/sw.js`), and paired with idle background pre-warming (`warmOfflineMapAssets()`) for regional 3D monster models.
+- **One-Stop `Account & Keys` Onboarding**: Players can freely roam, battle monsters, and click AWS service plaques without logging in. When a student without a saved key loads the world, **Account & Keys** (`#key-dialog`) opens automatically with a unified **Save** flow: enter your student API key, choose your **Lab Pack** when multiple packs are enabled, and paste your **4-hour AWS Academy Learner Lab credentials**.
+- **Never Get Blindsided by 4-Hour Token Expiry**: AWS Academy sessions expire after 4 hours. Right next to **Account & Keys** in the top bar sits a live **AWS Session Countdown Pill** (`#aws-session-pill`) backed by real `sts:GetCallerIdentity` checks on startup, credential save, tab focus return, and periodic intervals:
+  - **Emerald (`AWS: ~3h 40m`)**: Fresh Learner Lab credentials verified live.
+  - **Amber (`~15m left`)**: Friendly heads-up before an upcoming lab run.
+  - **Red (`AWS KEY EXPIRED` Banner)**: Immediate alert telling the student to paste fresh Learner Lab keys before spending 10 minutes troubleshooting a phantom permissions bug.
+
+---
+
+### Stage 2: 13 Walkable NPC Guides Across Four Realms (Anti-Camping Meets RPG Lore)
+
+In early prototypes, students stayed parked in front of a single village NPC for the entire semester, clicking the same character ten times in a row without ever crossing a travel gate into the wider world.
+
+Now the Cloudlands host **13 roaming NPC guides** across **four distinct realms**, each with its own environmental modifier, boss monster, and AWS service discoveries (302 total across the world):
+
+| Realm | Roaming NPC Guides | Regional Environmental Buff | Regional Super Boss |
+| --- | --- | --- | --- |
+| **Cloudlands Village** | **4 Village Guides** (`peasant_girl`, `Knight`, `Castle Guard`, `Robot`) | Safe central village hub + 3 hidden cosmetic treasure caches | **Crystal Warden** *(Crystal Ruins)* |
+| **Frostpeak Highlands** *(NW Gate)* | **3 Highland Rangers** | **Highland Tailwind**: `+20%` movement speed in northern highlands | **Frostpeak Titan** *(Glacial Shockwave + Frost Slow)* |
+| **Sunspire Desert** *(NE Gate)* | **3 Desert Wayfinders** | **Sunspire Oasis**: `+4 HP/s` continuous healing near the oasis | **Sunspire Overlord** *(3-Way Fan Spike Volley)* |
+| **Forgotten Vault** *(South Gate)* | **3 Vault Scholars** | **Compute Overclock**: `+20%` melee attack speed in central chamber | **Vault Nightlord** *(Shadow Step ambush)* |
+
+Every guide follows two clear visual and interaction rules:
+
+1. **Golden Marker = Mission-First (`G`)**: Approach any guide glowing with a **golden beacon** (also marked as golden dots on your minimap) and press **`G`** (or click the guide / click **`G Get task`**). The game immediately starts and opens your AWS mission—no slow chat cutscene blocks you when you are ready to build!
+2. **Emerald Marker = Cooldown + Non-Blocking RPG Dialogue Bar (`#rpg-dialogue`)**: Once you complete or skip a guide's mission, that exact `<mapId>:<guideName>` guide turns **emerald green** and enters a **DynamoDB-backed 30-minute cooldown** (which also automatically unlocks early once you complete all **13 guides** across the four realms—a 13-guide wrap-around that syncs across reloads and devices). Talking to an emerald guide—or any guide after you master the entire pack—opens a sleek, non-blocking **bottom-center RPG dialogue bar (`#rpg-dialogue`)** packed with `$0` offline-ready AWS architecture/exam tips and clues to hidden chests and Super Bosses (press `G` or click to cycle tips; press `Esc` or walk >26 units away to dismiss). Even while jogging past guides, **ambient 3D speech bubbles (`#npc-bubbles`)** call out regional hints overhead!
+
+---
+
+### Stage 3: Zero-Confusion Async Setup & Cleanup Banners (Plus Strict NPC Busy Lockout)
+
+Spinning up real CloudFormation stacks for `modify` and `debug` labs takes 15–60+ seconds. If the UI goes quiet—or lets an impatient student click the NPC three more times—bad things happen. AWS Warrior V2 makes every asynchronous cloud operation transparent and mistake-proof:
+
+- **Instant Audio + Live Top-Center Banners (`SETTING UP...` / `CLEANING UP...` / `GRADING...`)**: The moment you trigger setup, reset/skip cleanup, or monster-kill grading, the game plays the `gradingStart` cue and displays a live top-center banner with a ticking elapsed clock (`0:01`, `0:02`, ...) streaming real-time CloudFormation resource events (`CREATE_IN_PROGRESS`, stack ready, etc.) over WebSocket.
+- **Strict NPC Busy Lockout (`G Get task` Visually Disabled)**: While any AWS operation (`setup`, `cleanup`, or `grading`) is active, the bottom action bar disables **`G Get task`** and changes its label to **`Setting up...`**, **`Cleaning up...`**, or **`Grading...`**, while all NPC interactions stay strictly locked in the client—paired cleanly with DynamoDB `WebSocketExecutionGuardTable` execution leases on the backend. Even if you close the top banner to keep fighting while waiting, the elapsed timer keeps ticking cleanly, and clicking an NPC simply re-surfaces the live progress banner instead of firing duplicate WebSocket requests or resetting the clock.
+- **Readable Mission Briefs with One-Click Copy Chips**: Once setup finishes, the **AWS Task Instructions** modal opens with highlighted **Copy** chips on every randomized AWS resource name (queue names, Lambda functions, DynamoDB tables, bucket names) so students never lose marks to a typo, alongside task-only font-size controls (`A−`, `100%`, `A+`, `Default`) for projectors and small laptop screens.
+
+---
+
+### Stage 4: Real AWS, Three Mission Archetypes & Zero Tool Lock-In
+
+Every task runs inside the student's real AWS Academy Learner Lab account and belongs to one of **three real-world engineering archetypes**:
+
+| Archetype | What CloudFormation Pre-Builds on Turn 1 | What the Student Actually Does |
+| --- | --- | --- |
+| **1. Create** | Nothing (`setup` is empty) | Build a brand-new AWS resource from scratch (e.g., create a randomized Amazon SQS queue with exact retention and visibility settings). |
+| **2. Modify** | A working but misconfigured resource | Inspect an existing resource and remediate its configuration (e.g., fix an SQS queue whose `VisibilityTimeout` was provisioned too low at `10` seconds up to `60` seconds). |
+| **3. Debug** | A broken multi-service integration | Diagnose why a live system fails (e.g., a Lambda order writer whose `TABLE_NAME` environment variable points to the wrong DynamoDB table), fix the root cause, and prove it works when the grader fires a live test order! |
+
+Crucially, **instructions are 100% tool-agnostic**. Because the grader inspects live AWS resource state directly through `boto3` (and runs live challenge traffic for `debug` tasks), students can solve any mission with:
+- the **AWS Management Console** (great for beginners building intuition),
+- the **AWS CLI** or **`boto3` SDK**, or
+- **Infrastructure as Code** (**AWS CDK**, **Terraform**, or **CloudFormation**).
+
+---
+
+### Stage 5: Slay a Monster to Grade! (Combat, Timed Perfect Parry, 19 Cloud Arts & 40 Kenney SFX)
+
+Once your AWS resources are ready, you don't click a gray "Submit Assignment" button—**you jump back into the Cloudlands and defeat any monster**!
+
+- **15 Melee Weapons & 5 Shields + Timed Perfect Parry**: Swap freely (`C` / `V` or `Shift + Scroll`) between fast blades (`Dagger`, `Cutlass`, `Scimitar`), balanced axes/maces, and heavy long-reach weapons (`Spear`, `Claymore`, `Hammer_Double`, `Scythe`). Hold **`R`** to block frontal attacks—or press **`R` within `0.25s`** of impact to trigger a **Timed Perfect Parry** that negates even heavy boss strikes with zero guard break, reflects desert Cactus spikes back for **`2×` damage**, and staggers melee attackers for `2.5s` (**`+25%`** bonus counter-damage)!
+- **19 Anime × AWS Cloud Arts**: Select any combination of the **5 Base Cloud Arts** (`[3]` `Event-Driven λ`, `[4]` `Auto Scaling Army`, `[5]` `Domain: Infinite Storage`, `[6]` `Private Cloud Barrier`, `[7]` `Cross-Region Recovery`) and press **`X`** to cast—or combine 2, 3, or 4 arts to awaken **12 Tiered Anime × AWS Awakening Combos** (from `Dynamo Singularity` and `ALB Almighty Push` up to `EKS Susanoo Mecha`, `Aurora Excalibur`, and `SageMaker Infinite Void`), or select **all 5 arts** (`87 MP`) for a 50/50 shot at **Global Deployment / 全域部署** or **Hyperscale Rumbling / 地鳴・超大規模踏境**!
+- **40 Bundled CC0 Kenney.nl Sound Effects**: Sword swings, axe cleaves, perfect parry clangs, combo awakenings, ultimate casts, distance-attenuated monster cues, `gradingStart` hums, `missionPass` chimes, and UI clicks all play from **40 local CC0 audio assets** (with hybrid Web Audio synth fallback).
+- **Zero-Stress Auto-Revive**: Picked a fight with the Frostpeak Titan right before grading and got flattened? No panic—your warrior automatically revives back in Cloudhaven Village with full HP after a brief recovery pause (or immediately via `Space` / **Revive in village**), keeping your active AWS mission and any background grading run safely intact.
+- **Background `GRADING...` & Desktop Notifications**: The moment a monster falls, the top-center **`GRADING...`** banner starts ticking while Python `pytest` checks your Account B resources—and if you switch tabs while it runs, an optional desktop notification pings you the instant your grade lands.
+
+---
+
+### Stage 6: Instant RPG Rewards on PASS — vs. Zero-Tab Debugging on FAIL
+
+The payoff of the quest loop hits immediately when the WebSocket grading response returns:
+
+#### When Your AWS Architecture PASSES (`PASSED ✓`)
+- **Immediate Character Progression**: Server-authoritative **`+20 MP`** (credited directly to your DynamoDB wallet up to the 100 MP cap, turning real cloud mastery into more Cloud Arts!), **`+20 Max HP`** (up to 300), **`+5 Power`** (up to 150), **`+100 XP`**, and full HP restoration.
+- **Living World Progression**: Each new AWS mission you pass repairs one of the six damaged houses in **Cloudhaven Village** and unlocks cosmetic **emerald, gold, and crystal weapon finishes**.
+- **Saved Marks & Report**: Your mark and a clickable **View Report** link to the passed HTML `pytest` report are saved immediately, while the backend automatically cleans up temporary task resources.
+- **Lab Pack Mastery Celebration 🏆**: The instant you pass the **final mission** in your active Lab Pack, you don't need to jog back to an NPC to discover you finished—the game erupts with a **3D golden particle burst**, floating **`LAB PACK MASTERED! 🏆`** text, a triumphant `missionPass` fanfare, a green **`PACK COMPLETE 🏆`** top banner, and an **`ALL MISSIONS COMPLETE 🏆`** summary modal with one-click **View My Marks**!
+
+#### When Something Needs Fixing (`NEEDS FIX ✕`)
+- **Distinct `Open Task` & `View Report` Actions**: No vague "Details" button guessing game. Failure banners and quest dialogs clearly separate **`Open Task`** (reopen mission instructions) from **`View Report`** (inspect the exact failing `pytest` assertions).
+- **Interactive `pytest-html` v4.2.0 Reports Right Inside the Game (`#report-dialog`)**: Clicking **View Report** opens the full expandable `pytest-html` S3 report inside a cross-origin sandboxed in-game modal—no tab clutter, no copy-pasting URLs, and full interactive stack traces so students immediately see *which* AWS property failed (e.g., `assert 10 == 60`). Fix the setting in AWS, slay another monster, and retry as many times as needed!
+- **Mistake-Proof Reset & Skip Controls**: Need a fresh start or want to skip a tricky task for later? **Reset task** and **Skip task** are physically separated on the far left of the mission footer (far away from **Close** on the far right) and protected by a native **`<dialog id="confirm-dialog">`** (`Cancel` focused by default). Confirming triggers a live **`CLEANING UP...`** banner while tearing down the old stack cleanly.
+
+---
+
+### Stage 7: One-Tab Progress Tracking in `My Marks`
+
+Clicking **`My Marks`** in the top navigation bar opens a single, zero-double-scroll tabbed dialog right over the 3D world:
+
+1. **AWS Labs Tab**: Scoped cleanly to your active Lab Pack, listing every passed mission with an always-working **View Report** link (freshly re-signed on demand by the Python backend so links never throw expired-token 403 errors later in the semester!). Even better: if you failed a mission earlier and then fixed it and passed, **resolved-failure suppression** automatically hides the stale `"Last failed check"` alert so your dashboard reflects your true current status.
+2. **Voice Scores Tab**: Tracks your trilingual (**English `en-US`**, **Cantonese `zh-HK`**, **Mandarin `zh-CN`**) AWS service Read-Aloud (`5/10/15 MP`) and Oral Q&A (`10/20/30 MP`) scores with instant local search and status filters—giving students a second way to charge up their MP bar while practicing cloud interview explanations.
+3. **Typed `RESET` Safety Guard**: Resetting all marks requires explicitly typing **`RESET`** inside `#confirm-dialog`—preventing accidental semester-progress wipes with a single misclick.
+
+---
+
+## 3. Why Gamified Cloud UX Works in Real Classrooms
+
+After running AWS Warrior V2 with real higher-diploma cloud engineering students, three design lessons stand out far above flashy graphics:
+
+1. **Tight Feedback Loops Beat Long Worksheets**: Seeing **`SETTING UP...` → Copy Chip → Fix in AWS → Slay Monster → `GRADING...` → In-Game `View Report` / `+20 MP` + Village Repaired** keeps students in flow. Every failure shows the exact assertion inside the game within seconds, turning debugging into an addictive game loop instead of a frustrating wait.
+2. **Design for Real Classroom Friction**: Offline Service Worker caching + vendored Three.js defeats flaky lecture-hall Wi-Fi; the live 4-hour Learner Lab countdown pill defeats mystery credential expirations; strict NPC busy lockout + separated `#confirm-dialog` guards defeat double-clicks and accidental resets; and 30-minute DB-backed NPC cooldowns gently nudge students to explore all four realms instead of camping in one spot.
+3. **Real Engineering Skills First, RPG Cosmetics Second**: Cosmetic finishes, village repairs, and MP keep engagement sky-high—**but marks only ever come from verified live AWS resources in your own account**, using whatever AWS tool (Console, CLI, SDK, or IaC) you choose to master.
+
+---
+
+## 4. Explore the Project & Try It Yourself
+
+| Resource | Link |
+| --- | --- |
+| **Main Repository (3D RPG, Python 3.14 Grader & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
+| **Complete Player Handbook (Controls, 19 Cloud Arts & 16-Monster Bestiary)** | [`PLAYER_GUIDE.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/PLAYER_GUIDE.md) |
+| **V2 Gameplay & Demo Video (YouTube)** | [Watch on YouTube](https://www.youtube.com/watch?v=-BF7dOc9sNs) |
+| **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
+| **Python 3.14 Stateful Grader Technical Docs** | [`src/StatefulGrader/README.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/README.md) |

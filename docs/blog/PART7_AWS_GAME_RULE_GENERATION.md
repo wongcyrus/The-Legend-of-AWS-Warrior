@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 (Part 6 — Autonomous AWS Mission Generation): The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification
+## The Legend of AWS Warrior V2 (Part 7 — Autonomous AWS Mission Generation): The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*

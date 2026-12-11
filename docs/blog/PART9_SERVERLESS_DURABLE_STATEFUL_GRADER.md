@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 (Part 8 — Inside the Serverless Stateful Grader): Browser-to-WebSocket Lifecycle, Python 3.14 Lambda Durable Execution ($0 Idle Wait), Async Cost Optimization & Deadlock-Free Exception Handling
+## The Legend of AWS Warrior V2 (Part 9 — Inside the Serverless Stateful Grader): Browser-to-WebSocket Lifecycle, Python 3.14 Lambda Durable Execution ($0 Idle Wait), Async Cost Optimization & Deadlock-Free Exception Handling
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
