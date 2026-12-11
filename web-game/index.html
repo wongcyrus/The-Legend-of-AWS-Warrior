@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#182e30">
+  <title>AWS Warrior - Cloudlands Portal</title>
+  <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-portal-1">
+  <script type="module">
+    import { examMode } from "./src/constant.js";
+
+    const path = (window.location.pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
+    let target = examMode ? "./tasks.html" : "./game-v2.html";
+    if (path === "/marks" || path.startsWith("/marks/")) {
+      target = "./marks.html";
+    } else if (path === "/playground" || path.startsWith("/playground/") || path === "/tasks" || path.startsWith("/tasks/")) {
+      target = "./tasks.html";
+    }
+    window.location.replace(target + window.location.search + window.location.hash);
+  </script>
+</head>
+<body class="voice-mobile-page voice-marks-page">
+  <main class="voice-mobile-card voice-marks-layout">
+    <span class="eyebrow">THE LEGEND OF AWS WARRIOR</span>
+    <h1>Redirecting...</h1>
+    <p>Choose a destination if your browser does not redirect automatically:</p>
+    <nav class="portal-nav" aria-label="Portal destinations">
+      <a class="is-primary" href="./game-v2.html">Play AWS Warrior V2</a>
+      <a href="./tasks.html">Open Tasks</a>
+      <a href="./marks.html">View My Marks</a>
+      <a href="./voice-marks.html">Voice Marks</a>
+    </nav>
+  </main>
+</body>
+</html>

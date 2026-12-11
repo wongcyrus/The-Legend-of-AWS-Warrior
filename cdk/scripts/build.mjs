@@ -17,32 +17,44 @@ const run = (command, args, cwd = root, env = process.env) =>
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 
-const webSource = join(output, 'web-source');
-cpSync(join(root, 'web-app'), webSource, {
-  recursive: true,
-  filter: source => !['node_modules', 'build'].includes(basename(source)) &&
-    !basename(source).startsWith('.env'),
-});
+const website = join(output, 'website');
+mkdirSync(website, { recursive: true });
 const constantLines = [
   "export const baseUrl = new URL('/Prod/', window.location.origin).href;",
   "export const wsUrl = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;",
   `export const statefulGameId = '${deploySample ? 'sample' : 'game01'}';`,
+  `export const examMode = ${exam};`,
 ].join('\n') + '\n';
-writeFileSync(join(webSource, 'src/Constant.js'), constantLines);
-run('npm', ['ci', '--no-audit', '--no-fund'], webSource);
-run('npm', ['run', 'build'], webSource, {
-  ...process.env, REACT_APP_EXAM_MODE: String(exam), GENERATE_SOURCEMAP: 'false',
-});
-const website = join(output, 'website');
-cpSync(join(webSource, 'build'), website, { recursive: true });
-rmSync(webSource, { recursive: true, force: true });
+
 if (!exam) {
   cpSync(join(root, 'web-game'), website, {
     recursive: true,
     filter: source => !['node_modules', 'tests', '.git'].includes(basename(source)),
   });
-  writeFileSync(join(website, 'src/constant.js'), constantLines);
+} else {
+  for (const rel of [
+    'index.html',
+    'marks.html',
+    'tasks.html',
+    'favicon.ico',
+    'manifest.json',
+    'logo192.png',
+    'logo512.png',
+    'robots.txt',
+    'resources/branding',
+    'v2/api.js',
+    'v2/account-api.js',
+    'v2/markdown.js',
+    'v2/marks-page.js',
+    'v2/tasks-page.js',
+    'v2/style.css',
+    'v2/voice-marks.css',
+  ]) {
+    cpSync(join(root, 'web-game', rel), join(website, rel), { recursive: true });
+  }
 }
+mkdirSync(join(website, 'src'), { recursive: true });
+writeFileSync(join(website, 'src/constant.js'), constantLines);
 if (voice) {
   for (const [source, target] of [['VoiceAgent', 'voice-agent'], ['VoicePractice', 'voice']]) {
     const destination = join(output, target);

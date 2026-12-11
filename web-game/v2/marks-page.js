@@ -1,0 +1,227 @@
+import { baseUrl, examMode, statefulGameId } from "../src/constant.js";
+import {
+  SOURCE_STORAGE_KEY,
+  saveAwsCredentials,
+  fetchGraderSources,
+  fetchMarksData,
+  resetStudentMarks,
+  filterMarksBySource,
+  safeHttpUrl,
+} from "./account-api.js?v=20261211-in-game-portal-1";
+
+export function initMarksPage() {
+  const playLink = document.getElementById("portal-play-link");
+  const voiceLink = document.getElementById("portal-voice-link");
+  if (examMode) {
+    if (playLink) playLink.hidden = true;
+    if (voiceLink) voiceLink.hidden = true;
+  }
+
+  const keyForm = document.getElementById("portal-key-form");
+  const keyInput = document.getElementById("portal-api-key");
+  const credsInput = document.getElementById("portal-aws-creds");
+  const saveCredsBtn = document.getElementById("portal-save-creds");
+  const credStatus = document.getElementById("portal-cred-status");
+  const statusEl = document.getElementById("portal-marks-status");
+  const resultsEl = document.getElementById("portal-marks-results");
+  const summaryEl = document.getElementById("portal-marks-summary");
+  const sourceWrap = document.getElementById("portal-source-wrap");
+  const sourceSelect = document.getElementById("portal-source-select");
+  const refreshBtn = document.getElementById("portal-marks-refresh");
+  const resetBtn = document.getElementById("portal-marks-reset");
+  const lastFailedEl = document.getElementById("portal-last-failed");
+  const lastFailedText = document.getElementById("portal-last-failed-text");
+  const lastFailedLog = document.getElementById("portal-last-failed-log");
+  const emptyEl = document.getElementById("portal-marks-empty");
+  const tableWrap = document.getElementById("portal-marks-table-wrap");
+  const tbody = document.getElementById("portal-marks-body");
+
+  let state = {
+    passed: [],
+    lastFailed: null,
+    sources: [],
+    selectedSource: localStorage.getItem(SOURCE_STORAGE_KEY) || statefulGameId || "sample",
+  };
+
+  const setStatus = (msg = "") => {
+    if (statusEl) statusEl.textContent = msg;
+  };
+
+  const renderMarks = () => {
+    const filtered = filterMarksBySource(state.passed, state.selectedSource, state.sources);
+    const totalMarks = filtered.reduce((sum, item) => sum + (Number(item?.mark) || 0), 0);
+    if (summaryEl) {
+      summaryEl.textContent = `Passed Missions (${filtered.length} · Total Marks: ${totalMarks})`;
+    }
+    if (lastFailedEl) {
+      const lf = state.lastFailed;
+      lastFailedEl.hidden = !lf;
+      if (lf) {
+        if (lastFailedText) {
+          lastFailedText.textContent = `Last failed test: ${lf.test || "Unknown"}${lf.time ? ` (${lf.time})` : ""}`;
+        }
+        const safeUrl = safeHttpUrl(lf.logUrl);
+        if (lastFailedLog) {
+          lastFailedLog.hidden = !safeUrl;
+          if (safeUrl) lastFailedLog.href = safeUrl;
+        }
+      }
+    }
+    if (emptyEl) emptyEl.hidden = filtered.length > 0;
+    if (tableWrap) tableWrap.hidden = filtered.length === 0;
+    if (tbody) {
+      tbody.replaceChildren();
+      for (const item of filtered) {
+        const tr = document.createElement("tr");
+        const thTask = document.createElement("th");
+        thTask.scope = "row";
+        thTask.textContent = String(item?.test || "");
+        const tdMark = document.createElement("td");
+        tdMark.textContent = String(item?.mark ?? 0);
+        const tdTime = document.createElement("td");
+        tdTime.textContent = String(item?.time || "");
+        const tdReport = document.createElement("td");
+        const safeUrl = safeHttpUrl(item?.logUrl);
+        if (safeUrl) {
+          const a = document.createElement("a");
+          a.href = safeUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = "Test Log";
+          tdReport.appendChild(a);
+        } else {
+          tdReport.textContent = "-";
+        }
+        tr.append(thTask, tdMark, tdTime, tdReport);
+        tbody.appendChild(tr);
+      }
+    }
+  };
+
+  const loadAll = async () => {
+    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
+    if (!key) {
+      setStatus("Enter your API key above to check your AWS marks.");
+      if (resultsEl) resultsEl.hidden = true;
+      return;
+    }
+    localStorage.setItem("api_key", key);
+    if (refreshBtn) refreshBtn.disabled = true;
+    if (resetBtn) resetBtn.disabled = true;
+    setStatus("Loading your marks...");
+    try {
+      const [opts, marks] = await Promise.all([
+        fetchGraderSources({ baseUrl, apiKey: key }),
+        fetchMarksData({ baseUrl, apiKey: key }),
+      ]);
+      const sources = opts.sources || [];
+      let selected = state.selectedSource;
+      if (sources.length > 0) {
+        selected = sources.some(s => s.id === selected)
+          ? selected
+          : (opts.defaultSource || sources[0].id);
+        localStorage.setItem(SOURCE_STORAGE_KEY, selected);
+      }
+      state = {
+        passed: marks.passed,
+        lastFailed: marks.lastFailed,
+        sources,
+        selectedSource: selected,
+      };
+      if (sourceSelect && sourceWrap) {
+        sourceSelect.replaceChildren();
+        for (const s of sources) {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          opt.textContent = s.label || s.id;
+          sourceSelect.appendChild(opt);
+        }
+        sourceSelect.value = selected;
+        sourceWrap.hidden = sources.length <= 1;
+      }
+      if (resultsEl) resultsEl.hidden = false;
+      setStatus("");
+      renderMarks();
+    } catch (error) {
+      setStatus(error?.message || "Unable to load marks. Please try again.");
+    } finally {
+      if (refreshBtn) refreshBtn.disabled = false;
+      if (resetBtn) resetBtn.disabled = false;
+    }
+  };
+
+  keyForm?.addEventListener("submit", event => {
+    event.preventDefault();
+    loadAll();
+  });
+
+  saveCredsBtn?.addEventListener("click", async () => {
+    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
+    if (!key) {
+      if (credStatus) credStatus.textContent = "Enter and save your API key first.";
+      return;
+    }
+    localStorage.setItem("api_key", key);
+    saveCredsBtn.disabled = true;
+    if (credStatus) credStatus.textContent = "Saving AWS credentials...";
+    try {
+      const res = await saveAwsCredentials({
+        baseUrl,
+        apiKey: key,
+        rawCredentials: credsInput?.value || "",
+      });
+      if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS credentials saved.");
+      if (credsInput) credsInput.value = "";
+    } catch (error) {
+      if (credStatus) credStatus.textContent = error?.message || "Unable to save AWS credentials.";
+    } finally {
+      saveCredsBtn.disabled = false;
+    }
+  });
+
+  sourceSelect?.addEventListener("change", () => {
+    const next = sourceSelect.value;
+    if (next) {
+      localStorage.setItem(SOURCE_STORAGE_KEY, next);
+      state.selectedSource = next;
+      renderMarks();
+    }
+  });
+
+  refreshBtn?.addEventListener("click", () => loadAll());
+
+  resetBtn?.addEventListener("click", async () => {
+    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
+    if (!key) return;
+    if (!window.confirm(
+      "Permanently reset all of your marks and failed-test history? " +
+      "Your API key and AWS account link will be kept. " +
+      "Close game tabs and wait for any grading to finish before continuing.",
+    )) {
+      return;
+    }
+    resetBtn.disabled = true;
+    setStatus("Resetting marks...");
+    try {
+      await resetStudentMarks({ baseUrl, apiKey: key });
+      state.passed = [];
+      state.lastFailed = null;
+      renderMarks();
+      setStatus("Your marks and failed-test history have been reset.");
+    } catch (error) {
+      setStatus(error?.message || "Unable to reset marks.");
+    } finally {
+      resetBtn.disabled = false;
+    }
+  });
+
+  const savedKey = localStorage.getItem("api_key")?.trim() || "";
+  if (keyInput && savedKey) {
+    keyInput.value = savedKey;
+    loadAll();
+  }
+}
+
+if (typeof document !== "undefined" && document.getElementById("portal-key-form")) {
+  initMarksPage();
+}

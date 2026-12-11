@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#182e30">
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261211-ux-rewards-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-portal-1">
   <script type="importmap">
     {
       "imports": {
@@ -27,6 +27,7 @@
     </div>
     <nav aria-label="Game navigation">
       <a href="./voice-marks.html" target="_blank" rel="noopener noreferrer" aria-label="Voice marks (opens in a new tab)" title="Opens in a new tab; your game stays open">Voice marks</a>
+      <button id="marks-button" type="button" aria-haspopup="dialog" title="View your passed AWS missions, failed logs, and reset marks">My Marks</button>
       <button id="manual-button" type="button" aria-haspopup="dialog" aria-label="Combat manual / 戰鬥手冊" title="Combat manual / 戰鬥手冊">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <path d="M12 5C9 3 5 3 2 4v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1Z"/>
@@ -107,7 +108,7 @@
     <p id="loading-message">Preparing the village, forest and ancient ruins...</p>
     <p id="graphics-help" hidden>Enable graphics acceleration in your browser settings and restart the browser. Close other 3D game tabs, or try another WebGL-capable browser with an up-to-date graphics driver.</p>
     <progress id="loading-progress" max="100" value="0">Loading</progress>
-    <div id="loading-actions" hidden><button id="reload-button" type="button">Try again</button><a href="/playground">Open Tasks</a></div>
+    <div id="loading-actions" hidden><button id="reload-button" type="button">Try again</button><a href="./tasks.html">Open Tasks</a></div>
   </section>
   <dialog id="task-dialog" class="v2-ui task-dialog" aria-labelledby="task-title">
     <div class="task-dialog-header">
@@ -127,16 +128,16 @@
     <div id="task-instructions" class="task-instructions" tabindex="0" role="region" aria-labelledby="task-title"></div>
     <p id="task-help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
     <div class="dialog-actions">
-      <a id="task-marks-link" class="task-marks-link" href="/marks" target="_blank" rel="noopener noreferrer" hidden>View My Marks</a>
+      <button id="task-marks-link" type="button" class="task-marks-link" hidden>View My Marks</button>
       <button id="reset-task" type="button" hidden>Reset task</button>
       <button id="skip-task" type="button" hidden>Skip task</button>
       <button id="close-task" type="button">Back to game</button>
     </div>
   </dialog>
-  <dialog id="key-dialog" class="v2-ui" aria-describedby="key-help">
+  <dialog id="key-dialog" class="v2-ui key-dialog" aria-describedby="key-help">
     <form id="key-form">
-      <span class="eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2>Set your API key</h2>
-      <p id="key-help">Your key and marks are shared across AWS Warrior V2, Playground, and Marks. Your active quest is saved in this browser tab.</p>
+      <span class="eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2>Set your key &amp; AWS credentials</h2>
+      <p id="key-help">Your key and marks are shared across AWS Warrior V2, Tasks, and Marks. Your active quest is saved in this browser tab.</p>
       <label for="api-key">API key</label><input id="api-key" type="password" autocomplete="off" required>
       <div id="grader-mode-picker" hidden>
         <div id="grader-source-group" hidden>
@@ -144,8 +145,48 @@
           <select id="grader-source"></select>
         </div>
       </div>
+      <div class="key-cred-section">
+        <label for="aws-credentials">AWS Academy Learner Lab credentials (optional &mdash; paste <code>[default]</code> block)</label>
+        <textarea id="aws-credentials" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
+        <div class="key-cred-actions">
+          <button type="button" id="save-aws-credentials">Save AWS Account</button>
+          <span id="aws-credentials-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
       <div class="dialog-actions"><button type="button" id="cancel-key">Cancel</button><button type="submit">Save key</button></div>
     </form>
+  </dialog>
+  <dialog id="marks-dialog" class="v2-ui task-dialog marks-dialog" aria-labelledby="marks-dialog-title">
+    <div class="task-dialog-header">
+      <span class="eyebrow">AWS PROJECT MARKS</span>
+      <div id="marks-source-wrap" class="marks-source-wrap" hidden>
+        <label for="marks-source-select">Lab Pack</label>
+        <select id="marks-source-select"></select>
+      </div>
+    </div>
+    <h2 id="marks-dialog-title">My AWS Marks</h2>
+    <p id="marks-summary" class="marks-summary">Loading your AWS mission marks...</p>
+    <p id="marks-status" class="marks-status" role="status" aria-live="polite" hidden></p>
+    <div id="marks-last-failed" class="task-check-banner marks-last-failed" hidden>
+      <p id="marks-last-failed-text"></p>
+      <a id="marks-last-failed-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Error Log (S3)</a>
+    </div>
+    <div id="marks-scroll" class="combat-manual-content" tabindex="0" role="region" aria-label="Completed AWS missions">
+      <p id="marks-empty" hidden>No passed AWS missions recorded for this lab pack yet.</p>
+      <div id="marks-table-wrap" class="manual-table" hidden>
+        <table>
+          <thead><tr><th scope="col">Task</th><th scope="col">Marks</th><th scope="col">Time</th><th scope="col">Report</th></tr></thead>
+          <tbody id="marks-passed-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <a class="task-marks-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Marks</a>
+      <a class="mission-banner-btn is-secondary" href="./marks.html" target="_blank" rel="noopener noreferrer">Open in Tab</a>
+      <button id="marks-refresh" type="button">Refresh</button>
+      <button id="marks-reset" type="button" class="danger-btn">Reset Marks</button>
+      <button id="marks-close" type="button">Back to game</button>
+    </div>
   </dialog>
   <dialog id="service-dialog" class="v2-ui service-dialog" aria-labelledby="service-title">
     <div class="card-heading"><span id="service-category" class="eyebrow"></span><span id="service-qa-badge" class="service-qa-badge" hidden></span><span id="service-read-state"></span></div>
@@ -252,6 +293,6 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261211-ux-rewards-1" type="module"></script>
+  <script src="./v2/main.js?v=20261211-in-game-portal-1" type="module"></script>
 </body>
 </html>

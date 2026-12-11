@@ -15,22 +15,20 @@ test("loading screen shows both existing logos with accessible labels and respon
   assert.match(loading, /alt="Cloud and Data Centre Administration programme"/);
   assert.match(read("../v2/style.css").toString(), /\.loading \.loading-logos img[^}]*clamp\(80px, 18vw, 140px\)/);
 });
-test("app and game use the same HKIIT favicon, not React defaults", () => {
-  const app = read("../../web-app/public/favicon.ico"), game = read("../favicon.ico");
-  assert.deepEqual(app, game);
-  assert.equal(app.readUInt16LE(0), 0);
-  assert.equal(app.readUInt16LE(2), 1);
-  assert.equal(app.readUInt16LE(4), 7);
-  for (const name of ["game", "game-v2", "voice-practice", "voice-marks"]) {
+test("portal and game use the HKIIT favicon, manifest, and app icons without React defaults", () => {
+  const icon = read("../favicon.ico");
+  assert.equal(icon.readUInt16LE(0), 0);
+  assert.equal(icon.readUInt16LE(2), 1);
+  assert.equal(icon.readUInt16LE(4), 7);
+  for (const name of ["index", "game", "game-v2", "marks", "tasks", "voice-practice", "voice-marks"]) {
     assert.match(read(`../${name}.html`).toString(), /rel="icon"[^>]+favicon\.ico\?v=hkiit-1/);
   }
-  const manifest = JSON.parse(read("../../web-app/public/manifest.json"));
+  const manifest = JSON.parse(read("../manifest.json"));
   assert.equal(manifest.name, "HKIIT AWS Warrior");
-  assert.ok(manifest.icons.every(icon => icon.src.endsWith("?v=hkiit-1")));
+  assert.ok(manifest.icons.every(item => item.src.endsWith("?v=hkiit-1")));
   for (const size of [192, 512]) {
-    const png = read(`../../web-app/public/logo${size}.png`);
+    const png = read(`../logo${size}.png`);
     assert.equal(png.readUInt32BE(16), size);
     assert.equal(png.readUInt32BE(20), size);
   }
-  assert.doesNotMatch(read("../../web-app/public/index.html").toString(), /Web site created using create-react-app/);
 });

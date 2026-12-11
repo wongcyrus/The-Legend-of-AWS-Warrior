@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#182e30">
+  <title>AWS Warrior - Tasks Runner</title>
+  <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-portal-1">
+  <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
+</head>
+<body class="voice-mobile-page voice-marks-page">
+  <main class="voice-mobile-card voice-marks-layout" aria-labelledby="tasks-page-title">
+    <span class="eyebrow">AWS WARRIOR PORTAL</span>
+    <h1 id="tasks-page-title">AWS Lab Tasks</h1>
+    <p>Run AWS tasks directly in your browser without 3D graphics. Start a task to provision its sandbox, build your AWS resources, and click Check Task to grade.</p>
+    <nav class="portal-nav" aria-label="Portal navigation">
+      <a id="tasks-play-link" class="is-primary" href="./game-v2.html">Play AWS Warrior V2</a>
+      <a href="./marks.html">Marks</a>
+      <a id="tasks-voice-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Marks</a>
+    </nav>
+
+    <section class="portal-section" aria-label="API Key and AWS Credentials">
+      <form id="tasks-key-form">
+        <label for="tasks-api-key">Your API key</label>
+        <input id="tasks-api-key" type="password" autocomplete="off" required>
+        <div class="portal-actions">
+          <button id="tasks-save-key" type="submit">Save key &amp; load tasks</button>
+        </div>
+      </form>
+      <details style="margin-top: 14px;">
+        <summary style="cursor: pointer; font-weight: 700; color: #ffd381;">Update AWS Academy Learner Lab Credentials</summary>
+        <div style="margin-top: 10px;">
+          <label for="tasks-aws-creds">Paste <code>[default]</code> credentials block from AWS Academy Learner Lab</label>
+          <textarea id="tasks-aws-creds" class="aws-credentials-input" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
+          <div class="portal-actions">
+            <button id="tasks-save-creds" type="button">Save AWS Account credentials</button>
+            <span id="tasks-cred-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section id="tasks-controls" class="portal-section" aria-label="Select a task" hidden>
+      <div class="portal-filters">
+        <label id="tasks-source-wrap" hidden>Lab Pack
+          <select id="tasks-source-select" aria-label="Select lab pack"></select>
+        </label>
+        <select id="tasks-filter-category" aria-label="Filter by category" hidden><option value="ALL">All Categories</option></select>
+        <select id="tasks-filter-type" aria-label="Filter by archetype" hidden><option value="ALL">All Types</option></select>
+        <select id="tasks-filter-difficulty" aria-label="Filter by difficulty" hidden><option value="ALL">All Difficulties</option></select>
+        <select id="tasks-filter-service" aria-label="Filter by AWS service" hidden><option value="ALL">All Services</option></select>
+        <span id="tasks-filter-count" style="font-size: 12.5px; color: #b9d2c4;"></span>
+      </div>
+
+      <label for="tasks-select" style="margin-top: 8px;">Select a task</label>
+      <select id="tasks-select" class="aws-credentials-input" style="min-height: 44px;"></select>
+
+      <div id="tasks-detail" class="portal-task-box" hidden>
+        <div class="task-dialog-header">
+          <h2 id="tasks-detail-title" style="margin: 0;"></h2>
+          <div class="task-font-controls" role="group" aria-label="Task instruction text size">
+            <button id="tasks-font-dec" type="button" aria-label="Decrease task text size">A&minus;</button>
+            <span id="tasks-font-readout" class="task-font-readout" aria-live="polite">100%</span>
+            <button id="tasks-font-inc" type="button" aria-label="Increase task text size">A+</button>
+            <button id="tasks-font-reset" type="button" aria-label="Reset task text size">Reset</button>
+          </div>
+        </div>
+        <p id="tasks-detail-id" style="font-size: 12px; color: #9be8d8; margin: 4px 0 8px;"></p>
+        <div id="tasks-detail-badges" class="portal-badges"></div>
+        <div id="tasks-instruction" class="task-instructions is-markdown" tabindex="0" role="region" aria-label="Task instructions"></div>
+
+        <div class="portal-actions">
+          <button id="tasks-run-btn" type="button" class="mission-banner-btn">Start Task</button>
+          <button id="tasks-reset-btn" type="button">Reset Task</button>
+          <button id="tasks-skip-btn" type="button" class="danger-btn">Skip Task</button>
+        </div>
+      </div>
+    </section>
+
+    <p id="tasks-status" role="status" aria-live="polite"></p>
+
+    <section id="tasks-result" class="portal-section" aria-label="Check result" hidden>
+      <h3 id="tasks-result-heading" style="margin-top: 0;">Test Result</h3>
+      <p id="tasks-result-points"></p>
+      <a id="tasks-result-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Test Log (S3)</a>
+    </section>
+  </main>
+  <script type="module" src="./v2/tasks-page.js?v=20261211-in-game-portal-1"></script>
+</body>
+</html>

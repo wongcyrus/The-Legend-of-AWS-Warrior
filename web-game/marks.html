@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#182e30">
+  <title>AWS Warrior - My Marks &amp; Credentials</title>
+  <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-portal-1">
+  <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
+</head>
+<body class="voice-mobile-page voice-marks-page">
+  <main class="voice-mobile-card voice-marks-layout" aria-labelledby="marks-page-title">
+    <span class="eyebrow">AWS WARRIOR PORTAL</span>
+    <h1 id="marks-page-title">My AWS Marks &amp; Credentials</h1>
+    <p>Check your passed AWS missions, review failed test logs, reset your marks, or refresh your 4-hour AWS Academy credentials.</p>
+    <nav class="portal-nav" aria-label="Portal navigation">
+      <a id="portal-play-link" class="is-primary" href="./game-v2.html">Play AWS Warrior V2</a>
+      <a href="./tasks.html">Tasks</a>
+      <a id="portal-voice-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Marks</a>
+    </nav>
+
+    <section class="portal-section" aria-label="API Key and AWS Credentials">
+      <form id="portal-key-form">
+        <label for="portal-api-key">Your API key</label>
+        <input id="portal-api-key" type="password" autocomplete="off" required>
+        <div class="portal-actions">
+          <button id="portal-save-key" type="submit">Save key &amp; load marks</button>
+        </div>
+      </form>
+
+      <details id="portal-cred-details" style="margin-top: 14px;">
+        <summary style="cursor: pointer; font-weight: 700; color: #ffd381;">Update AWS Academy Learner Lab Credentials</summary>
+        <div style="margin-top: 10px;">
+          <label for="portal-aws-creds">Paste <code>[default]</code> credentials block from AWS Academy Learner Lab</label>
+          <textarea id="portal-aws-creds" class="aws-credentials-input" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
+          <div class="portal-actions">
+            <button id="portal-save-creds" type="button">Save AWS Account credentials</button>
+            <span id="portal-cred-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <p id="portal-marks-status" role="status" aria-live="polite"></p>
+
+    <section id="portal-marks-results" class="portal-section" aria-label="Mission marks" hidden>
+      <div class="task-dialog-header">
+        <h2 id="portal-marks-summary" style="margin: 0;">Passed Missions</h2>
+        <div id="portal-source-wrap" class="marks-source-wrap" hidden>
+          <label for="portal-source-select">Stateful Lab Pack</label>
+          <select id="portal-source-select"></select>
+        </div>
+      </div>
+
+      <div class="portal-actions">
+        <button id="portal-marks-refresh" type="button">Refresh marks</button>
+        <button id="portal-marks-reset" type="button" class="danger-btn">Reset my marks</button>
+      </div>
+
+      <div id="portal-last-failed" class="task-check-banner" style="margin-top: 14px;" hidden>
+        <p id="portal-last-failed-text"></p>
+        <a id="portal-last-failed-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Error Log (S3)</a>
+      </div>
+
+      <p id="portal-marks-empty" hidden>No passed AWS missions recorded for this lab pack yet.</p>
+      <div id="portal-marks-table-wrap" class="manual-table" style="margin-top: 14px;" hidden>
+        <table>
+          <thead><tr><th scope="col">Task</th><th scope="col">Marks</th><th scope="col">Time</th><th scope="col">Report</th></tr></thead>
+          <tbody id="portal-marks-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./v2/marks-page.js?v=20261211-in-game-portal-1"></script>
+</body>
+</html>

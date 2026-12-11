@@ -15,7 +15,15 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-ux-rewards-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-in-game-portal-1";
+import {
+  saveAwsCredentials,
+  fetchMarksData,
+  resetStudentMarks,
+  filterMarksBySource,
+  safeHttpUrl as _accountSafeHttpUrl,
+  SOURCE_STORAGE_KEY,
+} from "./account-api.js?v=20261211-in-game-portal-1";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
@@ -1624,6 +1632,33 @@ class Game {
     updateSound();
     const dialog = document.getElementById("key-dialog");
     document.getElementById("key-button").onclick = () => this.showKeyDialog();
+    const marksButton = document.getElementById("marks-button");
+    if (marksButton) marksButton.onclick = () => this.openMarksDialog();
+    const taskMarksBtn = document.getElementById("task-marks-link");
+    if (taskMarksBtn) {
+      taskMarksBtn.onclick = () => {
+        document.getElementById("task-dialog")?.close?.();
+        this.openMarksDialog();
+      };
+    }
+    const saveCredsBtn = document.getElementById("save-aws-credentials");
+    if (saveCredsBtn) saveCredsBtn.onclick = () => this.saveAwsCredentialsFromDialog();
+    const marksDialog = document.getElementById("marks-dialog");
+    if (marksDialog) {
+      document.getElementById("marks-close").onclick = () => marksDialog.close();
+      document.getElementById("marks-refresh").onclick = () => this.loadInGameMarks();
+      document.getElementById("marks-reset").onclick = () => this.resetInGameMarks();
+      document.getElementById("marks-source-select").onchange = event => {
+        const src = event.target?.value || "";
+        if (src) {
+          localStorage.setItem(SOURCE_STORAGE_KEY, src);
+          this.api?.setSource?.({ source: src });
+          this.showQuest?.();
+        }
+        this.renderInGameMarks();
+      };
+      marksDialog.addEventListener("close", () => this.renderer?.domElement.focus());
+    }
     const closeDialog = () => {
       dialog.close();
       this.renderer?.domElement.focus();
@@ -1654,6 +1689,15 @@ class Game {
       closeDialog();
       this.status("Key saved. Press G near a guide to receive a quest.");
     };
+    const bannerLink = document.getElementById("mission-result-link");
+    if (bannerLink) {
+      bannerLink.onclick = event => {
+        if (bannerLink.dataset?.openMarks === "1") {
+          event.preventDefault();
+          this.openMarksDialog();
+        }
+      };
+    }
     const taskDialog = document.getElementById("task-dialog");
     document.getElementById("instructions-button").onclick = () => this.showInstructions();
     document.getElementById("conversation-button").onclick = () => this.showConversation();
@@ -2383,6 +2427,7 @@ class Game {
       if (linkEl) {
         const href = options.linkHref || "";
         linkEl.hidden = !href;
+        if (linkEl.dataset) linkEl.dataset.openMarks = options.openMarksInGame ? "1" : "0";
         if (href) {
           linkEl.href = href;
           linkEl.textContent = options.linkLabel || (tone === "pass" ? "View My Marks" : "S3 Error Log");
@@ -2464,7 +2509,12 @@ class Game {
       ? "Complete the AWS task, then defeat a monster to check your work."
       : completed ? "Every available task has passed. Your marks are saved."
         : exploreHint;
-    this.setQuestCardState?.(quest ? "active" : completed ? "complete" : "explore");
+    if (typeof this.setQuestCardState === "function") {
+      this.setQuestCardState(quest ? "active" : completed ? "complete" : "explore");
+    } else {
+      const questStateEl = document.getElementById("quest-state");
+      if (questStateEl) questStateEl.textContent = quest ? "ACTIVE" : completed ? "COMPLETE" : "EXPLORE";
+    }
     document.getElementById("instructions-button").hidden = !quest;
     const dialog = document.getElementById("task-dialog");
     if (dialog.open && dialog.dataset.kind === "task") {
@@ -2473,9 +2523,234 @@ class Game {
     }
     const resultLink = document.getElementById("result-link");
     if (resultLink) {
-      const safeLogUrl = this._safeHttpUrl(quest?.lastLogUrl);
+      const safeLogUrl = this._safeHttpUrl?.(quest?.lastLogUrl) || "";
       resultLink.hidden = !safeLogUrl;
       if (safeLogUrl) resultLink.href = safeLogUrl;
+    }
+  }
+
+  async saveAwsCredentialsFromDialog() {
+    const statusEl = document.getElementById("aws-credentials-status");
+    const credEl = document.getElementById("aws-credentials");
+    const keyEl = document.getElementById("api-key");
+    const btn = document.getElementById("save-aws-credentials");
+    const apiKey = keyEl?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
+    const setStatus = (msg, isError = false) => {
+      if (!statusEl) return;
+      statusEl.textContent = msg;
+      statusEl.classList?.toggle?.("is-error", isError);
+    };
+    if (!apiKey) {
+      setStatus("Enter your API key above first.", true);
+      keyEl?.focus?.();
+      return;
+    }
+    if (keyEl?.value?.trim() && keyEl.value.trim() !== localStorage.getItem("api_key")) {
+      localStorage.setItem("api_key", apiKey);
+      this.refreshVoiceWallet?.();
+      this.syncProgress?.();
+    }
+    const rawCredentials = credEl?.value || "";
+    if (!rawCredentials.trim()) {
+      setStatus("Paste your AWS Academy credentials block first.", true);
+      credEl?.focus?.();
+      return;
+    }
+    if (btn) btn.disabled = true;
+    setStatus("Saving AWS account...");
+    try {
+      const result = await saveAwsCredentials({
+        baseUrl: this.api?.baseUrl || baseUrl,
+        apiKey,
+        rawCredentials,
+      });
+      const text = typeof result === "string"
+        ? result
+        : (result?.message || "AWS credentials saved.");
+      setStatus(text, false);
+      if (credEl) credEl.value = "";
+      this.status?.(text);
+    } catch (error) {
+      setStatus(error?.message || "Unable to save AWS account.", true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async openMarksDialog() {
+    const key = localStorage.getItem("api_key")?.trim();
+    if (!key) {
+      const msg = "Set your API key first to view your AWS marks.";
+      this.status?.(msg);
+      this.showKeyDialog?.(msg);
+      return;
+    }
+    this.guard?.release?.();
+    if (this.dodge) this.dodge.remaining = 0;
+    if (this.player) {
+      const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
+      Object.keys(keys).forEach(k => { keys[k] = false; });
+    }
+    const dialog = document.getElementById("marks-dialog");
+    if (dialog && !dialog.open) dialog.showModal();
+    await this.loadInGameMarks();
+  }
+
+  async loadInGameMarks() {
+    const key = localStorage.getItem("api_key")?.trim();
+    const statusEl = document.getElementById("marks-status");
+    const refreshBtn = document.getElementById("marks-refresh");
+    const resetBtn = document.getElementById("marks-reset");
+    if (!key) return;
+    if (refreshBtn) refreshBtn.disabled = true;
+    if (resetBtn) resetBtn.disabled = true;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Loading marks...";
+    }
+    try {
+      if (!this.api?.graderOptions && this.api?.fetchGraderOptions) {
+        await this.api.fetchGraderOptions();
+      }
+      const sources = this.api?.graderOptions?.backends?.find(b => b.id === "python")?.sources || [];
+      const sourceWrap = document.getElementById("marks-source-wrap");
+      const sourceSelect = document.getElementById("marks-source-select");
+      if (sourceWrap && sourceSelect) {
+        if (sources.length > 0) {
+          sourceSelect.replaceChildren?.();
+          for (const s of sources) {
+            const opt = document.createElement("option");
+            opt.value = s.id;
+            opt.textContent = s.label || s.id;
+            sourceSelect.appendChild(opt);
+          }
+          const active = sources.some(s => s.id === this.api?.game) ? this.api.game : sources[0].id;
+          sourceSelect.value = active;
+          sourceWrap.hidden = sources.length <= 1;
+        } else {
+          sourceWrap.hidden = true;
+        }
+      }
+      const data = await fetchMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
+      this._marksState = { passed: data.passed, lastFailed: data.lastFailed, sources };
+      if (statusEl) {
+        statusEl.hidden = true;
+        statusEl.textContent = "";
+      }
+      this.renderInGameMarks();
+    } catch (error) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = error?.message || "Unable to load marks.";
+      }
+    } finally {
+      if (refreshBtn) refreshBtn.disabled = false;
+      if (resetBtn) resetBtn.disabled = false;
+    }
+  }
+
+  renderInGameMarks() {
+    const state = this._marksState || { passed: [], lastFailed: null, sources: [] };
+    const sourceSelect = document.getElementById("marks-source-select");
+    const selectedSource = sourceSelect?.value || this.api?.game || "";
+    const filtered = filterMarksBySource(state.passed, selectedSource, state.sources);
+    const totalMarks = filtered.reduce((sum, item) => sum + (Number(item?.mark) || 0), 0);
+    const summaryEl = document.getElementById("marks-summary");
+    if (summaryEl) {
+      summaryEl.textContent = `Passed missions: ${filtered.length} · Total marks: ${totalMarks}`;
+    }
+
+    const failCard = document.getElementById("marks-last-failed");
+    const failText = document.getElementById("marks-last-failed-text");
+    const failLog = document.getElementById("marks-last-failed-log");
+    if (failCard) {
+      const lf = state.lastFailed;
+      failCard.hidden = !lf;
+      if (lf) {
+        if (failText) {
+          failText.textContent = `Last failed check: ${lf.test || "Unknown task"}${lf.time ? ` (${lf.time})` : ""}`;
+        }
+        const safeUrl = _accountSafeHttpUrl(lf.logUrl);
+        if (failLog) {
+          failLog.hidden = !safeUrl;
+          if (safeUrl) failLog.href = safeUrl;
+        }
+      }
+    }
+
+    const emptyEl = document.getElementById("marks-empty");
+    const wrapEl = document.getElementById("marks-table-wrap");
+    const tbody = document.getElementById("marks-passed-body");
+    if (emptyEl) emptyEl.hidden = filtered.length > 0;
+    if (wrapEl) wrapEl.hidden = filtered.length === 0;
+    if (tbody) {
+      tbody.replaceChildren?.();
+      for (const item of filtered) {
+        const tr = document.createElement("tr");
+        const tdTask = document.createElement("th");
+        tdTask.scope = "row";
+        tdTask.textContent = String(item?.test || "");
+        const tdMark = document.createElement("td");
+        tdMark.textContent = String(item?.mark ?? 0);
+        const tdTime = document.createElement("td");
+        tdTime.textContent = String(item?.time || "");
+        const tdLog = document.createElement("td");
+        const safeUrl = _accountSafeHttpUrl(item?.logUrl);
+        if (safeUrl) {
+          const a = document.createElement("a");
+          a.href = safeUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = "S3 Report";
+          tdLog.appendChild(a);
+        } else {
+          tdLog.textContent = "-";
+        }
+        tr.append(tdTask, tdMark, tdTime, tdLog);
+        tbody.appendChild(tr);
+      }
+    }
+  }
+
+  async resetInGameMarks() {
+    const key = localStorage.getItem("api_key")?.trim();
+    if (!key) return;
+    if (
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm(
+        "Permanently reset all of your marks and failed-test history? " +
+        "Your API key and AWS account link will be kept. " +
+        "Wait for any grading to finish before continuing.",
+      )
+    ) {
+      return;
+    }
+    const statusEl = document.getElementById("marks-status");
+    const resetBtn = document.getElementById("marks-reset");
+    if (resetBtn) resetBtn.disabled = true;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Resetting marks...";
+    }
+    try {
+      await resetStudentMarks({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
+      this._marksState = { passed: [], lastFailed: null, sources: this._marksState?.sources || [] };
+      this.renderInGameMarks();
+      await this.syncProgress?.();
+      this.showQuest?.();
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = "Your marks and failed-test history have been reset.";
+      }
+      this.status?.("Your marks were reset. Press G near a guide to start again.");
+    } catch (error) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = error?.message || "Reset failed.";
+      }
+    } finally {
+      if (resetBtn) resetBtn.disabled = false;
     }
   }
 
@@ -2765,7 +3040,7 @@ class Game {
           `Mission Passed: ${questLabel}`,
           rewardSummary || "Your AWS marks are saved. Visit a guide for the next mission.",
           0,
-          { linkHref: "/marks", linkLabel: "View My Marks" },
+          { linkHref: "./marks.html", linkLabel: "View My Marks", openMarksInGame: true },
         );
         this.sendDesktopNotification?.(`✅ Mission Passed: ${questLabel}`, rewardSummary || passMessage);
         if (typeof document !== "undefined" && document.hidden) {
@@ -2972,6 +3247,11 @@ class Game {
     if (this.failed) return;
     requestAnimationFrame(() => this.frame());
     if (this.readingService || document.getElementById("combat-manual").open) {
+      this.clock.getDelta();
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    if (document.getElementById("marks-dialog")?.open) {
       this.clock.getDelta();
       this.renderer.render(this.scene, this.camera);
       return;

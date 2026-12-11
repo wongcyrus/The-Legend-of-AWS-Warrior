@@ -64,8 +64,6 @@ switch_to_stack() {
     local label="$3"
     local region="${AWS_REGION:-us-east-1}"
 
-    echo "REACT_APP_EXAM_MODE=${exam_mode}" > "$SCRIPT_DIR/web-app/.env.local"
-
     local api_endpoint
     api_endpoint=$(get_stack_output "$stack" "$region" "WebApiEndpoint")
     local website_url
@@ -73,8 +71,12 @@ switch_to_stack() {
 
     if [ -n "$api_endpoint" ] && [ "$api_endpoint" != "None" ]; then
         api_endpoint="${api_endpoint%/}"
-        echo "export const baseUrl = '${api_endpoint}/Prod/';" > "$SCRIPT_DIR/web-app/src/Constant.js"
-        echo "export const baseUrl = '${api_endpoint}/Prod/';" > "$SCRIPT_DIR/web-game/src/constant.js"
+        cat > "$SCRIPT_DIR/web-game/src/constant.js" <<EOF
+export const baseUrl = '${api_endpoint}/Prod/';
+export const wsUrl = null;
+export const statefulGameId = null;
+export const examMode = ${exam_mode};
+EOF
     fi
 
     echo "✓ Switched to ${label} (${stack})"
