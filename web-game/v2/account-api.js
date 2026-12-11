@@ -224,3 +224,21 @@ export async function resetStudentMarks({
   storage?.setItem?.(MARKS_RESET_KEY, owner ? JSON.stringify({ owner, stamp }) : stamp);
   return { isSuccess: true, owner: owner || "", stamp };
 }
+
+export function formatTaskLabel(rawTest) {
+  const rawName = String(rawTest || "").trim();
+  if (!rawName) return "";
+  const parts = rawName.split(":");
+  const core = parts[0] === "stateful" && parts.length >= 3 ? parts.slice(2).join(":") : rawName;
+  return core.replace(/_/g, " ");
+}
+
+export function resolveActiveLastFailed(lastFailed, passedItems = []) {
+  if (!lastFailed || typeof lastFailed !== "object") return null;
+  const failedTest = String(lastFailed.test || "").trim();
+  if (failedTest && Array.isArray(passedItems)) {
+    const alreadyPassed = passedItems.some(item => String(item?.test || "").trim() === failedTest);
+    if (alreadyPassed) return null;
+  }
+  return lastFailed;
+}

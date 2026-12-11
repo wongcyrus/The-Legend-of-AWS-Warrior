@@ -11,6 +11,8 @@ import {
   fetchAwsAccountStatus,
   formatRemainingTime,
   resetStudentMarks,
+  resolveActiveLastFailed,
+  formatTaskLabel,
   safeHttpUrl,
 } from '../v2/account-api.js';
 import {
@@ -268,6 +270,8 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     describeVoiceActivity,
     filterVoiceActivities,
     filterMarksBySource,
+    resolveActiveLastFailed,
+    formatTaskLabel,
     _accountSafeHttpUrl: safeHttpUrl,
   });
 
@@ -645,4 +649,16 @@ test('Three.js 0.118.1 is vendored locally and offline Service Worker excludes A
   assert.match(swJs, /\/Prod\//);
   assert.match(swJs, /"\/ws"/);
   assert.match(swJs, /cacheFirst/);
+});
+
+test('resolveActiveLastFailed suppresses already-passed failures and formatTaskLabel strips prefixes', () => {
+  assert.equal(formatTaskLabel('stateful:sample:003_lambda_dynamodb_debug'), '003 lambda dynamodb debug');
+  assert.equal(formatTaskLabel('plain_task'), 'plain task');
+
+  const failed = { test: 'stateful:sample:003_lambda_dynamodb_debug', time: '2026-12-11T06:00:02', logUrl: 'https://s3/f.html' };
+  const passedBefore = [{ test: 'stateful:sample:001_sqs_queue_basic', mark: 25 }];
+  assert.deepEqual(resolveActiveLastFailed(failed, passedBefore), failed);
+
+  const passedAfter = [...passedBefore, { test: 'stateful:sample:003_lambda_dynamodb_debug', mark: 40 }];
+  assert.equal(resolveActiveLastFailed(failed, passedAfter), null);
 });

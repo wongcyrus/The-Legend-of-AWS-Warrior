@@ -73,7 +73,10 @@ class TestRunner:
                 session_file.unlink()
 
         report_url = ""
-        if result != TestResult.OK and report_file.exists():
+        should_upload_report = report_file.exists() and (
+            result != TestResult.OK or phase_id == "check"
+        )
+        if should_upload_report:
             try:
                 if maybe_inject_fault("report_upload_fail"):
                     raise RuntimeError("Injected S3 test report upload failure")

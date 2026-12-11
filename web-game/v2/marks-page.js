@@ -6,8 +6,10 @@ import {
   fetchMarksData,
   resetStudentMarks,
   filterMarksBySource,
+  resolveActiveLastFailed,
+  formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261211-in-game-portal-1";
+} from "./account-api.js?v=20261211-marks-report-1";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");
@@ -54,11 +56,12 @@ export function initMarksPage() {
       summaryEl.textContent = `Passed Missions (${filtered.length} · Total Marks: ${totalMarks})`;
     }
     if (lastFailedEl) {
-      const lf = state.lastFailed;
+      const lf = resolveActiveLastFailed(state.lastFailed, state.passed);
       lastFailedEl.hidden = !lf;
       if (lf) {
         if (lastFailedText) {
-          lastFailedText.textContent = `Last failed test: ${lf.test || "Unknown"}${lf.time ? ` (${lf.time})` : ""}`;
+          const label = formatTaskLabel(lf.test) || lf.test || "Unknown";
+          lastFailedText.textContent = `Last failed test: ${label}${lf.time ? ` (${lf.time})` : ""}`;
         }
         const safeUrl = safeHttpUrl(lf.logUrl);
         if (lastFailedLog) {

@@ -122,10 +122,14 @@ test('retains the route contracts, API-key requirements and function environment
     const fn = template.toJSON().Resources[id];
     assert.equal(fn.Properties.Runtime, 'python3.14');
     assert.equal(fn.Properties.Handler, resource.Properties.Handler);
-    if (id !== 'ResetMarksFunction') {
-      assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
-    } else {
+    if (id === 'ResetMarksFunction') {
       assert.ok(fn.Properties.Environment.Variables.TASK_STATE_TABLE);
+    } else if (id === 'GetPassedTestFunction' || id === 'GetTheLastFailedTestFunction') {
+      assert.ok(fn.Properties.Environment.Variables.TEST_RESULT_BUCKET);
+      const { TEST_RESULT_BUCKET: _ignored, ...restVars } = fn.Properties.Environment.Variables;
+      assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
+    } else {
+      assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
     }
     for (const event of Object.values(resource.Properties.Events ?? {})) {
       if (event.Properties.Method.toUpperCase() === 'OPTIONS') continue;

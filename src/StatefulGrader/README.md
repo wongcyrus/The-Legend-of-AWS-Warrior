@@ -152,7 +152,7 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ## 3-Layer Testing Suite & Code Coverage (85.5%)
 
-### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 47 offline tests)
+### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 49 offline tests)
 Runs completely offline with zero AWS credentials:
 ```bash
 pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v
@@ -172,7 +172,7 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
 ### Layer 2 — Web Game & Portal Unit + Browser Tests ($0)
-Runs local Node unit tests (`305/305` checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2`, `npc-dialogue`, `aws-theme`, `branding`, `sound`, `assets`, etc.) and real headless Chrome E2E:
+Runs local Node unit tests (`306/306` checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2`, `npc-dialogue`, `aws-theme`, `branding`, `sound`, `assets`, etc.) and real headless Chrome E2E:
 ```bash
 node --test web-game/tests/*.test.mjs
 node web-game/tests/stateful-browser-integration.mjs

@@ -472,3 +472,81 @@ def test_marks_and_reset_marks_full_lifecycle():
         lookup_table_name="ApiKeyLookupTable",
     )
     assert json.loads(r_fail_after["body"]) == []
+
+
+def test_marks_handlers_resign_report_urls_on_demand():
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
+    passed = _MemoryTable(
+        [
+            {
+                "User": "alice@example.com",
+                "Test": "stateful:sample:001_sqs",
+                "Marks": 25,
+                "Time": "2026-12-11T05:00:00Z",
+                "LogUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_ok.html?AWSAccessKeyId=OLD_STS",
+            },
+            {
+                "User": "alice@example.com",
+                "Test": "legacy_non_bucket",
+                "Marks": 10,
+                "Time": "2026-12-11T05:05:00Z",
+                "LogUrl": "https://other.example/keep-as-is.html",
+            },
+        ],
+        pk="User",
+        sk="Test",
+    )
+    failed = _MemoryTable(
+        [
+            {
+                "User": "alice@example.com",
+                "TestTime": "2026-12-11T06:00:00Z#stateful:sample:003_lambda",
+                "Test": "stateful:sample:003_lambda",
+                "Time": "2026-12-11T06:00:00Z",
+                "LogUrl": "https://s3.us-east-1.amazonaws.com/my-reports-bucket/stateful/sample/alice/report_fail.html?X-Amz-Security-Token=EXPIRED",
+            }
+        ],
+        pk="User",
+        sk="TestTime",
+    )
+    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup, "PassedTestTable": passed, "FailedTestTable": failed})
+    apigw = _FakeApiGw()
+
+    signed_calls: List[tuple] = []
+
+    class _FakeS3:
+        def generate_presigned_url(self, op: str, Params: Dict[str, Any], ExpiresIn: int) -> str:
+            signed_calls.append((op, Params["Bucket"], Params["Key"], ExpiresIn))
+            return f"https://resigned.example/{Params['Bucket']}/{Params['Key']}?exp={ExpiresIn}"
+
+    fake_s3 = _FakeS3()
+    r_pass = handle_get_passed_test(
+        {"headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        passed_table_name="PassedTestTable",
+        lookup_table_name="ApiKeyLookupTable",
+        s3_client=fake_s3,
+        report_bucket_name="my-reports-bucket",
+    )
+    rows = json.loads(r_pass["body"])
+    by_test = {r["test"]: r for r in rows}
+    assert by_test["stateful:sample:001_sqs"]["logUrl"] == (
+        "https://resigned.example/my-reports-bucket/stateful/sample/alice/report_ok.html?exp=3600"
+    )
+    assert by_test["legacy_non_bucket"]["logUrl"] == "https://other.example/keep-as-is.html"
+
+    r_fail = handle_get_last_failed_test(
+        {"headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        failed_table_name="FailedTestTable",
+        lookup_table_name="ApiKeyLookupTable",
+        s3_client=fake_s3,
+        report_bucket_name="my-reports-bucket",
+    )
+    fail_row = json.loads(r_fail["body"])
+    assert fail_row["logUrl"] == (
+        "https://resigned.example/my-reports-bucket/stateful/sample/alice/report_fail.html?exp=3600"
+    )
+    assert len(signed_calls) == 2

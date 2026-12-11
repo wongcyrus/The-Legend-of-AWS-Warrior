@@ -23,9 +23,11 @@ import {
   formatRemainingTime,
   resetStudentMarks,
   filterMarksBySource,
+  resolveActiveLastFailed,
+  formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261211-aws-status-1";
+} from "./account-api.js?v=20261211-marks-report-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -3322,11 +3324,12 @@ class Game {
         !String(rawFailed.test || "").startsWith("stateful:") ||
         String(rawFailed.test || "").startsWith(`stateful:${activeSourceId}:`)
       );
-      const lf = lfMatchesPack ? rawFailed : null;
+      const lf = lfMatchesPack ? resolveActiveLastFailed(rawFailed, state.passed) : null;
       failCard.hidden = !lf;
       if (lf) {
         if (failText) {
-          failText.textContent = `Last failed check: ${lf.test || "Unknown task"}${lf.time ? ` (${lf.time})` : ""}`;
+          const label = formatTaskLabel(lf.test) || lf.test || "Unknown task";
+          failText.textContent = `Last failed check: ${label}${lf.time ? ` (${lf.time})` : ""}`;
         }
         const safeUrl = _accountSafeHttpUrl(lf.logUrl);
         if (failLog) {

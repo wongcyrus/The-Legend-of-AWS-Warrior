@@ -10,7 +10,7 @@ import zipfile
 from botocore.exceptions import ClientError
 import pytest
 
-from common.aws_credentials import MissingAwsAccountError
+from common.aws_credentials import MissingAwsAccountError, StudentAwsCredentials
 from common.database import repositories as repos
 from common.durable_invoker import invoke_async_command
 from common.models.task_state import TaskState, TaskStatus
@@ -23,6 +23,7 @@ from common.pytest_runner import (
     run_phase_pytest,
 )
 from common.s3 import sanitize_email_key, upload_test_report
+from common.services.test_runner import TestRunner
 from common.status import GamePhrase, TestResult
 from scripts import manage_grader_config, upload_game_source
 
@@ -516,3 +517,63 @@ def test_admin_cli_scripts_manage_config_and_upload_source(tmp_path: Path, monke
     assert s3_uploads[0][1:] == ("my-src-bucket", "sources/qa_chaos.zip")
     assert gs_table.items[("qa_chaos",)]["source"] == "s3://my-src-bucket/sources/qa_chaos.zip"
     assert cfg_table.items[("PYTHON_SOURCE", "qa_chaos")]["enabled"] is False
+
+
+def test_test_runner_uploads_passed_check_reports_only_for_check_phase(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path / "runner_tmp"))
+    monkeypatch.setenv("TestResultBucket", "test-reports")
+    task_root = tmp_path / "root"
+    (task_root / "tests" / "sample" / "001_sqs").mkdir(parents=True)
+
+    uploaded_keys: List[str] = []
+
+    class _FakeS3:
+        def upload_file(self, _path: str, _bucket: str, key: str, **_kwargs: Any):
+            uploaded_keys.append(key)
+
+        def generate_presigned_url(self, _op: str, Params: Dict[str, Any], ExpiresIn: int) -> str:
+            return f"https://{Params['Bucket']}.s3.amazonaws.com/{Params['Key']}?X-Amz-Expires={ExpiresIn}"
+
+    import common.services.test_runner as tr_mod
+
+    monkeypatch.setattr(tr_mod, "get_root_path", lambda _game: str(task_root))
+
+    def _fake_run_phase_pytest(phase_id, _game, _task_id, *, report_path, **_kwargs):
+        Path(report_path).write_text(f"<html>{phase_id}</html>", encoding="utf-8")
+        return TestResult.OK
+
+    monkeypatch.setattr(tr_mod, "run_phase_pytest", _fake_run_phase_pytest)
+
+    runner = TestRunner(s3_client=_FakeS3())
+    creds = StudentAwsCredentials(
+        email="std@example.com",
+        account_id="111122223333",
+        access_key_id="AK",
+        secret_access_key="SK",
+        session_token="ST",
+        region="us-east-1",
+    )
+
+    setup_res, setup_url = runner.run_phase(
+        email="std@example.com",
+        game="sample",
+        task_id="001_sqs",
+        phase_id="setup",
+        session_data={"queue_name": "q1"},
+        creds=creds,
+    )
+    assert setup_res == TestResult.OK
+    assert setup_url == ""
+    assert uploaded_keys == []
+
+    check_res, check_url = runner.run_phase(
+        email="std@example.com",
+        game="sample",
+        task_id="001_sqs",
+        phase_id="check",
+        session_data={"queue_name": "q1"},
+        creds=creds,
+    )
+    assert check_res == TestResult.OK
+    assert check_url.startswith("https://test-reports.s3.amazonaws.com/stateful/sample/std_example.com/001_sqs/test_report_check_")
+    assert len(uploaded_keys) == 1

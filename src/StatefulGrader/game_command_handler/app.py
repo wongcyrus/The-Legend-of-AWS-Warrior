@@ -804,7 +804,13 @@ def execute_game_command_with_control(
             msg = "Validation passed!"
             if completion.get("cleanup_note"):
                 msg = f"{msg} {completion['cleanup_note']}"
-            payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
+            payload = _base_payload(
+                state,
+                manifest,
+                status="COMPLETED",
+                message=msg,
+                report_url=res["report_url"],
+            )
             payload["points_earned"] = completion["points_earned"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             payload = _attach_progress_summary(payload, svc, email, game)
@@ -1008,7 +1014,13 @@ def execute_game_command_with_control(
             msg = "Validation passed! Talk to a guide for your next mission."
             if completion.get("cleanup_note"):
                 msg = f"{msg} {completion['cleanup_note']}"
-            payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
+            payload = _base_payload(
+                state,
+                manifest,
+                status="COMPLETED",
+                message=msg,
+                report_url=last_report,
+            )
             payload["points_earned"] = completion["points_earned"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             payload = _attach_progress_summary(payload, svc, email, game)

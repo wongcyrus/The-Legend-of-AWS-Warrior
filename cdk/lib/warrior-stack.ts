@@ -464,6 +464,12 @@ export class WarriorStack extends Stack {
       resetMarksFn.addEnvironment('TASK_STATE_TABLE', taskStateTable.tableName);
       taskStateTable.grantReadWriteData(resetMarksFn);
     }
+    for (const reportFn of [functions.GetPassedTestFunction, functions.GetTheLastFailedTestFunction]) {
+      if (reportFn) {
+        reportFn.addEnvironment('TEST_RESULT_BUCKET', reports.bucketName);
+        reports.grantRead(reportFn);
+      }
+    }
 
     const gameSourceTable = new dynamodb.Table(this, 'GameSourceTable', {
       partitionKey: { name: 'game', type: dynamodb.AttributeType.STRING },

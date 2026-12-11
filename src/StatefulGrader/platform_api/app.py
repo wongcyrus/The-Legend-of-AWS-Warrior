@@ -9,6 +9,7 @@ import logging
 import os
 import re
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import unquote, urlparse
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -517,6 +518,49 @@ def handle_aws_account(
     return _json_response(200, f"Your AWS account is {account_number} and {status_text}.")
 
 
+def _refresh_report_url(
+    raw_url: Any,
+    *,
+    s3_client: Any = None,
+    bucket_name: Optional[str] = None,
+    expires_in_seconds: int = 3600,
+) -> str:
+    """Re-sign TestResultBucket URLs on demand so report links stay valid past Lambda STS expiry."""
+    raw = str(raw_url or "").strip()
+    if not raw:
+        return ""
+    target_bucket = (bucket_name if bucket_name is not None else os.getenv("TEST_RESULT_BUCKET", "")).strip()
+    if not target_bucket:
+        return raw
+
+    key = ""
+    parsed = urlparse(raw)
+    if parsed.scheme == "s3" and parsed.netloc == target_bucket:
+        key = unquote(parsed.path.lstrip("/"))
+    elif parsed.scheme == "https" and parsed.netloc:
+        host = parsed.netloc.lower()
+        path = parsed.path.lstrip("/")
+        if host.startswith(f"{target_bucket.lower()}.s3") and host.endswith(".amazonaws.com"):
+            key = unquote(path)
+        elif host.startswith("s3") and host.endswith(".amazonaws.com") and path.startswith(f"{target_bucket}/"):
+            key = unquote(path[len(target_bucket) + 1 :])
+
+    if not key:
+        return raw
+    try:
+        client = s3_client or boto3.client("s3")
+        return str(
+            client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": target_bucket, "Key": key},
+                ExpiresIn=expires_in_seconds,
+            )
+        )
+    except Exception as exc:
+        logger.warning("Failed to re-sign report URL for key %s: %s", key, exc)
+        return raw
+
+
 def handle_get_passed_test(
     event: Dict[str, Any],
     *,
@@ -524,6 +568,8 @@ def handle_get_passed_test(
     apigw_client: Any = None,
     passed_table_name: Optional[str] = None,
     lookup_table_name: Optional[str] = None,
+    s3_client: Any = None,
+    report_bucket_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """GET /getpassedtest -> list student's passed tests sorted by Test name."""
     api_key = _header(event, "x-api-key")
@@ -558,7 +604,11 @@ def handle_get_passed_test(
             "test": str(item.get("Test") or ""),
             "mark": _to_int(item.get("Marks"), 0),
             "time": _format_record_time(str(item.get("Time") or "")),
-            "logUrl": str(item.get("LogUrl") or ""),
+            "logUrl": _refresh_report_url(
+                item.get("LogUrl"),
+                s3_client=s3_client,
+                bucket_name=report_bucket_name,
+            ),
             "jsonResultUrl": str(item.get("JsonResultUrl") or ""),
             "xmlResultUrl": str(item.get("XmlResultUrl") or ""),
         }
@@ -575,6 +625,8 @@ def handle_get_last_failed_test(
     apigw_client: Any = None,
     failed_table_name: Optional[str] = None,
     lookup_table_name: Optional[str] = None,
+    s3_client: Any = None,
+    report_bucket_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """GET /getthelastfailedtest -> return student's latest failed test record or []."""
     api_key = _header(event, "x-api-key")
@@ -606,7 +658,11 @@ def handle_get_last_failed_test(
         "test": str(first.get("Test") or ""),
         "mark": 0,
         "time": _format_record_time(str(first.get("Time") or "")),
-        "logUrl": str(first.get("LogUrl") or ""),
+        "logUrl": _refresh_report_url(
+            first.get("LogUrl"),
+            s3_client=s3_client,
+            bucket_name=report_bucket_name,
+        ),
         "jsonResultUrl": str(first.get("JsonResultUrl") or ""),
         "xmlResultUrl": str(first.get("XmlResultUrl") or ""),
     }
