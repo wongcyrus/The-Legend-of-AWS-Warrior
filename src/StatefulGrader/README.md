@@ -13,7 +13,7 @@ Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Accoun
   - `GET /Prod/keytest`: Validates `x-api-key` (and optional `email`) against `ApiKeyLookupTable` / API Gateway.
   - `GET /Prod/awsaccount`: Verifies temporary 4-hour AWS Academy Learner Lab STS credentials via `sts:GetCallerIdentity` and binds `AwsAccountTable` (preventing cross-student account sharing).
   - `GET /Prod/awsaccount?action=status`: Live-checks stored Account B STS validity (`valid` / `expired` / `missing`), returns saved UTC timestamp, age, and estimated remaining seconds out of the 4-hour (`14,400s`) Learner Lab session window for V2's top-bar countdown pill and `AWS KEY EXPIRED` alerts.
-  - `GET /Prod/getpassedtest`, `GET /Prod/getthelastfailedtest`, `POST /Prod/resetmarks`: Returns passed/failed marks with presigned S3 HTML report URLs (`PassedTestTable` / `FailedTestTable`) and resets student marks + `TaskStateTable` state atomically.
+  - `GET /Prod/getpassedtest`, `GET /Prod/getthelastfailedtest`, `POST /Prod/resetmarks`: Returns passed/failed marks with on-demand freshly re-signed `TestResultBucket` S3 HTML report URLs (`_refresh_report_url()`, preventing expired Lambda STS token 403s on `PassedTestTable` / `FailedTestTable`) and resets student marks + `TaskStateTable` state atomically.
 - **WebSocket Ingress**: CloudFront forwards `/ws` (caching disabled) to an API Gateway v2 WebSocket API (`GameWebSocketApi`), invoking `StatefulGameWebSocketHandlerFunction` (`game_ws_handler/app.py`).
 - **Zero-Wait-Cost Durable Execution & Async CloudFormation**:
   - `setup` starts `setup.cfn.yaml` asynchronously (`cfn.create_stack`, <1s) and polls via AWS Lambda Durable Execution `context.wait()` (adaptive 10s → 20s → 30s intervals, up to 1 hour total) so **$0 Lambda compute is billed while waiting** on slow CloudFormation stacks (e.g., RDS/VPC/CloudFront) and live CloudFormation events stream over WebSocket.
@@ -24,8 +24,8 @@ Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Accoun
 - **Archetype-Aware Cleanup Routing (`common/services/task_service.py`)**: `has_setup_cfn_resources()` inspects the rendered `setup.cfn.yaml`; `modify`/`debug` tasks with setup resources use `<1s` fire-and-forget async `cfn.delete_stack()`, whereas empty-setup `create` tasks execute their own idempotent per-task `test_06_cleanup.py` so student-created resources are cleaned cleanly before the next task.
 - **DB-Backed NPC Cooldown & Completion Metadata**: `TaskStateTable` persists visited `<mapId>:<guideName>` entries in `visited_npcs` with a `30`-minute (`NPC_COOLDOWN_SECONDS=1800`) cooldown and automatic 13-guide (`KNOWN_GUIDE_NPCS`) wrap-around (`NPC_VISITED` responses with `cooldown_remaining_seconds` and `visited_npc_cooldowns`). `_attach_progress_summary()` and `status` in `game_command_handler/app.py` also return `total_tasks` and `all_completed` so V2 immediately triggers its Lab Pack completion celebration upon passing the final mission.
 - **Shared Marks, MP Rewards & Reports**:
-  - Passed tasks record marks in `PassedTestTable` as `stateful:<game>:<task_id>` (`GET /Prod/getpassedtest`), award server-authoritative **`+20 MP`** (once per task, up to 100 MP capacity) via `VoiceWalletRewardRepository` when Voice is enabled, and run automatic `cleanup` to delete both setup and student stacks.
-  - Failed checks upload an HTML pytest report to `TestResultBucket` and record a presigned URL in `FailedTestTable` (opened directly inside V2's sandboxed `#report-dialog`).
+  - Passed tasks upload an HTML pytest report (`TestRunner.run_phase`) to `TestResultBucket`, record marks + `LogUrl` in `PassedTestTable` as `stateful:<game>:<task_id>` (`GET /Prod/getpassedtest`), award server-authoritative **`+20 MP`** (once per task, up to 100 MP capacity) via `VoiceWalletRewardRepository` when Voice is enabled, suppress older resolved failures in V2 **My Marks**, and run automatic `cleanup` to delete both setup and student stacks.
+  - Failed checks upload an HTML pytest report to `TestResultBucket` and record its URL in `FailedTestTable` (re-signed on demand by `platform_api/app.py` and opened via **View Report** directly inside V2's cross-origin sandboxed `#report-dialog`).
 - **Rule Pack Storage**:
   - Rule packs are `.zip` archives under `s3://<GameSourceBucket>/sources/<game>.zip` containing `conftest.py`, `helper/`, and `tests/<game>/`.
   - On `npm run build`, CDK downloads `wongcyrus/aws-game-rule-sample` from GitHub, packages `sources/sample.zip` (`prune: false` so separately uploaded private packs are never deleted), and idempotently seeds initial DynamoDB records.
@@ -171,10 +171,11 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 **Module Line Coverage Snapshot (`3,028 / 3,542` executable lines = `85.5%`)**:
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
-### Layer 2 — Web Game & Portal Unit + Browser Tests ($0)
-Runs local Node unit tests (`306/306` checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2`, `npc-dialogue`, `aws-theme`, `branding`, `sound`, `assets`, etc.) and real headless Chrome E2E:
+### Layer 2 — Web Game, Portal & CDK Unit + Browser Tests ($0)
+Runs local Node unit tests (**`310/310`** checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2` including live `SETTING UP...`/`CLEANING UP...`/`GRADING...` banners and strict NPC busy lockout, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`, etc.), **8 CDK template/check tests** (`cd cdk && npm run check && npm test`), and real headless Chrome E2E:
 ```bash
 node --test web-game/tests/*.test.mjs
+cd cdk && npm run check && npm test
 node web-game/tests/stateful-browser-integration.mjs
 ```
 

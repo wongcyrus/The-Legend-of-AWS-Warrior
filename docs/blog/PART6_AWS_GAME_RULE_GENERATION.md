@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (10 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates, walking through a **complete real 12-file mission** from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **3-mode live verification** proves every generated mission is fair and cheat-proof before it ever reaches students.
+> **Scope (11 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates, walking through a **complete real 12-file mission** from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **strict task independence**, **CFN-first cleanup**, and **3-mode live verification** prove every generated mission is fair, random-order safe, and cheat-proof before it ever reaches students.
 >
 > *(Note: `aws-game-rule-builder` runs **offline** to author and verify mission packs into `.zip` archives; it is not the runtime grading Lambda used during gameplay inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).)*
 
@@ -118,9 +118,9 @@ Without seeing an actual generated mission, "stateful CloudFormation game rule" 
 └── test_06_cleanup.py       # Deletes task CloudFormation stacks after passing
 ```
 
-### 3.1 `session.json` — Deterministic Per-Student Randomization
+### 3.1 `session.json` — Deterministic Per-Student, Per-Task Randomization & Random-Order Safety
 
-When a student talks to an NPC guide in AWS Warrior V2, `StatefulGrader` renders `session.json` with Jinja2 once and saves the rendered JSON in `TaskStateTable`. Every student gets unique stack and resource names (preventing collisions) plus a hidden `challenge_order_id` used only at grading time:
+When a student talks to an NPC guide in AWS Warrior V2, `StatefulGrader` renders `session.json` with Jinja2 once using a **per-task `game:task_id` RNG seed** (and during offline verification, `aws-game-rule-builder` injects an isolated per-task, per-phase `AWS_GAME_SESSION_SEED`) and saves the rendered JSON in `TaskStateTable`. Every physical resource name—and any custom CloudWatch `metric_namespace`—must combine **both** `{{random_name()}}` **and** numeric entropy (`{{random_number(...)}}`), preventing birthday collisions across random-order runs and avoiding AWS service deletion cooldowns (such as Amazon SQS's 60-second queue recreation window or AWS Secrets Manager's 7–30 day pending-deletion window):
 
 ```json
 {
@@ -133,6 +133,8 @@ When a student talks to an NPC guide in AWS Warrior V2, `StatefulGrader` renders
   "challenge_order_id": "order-{{random_number(10000,99999)}}"
 }
 ```
+
+Strict task independence rules also forbid hardcoded physical resource names in CloudFormation templates or Python tests, forbid cross-task directory references and `Fn::ImportValue` cross-stack coupling, reject bogus randomized IAM keys (`iam_role_name`, `instance_profile_name`) in favor of AWS Academy's pre-existing `LabRole`/`LabInstanceProfile`, require paginated AWS list calls (`get_paginator(...)` or token loops) so random-order runs never miss resources past page 1, and require UUID execution suffixes (`uuid.uuid4().hex`) in `test_04_challenge.py` so back-to-back invocations never collide within a 1-second execution-name window.
 
 ### 3.2 `instruction.md` — Tool-Agnostic Student Briefs (`debug` & `modify`)
 
@@ -279,15 +281,48 @@ def test_check(json_input):
     assert resp["Item"].get("status", {}).get("S") == "processed"
 ```
 
-### 3.5 Why Every Generated Mission Must Pass 3-Mode Live Verification
+### 3.5 Strict CFN-First `test_06_cleanup.py` Contract
 
-Before `aws-game-rule-builder` ever accepts a newly generated mission into `aws-game-rule-private/tests/game01/`, it runs **three separate live pytest executions** against Account B:
+Random-order classroom runs fail fast if cleanup leaves orphaned resources behind—or worse, if `test_06_cleanup.py` deletes CloudFormation-managed resources out from under CloudFormation before `delete_task_stacks()` runs (causing `DELETE_FAILED` races or masking broken stack teardown). Every generated task therefore follows a **strict 3-stage CFN-first cleanup contract**:
+
+1. **Stage 1 — Pre-Stack (Non-CFN Data & Active Runs Only)**: Before calling `delete_task_stacks(json_input)`, code may *only* clear non-CFN data contents or stop active executions that would otherwise block CloudFormation deletion—for example, emptying S3 object versions/delete markers, deleting ECR images via `batch_delete_image`, stopping running Step Functions or Glue executions, or cancelling Secrets Manager rotation (`cancel_rotate_secret`). **Never** delete CFN-managed AWS resources (buckets, tables, queues, functions, repos, state machines, APIs, etc.) before `delete_task_stacks()`.
+2. **Stage 2 — Primary Stack Teardown (`delete_task_stacks` + `DELETE_FAILED` Fallback Retry)**: Let `delete_task_stacks(json_input)` delete the task's CloudFormation stacks first. If student-added external attachments trigger a `DELETE_FAILED`, detach them only inside an `except` fallback handler and retry `delete_task_stacks(json_input)`.
+3. **Stage 3 — Post-Stack Unmanaged Side Effects & `create`-Task Idempotent Teardown**: After stack deletion, clean up runtime side effects that CloudFormation never tracks—such as auto-created `/aws/lambda/*` CloudWatch log groups and Secrets Manager secrets scheduled for pending deletion (`delete_secret(..., ForceDeleteWithoutRecovery=True)`). For empty-setup **`create`** tasks (where students built resources directly outside `setup.cfn.yaml`), also idempotently delete all student-created resources via `boto3` (ignoring `NotFound` errors) so both live gameplay and `SKIP_ANSWER_TESTS=True` runs leave the AWS account spotless:
+
+```python
+import boto3
+from botocore.exceptions import ClientError
+from helper.aws_cfn_helper import delete_task_stacks
+
+def test_cleanup(json_input):
+    region = json_input["aws_region"]
+    # 1. Pre-stack: ONLY clear non-CFN data contents / active runs (e.g., S3 versions, ECR images)
+    # 2. Primary: let CloudFormation delete managed stacks first (with DELETE_FAILED fallback retry if needed)
+    delete_task_stacks(json_input)
+    # 3. Post-stack: unmanaged side effects (/aws/lambda/* logs, Secrets Manager ForceDeleteWithoutRecovery=True)
+    #    and for `create` tasks, idempotently remove student-created resources via boto3
+    sqs = boto3.client("sqs", region_name=region)
+    try:
+        url = sqs.get_queue_url(QueueName=json_input["queue_name"])["QueueUrl"]
+        sqs.delete_queue(QueueUrl=url)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in (
+            "AWS.SimpleQueueService.NonExistentQueue",
+            "QueueDoesNotExist",
+            "ResourceNotFoundException",
+        ):
+            raise
+```
+
+### 3.6 Why Every Generated Mission Must Pass Mandatory 3-Mode Live Verification
+
+`wrong_answer.cfn.yaml` is **mandatory** for every newly generated mission (statically checked by `cfn-lint`, Academy policy, portability, and non-identity to `answer.cfn.yaml`). Before `aws-game-rule-builder` ever accepts a newly generated mission into `aws-game-rule-private/tests/game01/`, it runs **three separate live pytest executions** against Account B, each with an isolated per-task/per-phase `AWS_GAME_SESSION_SEED`:
 
 | Verification Mode | Command / Flag | Required Outcome | Bug Class It Catches |
 | --- | --- | --- | --- |
 | **1. Positive Proof** | `answer.cfn.yaml` | `test_01`–`test_06` all **PASS** | Broken CFN, missing IAM permissions, race conditions, assertion typos |
-| **2. Empty / Unfixed Proof** | `SKIP_ANSWER_TESTS=True` | `test_03` **SKIPPED**, `test_04` or `test_05` **FAILED** | Vacuous tests that pass even when the student did nothing |
-| **3. Near-Miss Trap Proof** | `ANSWER_TEMPLATE_FILE=wrong_answer.cfn.yaml` | `test_03` **PASSED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Weak graders that only check whether a resource exists instead of checking required properties/behavior |
+| **2. Empty / Unfixed Proof** | `SKIP_ANSWER_TESTS=True` | `test_03` **SKIPPED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Vacuous tests that pass when the student did nothing, or non-idempotent cleanups that crash when resources were never created |
+| **3. Mandatory Near-Miss Trap Proof** | `ANSWER_TEMPLATE_FILE=wrong_answer.cfn.yaml` | `test_03` **PASSED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Weak graders that only check whether a resource exists instead of checking required properties/behavior |
 
 ---
 
@@ -350,5 +385,5 @@ flowchart LR
 | --- | --- | --- |
 | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | Public | Strands Python multi-agent workflow generating and dual-account verifying 12-file hands-on AWS missions |
 | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | Public 3-archetype reference pack (`001` create, `002` modify, `003` debug), portable `conftest.py`, `helper/aws_cfn_helper.py`, and `static_tests/` |
-| [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | 3D Action RPG frontend (`game-v2.html`), Python 3.14 Durable Stateful Grader (`src/StatefulGrader`), .NET 8 stateless grader, and AWS CDK infrastructure |
+| [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | 3D Action RPG frontend (`game-v2.html`), native Python 3.14 Platform APIs & Durable Stateful Grader (`src/StatefulGrader`), and AWS CDK infrastructure |
 | `aws-game-rule-private` | Private | Private assignment missions (`tests/game01/`), `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json` |

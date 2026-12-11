@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (10 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **9 real production bugs** caught in live AWS Academy Learner Lab runs and Jaeger v2 traces.
+> **Scope (11 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **11 real production bug-fix & validator-hardening stories** caught in live AWS Academy Learner Lab runs, random-order independence audits, and Jaeger v2 traces.
 
 ![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
 
@@ -200,7 +200,7 @@ Inspecting `reports/artifacts/<task_id>/usage_trace.json` across our **pre-fix**
 
 ---
 
-## 4. Nine Production Bug-Fix War Stories (Symptom → Trace Evidence → Fix → Result)
+## 4. Eleven Production Bug-Fix & Validator-Hardening War Stories (Symptom → Trace Evidence → Fix → Result)
 
 Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real failure caught in live Account B runs or Jaeger traces:
 
@@ -254,7 +254,23 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 ### Bug #9 — Stubborn Tool-Cancel Loops & Static Jinja Placeholder Overflows
 - **Symptom**: Two subtle guardrail bugs appeared in early logs: (1) cancelling a repeated tool call in Strands `BeforeToolCallEvent` still allowed a stubborn model to re-request the exact same blocked tool on the next turn in a loop; and (2) replacing `{{random_name()}}` with verbose mock strings during offline `cfn-lint` overflowed AWS's 63-character S3/SQS/IAM name limits, causing false-positive lint failures.
 - **Fix ([`agents/logging_middleware.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/logging_middleware.py), [`static_tests/test_cfn_static.py`](https://github.com/wongcyrus/aws-game-rule-sample/blob/main/static_tests/test_cfn_static.py))**: Added a Strands **`BeforeModelCallEvent` guard** (`_consecutive_blocked` + `_budget_exhausted`) that terminates the agent turn cleanly (`[MODEL GUARD] Tool call limit or loop guard reached; ending turn.`), and switched offline static CFN checks to compact Jinja placeholders (`123`, `a1b2c3`, `sample`).
-- **Result**: Runaway tool retries now terminate immediately without burning model tokens, and offline static validation produces zero false-positive name-length errors across all 54+ checks.
+- **Result**: Runaway tool retries now terminate immediately without burning model tokens, and offline static validation produces zero false-positive name-length errors across all static checks.
+
+### Bug #10 — Pre-Stack CFN Resource Deletions & Orphaned Runtime Side Effects in `test_06_cleanup.py`
+- **Symptom**: During a full pack independence & cleanup audit, several LLM-authored `test_06_cleanup.py` files either called `boto3` resource deletion APIs (like deleting an S3 bucket, SQS queue, Lambda function, DynamoDB table, or ECR repository) *before* `delete_task_stacks(json_input)`—causing CloudFormation stack teardown races or masking broken stack deletion—or left behind unmanaged runtime artifacts (`/aws/lambda/*` CloudWatch log groups, Secrets Manager secrets stuck in 7–30 day pending deletion, or student-created resources on empty-setup `create` tasks).
+- **Fix ([`agents/aws_task_validator.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_validator.py), [`agents/aws_task_generator_agent.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_generator_agent.py), [`agents/pytest_runner.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/pytest_runner.py))**:
+  - Built an AST validator **`_find_pre_stack_cfn_resource_deletions()`** checking **24 CloudFormation-managed delete operations** (`_FORBIDDEN_PRE_STACK_CFN_DELETE_OPS`) so pre-stack code can *only* clear non-CFN data contents or active runs (S3 object versions, ECR images, active Step Functions/Glue runs, secret rotation cancellation).
+  - Enforced strict CFN-first ordering: `delete_task_stacks(json_input)` primary (with `DELETE_FAILED` fallback detach + retry), followed by post-stack cleanup of `/aws/lambda/*` log groups, Secrets Manager `ForceDeleteWithoutRecovery=True`, and idempotent `boto3` deletion of student-created resources on `create` tasks.
+  - Updated `pytest_runner.py` JUnit/stdout parsing so `SKIP_ANSWER_TESTS=True` runs also assert `test_06_cleanup.py` **PASSED** (catching non-idempotent cleanups that crash when a resource was never created).
+- **Result**: Cleanup ordering bugs and non-idempotent `create`-task teardowns are now caught deterministically at `$0` inside Loop 2 before ever touching Account B.
+
+### Bug #11 — Random-Order Collisions, Hallucinated `botocore` Exceptions & Unpaginated List APIs
+- **Symptom**: Running a large pack in randomized order surfaced five subtle cross-task and SDK hazards: (1) hardcoded physical resource names (such as an API Gateway `RequestValidator.Name` or fixed metric namespace) collided across runs; (2) LLM-generated cleanup/check code occasionally caught non-existent `botocore` exceptions like `ssm.exceptions.DocumentDoesNotExistException` (which only crashes with `AttributeError` at runtime when a cleanup path executes!); (3) `session.json` sometimes invented a randomized `iam_role_name` even though AWS Academy forbids IAM role creation and mandates `LabRole`; (4) single-page AWS list calls (`list_tables`, `list_functions`, `list_queues`, etc.) missed resources once an account accumulated >1 page of items; and (5) `test_04_challenge.py` executions without UUID suffixes collided within 1-second execution-name windows.
+- **Fix ([`agents/aws_task_validator.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/aws_task_validator.py), [`agents/pytest_runner.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/pytest_runner.py))**:
+  - Added **29 hardcoded CloudFormation physical resource name checks** (`_CFN_TOP_LEVEL_NAME_PROPS`) plus Python `boto3` resource-name literal checks, cross-task/`Fn::ImportValue` bans, and dual `{{random_name()}}` + `{{random_number(...)}}` entropy validation.
+  - Added offline **`_validate_botocore_exceptions_and_paginators()`**, inspecting real `botocore` service models at `$0` to reject hallucinated `client.exceptions.<Name>` attributes (catching `ssm.exceptions.DocumentDoesNotExistException` offline!) and unsupported `client.get_paginator('<op>')` calls.
+  - Banned bogus randomized IAM session keys (`iam_role_name`, `role_name`, `execution_role_name`, `lambda_role_name`, `instance_profile_name`) in favor of `LabRole`/`LabInstanceProfile`, enforced pagination across **6 AWS list APIs** (`_PAGINATED_LIST_API_METHODS`), required `uuid.uuid4().hex` suffixes in `test_04_challenge.py`, and added **`derive_task_session_seed()`** (`AWS_GAME_SESSION_SEED`) + **`shuffle_task_directories()`** in `agents/pytest_runner.py` for isolated per-task random-order verification.
+- **Result**: Offline unit tests in `aws-game-rule-builder` expanded to **126 passing tests**, turning an entire class of flaky random-order and runtime `AttributeError` bugs into instant `$0` static catches.
 
 ---
 
@@ -264,19 +280,18 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 - **Crash-Atomic Persistence**: `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json` all save via `NamedTemporaryFile` → `flush()` → `os.fsync()` → `os.replace()`. Even a server restart mid-generation leaves completed tasks and embeddings 100% intact.
 - **Jaeger v2 Live OTLP Tracing**: Replaced EOL Jaeger v1 with **Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0`)**—Web UI on port `16686`, OTLP HTTP on `4318`, and `/api/v3/services` API—streaming nested `workflow.iteration` → `phase.*` → Strands `chat` / `execute_tool` spans alongside append-flushed `reports/trace_events.jsonl` and `reports/live_progress.json`.
 
-### Freshly Verified Ecosystem Test Coverage (10 December 2026)
+### Freshly Verified Ecosystem Test Coverage (11 December 2026)
 
 | Repository / Component | Command | Passed | Key Coverage |
 | --- | --- | --- | --- |
-| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **112 passed** | 3-archetype balancing, multi-word scenario saturation guard, `_CFN_IN_INSTRUCTION_RE`, `VocLabPolicy1/2/3`, `TaskLessonsMemory` (`8` pinned), Attempt Ledger, `early_abort`, Fairness hash cache, `BeforeModelCallEvent` loop guard, `$50` `BudgetExceededError` |
+| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **126 passed** | 3-archetype balancing, mandatory `wrong_answer.cfn.yaml`, `_find_pre_stack_cfn_resource_deletions` (24 CFN ops), 29 hardcoded CFN name rules, offline `botocore` exception/paginator checks, bogus IAM key bans, pagination & UUID execution checks, `AWS_GAME_SESSION_SEED` & random-order runner, `VocLabPolicy1/2/3`, `TaskLessonsMemory`, Attempt Ledger, `early_abort`, Fairness hash cache, `$50` `BudgetExceededError` |
 | **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** | Offline schema, Jinja2, multi-region `cfn-lint`, AST, portability across `001` (`create`), `002` (`modify`), `003` (`debug`) |
-| **Python 3.14 Stateful Grader** | `pytest tests -k "not live_ws and not test_live_sample" -v` | **34 passed** (`5` live WS deselected) | Durable CFN replay, `_rewind_challenge_on_check_failure`, `voc-cancel-cred`, fail-check S3 link persistence, stack suffix rotation *(live 3-archetype E2E verified `1 passed in 439.23s`)* |
-| **AWS Warrior V2 Frontend** | `node --test web-game/tests/v2.test.mjs` | **60 passed** | Pass & fail modal/banner/card-state flows + unsafe `javascript:` URL blocking |
-| **React Marks & Playground App** | `cd web-app && CI=true npm test -- --watchAll=false` | **48 passed** | 5 suites across Marks, Playground, Home, App, and AWS helpers |
-| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **9 passed** | `tsc --noEmit` + CDK template & asset contracts |
+| **Python 3.14 Native Platform APIs & Stateful Grader** | `pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v` | **49 passed** | Platform REST APIs (`platform_api/app.py`, live STS status, on-demand S3 report re-signing), per-task `game:task_id` RNG, archetype-aware `create` cleanup, NPC cooldowns & `all_completed`, durable CFN replay, `_rewind_challenge_on_check_failure`, `voc-cancel-cred`, stack suffix rotation *(plus 5 live AWS WS integration tests)* |
+| **AWS Warrior V2 Frontend & Vanilla Portal** | `node --test web-game/tests/*.test.mjs` | **310 passed** | V2 RPG UI, live `SETTING UP...`/`CLEANING UP...`/`GRADING...` banners & strict NPC busy lockout, `Open Task`/`View Report`, `#confirm-dialog` guards, `My Marks` resolved failure suppression, 40 Kenney SFX `window.fetch` binding, combat/magic/maps/portal |
+| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **8 passed** | `tsc --noEmit` + native Python 3.14 CDK template & asset contracts |
 | **Strands JS VoiceAgent & VoicePractice** | `npm test` / `node --test tests/voice-practice/*.test.*` | **149 passed** (`22` + `127`) | Trilingual oral question generator & AgentCore voice grader |
 
-*(All **421 offline tests** + **live 3-archetype Sample Pack WS E2E** verified passing on 10 December 2026.)*
+*(All **651 offline tests** + **live 3-archetype Sample Pack WS E2E** verified passing; legacy React CRA `web-app/` and .NET 8 backend retired.)*
 
 ---
 
