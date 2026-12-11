@@ -354,3 +354,27 @@ test('SoundEffects decodes bundled samples when supported and falls back to synt
   assert.equal(sound.play('perfectParry'), true);
   assert.ok(fallbackVoices > 0);
 });
+
+test('SoundEffects avoids native fetch Illegal invocation and retries preload when 0 buffers loaded', async () => {
+  const { context, storage } = fixture();
+  context.decodeAudioData = async () => ({ duration: 0.25 });
+  let failOnce = true;
+  async function strictFetch() {
+    if (this && this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+    }
+    if (failOnce) return { ok: false };
+    return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
+  }
+
+  const sound = new SoundEffects({ storage, createContext: () => context, fetcher: strictFetch });
+  await sound.unlock();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(sound.buffers.size, 0);
+  assert.equal(sound._samplesPreloaded, false);
+
+  failOnce = false;
+  await sound.preloadSamples();
+  assert.ok(sound.buffers.size > 0);
+  assert.equal(sound._samplesPreloaded, true);
+});

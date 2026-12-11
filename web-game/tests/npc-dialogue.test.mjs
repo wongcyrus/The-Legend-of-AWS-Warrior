@@ -194,8 +194,9 @@ test('game-v2.html uses non-blocking #rpg-dialogue bar (not modal #npc-dialog) a
   assert.match(html, /<section id="rpg-dialogue" class="v2-ui rpg-dialogue"/);
   assert.match(html, /id="npc-bubbles"/);
   assert.match(html, /id="rpg-accept-mission"/);
-  assert.match(html, /id="rpg-chat-btn"/);
-  assert.match(html, /id="rpg-directions-btn"/);
+  assert.match(html, /id="rpg-dialogue-next"/);
+  assert.doesNotMatch(html, /id="rpg-chat-btn"/);
+  assert.doesNotMatch(html, /id="rpg-directions-btn"/);
   assert.match(css, /#npc-bubbles\s*\{/);
   assert.match(css, /\.rpg-dialogue\s*\{[^}]*position:\s*fixed/);
 });
@@ -405,4 +406,57 @@ test('Entity-shaped guides without .Active keep #rpg-dialogue and NpcSpeechBubbl
   const mainSource = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   assert.doesNotMatch(mainSource, /!this\._npcDialogGuide\?\.Active\b/);
   assert.match(mainSource, /guide\?\.Active !== false/);
+});
+
+test('interactWithGuide skips chat bar when NPC has mission and opens chat only when guide cannot provide mission', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const box = { hidden: true };
+  const doc = { getElementById: id => (id === 'rpg-dialogue' ? box : null) };
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: memoryStorage({ api_key: 'test-key' }),
+    document: doc,
+  });
+
+  const guide = { guideInfo: { mapId: 'village', name: 'Village keeper' } };
+  let talkCalls = 0, openCalls = 0, cycleCalls = 0, closeCalls = 0;
+  const ctx = {
+    api: { quest: null },
+    map: { id: 'village' },
+    _packAllCompleted: false,
+    _npcDialogGuide: null,
+    guideRotation: { isVisited: () => false },
+    talk() { talkCalls++; },
+    openNpcDialog(g) { openCalls++; box.hidden = false; this._npcDialogGuide = g; },
+    cycleNpcSmallTalk() { cycleCalls++; },
+    closeNpcDialogue() { closeCalls++; box.hidden = true; },
+    showInstructions() {},
+    showKeyDialog() {},
+    status() {},
+  };
+
+  // Golden guide with available mission goes straight to talk() with no chat bar
+  Game.prototype.interactWithGuide.call(ctx, guide);
+  assert.equal(talkCalls, 1);
+  assert.equal(openCalls, 0);
+  assert.equal(closeCalls, 1);
+
+  // Visited / cooldown guide opens #rpg-dialogue and cycles tips on repeat press, without talk()
+  ctx.guideRotation = { isVisited: () => true };
+  Game.prototype.interactWithGuide.call(ctx, guide);
+  assert.equal(talkCalls, 1);
+  assert.equal(openCalls, 1);
+  assert.equal(box.hidden, false);
+
+  Game.prototype.interactWithGuide.call(ctx, guide);
+  assert.equal(cycleCalls, 1);
+  assert.equal(talkCalls, 1);
+
+  // Completed pack also routes any guide to #rpg-dialogue instead of talk()
+  box.hidden = true;
+  ctx._npcDialogGuide = null;
+  ctx.guideRotation = { isVisited: () => false };
+  ctx._packAllCompleted = true;
+  Game.prototype.interactWithGuide.call(ctx, guide);
+  assert.equal(openCalls, 2);
+  assert.equal(talkCalls, 1);
 });

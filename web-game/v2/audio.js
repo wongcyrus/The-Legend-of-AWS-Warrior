@@ -1,41 +1,41 @@
 const BrowserAudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
 const PREFIX = "aws-warrior:v2:sound-";
 export const SAMPLE_FILES = {
-  step: { files: ["footstep_grass_000.ogg", "footstep_grass_001.ogg", "footstep_grass_002.ogg"], gain: 0.35, jitter: true },
-  swing: { files: ["knife_slice.ogg", "knife_slice_2.ogg"], gain: 0.55, jitter: true },
-  axe: { files: ["chop.ogg"], gain: 0.65, jitter: true },
-  hammer: { files: ["impact_wood_heavy_000.ogg"], gain: 0.7, jitter: true },
-  punch: { files: ["impact_punch_medium_000.ogg"], gain: 0.55, jitter: true },
-  hit: { files: ["impact_metal_medium_000.ogg", "impact_punch_heavy_000.ogg"], gain: 0.65, jitter: true },
-  hurt: { files: ["impact_soft_heavy_000.ogg"], gain: 0.65 },
-  death: { files: ["impact_plate_heavy_000.ogg"], gain: 0.7 },
-  dodge: { files: ["cloth_1.ogg", "cloth_2.ogg"], gain: 0.5, jitter: true },
-  evade: { files: ["cloth_belt.ogg"], gain: 0.55 },
-  equip: { files: ["draw_knife_1.ogg", "metal_click.ogg"], gain: 0.5 },
-  block: { files: ["impact_metal_heavy_000.ogg"], gain: 0.65 },
-  perfectParry: { files: ["impact_bell_heavy_000.ogg"], gain: 0.8 },
-  guardBreak: { files: ["impact_glass_heavy_000.ogg"], gain: 0.75 },
-  slam: { files: ["low_frequency_explosion_000.ogg"], gain: 0.7 },
-  spike: { files: ["laser_small_000.ogg"], gain: 0.5 },
-  portal: { files: ["force_field_000.ogg"], gain: 0.6 },
-  chest: { files: ["handle_coins.ogg"], gain: 0.65 },
-  quest: { files: ["book_open.ogg"], gain: 0.65 },
-  magicLightning: { files: ["laser_large_000.ogg"], gain: 0.65 },
-  magicFire: { files: ["explosion_crunch_000.ogg"], gain: 0.7 },
-  magicFrost: { files: ["impact_glass_light_000.ogg"], gain: 0.6 },
-  magicStorm: { files: ["thruster_fire_000.ogg"], gain: 0.65 },
-  magicShock: { files: ["low_frequency_explosion_001.ogg"], gain: 0.7 },
-  comboAwaken: { files: ["force_field_002.ogg"], gain: 0.75 },
-  ultimateCast: { files: ["explosion_crunch_002.ogg"], gain: 0.85 },
-  success: { files: ["confirmation_002.wav"], gain: 0.6 },
-  missionPass: { files: ["confirmation_002.wav"], gain: 0.75 },
-  failure: { files: ["error_005.wav"], gain: 0.65 },
-  expiredAlert: { files: ["error_008.wav"], gain: 0.7 },
-  gradingStart: { files: ["maximize_006.wav"], gain: 0.5 },
-  uiClick: { files: ["click_003.wav"], gain: 0.4 },
-  tabSwitch: { files: ["switch_004.wav"], gain: 0.4 },
-  dialogOpen: { files: ["open_001.wav"], gain: 0.4 },
-  mpGain: { files: ["glass_004.wav"], gain: 0.55 },
+  step: { files: ["footstep_grass_000.ogg", "footstep_grass_001.ogg", "footstep_grass_002.ogg"], gain: 0.55, jitter: true },
+  swing: { files: ["knife_slice.ogg", "knife_slice_2.ogg"], gain: 0.85, jitter: true },
+  axe: { files: ["chop.ogg"], gain: 0.9, jitter: true },
+  hammer: { files: ["impact_wood_heavy_000.ogg"], gain: 0.9, jitter: true },
+  punch: { files: ["impact_punch_medium_000.ogg"], gain: 0.85, jitter: true },
+  hit: { files: ["impact_metal_medium_000.ogg", "impact_punch_heavy_000.ogg"], gain: 0.9, jitter: true },
+  hurt: { files: ["impact_soft_heavy_000.ogg"], gain: 0.9 },
+  death: { files: ["impact_plate_heavy_000.ogg"], gain: 0.95 },
+  dodge: { files: ["cloth_1.ogg", "cloth_2.ogg"], gain: 0.75, jitter: true },
+  evade: { files: ["cloth_belt.ogg"], gain: 0.75 },
+  equip: { files: ["draw_knife_1.ogg", "metal_click.ogg"], gain: 0.75 },
+  block: { files: ["impact_metal_heavy_000.ogg"], gain: 0.9 },
+  perfectParry: { files: ["impact_bell_heavy_000.ogg"], gain: 1.0 },
+  guardBreak: { files: ["impact_glass_heavy_000.ogg"], gain: 0.95 },
+  slam: { files: ["low_frequency_explosion_000.ogg"], gain: 0.95 },
+  spike: { files: ["laser_small_000.ogg"], gain: 0.75 },
+  portal: { files: ["force_field_000.ogg"], gain: 0.85 },
+  chest: { files: ["handle_coins.ogg"], gain: 0.9 },
+  quest: { files: ["book_open.ogg"], gain: 0.9 },
+  magicLightning: { files: ["laser_large_000.ogg"], gain: 0.9 },
+  magicFire: { files: ["explosion_crunch_000.ogg"], gain: 0.95 },
+  magicFrost: { files: ["impact_glass_light_000.ogg"], gain: 0.85 },
+  magicStorm: { files: ["thruster_fire_000.ogg"], gain: 0.9 },
+  magicShock: { files: ["low_frequency_explosion_001.ogg"], gain: 0.95 },
+  comboAwaken: { files: ["force_field_002.ogg"], gain: 1.0 },
+  ultimateCast: { files: ["explosion_crunch_002.ogg"], gain: 1.0 },
+  success: { files: ["confirmation_002.wav"], gain: 0.85 },
+  missionPass: { files: ["confirmation_002.wav"], gain: 1.0 },
+  failure: { files: ["error_005.wav"], gain: 0.9 },
+  expiredAlert: { files: ["error_008.wav"], gain: 0.95 },
+  gradingStart: { files: ["maximize_006.wav"], gain: 0.75 },
+  uiClick: { files: ["click_003.wav"], gain: 0.65 },
+  tabSwitch: { files: ["switch_004.wav"], gain: 0.65 },
+  dialogOpen: { files: ["open_001.wav"], gain: 0.65 },
+  mpGain: { files: ["glass_004.wav"], gain: 0.85 },
 };
 
 const EFFECTS = {
@@ -102,7 +102,9 @@ export class SoundEffects {
     this.speechUnlocked = false;
     this.storage = storage;
     this.createContext = createContext;
-    this.fetcher = fetcher;
+    this.fetcher = typeof fetcher === "function"
+      ? (fetcher === globalThis.fetch ? (url, init) => globalThis.fetch(url, init) : fetcher)
+      : null;
     this.sfxBase = sfxBase;
     this.available = typeof createContext === "function";
     this.context = null;
@@ -163,13 +165,13 @@ export class SoundEffects {
   }
 
   async preloadSamples() {
+    const fetchFn = this.fetcher;
     if (this.loadingSamples || this._samplesPreloaded ||
-        typeof this.fetcher !== "function" ||
+        typeof fetchFn !== "function" ||
         typeof this.context?.decodeAudioData !== "function") {
       return;
     }
     this.loadingSamples = true;
-    this._samplesPreloaded = true;
     try {
       const uniqueFiles = [...new Set(Object.values(SAMPLE_FILES).flatMap(entry => entry.files))];
       const batchSize = 6;
@@ -178,7 +180,7 @@ export class SoundEffects {
         await Promise.all(batch.map(async file => {
           if (this.buffers.has(file)) return;
           try {
-            const response = await this.fetcher(`${this.sfxBase}${file}`);
+            const response = await fetchFn(`${this.sfxBase}${file}`);
             if (!response?.ok) return;
             const raw = await response.arrayBuffer();
             const decoded = await this.context.decodeAudioData(raw);
@@ -189,6 +191,7 @@ export class SoundEffects {
         }));
       }
     } finally {
+      this._samplesPreloaded = this.buffers.size > 0;
       this.loadingSamples = false;
     }
   }

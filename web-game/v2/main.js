@@ -44,7 +44,7 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { SoundEffects } from "./audio.js?v=20261211-kenney-sfx-1";
+import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261211-ux-rewards-1";
@@ -268,8 +268,8 @@ class QuestComponent extends entity.Component {
   constructor(game) { super(); this.game = game; }
   InitComponent() {
     this._RegisterHandler("input.picked", () => (
-      typeof this.game.openNpcDialog === "function"
-        ? this.game.openNpcDialog(this._parent)
+      typeof this.game.interactWithGuide === "function"
+        ? this.game.interactWithGuide(this._parent)
         : this.game.talk(this._parent)
     ));
   }
@@ -1646,6 +1646,7 @@ class Game {
     document.querySelectorAll("[data-spell]").forEach(item =>
       item.setAttribute("aria-pressed", String(selected.has(item.dataset.spell))));
     this.updateMagicUI();
+    this.sound?.play?.("uiClick");
     this.saveCheckpoint();
     return true;
   }
@@ -1989,11 +1990,16 @@ class Game {
     if (rpgDialogue) {
       const closeBtn = document.getElementById("rpg-dialogue-close");
       const acceptBtn = document.getElementById("rpg-accept-mission");
-      const chatBtn = document.getElementById("rpg-chat-btn");
-      const directionsBtn = document.getElementById("rpg-directions-btn");
+      const nextBtn = document.getElementById("rpg-dialogue-next");
+      const speechEl = document.getElementById("rpg-dialogue-speech");
       if (closeBtn) closeBtn.onclick = () => this.closeNpcDialogue?.();
-      if (chatBtn) chatBtn.onclick = () => this.cycleNpcSmallTalk?.();
-      if (directionsBtn) directionsBtn.onclick = () => this.showNpcDirections?.();
+      if (nextBtn) nextBtn.onclick = () => this.cycleNpcSmallTalk?.();
+      if (speechEl) {
+        speechEl.onclick = () => {
+          if (window.getSelection?.()?.toString?.()) return;
+          this.cycleNpcSmallTalk?.();
+        };
+      }
       if (acceptBtn) acceptBtn.onclick = () => this.acceptNpcMissionFromDialog?.();
     }
     if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
@@ -3878,23 +3884,6 @@ class Game {
     this.sound?.play?.("uiClick");
   }
 
-  showNpcDirections() {
-    const guideInfo = this._npcDialogGuide?.guideInfo;
-    const mapId = guideInfo?.mapId || this.map?.id || "village";
-    const excludeKey = guideInfo ? guideKey(mapId, guideInfo.name) : "";
-    const next = this.guideRotation?.suggestNext?.({ currentMapId: mapId, excludeKey });
-    const hint = this.guideRotation?.describeRouteHint?.(next, mapId) ||
-      "Follow a golden marker to receive your next AWS mission.";
-    const speechEl = document.getElementById("rpg-dialogue-speech");
-    const counterEl = document.getElementById("rpg-dialogue-counter");
-    if (speechEl) speechEl.textContent = hint;
-    if (counterEl) {
-      counterEl.textContent = "";
-      counterEl.hidden = true;
-    }
-    this.sound?.play?.("uiClick");
-  }
-
   acceptNpcMissionFromDialog() {
     const guide = this._npcDialogGuide;
     this.sound?.play?.("uiClick");
@@ -3916,6 +3905,42 @@ class Game {
     if (guide) {
       this.talk(guide);
     }
+  }
+
+  interactWithGuide(guide = null) {
+    if (!guide) return;
+    if (!localStorage.getItem("api_key")?.trim()) {
+      const message = "Set your API key first to talk to a guide and receive AWS tasks. You can still explore and fight without a key.";
+      this.status(message);
+      this.showKeyDialog(message);
+      return;
+    }
+    if (this.api?.quest) {
+      this.closeNpcDialogue?.(false);
+      this.showInstructions();
+      return;
+    }
+    const guideInfo = guide.guideInfo || null;
+    const mapId = guideInfo?.mapId || this.map?.id || "village";
+    const isVisited = Boolean(guideInfo && this.guideRotation?.isVisited?.(mapId, guideInfo.name));
+    const cannotProvideMission = Boolean(this._packAllCompleted || isVisited);
+
+    if (!cannotProvideMission) {
+      this.closeNpcDialogue?.(false);
+      this.talk(guide);
+      return;
+    }
+
+    const box = typeof document !== "undefined" ? document.getElementById?.("rpg-dialogue") : null;
+    if (box && guideInfo && typeof this.openNpcDialog === "function") {
+      if (!box.hidden && this._npcDialogGuide === guide) {
+        this.cycleNpcSmallTalk();
+      } else {
+        this.openNpcDialog(guide);
+      }
+      return;
+    }
+    this.talk(guide);
   }
 
   talkToGuide() {
@@ -3941,15 +3966,6 @@ class Game {
       return;
     }
     this.renderer?.domElement?.focus?.();
-    const box = typeof document !== "undefined" ? document.getElementById?.("rpg-dialogue") : null;
-    if (guide && box && typeof this.openNpcDialog === "function") {
-      if (!box.hidden && this._npcDialogGuide === guide) {
-        this.cycleNpcSmallTalk();
-      } else {
-        this.openNpcDialog(guide);
-      }
-      return;
-    }
     guide?.Broadcast?.({ topic: "input.picked" });
   }
 
@@ -3966,7 +3982,12 @@ class Game {
       const hint = this.guideRotation.describeRouteHint(next, currentMapId);
       const msg = `You already completed a mission from ${guideInfo.name}! ${hint}`;
       this.status(msg);
-      this.showConversation(msg);
+      const rpgBox = typeof document !== "undefined" ? document.getElementById?.("rpg-dialogue") : null;
+      if (rpgBox && typeof this.openNpcDialog === "function") {
+        this.openNpcDialog(guide);
+      } else {
+        this.showConversation(msg);
+      }
       return;
     }
     this.speakingGuide = guide;
@@ -3991,7 +4012,12 @@ class Game {
           ? `${response.message} ${hint}`
           : (response.message || `You already completed a mission from ${guideInfo?.name || "this guide"}!`);
         this.status(msg);
-        this.showConversation(msg);
+        const rpgBox = typeof document !== "undefined" ? document.getElementById?.("rpg-dialogue") : null;
+        if (rpgBox && guideInfo && typeof this.openNpcDialog === "function") {
+          this.openNpcDialog(guide);
+        } else {
+          this.showConversation(msg);
+        }
         return;
       }
       if (response.failed) {

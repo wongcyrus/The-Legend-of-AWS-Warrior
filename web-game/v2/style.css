@@ -516,13 +516,12 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .rpg-dialogue-counter { font-size: 11px; color: #9be8d8; font-variant-numeric: tabular-nums; }
 .rpg-dialogue-close { padding: 1px 7px; min-height: 22px; font-size: 15px; line-height: 1; background: rgba(16, 39, 44, 0.8); color: #d8ebe2; border: 1px solid rgba(116, 147, 139, 0.45); border-radius: 6px; cursor: pointer; }
 .rpg-dialogue-close:hover { border-color: #ffd381; color: #fff6e0; }
-.rpg-dialogue-speech { margin: 0; font-size: 14px; line-height: 1.55; color: #f7f0de; max-height: 115px; overflow-y: auto; overscroll-behavior: contain; }
-.rpg-dialogue-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.rpg-dialogue-actions button { padding: 5px 12px; font-size: 12px; font-weight: 600; border-radius: 7px; border: 1px solid rgba(130, 180, 174, 0.5); background: #143239; color: #eef7f4; cursor: pointer; }
-.rpg-dialogue-actions button:hover { background: #1f4852; border-color: #ffd381; }
-.rpg-dialogue-actions .rpg-btn-primary { background: #ffd381; color: #112227; border-color: #ffd381; font-weight: 700; }
+.rpg-dialogue-speech { margin: 0; font-size: 14px; line-height: 1.55; color: #f7f0de; max-height: 115px; overflow-y: auto; overscroll-behavior: contain; cursor: pointer; }
+.rpg-dialogue-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.rpg-dialogue-actions .rpg-dialogue-next { padding: 2px 0; font-size: 11.5px; font-weight: 500; border: 0; border-radius: 4px; background: transparent; color: #9ec0b5; cursor: pointer; }
+.rpg-dialogue-actions .rpg-dialogue-next:hover { background: transparent; color: #ffe4a8; }
+.rpg-dialogue-actions .rpg-btn-primary { margin-left: auto; padding: 5px 12px; font-size: 12px; border-radius: 7px; border: 1px solid #ffd381; background: #ffd381; color: #112227; font-weight: 700; cursor: pointer; }
 .rpg-dialogue-actions .rpg-btn-primary:hover { background: #ffe4a8; }
-.rpg-dialogue.is-visited #rpg-chat-btn { border-color: #6ce39a; color: #d9fcea; }
 @media (max-width: 1080px) {
   .rpg-dialogue { width: min(520px, calc(100vw - 32px)); bottom: 74px; }
 }
