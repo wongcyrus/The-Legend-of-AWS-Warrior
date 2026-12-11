@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import sys
 from typing import Iterable
@@ -38,11 +39,82 @@ _EXCLUDED_FILE_NAMES = {
 }
 
 
+_REQUIRED_TIMING_KEYS = (
+    "setup_seconds_estimate",
+    "check_seconds_estimate",
+    "check_fail_seconds_estimate",
+    "cleanup_seconds_estimate",
+)
+
+
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[str]:
+    """Validate that every task directory under tests/<game>/ has valid metadata.json with all 4 timing estimates."""
+    tests_root = source_repo / "tests" / game
+    if not tests_root.exists():
+        raise FileNotFoundError(f"Missing tests/{game} directory in {source_repo}")
+
+    task_dirs = [
+        p
+        for p in sorted(tests_root.iterdir(), key=lambda item: item.name)
+        if p.is_dir() and not p.name.startswith(("_", ".")) and p.name != "99_test_template"
+    ]
+    if not task_dirs:
+        raise ValueError(f"No task directories found under {tests_root}")
+
+    failures: list[str] = []
+    validated: list[str] = []
+    for task_dir in task_dirs:
+        meta_path = task_dir / "metadata.json"
+        if not meta_path.is_file():
+            failures.append(f"{task_dir.name}: missing metadata.json")
+            continue
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            failures.append(f"{task_dir.name}: invalid metadata.json ({exc})")
+            continue
+        if not isinstance(data, dict):
+            failures.append(f"{task_dir.name}: metadata.json must be a JSON object")
+            continue
+
+        task_errors: list[str] = []
+        title = data.get("title")
+        if not isinstance(title, str) or not title.strip():
+            task_errors.append("title must be a non-empty string")
+        difficulty = data.get("difficulty")
+        if not isinstance(difficulty, str) or not difficulty.strip():
+            task_errors.append("difficulty must be a non-empty string")
+        est_min = data.get("estimated_minutes")
+        if not _is_strict_int(est_min) or est_min < 1:
+            task_errors.append("estimated_minutes must be an integer >= 1")
+        for key in _REQUIRED_TIMING_KEYS:
+            val = data.get(key)
+            if not _is_strict_int(val) or val < 0:
+                task_errors.append(f"{key} must be an integer >= 0")
+
+        if task_errors:
+            failures.append(f"{task_dir.name}: {'; '.join(task_errors)}")
+        else:
+            validated.append(task_dir.name)
+
+    if failures:
+        raise ValueError(
+            f"Rule pack metadata validation failed for '{game}' ({len(failures)} task(s)):\n- "
+            + "\n- ".join(failures)
+        )
+    return validated
+
+
 def build_game_source_zip(
     source_repo: Path,
     output_zip: Path,
     *,
     game: str = "game01",
+    require_metadata: bool = True,
 ) -> Path:
     """Create a clean archive containing conftest.py, helper/, and tests/<game>/."""
     if not (source_repo / "conftest.py").exists():
@@ -50,6 +122,8 @@ def build_game_source_zip(
     tests_root = source_repo / "tests" / game
     if not tests_root.exists():
         raise FileNotFoundError(f"Missing tests/{game} directory in {source_repo}")
+    if require_metadata:
+        validate_pack_metadata(source_repo, game=game)
 
     include_roots: Iterable[Path] = [
         source_repo / "conftest.py",
@@ -98,12 +172,13 @@ def upload_and_register(
     starts_at: str | None = None,
     ends_at: str | None = None,
     allowed_emails: list[str] | None = None,
+    require_metadata: bool = True,
     s3_client=None,
     dynamodb_resource=None,
 ) -> str:
     archive_key = key or f"sources/{game}.zip"
     tmp_zip = Path("/tmp") / f"{game}_upload.zip"
-    build_game_source_zip(source_repo, tmp_zip, game=game)
+    build_game_source_zip(source_repo, tmp_zip, game=game, require_metadata=require_metadata)
 
     s3 = s3_client or boto3.client("s3")
     s3.upload_file(str(tmp_zip), bucket, archive_key)
@@ -147,6 +222,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ends-at", default=None, help="Optional ISO-8601 UTC end window")
     parser.add_argument("--allowed-emails", default=None, help="Optional comma-separated email allowlist")
     parser.add_argument("--key", default=None, help="Optional S3 object key")
+    parser.add_argument(
+        "--allow-missing-metadata",
+        action="store_true",
+        help="Bypass mandatory metadata.json validation (not recommended for production packs)",
+    )
     args = parser.parse_args(argv)
 
     emails = (
@@ -168,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         starts_at=args.starts_at,
         ends_at=args.ends_at,
         allowed_emails=emails,
+        require_metadata=not args.allow_missing_metadata,
     )
     print(f"Uploaded and registered {args.game} -> {s3_uri} (config_table={args.config_table or 'none'})")
     return 0

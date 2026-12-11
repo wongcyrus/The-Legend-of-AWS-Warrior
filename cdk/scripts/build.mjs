@@ -165,7 +165,15 @@ print(f"Packaged sample rule pack -> {sys.argv[3]}")
     throw new Error('Failed to build stateful sample asset zip: stateful-sample-assets/sample.zip');
   }
 }
-writeFileSync(join(output, 'manifest.json'), JSON.stringify({ exam, voice, deploySample }));
+writeFileSync(
+  join(output, 'manifest.json'),
+  JSON.stringify({
+    exam,
+    voice,
+    deploySample,
+    ...(deploySample && sampleDirOverride ? { sampleSourceRoot: resolve(sampleDirOverride) } : {}),
+  }),
+);
 if (!existsSync(join(output, 'stateful-grader/platform_api/app.py'))) {
   throw new Error('The Python backend output is missing stateful-grader/platform_api/app.py');
 }

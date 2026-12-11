@@ -14,7 +14,7 @@ from common.aws_credentials import (
     verify_student_aws_credentials,
 )
 from common.session import generate_session
-from scripts.upload_game_source import build_game_source_zip
+from scripts.upload_game_source import build_game_source_zip, validate_pack_metadata
 
 
 def test_verify_student_aws_credentials_success_and_expired():
@@ -151,7 +151,20 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     (repo / "conftest.py").write_text("# conftest\n", encoding="utf-8")
     (repo / "helper" / "aws_cfn_helper.py").write_text("# helper\n", encoding="utf-8")
     (repo / "tests" / "game01" / "101_vpc" / "session.json").write_text("{}", encoding="utf-8")
-    (repo / "tests" / "game01" / "101_vpc" / "metadata.json").write_text('{"title":"VPC"}', encoding="utf-8")
+    (repo / "tests" / "game01" / "101_vpc" / "metadata.json").write_text(
+        json.dumps(
+            {
+                "title": "VPC",
+                "difficulty": "beginner",
+                "estimated_minutes": 15,
+                "setup_seconds_estimate": 1,
+                "check_seconds_estimate": 3,
+                "check_fail_seconds_estimate": 2,
+                "cleanup_seconds_estimate": 12,
+            }
+        ),
+        encoding="utf-8",
+    )
     (repo / "tests" / "game01" / "catalog.json").write_text("{}", encoding="utf-8")
     (repo / "tests" / "game01" / "task_ideas_memory.json").write_text("{}", encoding="utf-8")
     (repo / "tests" / "game01" / "__pycache__" / "x.pyc").write_bytes(b"pyc")
@@ -175,3 +188,61 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     assert "reports/pack_verification_report_game01.json" not in names
     assert "awsTestConfig.json" not in names
     assert ".env" not in names
+
+
+def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
+    repo = tmp_path / "pack"
+    (repo / "helper").mkdir(parents=True)
+    (repo / "conftest.py").write_text("# conftest\n", encoding="utf-8")
+    t1 = repo / "tests" / "game01" / "101_good"
+    t2 = repo / "tests" / "game01" / "102_missing_meta"
+    t1.mkdir(parents=True)
+    t2.mkdir(parents=True)
+    (repo / "tests" / "game01" / "__pycache__").mkdir(parents=True)
+
+    valid_meta = {
+        "title": "Good Task",
+        "difficulty": "beginner",
+        "estimated_minutes": 10,
+        "setup_seconds_estimate": 1,
+        "check_seconds_estimate": 4,
+        "check_fail_seconds_estimate": 2,
+        "cleanup_seconds_estimate": 18,
+    }
+    (t1 / "metadata.json").write_text(json.dumps(valid_meta), encoding="utf-8")
+
+    # Missing metadata.json fails fast
+    with pytest.raises(ValueError, match="102_missing_meta: missing metadata.json"):
+        validate_pack_metadata(repo, game="game01")
+    with pytest.raises(ValueError, match="102_missing_meta"):
+        build_game_source_zip(repo, tmp_path / "fail.zip", game="game01")
+
+    # require_metadata=False bypasses cleanly
+    bypass_zip = tmp_path / "bypass.zip"
+    build_game_source_zip(repo, bypass_zip, game="game01", require_metadata=False)
+    assert bypass_zip.exists()
+
+    # Negative or missing timing fields fail with explicit errors
+    bad_meta = {
+        "title": "Bad Timing Task",
+        "difficulty": "beginner",
+        "estimated_minutes": 10,
+        "setup_seconds_estimate": -1,
+        "check_seconds_estimate": True,
+        "cleanup_seconds_estimate": 5,
+    }
+    (t2 / "metadata.json").write_text(json.dumps(bad_meta), encoding="utf-8")
+    with pytest.raises(ValueError) as exc_info:
+        validate_pack_metadata(repo, game="game01")
+    err_text = str(exc_info.value)
+    assert "102_missing_meta" in err_text
+    assert "setup_seconds_estimate" in err_text
+    assert "check_seconds_estimate" in err_text
+    assert "check_fail_seconds_estimate" in err_text
+
+    # Fixing t2 metadata allows validation and packaging to succeed
+    (t2 / "metadata.json").write_text(json.dumps({**valid_meta, "title": "Fixed Task"}), encoding="utf-8")
+    assert validate_pack_metadata(repo, game="game01") == ["101_good", "102_missing_meta"]
+    ok_zip = tmp_path / "ok.zip"
+    build_game_source_zip(repo, ok_zip, game="game01")
+    assert ok_zip.exists()

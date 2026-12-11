@@ -1,0 +1,14 @@
+{
+  "task_id": "010_setup_fail_rollback",
+  "title": "QA Chaos: Setup Failure & Rollback",
+  "category": "QA Chaos",
+  "task_type": "debug",
+  "difficulty": "beginner",
+  "estimated_minutes": 5,
+  "setup_seconds_estimate": 15,
+  "check_seconds_estimate": 5,
+  "check_fail_seconds_estimate": 5,
+  "cleanup_seconds_estimate": 15,
+  "services": ["cloudformation"],
+  "tags": ["qa_chaos", "setup_fail"]
+}

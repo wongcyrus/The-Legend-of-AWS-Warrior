@@ -1,0 +1,14 @@
+{
+  "task_id": "040_slow_setup_preempt",
+  "title": "QA Chaos: Slow Setup Preemption",
+  "category": "QA Chaos",
+  "task_type": "create",
+  "difficulty": "beginner",
+  "estimated_minutes": 5,
+  "setup_seconds_estimate": 45,
+  "check_seconds_estimate": 5,
+  "check_fail_seconds_estimate": 5,
+  "cleanup_seconds_estimate": 15,
+  "services": ["cloudformation"],
+  "tags": ["qa_chaos", "slow_setup"]
+}

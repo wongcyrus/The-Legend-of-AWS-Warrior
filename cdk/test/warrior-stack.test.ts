@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { WARRIOR_RESOURCES } from '../lib/warrior-resources';
-import { WarriorStack } from '../lib/warrior-stack';
+import { WarriorStack, validateRulePackMetadata } from '../lib/warrior-stack';
 
 function verifyReferences(template: Template) {
   const json = template.toJSON();
@@ -282,4 +282,75 @@ test('omits sample rule deployment and sample seeders while keeping python backe
     0,
   );
   template.resourceCountIs('Custom::AWS', 1);
+});
+
+test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json with all 4 timing keys', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'warrior-sample-meta-'));
+  try {
+    for (const asset of [
+      'website', 'voice', 'voice-agent',
+      'stateful-grader', 'stateful-grader-layer', 'stateful-sample-assets',
+    ]) {
+      mkdirSync(join(dir, asset));
+      writeFileSync(join(dir, asset, asset === 'stateful-sample-assets' ? 'sample.zip' : 'fixture.txt'), 'test asset');
+    }
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ exam: false, voice: false, deploySample: true }));
+
+    const packRoot = join(dir, 'sample-pack');
+    const task1 = join(packRoot, 'tests', 'sample', '001_sqs_basic');
+    const task2 = join(packRoot, 'tests', 'sample', '002_lambda_debug');
+    mkdirSync(task1, { recursive: true });
+    mkdirSync(task2, { recursive: true });
+    mkdirSync(join(packRoot, 'tests', 'sample', '__pycache__'), { recursive: true });
+
+    const validMeta = {
+      title: 'SQS Queue Basic',
+      difficulty: 'beginner',
+      estimated_minutes: 15,
+      setup_seconds_estimate: 1,
+      check_seconds_estimate: 1,
+      check_fail_seconds_estimate: 1,
+      cleanup_seconds_estimate: 66,
+    };
+    writeFileSync(join(task1, 'metadata.json'), JSON.stringify(validMeta));
+
+    // 1. Missing metadata.json fails fast both directly and during WarriorStack synth
+    assert.throws(
+      () => validateRulePackMetadata(packRoot, 'sample'),
+      /002_lambda_debug: missing metadata\.json/,
+    );
+    assert.throws(() => new WarriorStack(new App({ outdir: join(dir, 'out-bad-1') }), 'BadSample1', {
+      env: { account: '111111111111', region: 'us-east-1' },
+      examMode: false, voiceEnabled: false, deploySampleRules: true,
+      assetRoot: dir, sampleRulePackRoot: packRoot,
+    }), /002_lambda_debug: missing metadata\.json/);
+
+    // 2. Missing timing key fails fast
+    const missingTiming = {
+      title: 'Lambda Debug',
+      difficulty: 'beginner',
+      estimated_minutes: 20,
+      setup_seconds_estimate: 34,
+      check_seconds_estimate: 2,
+      cleanup_seconds_estimate: 19,
+    };
+    writeFileSync(join(task2, 'metadata.json'), JSON.stringify(missingTiming));
+    assert.throws(
+      () => validateRulePackMetadata(packRoot, 'sample'),
+      /check_fail_seconds_estimate must be an integer >= 0/,
+    );
+
+    // 3. Valid metadata on all tasks passes validation and WarriorStack synth
+    writeFileSync(join(task2, 'metadata.json'), JSON.stringify({ ...missingTiming, check_fail_seconds_estimate: 2 }));
+    assert.deepEqual(validateRulePackMetadata(packRoot, 'sample'), ['001_sqs_basic', '002_lambda_debug']);
+    const app = new App({ outdir: join(dir, 'out-ok') });
+    const stack = new WarriorStack(app, 'GoodSample', {
+      env: { account: '111111111111', region: 'us-east-1' },
+      examMode: false, voiceEnabled: false, deploySampleRules: true,
+      assetRoot: dir, sampleRulePackRoot: packRoot,
+    });
+    assert.ok(Template.fromStack(stack));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

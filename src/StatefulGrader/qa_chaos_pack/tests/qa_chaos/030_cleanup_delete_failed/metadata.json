@@ -1,0 +1,14 @@
+{
+  "task_id": "030_cleanup_delete_failed",
+  "title": "QA Chaos: Cleanup Delete Failed",
+  "category": "QA Chaos",
+  "task_type": "debug",
+  "difficulty": "beginner",
+  "estimated_minutes": 5,
+  "setup_seconds_estimate": 15,
+  "check_seconds_estimate": 5,
+  "check_fail_seconds_estimate": 5,
+  "cleanup_seconds_estimate": 20,
+  "services": ["s3"],
+  "tags": ["qa_chaos", "cleanup_fail"]
+}

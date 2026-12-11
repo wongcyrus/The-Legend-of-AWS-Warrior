@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   CfnDeletionPolicy, CfnOutput, CfnParameter, CfnResource, Duration, Fn,
@@ -37,8 +37,80 @@ export interface WarriorStackProps extends StackProps {
   readonly examMode?: boolean;
   readonly voiceEnabled?: boolean;
   readonly deploySampleRules?: boolean;
+  readonly sampleRulePackRoot?: string;
   readonly enableFaultInjection?: boolean;
   readonly assetRoot?: string;
+}
+
+const REQUIRED_TIMING_KEYS = [
+  'setup_seconds_estimate',
+  'check_seconds_estimate',
+  'check_fail_seconds_estimate',
+  'cleanup_seconds_estimate',
+] as const;
+
+export function validateRulePackMetadata(packRoot: string, game = 'sample'): string[] {
+  const testsRoot = join(packRoot, 'tests', game);
+  if (!existsSync(testsRoot) || !statSync(testsRoot).isDirectory()) {
+    throw new Error(`Rule pack metadata validation failed: missing tests/${game} directory in ${packRoot}`);
+  }
+  const taskDirs = readdirSync(testsRoot)
+    .filter(name => !name.startsWith('_') && !name.startsWith('.') && name !== '99_test_template')
+    .filter(name => statSync(join(testsRoot, name)).isDirectory())
+    .sort();
+  if (taskDirs.length === 0) {
+    throw new Error(`Rule pack metadata validation failed: no task directories found under ${testsRoot}`);
+  }
+
+  const failures: string[] = [];
+  const validated: string[] = [];
+  for (const taskId of taskDirs) {
+    const metaPath = join(testsRoot, taskId, 'metadata.json');
+    if (!existsSync(metaPath) || !statSync(metaPath).isFile()) {
+      failures.push(`${taskId}: missing metadata.json`);
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
+    } catch (error) {
+      failures.push(`${taskId}: invalid metadata.json (${error instanceof Error ? error.message : String(error)})`);
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      failures.push(`${taskId}: metadata.json must be a JSON object`);
+      continue;
+    }
+    const data = parsed as Record<string, unknown>;
+    const taskErrors: string[] = [];
+    if (typeof data.title !== 'string' || !data.title.trim()) {
+      taskErrors.push('title must be a non-empty string');
+    }
+    if (typeof data.difficulty !== 'string' || !data.difficulty.trim()) {
+      taskErrors.push('difficulty must be a non-empty string');
+    }
+    if (typeof data.estimated_minutes !== 'number' || !Number.isInteger(data.estimated_minutes) || data.estimated_minutes < 1) {
+      taskErrors.push('estimated_minutes must be an integer >= 1');
+    }
+    for (const key of REQUIRED_TIMING_KEYS) {
+      const value = data[key];
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        taskErrors.push(`${key} must be an integer >= 0`);
+      }
+    }
+    if (taskErrors.length > 0) {
+      failures.push(`${taskId}: ${taskErrors.join('; ')}`);
+    } else {
+      validated.push(taskId);
+    }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(
+      `Rule pack metadata validation failed for '${game}' (${failures.length} task(s)):\n- ${failures.join('\n- ')}`,
+    );
+  }
+  return validated;
 }
 
 const root = resolve(__dirname, '../..');
@@ -67,7 +139,7 @@ export class WarriorStack extends Stack {
     const assetRoot = props.assetRoot ?? join(root, 'cdk/.build');
     const deploySampleRules = props.deploySampleRules ?? true;
     const manifest = JSON.parse(readFileSync(join(assetRoot, 'manifest.json'), 'utf8')) as {
-      exam: boolean; voice: boolean; deploySample?: boolean;
+      exam: boolean; voice: boolean; deploySample?: boolean; sampleSourceRoot?: string;
     };
     if (
       manifest.exam !== Boolean(props.examMode) ||
@@ -193,6 +265,8 @@ export class WarriorStack extends Stack {
           });
       }
     }
+    const sampleRulePackRoot = props.sampleRulePackRoot
+      ?? (manifest.sampleSourceRoot && existsSync(manifest.sampleSourceRoot) ? manifest.sampleSourceRoot : undefined);
     const statefulWsOrigin = this.addStatefulGrader(
       assetRoot,
       statefulCode,
@@ -205,6 +279,7 @@ export class WarriorStack extends Stack {
       deploySampleRules,
       props.enableFaultInjection ?? false,
       Boolean(props.voiceEnabled),
+      sampleRulePackRoot,
     );
     const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
       defaultRootObject: 'index.html',
@@ -428,6 +503,7 @@ export class WarriorStack extends Stack {
     deploySampleRules = true,
     enableFaultInjection = false,
     voiceEnabled = false,
+    sampleRulePackRoot?: string,
   ): origins.HttpOrigin {
     const gameSourceBucket = new s3.Bucket(this, 'GameSourceBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -674,6 +750,9 @@ export class WarriorStack extends Stack {
     }
 
     if (deploySampleRules) {
+      if (sampleRulePackRoot) {
+        validateRulePackMetadata(sampleRulePackRoot, 'sample');
+      }
       const sampleS3Uri = `s3://${gameSourceBucket.bucketName}/sources/sample.zip`;
       const sampleUpload = new deployment.BucketDeployment(this, 'StatefulSampleRulesDeployment', {
         sources: [deployment.Source.asset(join(assetRoot, 'stateful-sample-assets'))],
