@@ -216,7 +216,7 @@ export class GameApi {
           reject(new Error(data.message || "The grader returned an error."));
           return;
         }
-        if (["OK", "COMPLETED", "FAILED", "IN_PROGRESS", "NOT_STARTED", "STARTED", "TASK_LIST", "RESET", "RESET_ALL"].includes(data.status)) {
+        if (["OK", "COMPLETED", "FAILED", "IN_PROGRESS", "NOT_STARTED", "STARTED", "TASK_LIST", "RESET", "RESET_ALL", "NPC_VISITED"].includes(data.status)) {
           cleanup();
           resolve(data);
         }
@@ -229,16 +229,51 @@ export class GameApi {
     });
   }
 
-  async requestQuest() {
+  async fetchStatus() {
+    this.syncMarksReset();
+    const data = await this.sendWsCommand({ action: "status" }, { timeoutMs: 20000 });
+    return {
+      status: data.status || "",
+      taskId: data.task_id || "",
+      npc: typeof data.npc === "string" ? data.npc : "",
+      visitedNpcs: Array.isArray(data.visited_npcs) ? data.visited_npcs : [],
+      visitedNpcCooldowns: data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
+        ? data.visited_npc_cooldowns
+        : {},
+    };
+  }
+
+  async requestQuest(npcId = "warrior") {
     this.syncMarksReset();
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
-    const data = await this.sendWsCommand({ action: "talk", npc: "warrior", intent: "start" }, { timeoutMs: 360000 });
+    const requestedNpc = typeof npcId === "string" && npcId.trim() ? npcId.trim() : "warrior";
+    const data = await this.sendWsCommand({ action: "talk", npc: requestedNpc, intent: "start" }, { timeoutMs: 360000 });
     if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
     if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
+    const visitedNpcs = Array.isArray(data.visited_npcs) ? data.visited_npcs : null;
+    const visitedNpcCooldowns = data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
+      ? data.visited_npc_cooldowns
+      : null;
+    const npc = typeof data.npc === "string" && data.npc.trim()
+      ? data.npc.trim()
+      : (requestedNpc !== "warrior" ? requestedNpc : "");
+    if (data.status === "NPC_VISITED") {
+      return {
+        npcVisited: true,
+        npc: npc || requestedNpc,
+        ...(visitedNpcs ? { visitedNpcs } : {}),
+        ...(visitedNpcCooldowns ? { visitedNpcCooldowns } : {}),
+        ...(Number.isFinite(Number(data.cooldown_remaining_seconds))
+          ? { cooldownRemainingSeconds: Number(data.cooldown_remaining_seconds) }
+          : {}),
+        message: data.message || "You already completed or skipped a mission with this guide.",
+      };
+    }
     const reportUrl = typeof data.report_url === "string" ? data.report_url.trim() : "";
     const metaFields = {
+      ...(npc ? { npc } : {}),
       ...(data.title ? { title: data.title } : {}),
       ...(data.category ? { category: data.category } : {}),
       ...(data.task_type ? { taskType: data.task_type } : {}),
@@ -257,7 +292,11 @@ export class GameApi {
         ...(reportUrl ? { lastLogUrl: reportUrl } : {}),
       };
       this.storage.setItem(qKey, JSON.stringify(resumed));
-      return { task: resumed };
+      return {
+        task: resumed,
+        ...(visitedNpcs ? { visitedNpcs } : {}),
+        ...(visitedNpcCooldowns ? { visitedNpcCooldowns } : {}),
+      };
     }
     if (data.status === "FAILED") {
       this.storage.removeItem(qKey);
@@ -266,11 +305,18 @@ export class GameApi {
         taskId: data.task_id || "",
         message: data.message || "Task setup failed. Check AWS CloudFormation or click Reset/Skip task.",
         reportUrl: data.report_url || "",
+        ...(visitedNpcs ? { visitedNpcs } : {}),
+        ...(visitedNpcCooldowns ? { visitedNpcCooldowns } : {}),
       };
     }
     if (data.status === "COMPLETED" && !data.task_id) {
       this.storage.removeItem(qKey);
-      return { completed: true, message: data.message || "You have completed all tasks!" };
+      return {
+        completed: true,
+        message: data.message || "You have completed all tasks!",
+        ...(visitedNpcs ? { visitedNpcs } : {}),
+        ...(visitedNpcCooldowns ? { visitedNpcCooldowns } : {}),
+      };
     }
     const task = {
       filter: data.filter || `stateful:${this.game}:${data.task_id}`,
@@ -283,7 +329,11 @@ export class GameApi {
       throw new Error(data.message || "No task instructions were returned. Please try again.");
     }
     this.storage.setItem(qKey, JSON.stringify(task));
-    return { task };
+    return {
+      task,
+      ...(visitedNpcs ? { visitedNpcs } : {}),
+      ...(visitedNpcCooldowns ? { visitedNpcCooldowns } : {}),
+    };
   }
 
   gradeQuest() {
@@ -293,12 +343,17 @@ export class GameApi {
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
-    const pending = this.sendWsCommand({ action: "talk", npc: "warrior", intent: "grade" }, { timeoutMs: 600000 }).then(data => ({
+    const pending = this.sendWsCommand({ action: "talk", npc: quest.npc || "warrior", intent: "grade" }, { timeoutMs: 600000 }).then(data => ({
       isSuccess: data.status === "COMPLETED",
       logUrl: data.report_url || "",
       message: data.message || "",
       mpRewarded: Number(data.mp_rewarded) || 0,
       pointsEarned: Number(data.points_earned) || 0,
+      npc: typeof data.npc === "string" ? data.npc : (quest.npc || ""),
+      visitedNpcs: Array.isArray(data.visited_npcs) ? data.visited_npcs : null,
+      visitedNpcCooldowns: data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
+        ? data.visited_npc_cooldowns
+        : null,
     }));
     this.grading = pending
       .then(result => {

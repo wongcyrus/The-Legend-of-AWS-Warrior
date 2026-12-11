@@ -65,7 +65,7 @@ from common.database.repositories import AwsAccountRepository, ExecutionGuardRep
 from common.fault_injection import active_fault_context, maybe_inject_fault
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
-from common.services.task_service import TaskService, stateful_test_key
+from common.services.task_service import KNOWN_GUIDE_NPC_SET, TaskService, stateful_test_key
 from common.state_machine.task_state_machine import TaskStateMachine
 from common.status import TestResult
 
@@ -120,6 +120,7 @@ def _base_payload(
         "status": status,
         "game": state.game,
         "task_id": state.task_id,
+        "npc": state.npc,
         "title": manifest.title,
         "category": manifest.category,
         "task_type": manifest.task_type,
@@ -199,9 +200,12 @@ def _attach_progress_summary(
     game: str,
 ) -> Dict[str, Any]:
     progress = task_service.get_game_progress(email, game)
+    cooldowns = progress.visited_npc_cooldowns()
     payload["total_score"] = progress.total_score
     payload["completed_tasks"] = progress.completed_tasks
     payload["skipped_tasks"] = progress.skipped_tasks
+    payload["visited_npcs"] = list(cooldowns.keys())
+    payload["visited_npc_cooldowns"] = cooldowns
     return payload
 
 
@@ -563,6 +567,7 @@ def execute_game_command_with_control(
 
     if action == "status":
         progress = svc.get_game_progress(email, game)
+        cooldowns = progress.visited_npc_cooldowns()
         current_id = progress.current_task
         if not current_id:
             return done(
@@ -572,6 +577,8 @@ def execute_game_command_with_control(
                     "total_score": progress.total_score,
                     "completed_tasks": progress.completed_tasks,
                     "skipped_tasks": progress.skipped_tasks,
+                    "visited_npcs": list(cooldowns.keys()),
+                    "visited_npc_cooldowns": cooldowns,
                 }
             )
         manifest = svc.load_manifest(game, current_id)
@@ -586,6 +593,8 @@ def execute_game_command_with_control(
                     "total_score": progress.total_score,
                     "completed_tasks": progress.completed_tasks,
                     "skipped_tasks": progress.skipped_tasks,
+                    "visited_npcs": list(cooldowns.keys()),
+                    "visited_npc_cooldowns": cooldowns,
                 }
             )
         payload = _base_payload(
@@ -675,7 +684,7 @@ def execute_game_command_with_control(
         msg = f"Reset {count} stateful task(s) for {game}."
         if note:
             msg = f"{msg} {note}"
-        return done({"status": "RESET_ALL", "message": msg})
+        return done({"status": "RESET_ALL", "message": msg, "visited_npcs": [], "visited_npc_cooldowns": {}})
 
     if action == "skip":
         progress = svc.get_game_progress(email, game)
@@ -810,6 +819,29 @@ def execute_game_command_with_control(
             state = None
 
         if not state or state.status == TaskStatus.NOT_STARTED:
+            cooldowns = progress.visited_npc_cooldowns()
+            if intent != "grade" and npc in KNOWN_GUIDE_NPC_SET and npc in cooldowns:
+                rem_sec = int(cooldowns.get(npc, 0))
+                rem_mins = max(1, (rem_sec + 59) // 60)
+                guide_label = npc.split(":", 1)[-1]
+                return done(
+                    _attach_progress_summary(
+                        {
+                            "status": "NPC_VISITED",
+                            "game": game,
+                            "npc": npc,
+                            "task_id": current_task,
+                            "cooldown_remaining_seconds": rem_sec,
+                            "message": (
+                                f"You already completed or skipped a mission with {guide_label} (~{rem_mins}m cooldown remaining). "
+                                "Visit another guide with a golden marker to receive your next AWS mission."
+                            ),
+                        },
+                        svc,
+                        email,
+                        game,
+                    )
+                )
             push({"status": "RUNNING", "task_id": current_task, "message": f"Starting {current_task}..."})
             state, manifest = svc.start_task(
                 email=email, game=game, task_id=current_task, npc=npc or "warrior", creds=creds

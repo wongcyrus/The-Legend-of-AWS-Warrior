@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-marks-pack-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-npc-cooldown-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -37,12 +37,14 @@ import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261211-ux-rewards-1";
-import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-ux-rewards-1";
+import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
+import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-npc-cooldown-1";
+import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-npc-cooldown-1";
 import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { SoundEffects } from "./audio.js?v=20261030-male-tts-1";
+import { SoundEffects } from "./audio.js?v=20261211-kenney-sfx-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261211-ux-rewards-1";
@@ -259,7 +261,11 @@ class AttackController extends attack_controller.AttackController {
 class QuestComponent extends entity.Component {
   constructor(game) { super(); this.game = game; }
   InitComponent() {
-    this._RegisterHandler("input.picked", () => this.game.talk(this._parent));
+    this._RegisterHandler("input.picked", () => (
+      typeof this.game.openNpcDialog === "function"
+        ? this.game.openNpcDialog(this._parent)
+        : this.game.talk(this._parent)
+    ));
   }
 }
 
@@ -338,7 +344,7 @@ class GuideController extends entity.Component {
     if (!this.model) return;
     const nearPlayer = this.game.player._position.distanceTo(this._parent._position) < 6;
     const speaking = this.game.speakingGuide === this._parent &&
-      (this.game.talking || document.getElementById("task-dialog").open);
+      (this.game.talking || document.getElementById("task-dialog")?.open || document.getElementById("npc-dialog")?.open);
     this.patrol.update(dt, nearPlayer || speaking);
     const { x, z } = this.patrol.position;
     this._parent.SetPosition(new THREE.Vector3(x, 0, z));
@@ -658,7 +664,7 @@ class HealthComponent extends health_component.HealthComponent {
       if (result.blocked) {
         if (result.parried) {
           game.feedback.show(position, "PERFECT PARRY", "#ffd978");
-          game.sound.play("block");
+          game.sound.play("perfectParry");
           if (message.direction && message.attacker?.GetComponent?.("HealthComponent")?.IsAlive?.()) {
             message.attacker.Broadcast({
               topic: "health.damage", value: message.value * 2, attacker: this._parent,
@@ -698,14 +704,21 @@ class HealthComponent extends health_component.HealthComponent {
     if (this._params.updateUI) {
       this._UpdateUI();
       if (!this.IsAlive()) {
-        game.guard.release();
+        game.guard?.release?.();
+        if (before > 0) {
+          game.sound?.play?.("death");
+          if (game.dodge) game.dodge.remaining = 0;
+          const keys = this._parent?.GetComponent?.("BasicCharacterControllerInput")?._keys;
+          if (keys) Object.keys(keys).forEach(key => { keys[key] = false; });
+          game.scheduleDeathReturn?.(2200);
+        }
         const doc = typeof document !== "undefined" ? document : null;
         const homeBtn = doc?.getElementById("home-button");
         if (homeBtn) {
           homeBtn.textContent = "Revive in village (Full HP)";
           homeBtn.classList.add("revive-needed");
         }
-        this._params.game.status("You fell in battle! Click 'Revive in village' or press Space to recover.");
+        this._params.game.status("You fell in battle! Returning to Cloudhaven Village in 2s (or press Space / click Revive now).");
       }
     }
   }
@@ -872,6 +885,10 @@ class Game {
     this._initialKeyPrompted = false;
     this._gradingStartMs = 0;
     this._gradingTimer = null;
+    this._deathReturnTimer = null;
+    this._npcTalkIndexes = new Map();
+    this._npcDialogGuide = null;
+    this._lastMarkerPruneMs = 0;
     this.taskFontSize = this.loadTaskFontSize();
     this.map = MAPS.village;
     this.dodge = new DodgeMotion();
@@ -881,6 +898,7 @@ class Game {
     this.infinitiveMagic = false;
     this.shield = "Shield_Round";
     this.feedback = new CombatFeedback(document.getElementById("combat-feedback"));
+    this.npcBubbles = new NpcSpeechBubbles(document.getElementById("npc-bubbles"));
     this.manager = new entity_manager.EntityManager();
     this.grid = new spatial_hash_grid.SpatialHashGrid([[-200, -200], [200, 200]], [80, 80]);
     this.respawns = new MonsterRespawns();
@@ -1150,8 +1168,12 @@ class Game {
         this.magic.cast(spell, level, origin, forward, pay))) return false;
       if (free) this.magic.cooldown = 0;
       this.guard.release();
-      this.sound.play({ lightning: "magicLightning", fireball: "magicFire", frost: "magicFrost",
-        storm: "magicStorm", shockwave: "magicShock" }[spell]);
+      this.sound.play(
+        ultimate ? "ultimateCast" :
+        combo ? "comboAwaken" :
+        { lightning: "magicLightning", fireball: "magicFire", frost: "magicFrost",
+          storm: "magicStorm", shockwave: "magicShock" }[spell],
+      );
       this.sound.speakAttack(ultimate ? (rumbling ? "地鳴・超大規模踏境。Hyperscale Rumbling" : "全域部署。Global Deployment") :
         combo ? combo.label :
         ids.map(id => SPELLS[id].label).join("。"));
@@ -1397,6 +1419,7 @@ class Game {
 
     if (alertOnExpired) {
       if (info.status === "expired") {
+        this.sound?.play?.("expiredAlert");
         const expireMsg = "Your AWS Learner Lab credentials have expired. Click Account & Keys to paste fresh credentials.";
         this.status?.(expireMsg);
         if (!this.api?.grading) {
@@ -1505,6 +1528,9 @@ class Game {
     if (key !== this.progressKey || reset !== this.progressReset) return;
     this.progressChanging = false;
     this.updateAdventure();
+    if (key) {
+      this.syncServerGuideStatus?.();
+    }
     if (changed && this.map.id === "village" && this.boss?.GetComponent("NPCController")._stateMachine._currentState &&
         !this.boss.GetComponent("HealthComponent").IsAlive()) this.respawnEnemy(this.boss, BOSS);
   }
@@ -1738,7 +1764,10 @@ class Game {
       Object.keys(keys).forEach(key => { keys[key] = false; });
     }
     const dialog = document.getElementById("combat-manual");
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+      this.sound?.play?.("dialogOpen");
+    }
     document.getElementById("manual-content").scrollTop = 0;
   }
 
@@ -1945,6 +1974,33 @@ class Game {
         if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement.focus();
       });
     }
+    const npcDialog = document.getElementById("npc-dialog");
+    if (npcDialog) {
+      const npcCloseBtn = document.getElementById("npc-close-btn");
+      const npcCloseX = document.getElementById("npc-close-x");
+      const npcAcceptBtn = document.getElementById("npc-accept-mission");
+      const npcChatBtn = document.getElementById("npc-chat-btn");
+      const npcDirectionsBtn = document.getElementById("npc-directions-btn");
+      const closeNpc = () => {
+        this.sound?.play?.("uiClick");
+        npcDialog.close();
+      };
+      if (npcCloseBtn) npcCloseBtn.onclick = closeNpc;
+      if (npcCloseX) npcCloseX.onclick = closeNpc;
+      if (npcChatBtn) {
+        npcChatBtn.onclick = () => this.cycleNpcSmallTalk?.();
+      }
+      if (npcDirectionsBtn) {
+        npcDirectionsBtn.onclick = () => this.showNpcDirections?.();
+      }
+      if (npcAcceptBtn) {
+        npcAcceptBtn.onclick = () => this.acceptNpcMissionFromDialog?.();
+      }
+      npcDialog.addEventListener("close", () => {
+        this._npcDialogGuide = null;
+        if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement.focus();
+      });
+    }
     if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
       const isOutsideDialog = (event, dlg) => {
         const r = dlg.getBoundingClientRect();
@@ -2015,7 +2071,11 @@ class Game {
     document.getElementById("conversation-button").onclick = () => this.showConversation();
     document.getElementById("close-task").onclick = () => taskDialog.close();
     const taskInstructionsEl = document.getElementById("task-instructions");
-    taskInstructionsEl?.addEventListener?.("click", event => handleMarkdownCopyClick(event));
+    taskInstructionsEl?.addEventListener?.("click", event => {
+      if (handleMarkdownCopyClick(event)) {
+        this.sound?.play?.("uiClick");
+      }
+    });
     const fontDec = document.getElementById("task-font-dec");
     const fontInc = document.getElementById("task-font-inc");
     const fontReset = document.getElementById("task-font-reset");
@@ -2069,6 +2129,8 @@ class Game {
         try {
           const res = await this.api.resetQuest(this.api.quest?.name || this.failedTaskId || "");
           this.failedTaskId = "";
+          this.activeGuideInfo = null;
+          this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
           taskDialog.close();
           this.showQuest();
           this.status(res?.message || "Task reset. Press G near a guide to start fresh.");
@@ -2089,6 +2151,8 @@ class Game {
         try {
           const res = await this.api.skipQuest(this.api.quest?.name || this.failedTaskId || "");
           this.failedTaskId = "";
+          this.activeGuideInfo = null;
+          this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
           taskDialog.close();
           this.showQuest();
           this.status(res?.message || "Task skipped. Press G near a guide for your next mission.");
@@ -2435,7 +2499,7 @@ class Game {
     if (!map) { this.travelStatus("This gate has no destination."); return false; }
     if (!this.ready || this.traveling) { this.travelStatus("The world is still loading. Try travelling again in a moment."); return false; }
     if (!this.mapActorsReady()) { this.travelStatus("Characters are still loading. Try the gate again in a moment."); return false; }
-    if (this.api.grading || this.talking || this.progressChanging) {
+    if (this.progressChanging || (!returning && (this.api.grading || this.talking))) {
       this.travelStatus("Finish talking or checking your AWS task before travelling.");
       return false;
     }
@@ -2495,6 +2559,7 @@ class Game {
     this.magic?.clearProjectiles();
     this.magicEffects?.clear();
     this.feedback.update(10, () => ({ x: 0, y: 0, z: 0 }));
+    this.npcBubbles?.clear?.();
     this.speakingGuide = null;
     const register = (actor, active, position) => {
       const spatial = actor.GetComponent("SpatialGridController");
@@ -2967,7 +3032,10 @@ class Game {
     this._voiceMarksLoadedKey = null;
     this.selectMarksTab(initialTab);
     const dialog = document.getElementById("marks-dialog");
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      this.sound?.play?.("dialogOpen");
+    }
     if (initialTab === "voice") {
       await this.loadInGameVoiceMarks();
     } else {
@@ -2977,7 +3045,11 @@ class Game {
 
   selectMarksTab(tabId = "aws") {
     const active = tabId === "voice" ? "voice" : "aws";
+    const changed = Boolean(this._activeMarksTab && this._activeMarksTab !== active);
     this._activeMarksTab = active;
+    if (changed && document.getElementById("marks-dialog")?.open) {
+      this.sound?.play?.("tabSwitch");
+    }
     const tabAws = document.getElementById("marks-tab-aws");
     const tabVoice = document.getElementById("marks-tab-voice");
     const panelAws = document.getElementById("marks-panel-aws");
@@ -3154,8 +3226,18 @@ class Game {
       statusEl.hidden = false;
       statusEl.textContent = "Loading report inside game...";
     }
-    if (frame) frame.src = safeUrl;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (frame) {
+      let isSameOrigin = false;
+      try {
+        isSameOrigin = Boolean(globalThis.location?.origin) && new URL(safeUrl).origin === globalThis.location.origin;
+      } catch {}
+      frame.setAttribute?.("sandbox", isSameOrigin ? "" : "allow-scripts allow-same-origin");
+      frame.src = safeUrl;
+    }
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      this.sound?.play?.("dialogOpen");
+    }
     return true;
   }
 
@@ -3307,6 +3389,9 @@ class Game {
     try {
       await resetStudentMarks({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
       this._marksState = { passed: [], lastFailed: null, sources: this._marksState?.sources || [] };
+      this.activeGuideInfo = null;
+      this.guideRotation?.clear?.();
+      this.refreshGuideMarkers?.();
       this.renderInGameMarks();
       await this.syncProgress?.();
       this.showQuest?.();
@@ -3451,6 +3536,192 @@ class Game {
     return closest;
   }
 
+  syncVisitedNpcsFromServer(visitedNpcs, visitedNpcCooldowns = null) {
+    if (!Array.isArray(visitedNpcs) || !this.guideRotation?.syncFromServer) return;
+    this.guideRotation.syncFromServer(visitedNpcs, visitedNpcCooldowns);
+    this.refreshGuideMarkers?.();
+    this.showQuest?.();
+  }
+
+  async syncServerGuideStatus() {
+    if (!this.api?.fetchStatus || !localStorage.getItem("api_key")?.trim()) return;
+    try {
+      const status = await this.api.fetchStatus();
+      if (status && Array.isArray(status.visitedNpcs)) {
+        this.syncVisitedNpcsFromServer(status.visitedNpcs, status.visitedNpcCooldowns);
+      }
+      if (status?.npc && typeof status.npc === "string" && status.npc.includes(":")) {
+        const [mapId, ...rest] = status.npc.split(":");
+        const name = rest.join(":");
+        if (mapId && name) this.activeGuideInfo = { mapId, name };
+      }
+    } catch {}
+  }
+
+  _npcDialogContext(guideInfo) {
+    const mapId = guideInfo?.mapId || this.map?.id || "village";
+    const visited = Boolean(guideInfo && this.guideRotation?.isVisited?.(mapId, guideInfo.name));
+    const hasKey = Boolean(localStorage.getItem("api_key")?.trim());
+    const quest = this.api?.quest || null;
+    const health = this.player?.GetComponent?.("HealthComponent");
+    const hpRatio = health && health._maxHealth > 0 ? health._health / health._maxHealth : 1;
+    const mp = this.voiceWallet?.wallet?.balance ?? 0;
+    const awsInfo = this._awsAccountStatus || null;
+    const remSec = awsInfo ? this.getRemainingAwsSessionSeconds?.(awsInfo) : null;
+    const next = this.guideRotation?.suggestNext?.({
+      currentMapId: mapId,
+      excludeKey: guideInfo ? guideKey(mapId, guideInfo.name) : "",
+    });
+    const routeHint = next ? this.guideRotation.describeRouteHint(next, mapId) : "";
+    return {
+      mapId,
+      visited,
+      hasKey,
+      hasQuest: Boolean(quest),
+      questName: quest?.name || "",
+      questTitle: quest?.title || "",
+      lastFailed: Boolean(quest?.lastLogUrl || quest?.lastCheckMessage),
+      hpRatio,
+      mp,
+      awsStatus: awsInfo?.status || "",
+      awsRemainingSeconds: remSec,
+      passedCount: Array.isArray(this.progress?.data?.passed) ? this.progress.data.passed.length : 0,
+      routeHint,
+      nextGuide: next,
+    };
+  }
+
+  openNpcDialog(guide = null) {
+    const dialog = typeof document !== "undefined" ? document.getElementById("npc-dialog") : null;
+    const guideInfo = guide?.guideInfo || null;
+    if (!dialog || !guideInfo) {
+      return this.talk(guide);
+    }
+    this.guard?.release?.();
+    if (this.dodge) this.dodge.remaining = 0;
+    if (this.player) {
+      const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
+      Object.keys(keys).forEach(key => { keys[key] = false; });
+    }
+    this._npcDialogGuide = guide;
+    this.speakingGuide = guide;
+    const mapId = guideInfo.mapId || this.map?.id || "village";
+    const persona = getNpcPersona(mapId, guideInfo.name);
+    const ctx = this._npcDialogContext(guideInfo);
+
+    const roleEl = document.getElementById("npc-dialog-role");
+    const nameEl = document.getElementById("npc-dialog-name");
+    const badgeEl = document.getElementById("npc-dialog-badge");
+    const speechEl = document.getElementById("npc-dialog-speech");
+    const metaEl = document.getElementById("npc-dialog-meta");
+    const acceptBtn = document.getElementById("npc-accept-mission");
+
+    const visitedRemSec = ctx.visited
+      ? (this.guideRotation?.remainingCooldownSeconds?.(mapId, guideInfo.name) || 0)
+      : 0;
+    const visitedRemMin = visitedRemSec > 0 ? Math.max(1, Math.ceil(visitedRemSec / 60)) : 0;
+
+    if (roleEl) roleEl.textContent = `${persona.region} · ${persona.title}`.toUpperCase();
+    if (nameEl) nameEl.textContent = persona.name;
+    if (badgeEl) {
+      badgeEl.textContent = ctx.visited
+        ? (visitedRemMin > 0 ? `COOLDOWN (~${visitedRemMin}M LEFT)` : "MISSION DONE (EMERALD)")
+        : ctx.hasQuest ? "MISSION ACTIVE" : "MISSION AVAILABLE";
+      badgeEl.classList?.toggle?.("is-visited", ctx.visited);
+    }
+    if (speechEl) speechEl.textContent = buildContextGreeting(persona, ctx);
+    if (metaEl) {
+      const visitedCount = this.guideRotation?.visited?.size ?? 0;
+      const cycleText = `Guides on cooldown this cycle: ${visitedCount} / 13.`;
+      if (ctx.visited && visitedRemMin > 0) {
+        metaEl.textContent = `${cycleText} Unlocks again in ~${visitedRemMin}m (or after visiting all 13 guides).${ctx.routeHint ? ` Suggestion: ${ctx.routeHint}` : ""}`;
+      } else {
+        metaEl.textContent = ctx.visited && ctx.routeHint
+          ? `${cycleText} Suggestion: ${ctx.routeHint}`
+          : `${cycleText} Choose Chat / AWS Tip for regional wisdom or hidden cache clues.`;
+      }
+    }
+    if (acceptBtn) {
+      if (ctx.hasQuest) {
+        acceptBtn.disabled = false;
+        acceptBtn.textContent = "Open Mission Details";
+      } else if (!ctx.hasKey) {
+        acceptBtn.disabled = false;
+        acceptBtn.textContent = "Set API Key to Accept";
+      } else if (ctx.visited) {
+        acceptBtn.disabled = true;
+        acceptBtn.textContent = visitedRemMin > 0
+          ? `On Cooldown (~${visitedRemMin}m left)`
+          : "Mission Complete (Visit Golden Guide)";
+      } else {
+        acceptBtn.disabled = false;
+        acceptBtn.textContent = "Accept AWS Mission";
+      }
+    }
+    const bodyEl = document.getElementById("npc-dialogue-body");
+    if (bodyEl) bodyEl.scrollTop = 0;
+    if (!dialog.open) {
+      dialog.showModal();
+      this.sound?.play?.("dialogOpen");
+    }
+    return true;
+  }
+
+  cycleNpcSmallTalk() {
+    const guideInfo = this._npcDialogGuide?.guideInfo;
+    if (!guideInfo) return;
+    const mapId = guideInfo.mapId || this.map?.id || "village";
+    const key = guideKey(mapId, guideInfo.name);
+    const nextIdx = this._npcTalkIndexes?.get?.(key) ?? 0;
+    const persona = getNpcPersona(mapId, guideInfo.name);
+    const line = pickSmallTalkLine(mapId, guideInfo.name, nextIdx);
+    const total = persona.smallTalk?.length || 1;
+    this._npcTalkIndexes?.set?.(key, nextIdx + 1);
+    const speechEl = document.getElementById("npc-dialog-speech");
+    const metaEl = document.getElementById("npc-dialog-meta");
+    if (speechEl) speechEl.textContent = line;
+    if (metaEl) metaEl.textContent = `${persona.name} · Tip ${(nextIdx % total) + 1} of ${total} (click Chat / AWS Tip for another)`;
+    this.sound?.play?.("uiClick");
+  }
+
+  showNpcDirections() {
+    const guideInfo = this._npcDialogGuide?.guideInfo;
+    const mapId = guideInfo?.mapId || this.map?.id || "village";
+    const excludeKey = guideInfo ? guideKey(mapId, guideInfo.name) : "";
+    const next = this.guideRotation?.suggestNext?.({ currentMapId: mapId, excludeKey });
+    const hint = this.guideRotation?.describeRouteHint?.(next, mapId) ||
+      "Follow a golden marker to receive your next AWS mission.";
+    const speechEl = document.getElementById("npc-dialog-speech");
+    const metaEl = document.getElementById("npc-dialog-meta");
+    if (speechEl) speechEl.textContent = hint;
+    if (metaEl) {
+      metaEl.textContent = next
+        ? `Target realm: ${next.mapName} (${next.name}). Golden markers show unvisited mission givers.`
+        : "Every guide marker glows emerald until the 13-guide cycle resets!";
+    }
+    this.sound?.play?.("uiClick");
+  }
+
+  acceptNpcMissionFromDialog() {
+    const guide = this._npcDialogGuide;
+    const dialog = document.getElementById("npc-dialog");
+    this.sound?.play?.("uiClick");
+    dialog?.close?.();
+    if (this.api?.quest) {
+      this.showInstructions();
+      return;
+    }
+    if (!localStorage.getItem("api_key")?.trim()) {
+      const msg = "Set your API key first to talk to a guide and receive AWS tasks. You can still explore and fight without a key.";
+      this.status(msg);
+      this.showKeyDialog(msg);
+      return;
+    }
+    if (guide) {
+      this.talk(guide);
+    }
+  }
+
   talkToGuide() {
     const quest = this.api.quest;
     const guide = this.nearbyGuide();
@@ -3474,6 +3745,11 @@ class Game {
       return;
     }
     this.renderer?.domElement?.focus?.();
+    if (guide && typeof document !== "undefined" && document.getElementById?.("npc-dialog") &&
+        typeof this.openNpcDialog === "function") {
+      this.openNpcDialog(guide);
+      return;
+    }
     guide?.Broadcast?.({ topic: "input.picked" });
   }
 
@@ -3481,10 +3757,11 @@ class Game {
     if (this.talking) return;
     const guideInfo = guide?.guideInfo || null;
     const currentMapId = guideInfo?.mapId || this.map?.id || "village";
+    const npcId = guideInfo ? `${String(currentMapId || "village")}:${String(guideInfo.name || "Guide")}` : "warrior";
     if (!this.api.quest && guideInfo && this.guideRotation?.isVisited?.(currentMapId, guideInfo.name)) {
       const next = this.guideRotation.suggestNext({
         currentMapId,
-        excludeKey: `${currentMapId}:${guideInfo.name}`,
+        excludeKey: npcId,
       });
       const hint = this.guideRotation.describeRouteHint(next, currentMapId);
       const msg = `You already completed a mission from ${guideInfo.name}! ${hint}`;
@@ -3496,7 +3773,27 @@ class Game {
     this.talking = true;
     this.status("Loading your next AWS task...");
     try {
-      const response = await this.api.requestQuest();
+      const response = await this.api.requestQuest(npcId);
+      if (Array.isArray(response.visitedNpcs)) {
+        this.syncVisitedNpcsFromServer?.(response.visitedNpcs, response.visitedNpcCooldowns);
+      }
+      if (response.npcVisited) {
+        if (guideInfo && this.guideRotation?.markVisited) {
+          this.guideRotation.markVisited(currentMapId, guideInfo.name);
+          this.refreshGuideMarkers?.();
+        }
+        const next = this.guideRotation?.suggestNext?.({
+          currentMapId,
+          excludeKey: npcId,
+        });
+        const hint = next ? this.guideRotation.describeRouteHint(next, currentMapId) : "";
+        const msg = hint && !String(response.message || "").includes(next.name)
+          ? `${response.message} ${hint}`
+          : (response.message || `You already completed a mission from ${guideInfo?.name || "this guide"}!`);
+        this.status(msg);
+        this.showConversation(msg);
+        return;
+      }
       if (response.failed) {
         this.failedTaskId = response.taskId || "";
         this.showQuest(false);
@@ -3516,7 +3813,7 @@ class Game {
         : response.task ? "Task received. Read its instructions, then defeat a monster to check your work."
           : "Your guide has replied. You can reopen the conversation here.");
       if (response.task) {
-        this.sound.play("quest");
+        this.sound?.play?.("quest");
         this.showInstructions();
       } else if (response.message && !response.completed) {
         this.showConversation(response.message);
@@ -3545,6 +3842,7 @@ class Game {
     this.setQuestCardState?.("grading");
     this.setTabTitle?.("⏳ Checking... | AWS Warrior - V2");
     this.showMissionBanner?.("grading", "GRADING", `Checking ${questLabel}...`, "Validating your AWS resources against mission tests.", 0);
+    this.sound?.play?.("gradingStart");
     try {
       const result = await this.api.gradeQuest();
       if (!result || account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
@@ -3560,8 +3858,20 @@ class Game {
         const emerald = this.progress.unlocked("verdant");
         this.progress.pass(quest.filter);
         if (!emerald && this.progress.data.finish === "plain") this.progress.selectFinish("verdant");
-        if (this.activeGuideInfo && this.guideRotation?.markVisited) {
-          this.guideRotation.markVisited(this.activeGuideInfo.mapId, this.activeGuideInfo.name);
+        if (Array.isArray(result.visitedNpcs)) {
+          this.syncVisitedNpcsFromServer?.(result.visitedNpcs, result.visitedNpcCooldowns);
+          this.activeGuideInfo = null;
+        } else {
+          let guideRef = this.activeGuideInfo;
+          const npcKey = result.npc || quest.npc || "";
+          if (!guideRef && typeof npcKey === "string" && npcKey.includes(":")) {
+            const [mapId, ...rest] = npcKey.split(":");
+            const name = rest.join(":");
+            if (mapId && name) guideRef = { mapId, name };
+          }
+          if (guideRef && this.guideRotation?.markVisited) {
+            this.guideRotation.markVisited(guideRef.mapId, guideRef.name);
+          }
           this.activeGuideInfo = null;
         }
         this.updateAdventure();
@@ -3581,7 +3891,10 @@ class Game {
           nextGuideHint = this.guideRotation.describeRouteHint(next, this.map?.id || "village");
         }
       }
-      this.sound.play(result.isSuccess ? "success" : "failure");
+      this.sound.play(result.isSuccess ? "missionPass" : "failure");
+      if (result.isSuccess && (Number(result.mpRewarded) || 0) > 0) {
+        this.sound?.play?.("mpGain");
+      }
       this.showQuest();
       const link = document.getElementById("result-link");
       const safeLogUrl = this._safeHttpUrl(result.logUrl);
@@ -3670,16 +3983,39 @@ class Game {
   }
 
   returnHome() {
+    if (this._deathReturnTimer) {
+      clearTimeout(this._deathReturnTimer);
+      this._deathReturnTimer = null;
+    }
     if (!this.player || !this.ready) return;
+    if (typeof document !== "undefined") {
+      document.getElementById("npc-dialog")?.close?.();
+    }
     this.dodge.remaining = 0;
     this.guard.release();
+    const input = this.player.GetComponent?.("BasicCharacterControllerInput");
+    if (input?._keys) Object.keys(input._keys).forEach(key => { input._keys[key] = false; });
+    const health = this.player.GetComponent?.("HealthComponent");
+    const needsRevive = Boolean(health && (!health.IsAlive?.() || health._health < health._maxHealth));
     if (this.map.id !== "village") {
-      this.switchMap("village", true);
-      this.recoverHealth(true);
+      const switched = this.switchMap("village", true);
+      if (switched) {
+        const recovered = this.recoverHealth(true);
+        if (needsRevive && !recovered) {
+          this.sound?.play?.("revive");
+        }
+        this.status(needsRevive
+          ? "Revived in Cloudhaven Village with full HP! Your active quest is still saved."
+          : "Welcome back to Cloudhaven. Your active quest is still saved.");
+        this.renderer?.domElement?.focus?.();
+      } else if (health && !health.IsAlive?.()) {
+        this.scheduleDeathReturn?.(1000);
+      }
       return;
     }
     const controller = this.player.GetComponent("BasicCharacterController");
     controller._target.position.set(PLAYER_SPAWN[0], 0, PLAYER_SPAWN[1]);
+    controller._position?.set?.(PLAYER_SPAWN[0], 0, PLAYER_SPAWN[1]);
     controller._velocity.set(0, 0, 0);
     controller._target.rotation.y = Math.PI;
     this.player.SetPosition(controller._target.position);
@@ -3689,6 +4025,21 @@ class Game {
       ? "Revived in Cloudhaven with full HP! Your active quest is still saved."
       : "Welcome back to Cloudhaven. Your active quest is still saved.");
     this.renderer?.domElement?.focus();
+  }
+
+  scheduleDeathReturn(delayMs = 2200) {
+    if (this._deathReturnTimer) {
+      clearTimeout(this._deathReturnTimer);
+      this._deathReturnTimer = null;
+    }
+    if (typeof setTimeout !== "function") return;
+    this._deathReturnTimer = setTimeout(() => {
+      this._deathReturnTimer = null;
+      const health = this.player?.GetComponent?.("HealthComponent");
+      if (health && typeof health.IsAlive === "function" && !health.IsAlive()) {
+        this.returnHome();
+      }
+    }, Math.max(0, Number(delayMs) || 0));
   }
 
   recoverHealth(announce = true) {
@@ -3844,7 +4195,7 @@ class Game {
       this.renderer.render(this.scene, this.camera);
       return;
     }
-    if (document.getElementById("marks-dialog")?.open || document.getElementById("report-dialog")?.open) {
+    if (document.getElementById("marks-dialog")?.open || document.getElementById("report-dialog")?.open || document.getElementById("npc-dialog")?.open) {
       this.clock.getDelta();
       this.renderer.render(this.scene, this.camera);
       return;
@@ -3905,6 +4256,14 @@ class Game {
     this.spikes.active.forEach(shot => shot.mesh.position.set(shot.x, 3, shot.z));
     this.world.update(time, this.player._position, this.camera);
     if (this.quality === "low") this.world.detail.visible = false;
+    const nowMs = Date.now();
+    if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {
+      this._lastMarkerPruneMs = nowMs;
+      if (this.guideRotation?.pruneExpired?.(nowMs)) {
+        this.refreshGuideMarkers?.();
+        this.showQuest?.();
+      }
+    }
     this.markers.forEach((marker, index) => {
       const guide = marker.userData.guide._position;
       marker.position.x = marker.userData.ring.position.x = guide.x;
@@ -3954,9 +4313,23 @@ class Game {
         ? `Optional: ${BOSS.name} ${Math.ceil(boss._health)} / ${boss._maxHealth} HP`
         : eventHint;
     document.getElementById("explore-hint").hidden = !document.getElementById("explore-hint").textContent;
-    this.feedback.update(dt, point => {
+    const projectWorldToScreen = point => {
       const projected = (this._projected ??= new THREE.Vector3()).copy(point).project(this.camera);
       return { x: (projected.x + 1) * innerWidth / 2, y: (1 - projected.y) * innerHeight / 2, z: projected.z };
+    };
+    this.feedback.update(dt, projectWorldToScreen);
+    const npcPaused = Boolean(
+      this.traveling || this.progressChanging || this.talking ||
+      !this.player.GetComponent("HealthComponent").IsAlive() ||
+      document.querySelector?.("dialog[open]")
+    );
+    this.npcBubbles?.update?.(dt, {
+      guides: this.guideActors,
+      playerPosition: position,
+      hasQuest: Boolean(this.api?.quest),
+      paused: npcPaused,
+      project: projectWorldToScreen,
+      guideRotation: this.guideRotation,
     });
     this.drawMap();
     this.renderer.render(this.scene, this.camera);

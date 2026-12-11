@@ -534,3 +534,69 @@ test('HP HUD is labeled HP and returning to village recovers HP and revives play
   assert.equal(homeBtnText, 'Return to village');
   assert.equal(reviveClass, false);
 });
+
+test('lethal player hit triggers death cue, schedules return to Cloudhaven Village, and revives even during grading', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(main, /game\.sound\?\.play\?\.\("death"\)/);
+  assert.match(main, /game\.scheduleDeathReturn\?\.\(2200\)/);
+  assert.match(main, /if \(this\.progressChanging \|\| \(!returning && \(this\.api\.grading \|\| this\.talking\)\)\)/);
+
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    PLAYER_SPAWN: [0, 20],
+    MAPS: { village: { id: 'village', spawn: [0, 20] }, desert: { id: 'desert', spawn: [0, 200] } },
+    THREE: { Vector3: class { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } } },
+  });
+
+  const sounds = [];
+  const switchedTo = [];
+  let statusText = '';
+  const healthComponent = {
+    _health: 0,
+    _maxHealth: 100,
+    IsAlive() { return this._health > 0; },
+    _UpdateUI() {},
+  };
+  const keys = { forward: true, space: true };
+  const fakeGame = {
+    _deathReturnTimer: null,
+    ready: true,
+    api: { grading: Promise.resolve() },
+    map: { id: 'desert' },
+    dodge: { remaining: 0.3 },
+    guard: { release() {} },
+    sound: { play(name) { sounds.push(name); } },
+    renderer: { domElement: { focus() {} } },
+    status(msg) { statusText = msg; },
+    player: {
+      GetComponent(name) {
+        if (name === 'HealthComponent') return healthComponent;
+        if (name === 'BasicCharacterControllerInput') return { _keys: keys };
+        if (name === 'BasicCharacterController') {
+          return { frostSlow: 0, _stateMachine: { _currentState: { Name: 'death' }, SetState() {} }, _animations: {} };
+        }
+        return null;
+      },
+    },
+    switchMap(id, returning) {
+      switchedTo.push([id, returning]);
+      if (returning && id === 'village') {
+        this.map = { id: 'village' };
+        return true;
+      }
+      return false;
+    },
+    recoverHealth(announce) {
+      return Game.prototype.recoverHealth.call(this, announce);
+    },
+  };
+
+  Game.prototype.returnHome.call(fakeGame);
+  assert.deepEqual(switchedTo, [['village', true]]);
+  assert.equal(fakeGame.map.id, 'village');
+  assert.equal(healthComponent._health, 100);
+  assert.equal(healthComponent.IsAlive(), true);
+  assert.equal(keys.forward, false);
+  assert.equal(keys.space, false);
+  assert.ok(sounds.includes('revive'));
+  assert.match(statusText, /Revived in Cloudhaven Village with full HP/);
+});

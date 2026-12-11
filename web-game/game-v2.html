@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261211-aws-status-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-npc-dialogue-1">
   <script type="importmap">
     {
       "imports": {
@@ -48,6 +48,7 @@
   </div>
   <section class="v2-ui location"><span id="cloud-region" class="eyebrow">AWS Learning Hub</span><h2 id="region">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status">Local play - set a key to save</p><button id="game-save-retry" type="button" hidden>Retry save</button></section>
   <div id="combat-feedback" aria-hidden="true"></div>
+  <div id="npc-bubbles" aria-hidden="true"></div>
   <div id="cloud-art-title" role="status" aria-live="polite"></div>
   <div id="mission-result-banner" class="mission-result-banner" role="status" aria-live="polite" hidden>
     <div class="mission-result-lead">
@@ -248,7 +249,7 @@
     </div>
     <p id="report-status" class="report-status" role="status" aria-live="polite" hidden></p>
     <div class="report-frame-wrap">
-      <iframe id="report-frame" class="report-frame" title="Test grading report" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      <iframe id="report-frame" class="report-frame" title="Test grading report" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>
     </div>
   </dialog>
   <dialog id="service-dialog" class="v2-ui service-dialog" closedby="any" aria-labelledby="service-title">
@@ -304,6 +305,28 @@
       <button id="voice-desktop-close" type="button">Back to service</button>
     </div>
   </dialog>
+  <dialog id="npc-dialog" class="v2-ui task-dialog npc-dialog" closedby="any" aria-labelledby="npc-dialog-name">
+    <div class="npc-dialog-header">
+      <div class="npc-dialog-heading">
+        <span id="npc-dialog-role" class="eyebrow">CLOUDLANDS GUIDE</span>
+        <h2 id="npc-dialog-name">Village keeper</h2>
+      </div>
+      <div class="npc-dialog-header-right">
+        <span id="npc-dialog-badge" class="npc-badge">MISSION AVAILABLE</span>
+        <button id="npc-close-x" type="button" class="dialog-close-x" aria-label="Close conversation">&times;</button>
+      </div>
+    </div>
+    <div id="npc-dialogue-body" class="npc-dialogue-body" tabindex="0" role="region" aria-labelledby="npc-dialog-name">
+      <blockquote id="npc-dialog-speech" class="npc-dialog-speech"></blockquote>
+      <p id="npc-dialog-meta" class="npc-dialog-meta"></p>
+    </div>
+    <div class="dialog-actions npc-dialog-actions">
+      <button id="npc-accept-mission" type="button" class="npc-accept-btn">Accept AWS Mission</button>
+      <button id="npc-chat-btn" type="button">Chat / AWS Tip</button>
+      <button id="npc-directions-btn" type="button">Ask for Directions</button>
+      <button id="npc-close-btn" type="button">Farewell</button>
+    </div>
+  </dialog>
   <dialog id="combat-manual" class="v2-ui task-dialog" closedby="any" aria-labelledby="manual-title">
     <span class="eyebrow">WARRIOR FIELD GUIDE</span>
     <h2 id="manual-title">Weapons, shields and magic</h2>
@@ -356,7 +379,7 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261211-aws-status-1" type="module"></script>
+  <script src="./v2/main.js?v=20261211-npc-cooldown-1" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

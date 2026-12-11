@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { SoundEffects } from '../v2/audio.js';
+import { SoundEffects, SAMPLE_FILES } from '../v2/audio.js';
 import { WEAPONS } from '../v2/adventure.js';
 
 function fixture(initial = {}) {
@@ -265,4 +265,92 @@ test('Cantonese voice choice persists, excludes other languages and falls back w
   assert.equal(spoken.at(-1).voice, voices[0]);
   assert.equal(restored.selectVoice(''), true);
   assert.equal(new SoundEffects(options).voiceURI, '');
+});
+
+test('all new combat, AWS mission, and UI sound cues synthesize cleanly and all bundled CC0 SFX files exist on disk', async () => {
+  const sfxDir = new URL('../resources/sfx/', import.meta.url);
+  assert.ok(statSync(new URL('LICENSE.txt', sfxDir)).size > 0);
+  const allSampleFiles = new Set(Object.values(SAMPLE_FILES).flatMap(entry => entry.files));
+  for (const filename of allSampleFiles) {
+    assert.ok(statSync(new URL(filename, sfxDir)).size > 0, `Missing or empty SFX file: ${filename}`);
+  }
+
+  const { sound, sources } = fixture();
+  await sound.unlock();
+  for (const effect of [
+    'perfectParry', 'comboAwaken', 'ultimateCast', 'missionPass',
+    'expiredAlert', 'gradingStart', 'uiClick', 'tabSwitch', 'dialogOpen', 'mpGain',
+  ]) {
+    const before = sources.length;
+    assert.equal(sound.play(effect), true, effect);
+    assert.ok(sources.length > before, effect);
+  }
+  for (const source of sources) {
+    assert.ok(Number.isFinite(source.started));
+    assert.ok(source.stopped > source.started && source.stopped - source.started < 1);
+    source.onended();
+    assert.equal(source.disconnected, true);
+  }
+});
+
+test('SoundEffects decodes bundled samples when supported and falls back to synth on decode error', async () => {
+  const { context, storage } = fixture();
+  const sampleSources = [];
+  context.createBufferSource = () => {
+    const gainParam = {
+      value: 0,
+      setValueAtTime(v) { this.value = v; },
+      setTargetAtTime(v) { this.value = v; },
+      exponentialRampToValueAtTime(v) { this.value = v; },
+    };
+    const node = {
+      buffer: null,
+      playbackRate: { value: 1 },
+      gain: gainParam,
+      frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+      disconnected: false,
+      connect() {},
+      disconnect() { this.disconnected = true; },
+      start(t) { this.started = t; },
+      stop(t) { this.stopped = t; },
+    };
+    sampleSources.push(node);
+    return node;
+  };
+  context.decodeAudioData = async buf => {
+    const tag = new TextDecoder().decode(new Uint8Array(buf));
+    if (tag === 'FAIL') throw new Error('Codec unsupported');
+    return { duration: 0.4, tag };
+  };
+
+  const fetched = [];
+  const sound = new SoundEffects({
+    storage,
+    createContext: () => context,
+    fetcher: async url => {
+      fetched.push(String(url));
+      const payload = String(url).endsWith('.ogg') ? 'FAIL' : 'WAVOK';
+      return { ok: true, arrayBuffer: async () => new TextEncoder().encode(payload).buffer };
+    },
+  });
+
+  await sound.unlock();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.ok(fetched.length >= 10);
+  // .wav samples decoded cleanly while failing .ogg decoded safely without throwing
+  assert.ok(sound.buffers.has('confirmation_002.wav'));
+  assert.equal(sound.buffers.has('footstep_grass_000.ogg'), false);
+
+  const beforeWav = sampleSources.length;
+  assert.equal(sound.play('missionPass', 30), true);
+  assert.equal(sampleSources.length, beforeWav + 1);
+  assert.equal(sampleSources.at(-1).buffer.tag, 'WAVOK');
+  sampleSources.at(-1).onended();
+  assert.equal(sampleSources.at(-1).disconnected, true);
+
+  // Undecoded .ogg cue seamlessly falls back to synth voices
+  let fallbackVoices = 0;
+  sound.voice = () => { fallbackVoices++; };
+  assert.equal(sound.play('perfectParry'), true);
+  assert.ok(fallbackVoices > 0);
 });

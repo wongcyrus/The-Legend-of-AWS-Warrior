@@ -372,6 +372,7 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
   firstRowReportLink.onclick({ preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
   assert.equal(els['report-dialog'].open, true);
+  assert.equal(els['report-frame'].attributes.sandbox, 'allow-scripts allow-same-origin');
   assert.equal(els['report-frame'].src, 'https://s3.example/g1.html');
 
   // Unsafe javascript: report URLs are rejected
@@ -420,7 +421,7 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.match(gameV2Html, /id="marks-tab-aws"/);
   assert.match(gameV2Html, /id="marks-tab-voice"/);
   assert.match(gameV2Html, /id="report-dialog"[^>]*closedby="any"/);
-  assert.match(gameV2Html, /id="report-frame"[^>]*sandbox="allow-scripts"/);
+  assert.match(gameV2Html, /id="report-frame"[^>]*sandbox="allow-scripts allow-same-origin"/);
   assert.doesNotMatch(gameV2Html, /AWS PROJECT MARKS/);
   assert.doesNotMatch(gameV2Html, /Open in Tab/);
   assert.doesNotMatch(gameV2Html, /id="marks-refresh"/);

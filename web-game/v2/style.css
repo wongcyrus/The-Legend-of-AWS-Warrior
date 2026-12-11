@@ -485,3 +485,24 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .aws-session-pill.is-expiring:hover { background: rgba(145, 84, 18, 0.94); }
 .aws-session-pill.is-expired, .aws-session-pill.is-missing { color: #ffe7e1; border-color: #ff8e72; background: rgba(145, 34, 24, 0.92); box-shadow: 0 0 12px rgba(255, 110, 88, 0.45); }
 .aws-session-pill.is-expired:hover, .aws-session-pill.is-missing:hover { background: rgba(176, 44, 32, 0.96); }
+#npc-bubbles { position: fixed; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
+.npc-bubble { position: absolute; top: 0; left: 0; max-width: 240px; padding: 6px 11px; border-radius: 10px; background: rgba(15, 36, 41, 0.94); color: #fff4d2; border: 1.5px solid #ffd381; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); font-size: 12px; font-weight: 600; line-height: 1.35; text-align: center; text-wrap: balance; transition: opacity 0.16s ease; }
+.npc-bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); border-width: 7px 6px 0; border-style: solid; border-color: #ffd381 transparent transparent; }
+.npc-bubble.is-visited { border-color: #6ce39a; color: #e2faec; }
+.npc-bubble.is-visited::after { border-top-color: #6ce39a; }
+.npc-dialog[open] { width: min(640px, calc(100vw - 32px)); height: auto; max-height: min(560px, calc(100dvh - 32px)); gap: 14px; padding: 22px 24px; }
+.npc-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex: 0 0 auto; }
+.npc-dialog-heading { min-width: 0; }
+.npc-dialog-header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.npc-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; border: 1px solid #ffd381; background: rgba(255, 211, 129, 0.15); color: #ffe5a6; white-space: nowrap; }
+.npc-badge.is-visited { border-color: #6ce39a; background: rgba(108, 227, 154, 0.14); color: #9cf2bf; }
+.npc-dialogue-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; border-radius: 8px; border: 1px solid rgba(116, 147, 139, 0.38); background: rgba(11, 27, 31, 0.72); }
+.npc-dialog-speech { margin: 0; font-size: 15.5px; line-height: 1.72; color: #f6efe0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.npc-dialog-meta { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: #9be8d8; }
+.npc-dialog-actions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.npc-accept-btn { background: #ffd381 !important; color: #112227 !important; border-color: #ffd381 !important; font-weight: 700; }
+.npc-accept-btn:hover:not(:disabled) { background: #ffe4a8 !important; }
+.npc-accept-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .npc-bubble { transition: none; }
+}

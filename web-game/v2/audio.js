@@ -1,5 +1,43 @@
 const BrowserAudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
 const PREFIX = "aws-warrior:v2:sound-";
+export const SAMPLE_FILES = {
+  step: { files: ["footstep_grass_000.ogg", "footstep_grass_001.ogg", "footstep_grass_002.ogg"], gain: 0.35, jitter: true },
+  swing: { files: ["knife_slice.ogg", "knife_slice_2.ogg"], gain: 0.55, jitter: true },
+  axe: { files: ["chop.ogg"], gain: 0.65, jitter: true },
+  hammer: { files: ["impact_wood_heavy_000.ogg"], gain: 0.7, jitter: true },
+  punch: { files: ["impact_punch_medium_000.ogg"], gain: 0.55, jitter: true },
+  hit: { files: ["impact_metal_medium_000.ogg", "impact_punch_heavy_000.ogg"], gain: 0.65, jitter: true },
+  hurt: { files: ["impact_soft_heavy_000.ogg"], gain: 0.65 },
+  death: { files: ["impact_plate_heavy_000.ogg"], gain: 0.7 },
+  dodge: { files: ["cloth_1.ogg", "cloth_2.ogg"], gain: 0.5, jitter: true },
+  evade: { files: ["cloth_belt.ogg"], gain: 0.55 },
+  equip: { files: ["draw_knife_1.ogg", "metal_click.ogg"], gain: 0.5 },
+  block: { files: ["impact_metal_heavy_000.ogg"], gain: 0.65 },
+  perfectParry: { files: ["impact_bell_heavy_000.ogg"], gain: 0.8 },
+  guardBreak: { files: ["impact_glass_heavy_000.ogg"], gain: 0.75 },
+  slam: { files: ["low_frequency_explosion_000.ogg"], gain: 0.7 },
+  spike: { files: ["laser_small_000.ogg"], gain: 0.5 },
+  portal: { files: ["force_field_000.ogg"], gain: 0.6 },
+  chest: { files: ["handle_coins.ogg"], gain: 0.65 },
+  quest: { files: ["book_open.ogg"], gain: 0.65 },
+  magicLightning: { files: ["laser_large_000.ogg"], gain: 0.65 },
+  magicFire: { files: ["explosion_crunch_000.ogg"], gain: 0.7 },
+  magicFrost: { files: ["impact_glass_light_000.ogg"], gain: 0.6 },
+  magicStorm: { files: ["thruster_fire_000.ogg"], gain: 0.65 },
+  magicShock: { files: ["low_frequency_explosion_001.ogg"], gain: 0.7 },
+  comboAwaken: { files: ["force_field_002.ogg"], gain: 0.75 },
+  ultimateCast: { files: ["explosion_crunch_002.ogg"], gain: 0.85 },
+  success: { files: ["confirmation_002.wav"], gain: 0.6 },
+  missionPass: { files: ["confirmation_002.wav"], gain: 0.75 },
+  failure: { files: ["error_005.wav"], gain: 0.65 },
+  expiredAlert: { files: ["error_008.wav"], gain: 0.7 },
+  gradingStart: { files: ["maximize_006.wav"], gain: 0.5 },
+  uiClick: { files: ["click_003.wav"], gain: 0.4 },
+  tabSwitch: { files: ["switch_004.wav"], gain: 0.4 },
+  dialogOpen: { files: ["open_001.wav"], gain: 0.4 },
+  mpGain: { files: ["glass_004.wav"], gain: 0.55 },
+};
+
 const EFFECTS = {
   step: [[700, 0.07, 0, 0.12, "noise", 150]],
   swing: [[3000, 0.16, 0, 0.22, "noise", 450]],
@@ -8,7 +46,14 @@ const EFFECTS = {
   death: [[140, 0.45, 0, 0.2, "triangle", 35], [220, 0.2, 0, 0.12, "noise", 80]],
   quest: [[523, 0.14, 0, 0.16], [659, 0.2, 0.12, 0.16]],
   success: [[523, 0.16, 0, 0.16], [659, 0.16, 0.14, 0.16], [784, 0.3, 0.28, 0.16]],
+  missionPass: [[523, 0.14, 0, 0.15], [659, 0.14, 0.12, 0.15], [784, 0.16, 0.24, 0.16], [1046, 0.32, 0.36, 0.18]],
   failure: [[220, 0.18, 0, 0.16, "triangle", 180], [146, 0.26, 0.17, 0.16, "triangle", 110]],
+  expiredAlert: [[330, 0.16, 0, 0.16, "sawtooth", 220], [220, 0.28, 0.18, 0.16, "sawtooth", 140]],
+  gradingStart: [[440, 0.1, 0, 0.12, "triangle", 660], [660, 0.16, 0.09, 0.12]],
+  uiClick: [[980, 0.05, 0, 0.1, "triangle", 720]],
+  tabSwitch: [[540, 0.06, 0, 0.1, "sine", 760]],
+  dialogOpen: [[420, 0.09, 0, 0.11, "triangle", 680]],
+  mpGain: [[784, 0.12, 0, 0.13, "sine", 1175], [1175, 0.2, 0.1, 0.14]],
   axe: [[900, 0.24, 0, 0.2, "noise", 120], [100, 0.15, 0.03, 0.13, "triangle", 45]],
   punch: [[450, 0.09, 0, 0.16, "noise", 100]],
   dodge: [[1900, 0.18, 0, 0.12, "noise", 300]],
@@ -24,15 +69,21 @@ const EFFECTS = {
   revive: [[262, 0.18, 0, 0.1], [392, 0.2, 0.15, 0.1], [523, 0.3, 0.3, 0.1]],
   hammer: [[500, 0.24, 0, 0.16, "noise", 70], [75, 0.2, 0.04, 0.16, "triangle", 35]],
   block: [[1800, 0.16, 0, 0.13, "square", 700], [3200, 0.09, 0, 0.09, "noise", 900]],
+  perfectParry: [[1046, 0.16, 0, 0.15, "triangle", 1568], [1568, 0.28, 0.06, 0.14]],
   guardBreak: [[2200, 0.28, 0, 0.16, "noise", 160], [120, 0.3, 0, 0.15, "sawtooth", 40]],
   magicLightning: [[2400, 0.18, 0, 0.15, "noise", 200], [880, 0.2, 0, 0.1, "sawtooth", 180]],
   magicFire: [[200, 0.45, 0, 0.18, "noise", 1200], [90, 0.3, 0.1, 0.12, "triangle", 35]],
   magicFrost: [[2500, 0.5, 0, 0.12, "noise", 700], [1200, 0.4, 0, 0.08, "sine", 1800]],
   magicStorm: [[80, 0.65, 0, 0.18, "noise", 500], [160, 0.5, 0.1, 0.12, "sawtooth", 40]],
   magicShock: [[140, 0.45, 0, 0.18, "triangle", 25], [900, 0.3, 0, 0.12, "noise", 80]],
+  comboAwaken: [[330, 0.22, 0, 0.14, "sine", 660], [660, 0.32, 0.1, 0.16, "triangle", 990]],
+  ultimateCast: [[110, 0.5, 0, 0.18, "sawtooth", 45], [523, 0.42, 0.12, 0.16, "triangle", 1046]],
 };
-const COOLDOWNS = { yeti: 0.6, bat: 0.35, cactus: 0.3, spike: 0.12, slam: 0.15,
-  equip: 0.08, evade: 0.12, block: 0.1, guardBreak: 0.2 };
+const COOLDOWNS = {
+  yeti: 0.6, bat: 0.35, cactus: 0.3, spike: 0.12, slam: 0.15,
+  equip: 0.08, evade: 0.12, block: 0.1, perfectParry: 0.12, guardBreak: 0.2,
+  uiClick: 0.05, tabSwitch: 0.06, dialogOpen: 0.08, gradingStart: 0.3, expiredAlert: 1.0,
+};
 const MALE_VOICE_PATTERN = /\b(male|man|wanlung|wan\s*lung|aasing|aa\s*sing|danny|kangkang|yunxi|yunjian|yunyang)\b|男|雲龍|云龙|阿成/i;
 const FEMALE_VOICE_PATTERN = /\b(female|woman|girl|hiumaan|hiugaai|sin[-\s]?ji|ting[-\s]?ting|mei[-\s]?jia)\b|女|曉曼|曉佳/i;
 
@@ -44,17 +95,23 @@ export function isMaleVoice(voice) {
 export class SoundEffects {
   constructor({ storage = globalThis.localStorage,
     synthesis = globalThis.speechSynthesis, Utterance = globalThis.SpeechSynthesisUtterance,
-    createContext = BrowserAudioContext ? () => new BrowserAudioContext() : null } = {}) {
+    createContext = BrowserAudioContext ? () => new BrowserAudioContext() : null,
+    fetcher = globalThis.fetch, sfxBase = "./resources/sfx/" } = {}) {
     this.synthesis = synthesis;
     this.Utterance = Utterance;
     this.speechUnlocked = false;
     this.storage = storage;
     this.createContext = createContext;
+    this.fetcher = fetcher;
+    this.sfxBase = sfxBase;
     this.available = typeof createContext === "function";
     this.context = null;
     this.master = null;
     this.resuming = null;
     this.pending = [];
+    this.buffers = new Map();
+    this.loadingSamples = false;
+    this.sampleIndex = new Map();
     this.muted = this.read("muted") === "true";
     this.voiceURI = this.read("voice") || "";
     const savedVolume = this.read("volume");
@@ -97,8 +154,43 @@ export class SoundEffects {
         }
         await this.resuming;
       }
-      return this.context.state === "running";
+      if (this.context.state === "running") {
+        this.preloadSamples();
+        return true;
+      }
+      return false;
     } catch { this.pending = []; return false; }
+  }
+
+  async preloadSamples() {
+    if (this.loadingSamples || this._samplesPreloaded ||
+        typeof this.fetcher !== "function" ||
+        typeof this.context?.decodeAudioData !== "function") {
+      return;
+    }
+    this.loadingSamples = true;
+    this._samplesPreloaded = true;
+    try {
+      const uniqueFiles = [...new Set(Object.values(SAMPLE_FILES).flatMap(entry => entry.files))];
+      const batchSize = 6;
+      for (let i = 0; i < uniqueFiles.length; i += batchSize) {
+        const batch = uniqueFiles.slice(i, i + batchSize);
+        await Promise.all(batch.map(async file => {
+          if (this.buffers.has(file)) return;
+          try {
+            const response = await this.fetcher(`${this.sfxBase}${file}`);
+            if (!response?.ok) return;
+            const raw = await response.arrayBuffer();
+            const decoded = await this.context.decodeAudioData(raw);
+            if (decoded) this.buffers.set(file, decoded);
+          } catch {
+            // Silently fall back to Web Audio synthesis when a file/codec is unavailable.
+          }
+        }));
+      }
+    } finally {
+      this.loadingSamples = false;
+    }
   }
 
   updateGain() {
@@ -208,7 +300,40 @@ export class SoundEffects {
     if (now - (this.lastPlayed.get(effect) ?? -Infinity) < (COOLDOWNS[effect] || 0)) return false;
     this.lastPlayed.set(effect, now);
     const attenuation = 1 - distance / 60;
-    for (const note of notes) this.voice(note, attenuation);
+    if (!this.playSample(effect, attenuation)) {
+      for (const note of notes) this.voice(note, attenuation);
+    }
+    return true;
+  }
+
+  playSample(effect, attenuation = 1) {
+    const entry = SAMPLE_FILES[effect];
+    if (!entry || !this.buffers.size || typeof this.context?.createBufferSource !== "function") {
+      return false;
+    }
+    const ready = entry.files.filter(file => this.buffers.has(file));
+    if (!ready.length) return false;
+    const index = this.sampleIndex.get(effect) ?? 0;
+    this.sampleIndex.set(effect, (index + 1) % ready.length);
+    const buffer = this.buffers.get(ready[index]);
+    if (!buffer) return false;
+
+    const context = this.context;
+    const now = context.currentTime;
+    const source = context.createBufferSource();
+    const gain = context.createGain();
+    source.buffer = buffer;
+    if (entry.jitter && source.playbackRate) {
+      source.playbackRate.value = 0.94 + Math.random() * 0.12;
+    }
+    gain.gain.setValueAtTime(entry.gain * attenuation, now);
+    source.connect(gain);
+    gain.connect(this.master);
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+    };
+    source.start(now);
     return true;
   }
 

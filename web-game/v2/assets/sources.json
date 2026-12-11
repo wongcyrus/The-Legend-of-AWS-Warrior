@@ -13,6 +13,17 @@
     "source": "https://quaternius.com",
     "contents": "KnightCharacter.glb (Single Knight Pack) and RobotExpressive.glb (Quaternius / Three.js r118); see quaternius/LICENSE.txt."
   },
+  "kenneyAudio": {
+    "author": "Kenney",
+    "license": "CC0-1.0",
+    "sources": [
+      "https://kenney.nl/assets/interface-sounds",
+      "https://kenney.nl/assets/rpg-audio",
+      "https://kenney.nl/assets/impact-sounds",
+      "https://kenney.nl/assets/sci-fi-sounds"
+    ],
+    "contents": "40 curated CC0 .wav and .ogg sound effects stored under ../../resources/sfx/ with LICENSE.txt."
+  },
   "awsIcons": {
     "source": "https://aws.amazon.com/architecture/icons/",
     "package": "Icon-package_07312026",

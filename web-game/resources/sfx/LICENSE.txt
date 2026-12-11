@@ -1,0 +1,11 @@
+Kenney Audio Assets (CC0 1.0 Universal)
+
+These sound effect files are curated from Kenney.nl public domain (CC0 1.0 Universal) audio packs:
+- Interface Sounds (https://kenney.nl/assets/interface-sounds)
+- RPG Audio (https://kenney.nl/assets/rpg-audio)
+- Impact Sounds (https://kenney.nl/assets/impact-sounds)
+- Sci-Fi Sounds (https://kenney.nl/assets/sci-fi-sounds)
+
+License: Creative Commons Zero (CC0 1.0 Universal)
+You are free to use, modify, and redistribute these files for any purpose, without restriction or required attribution.
+Credit to Kenney (https://kenney.nl) is included as appreciation.

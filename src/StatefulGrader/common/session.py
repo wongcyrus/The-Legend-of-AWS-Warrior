@@ -24,9 +24,12 @@ def _make_helpers(
     account_id: str,
     region: str,
     lab_role_arn: str,
+    game: str = "",
+    task_id: str = "",
     attempt: int = 1,
 ) -> Dict[str, Any]:
-    seed_str = f"{student_id}:{account_id}" if attempt <= 1 else f"{student_id}:{account_id}:r{attempt}"
+    base_seed = f"{student_id}:{account_id}:{game}:{task_id}"
+    seed_str = base_seed if attempt <= 1 else f"{base_seed}:r{attempt}"
     rng = random.Random(seed_str)
 
     def _random_name() -> str:
@@ -91,6 +94,8 @@ def generate_session(
         account_id=account_id,
         region=region,
         lab_role_arn=resolved_role,
+        game=game,
+        task_id=task_id,
         attempt=attempt,
     )
 

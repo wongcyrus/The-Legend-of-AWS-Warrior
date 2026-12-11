@@ -127,6 +127,21 @@ def test_generate_session_deterministic_across_calls(tmp_path: Path):
     assert s1["queue_name"].startswith("alice-")
     assert s1["stack_name"].startswith("aws-game-")
 
+    task2_dir = tmp_path / "game01" / "002_sqs"
+    task2_dir.mkdir(parents=True)
+    (task2_dir / "session.json").write_text(
+        json.dumps(
+            {
+                "queue_name": "{{student_id()}}-{{random_name()}}-{{random_number(100,999)}}",
+            }
+        ),
+        encoding="utf-8",
+    )
+    s_other = generate_session("alice@example.com", "game01", "002_sqs", test_base_path=str(tmp_path))
+    assert s_other["queue_name"] != s1["queue_name"]
+    assert s_other["stack_name"] != s1["stack_name"]
+    assert s_other["answer_stack_name"] != s1["answer_stack_name"]
+
 
 def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     repo = tmp_path / "repo"

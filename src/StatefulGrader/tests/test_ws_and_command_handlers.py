@@ -409,3 +409,258 @@ def test_challenge_and_check_fail_rewinds_to_challenge_and_reruns_on_retry(tmp_p
     assert pass_try["status"] == "COMPLETED"
     assert pass_try["points_earned"] == 40  # ready(5) + challenge(15) + check(20)
     assert runner.calls == ["setup", "ready", "challenge", "check", "challenge", "check", "cleanup"]
+
+
+def test_db_backed_npc_id_lock_skip_reset_and_13_guide_wrap(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    from common.services.task_service import KNOWN_GUIDE_NPCS
+
+    tasks_root = tmp_path / "game01" / "tests" / "game01"
+    for idx in range(1, 16):
+        tdir = tasks_root / f"{idx:03d}_task"
+        tdir.mkdir(parents=True)
+        (tdir / "session.json").write_text("{}", encoding="utf-8")
+        (tdir / "instruction.md").write_text(f"Task {idx}", encoding="utf-8")
+        for fname in ("test_01_setup.py", "test_05_check.py"):
+            (tdir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    class AlwaysOkRunner:
+        def run_phase(self, **_kwargs):
+            return (TestResult.OK, "")
+
+    task_repo = _MemoryTaskRepo()
+    svc = TaskService(
+        task_repo=task_repo,
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=_MemoryPassedRepo(),
+        failed_repo=_MemoryFailedRepo(),
+        test_runner=AlwaysOkRunner(),
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+
+    # Start task 1 via real guide ID and complete it
+    t1 = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert t1["status"] == "OK"
+    assert t1["npc"] == KNOWN_GUIDE_NPCS[0]
+    assert t1["task_id"] == "001_task"
+
+    done1 = execute_game_command(
+        action="talk", intent="grade", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert done1["status"] == "COMPLETED"
+    assert done1["visited_npcs"] == [KNOWN_GUIDE_NPCS[0]]
+
+    # Camping the same NPC for Task 2 must be blocked server-side with NPC_VISITED
+    camp = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert camp["status"] == "NPC_VISITED"
+    assert camp["npc"] == KNOWN_GUIDE_NPCS[0]
+    assert camp["visited_npcs"] == [KNOWN_GUIDE_NPCS[0]]
+    assert task_repo.get("alice@example.com", "game01", "002_task") is None
+
+    # Status also returns visited_npcs
+    st = execute_game_command(
+        action="status", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert st["status"] == "NOT_STARTED"
+    assert st["visited_npcs"] == [KNOWN_GUIDE_NPCS[0]]
+
+    # Visiting a second guide starts Task 2, and skipping it still locks that guide
+    t2 = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[1],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert t2["status"] == "OK"
+    assert t2["task_id"] == "002_task"
+
+    skipped = execute_game_command(
+        action="skip", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert skipped["status"] == "OK"
+    assert set(skipped["visited_npcs"]) == {KNOWN_GUIDE_NPCS[0], KNOWN_GUIDE_NPCS[1]}
+
+    # Visiting guides 3..13 wraps visited_npcs cleanly back to []
+    for idx in range(2, 13):
+        execute_game_command(
+            action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[idx],
+            endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+            verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+        )
+        res_n = execute_game_command(
+            action="talk", intent="grade", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[idx],
+            endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+            verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+        )
+    assert res_n["visited_npcs"] == []
+
+    # After wrap-around, the first guide can issue Task 14
+    t14 = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert t14["status"] == "OK"
+    assert t14["task_id"] == "014_task"
+
+    # Reset-all clears visited_npcs
+    reset_res = execute_game_command(
+        action="reset-all", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert reset_res["status"] == "RESET_ALL"
+    assert reset_res["visited_npcs"] == []
+    assert reset_res["visited_npc_cooldowns"] == {}
+
+
+def test_npc_30_minute_cooldown_locks_then_expires_automatically(tmp_path: Path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    from common.services.task_service import KNOWN_GUIDE_NPCS
+
+    tasks_root = tmp_path / "game01" / "tests" / "game01"
+    for idx in (1, 2, 3):
+        tdir = tasks_root / f"{idx:03d}_task"
+        tdir.mkdir(parents=True)
+        (tdir / "session.json").write_text("{}", encoding="utf-8")
+        (tdir / "instruction.md").write_text(f"Task {idx}", encoding="utf-8")
+        for fname in ("test_01_setup.py", "test_05_check.py"):
+            (tdir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    class AlwaysOkRunner:
+        def run_phase(self, **_kwargs):
+            return (TestResult.OK, "")
+
+    task_repo = _MemoryTaskRepo()
+    svc = TaskService(
+        task_repo=task_repo,
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=_MemoryPassedRepo(),
+        failed_repo=_MemoryFailedRepo(),
+        test_runner=AlwaysOkRunner(),
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+
+    # Seed Task 1 completed 5 minutes ago by guide 0 -> still within 30m cooldown
+    five_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    task_repo.save(
+        TaskState(
+            email="alice@example.com",
+            game="game01",
+            task_id="001_task",
+            npc=KNOWN_GUIDE_NPCS[0],
+            status=TaskStatus.COMPLETED,
+            current_phase_id=None,
+            completed_at=five_min_ago,
+        )
+    )
+    blocked = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert blocked["status"] == "NPC_VISITED"
+    assert 1400 <= blocked["cooldown_remaining_seconds"] <= 1550
+    assert "cooldown remaining" in blocked["message"]
+    assert KNOWN_GUIDE_NPCS[0] in blocked["visited_npc_cooldowns"]
+
+    # Age Task 1 completion to 31 minutes ago -> cooldown expired, same guide can issue Task 2
+    thirty_one_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=31)).isoformat()
+    st1 = task_repo.get("alice@example.com", "game01", "001_task")
+    st1.completed_at = thirty_one_min_ago
+    task_repo.save(st1)
+
+    st_status = execute_game_command(
+        action="status", email="alice@example.com", game="game01", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert st_status["visited_npcs"] == []
+    assert st_status["visited_npc_cooldowns"] == {}
+
+    allowed = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="game01", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert allowed["status"] == "OK"
+    assert allowed["task_id"] == "002_task"
+
+
+def test_run_cleanup_uses_pytest_for_create_tasks_and_async_cfn_for_modify_tasks(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+
+    # 1. Create task: setup.cfn.yaml has empty Resources: {} -> must run test_06_cleanup.py
+    create_dir = tmp_path / "game01" / "tests" / "game01" / "001_create_sqs"
+    create_dir.mkdir(parents=True)
+    (create_dir / "session.json").write_text(json.dumps({"queue_name": "q-{{random_name()}}"}), encoding="utf-8")
+    (create_dir / "instruction.md").write_text("Create queue", encoding="utf-8")
+    (create_dir / "setup.cfn.yaml").write_text("AWSTemplateFormatVersion: '2010-09-09'\nResources: {}\n", encoding="utf-8")
+    (create_dir / "answer.cfn.yaml").write_text("AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  Q:\n    Type: AWS::SQS::Queue\n", encoding="utf-8")
+    for fname in ("test_01_setup.py", "test_05_check.py", "test_06_cleanup.py"):
+        (create_dir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    # 2. Modify task: setup.cfn.yaml has real resource -> must fire async DeleteStack instead of pytest cleanup
+    modify_dir = tmp_path / "game01" / "tests" / "game01" / "002_modify_sqs"
+    modify_dir.mkdir(parents=True)
+    (modify_dir / "session.json").write_text(json.dumps({"queue_name": "q-{{random_name()}}"}), encoding="utf-8")
+    (modify_dir / "instruction.md").write_text("Modify queue", encoding="utf-8")
+    (modify_dir / "setup.cfn.yaml").write_text("AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  Q:\n    Type: AWS::SQS::Queue\n", encoding="utf-8")
+    (modify_dir / "answer.cfn.yaml").write_text("AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  Q:\n    Type: AWS::SQS::Queue\n", encoding="utf-8")
+    for fname in ("test_01_setup.py", "test_05_check.py", "test_06_cleanup.py"):
+        (modify_dir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    class RecordingRunner:
+        def __init__(self):
+            self.calls = []
+        def run_phase(self, *, task_id, phase_id, **_kwargs):
+            self.calls.append((task_id, phase_id))
+            return (TestResult.OK, "")
+
+    class StubCfn:
+        def __init__(self):
+            self.deleted = []
+        def describe_stacks(self, StackName):
+            return {"Stacks": [{"StackStatus": "CREATE_COMPLETE"}]}
+        def delete_stack(self, StackName):
+            self.deleted.append(StackName)
+
+    runner = RecordingRunner()
+    cfn = StubCfn()
+    svc = TaskService(
+        task_repo=_MemoryTaskRepo(),
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=_MemoryPassedRepo(),
+        failed_repo=_MemoryFailedRepo(),
+        test_runner=runner,
+        cfn_client=cfn,
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+    creds = accts.get_credentials("alice@example.com")
+
+    st_create, m_create = svc.start_task(email="alice@example.com", game="game01", task_id="001_create_sqs", npc="warrior", creds=creds)
+    ok_c, _ = svc.run_cleanup(email="alice@example.com", game="game01", task_id="001_create_sqs", state=st_create, manifest=m_create, creds=creds)
+    assert ok_c is True
+    assert ("001_create_sqs", "cleanup") in runner.calls
+    assert cfn.deleted == []
+
+    st_mod, m_mod = svc.start_task(email="alice@example.com", game="game01", task_id="002_modify_sqs", npc="warrior", creds=creds)
+    ok_m, note_m = svc.run_cleanup(email="alice@example.com", game="game01", task_id="002_modify_sqs", state=st_mod, manifest=m_mod, creds=creds)
+    assert ok_m is True
+    assert ("002_modify_sqs", "cleanup") not in runner.calls
+    assert set(cfn.deleted) == {st_mod.session_data["answer_stack_name"], st_mod.session_data["stack_name"]}
+    assert "deleting temporary stack" in note_m

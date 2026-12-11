@@ -1,11 +1,14 @@
 """High-level orchestration for starting, running, completing, and resetting stateful tasks."""
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import logging
+import os
 from pathlib import Path
+import time
 from typing import Any, Dict, Optional, Tuple
 
 from common.aws_credentials import StudentAwsCredentials
-from common.cfn_monitor import fire_delete_stacks_async
+from common.cfn_monitor import fire_delete_stacks_async, render_setup_cfn
 from common.database.repositories import (
     FailedTestRepository,
     GameSourceRepository,
@@ -22,6 +25,42 @@ from common.state_machine.task_state_machine import TaskStateMachine
 from common.status import TestResult
 
 logger = logging.getLogger(__name__)
+
+
+KNOWN_GUIDE_NPCS: tuple[str, ...] = (
+    "village:Village keeper",
+    "village:Forest watcher",
+    "village:Lake guardian",
+    "village:Ruins scholar",
+    "mountains:Mountain ranger",
+    "mountains:Glacier architect",
+    "mountains:Frostpeak sage",
+    "desert:Desert wayfinder",
+    "desert:Oasis cartographer",
+    "desert:Sunspire oracle",
+    "dungeon:Vault scholar",
+    "dungeon:Archive sentinel",
+    "dungeon:Sanctum keeper",
+)
+KNOWN_GUIDE_NPC_SET: frozenset[str] = frozenset(KNOWN_GUIDE_NPCS)
+NPC_COOLDOWN_SECONDS: int = int(os.getenv("NPC_COOLDOWN_SECONDS", "1800"))
+
+
+def _parse_iso_epoch(raw: Optional[str]) -> Optional[float]:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
 
 
 def stateful_test_key(game: str, task_id: str) -> str:
@@ -70,6 +109,48 @@ class GameProgress:
     def total_score(self) -> int:
         return sum(int(state.total_points or 0) for state in self.states)
 
+    def visited_npc_cooldowns(
+        self,
+        *,
+        now_epoch: Optional[float] = None,
+        cooldown_seconds: Optional[int] = None,
+    ) -> dict[str, int]:
+        """Return locked NPC IDs mapped to remaining cooldown seconds in the current cycle."""
+        completed_with_guide = [
+            state
+            for state in self.states
+            if state.status == TaskStatus.COMPLETED and state.npc in KNOWN_GUIDE_NPC_SET
+        ]
+        completed_with_guide.sort(
+            key=lambda st: (st.completed_at or st.updated_at or st.created_at or "", st.task_id)
+        )
+        cycle: dict[str, str] = {}
+        for st in completed_with_guide:
+            ts_str = st.completed_at or st.updated_at or st.created_at or ""
+            if st.npc not in cycle:
+                cycle[st.npc] = ts_str
+            if len(cycle) >= len(KNOWN_GUIDE_NPCS):
+                cycle.clear()
+
+        ttl = NPC_COOLDOWN_SECONDS if cooldown_seconds is None else int(cooldown_seconds)
+        if ttl <= 0:
+            return {}
+        now = time.time() if now_epoch is None else float(now_epoch)
+        active: dict[str, int] = {}
+        for npc_id, ts_str in cycle.items():
+            completed_epoch = _parse_iso_epoch(ts_str)
+            if completed_epoch is None:
+                continue
+            remaining = int(ttl - (now - completed_epoch))
+            if remaining > 0:
+                active[npc_id] = remaining
+        return active
+
+    @property
+    def visited_npcs(self) -> list[str]:
+        """Return NPC IDs currently locked by the 13-guide cycle and 30-min cooldown."""
+        return list(self.visited_npc_cooldowns().keys())
+
 
 class TaskService:
     """Orchestrates TaskManifest, TaskStateMachine, TestRunner, and DynamoDB marks tables."""
@@ -106,6 +187,18 @@ class TaskService:
         try:
             task_dir = self.get_task_dir(game, task_id)
             return (task_dir / "setup.cfn.yaml").exists() or (task_dir / "answer.cfn.yaml").exists()
+        except Exception:
+            return False
+
+    def has_setup_cfn_resources(
+        self,
+        game: str,
+        task_id: str,
+        session_data: Dict[str, Any],
+    ) -> bool:
+        try:
+            task_dir = self.get_task_dir(game, task_id)
+            return render_setup_cfn(task_dir, session_data) is not None
         except Exception:
             return False
 
@@ -267,13 +360,17 @@ class TaskService:
         manifest: Optional[TaskManifest],
         creds: StudentAwsCredentials,
     ) -> Tuple[bool, str]:
-        """Fire-and-forget async CFN DeleteStack (<1s) or best-effort pytest cleanup for non-CFN tasks."""
+        """Fire async CFN DeleteStack for modify/debug setup stacks, or run task test_06_cleanup.py for create tasks."""
         stack_names = [
             str(state.session_data.get(k) or "").strip()
             for k in ("answer_stack_name", "stack_name")
             if state.session_data.get(k)
         ]
-        use_async_cfn = bool(stack_names) and self.has_cfn_templates(game, task_id)
+        setup_has_resources = self.has_setup_cfn_resources(game, task_id, state.session_data)
+        cleanup_phase = manifest.get_phase("cleanup") if manifest else None
+        use_async_cfn = bool(stack_names) and (
+            setup_has_resources or (not cleanup_phase and self.has_cfn_templates(game, task_id))
+        )
         phase_state = state.get_or_create_phase_state("cleanup")
 
         if use_async_cfn:
@@ -294,7 +391,6 @@ class TaskService:
             phase_state.mark_failed("DELETE_FAILED", "", count_attempts=False)
             return False, str(outcome.get("note") or "")
 
-        cleanup_phase = manifest.get_phase("cleanup") if manifest else None
         if not cleanup_phase:
             return True, ""
         try:
@@ -463,7 +559,7 @@ class TaskService:
             email=email,
             game=game,
             task_id=task_id,
-            npc=state.npc,
+            npc="warrior",
             mode=state.mode,
             status=TaskStatus.NOT_STARTED,
             current_phase_id=None,
