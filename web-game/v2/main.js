@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-banner-progress-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-npc-lock-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -894,6 +894,7 @@ class Game {
     this._initialKeyPrompted = false;
     this._gradingStartMs = 0;
     this._gradingTimer = null;
+    this._gradingActive = false;
     this._cleaningUp = false;
     this._missionBannerTone = "";
     this._deathReturnTimer = null;
@@ -969,7 +970,7 @@ class Game {
 
   onGraderStatus(message) {
     this.status(message);
-    if (this.api?.grading || this.talking || this._cleaningUp || this._missionBannerTone === "running") {
+    if (this.api?.grading || this._gradingActive || this.talking || this._cleaningUp || this._missionBannerTone === "running") {
       const detailEl = document.getElementById("mission-result-detail");
       if (detailEl && message) detailEl.textContent = message;
     }
@@ -2091,8 +2092,15 @@ class Game {
     const bannerClose = document.getElementById("mission-result-close");
     if (bannerClose) {
       bannerClose.onclick = () => {
+        const busyOp = this._activeAwsOperation?.()
+          || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+        if (busyOp) {
+          const banner = document.getElementById("mission-result-banner");
+          if (banner) banner.hidden = true;
+          return;
+        }
         this.showMissionBanner("clear");
-        if (!this.api?.grading && !this.talking && !this._cleaningUp) this.setTabTitle?.("AWS Warrior - V2");
+        this.setTabTitle?.("AWS Warrior - V2");
       };
     }
     const bannerOpen = document.getElementById("mission-result-open");
@@ -3858,7 +3866,45 @@ class Game {
     this.sound?.play?.("uiClick");
   }
 
+  _activeAwsOperation() {
+    if (this.talking) return "setup";
+    if (this._cleaningUp) return "cleanup";
+    if (this.api?.grading || this._gradingActive) return "grading";
+    return "";
+  }
+
+  updateBusyControls() {
+    if (typeof document === "undefined") return;
+    const taskBtn = document.querySelector?.('button[data-control-action="task"]')
+      || document.querySelector?.('[data-control-action="task"]');
+    if (!taskBtn) return;
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      const label = busyOp === "setup"
+        ? "Setting up..."
+        : busyOp === "cleanup"
+          ? "Cleaning up..."
+          : "Grading...";
+      taskBtn.disabled = true;
+      taskBtn.setAttribute?.("aria-disabled", "true");
+      taskBtn.classList?.add?.("is-busy");
+      taskBtn.innerHTML = `<kbd>G</kbd> ${label}`;
+    } else {
+      taskBtn.disabled = false;
+      taskBtn.removeAttribute?.("aria-disabled");
+      taskBtn.classList?.remove?.("is-busy");
+      taskBtn.innerHTML = "<kbd>G</kbd> Get task";
+    }
+  }
+
   acceptNpcMissionFromDialog() {
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
+      return;
+    }
     const guide = this._npcDialogGuide;
     this.sound?.play?.("uiClick");
     this.closeNpcDialogue(false);
@@ -3882,6 +3928,12 @@ class Game {
   }
 
   interactWithGuide(guide = null) {
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
+      return;
+    }
     if (!guide) return;
     if (!localStorage.getItem("api_key")?.trim()) {
       const message = "Set your API key first to talk to a guide and receive AWS tasks. You can still explore and fight without a key.";
@@ -3918,34 +3970,28 @@ class Game {
   }
 
   _notifyBusyOperation(kind = "setup") {
-    const isCleanup = kind === "cleanup";
-    const busyMsg = isCleanup
+    const busyMsg = kind === "cleanup"
       ? "AWS cleanup is already running in the background — please wait..."
-      : "AWS setup is already running in the background — please wait...";
+      : kind === "grading"
+        ? "AWS grading is already running in the background — please wait..."
+        : "AWS setup is already running in the background — please wait...";
     this.sound?.play?.("uiClick");
-    this.status(busyMsg);
+    this.status?.(busyMsg);
     const banner = typeof document !== "undefined" ? document.getElementById("mission-result-banner") : null;
-    if (!banner || banner.hidden) {
-      this.showMissionBanner?.(
-        "running",
-        isCleanup ? "CLEANING UP..." : "SETTING UP...",
-        isCleanup ? "Cleaning AWS Mission..." : "Preparing AWS Mission...",
-        busyMsg,
-        0,
-      );
-    } else {
-      const detailEl = document.getElementById("mission-result-detail");
-      if (detailEl) detailEl.textContent = busyMsg;
+    if (banner && banner.hidden) {
+      banner.hidden = false;
+    }
+    const detailEl = typeof document !== "undefined" ? document.getElementById("mission-result-detail") : null;
+    if (detailEl && !String(detailEl.textContent || "").trim()) {
+      detailEl.textContent = busyMsg;
     }
   }
 
   talkToGuide() {
-    if (this.talking) {
-      this._notifyBusyOperation("setup");
-      return;
-    }
-    if (this._cleaningUp) {
-      this._notifyBusyOperation("cleanup");
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
       return;
     }
     const quest = this.api.quest;
@@ -3974,12 +4020,10 @@ class Game {
   }
 
   async talk(guide = null) {
-    if (this.talking) {
-      this._notifyBusyOperation("setup");
-      return;
-    }
-    if (this._cleaningUp) {
-      this._notifyBusyOperation("cleanup");
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
       return;
     }
     const guideInfo = guide?.guideInfo || null;
@@ -4003,6 +4047,7 @@ class Game {
     }
     this.speakingGuide = guide;
     this.talking = true;
+    this.updateBusyControls?.();
     this.sound?.play?.("gradingStart");
     this.status("Loading your next AWS task...");
     this.setQuestCardState?.("setup");
@@ -4121,15 +4166,18 @@ class Game {
       );
     } finally {
       this.talking = false;
-      if (!this.api?.grading && !this._cleaningUp) {
+      this.updateBusyControls?.();
+      if (!this.api?.grading && !this._gradingActive && !this._cleaningUp) {
         this.stopGradingClock?.();
       }
     }
   }
 
   async resetTask() {
-    if (this._cleaningUp) {
-      this._notifyBusyOperation("cleanup");
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
       return;
     }
     const confirmed = await this.confirmPlayerAction({
@@ -4144,6 +4192,7 @@ class Game {
     const skipTaskBtn = document.getElementById("skip-task");
     const taskDialog = document.getElementById("task-dialog");
     this._cleaningUp = true;
+    this.updateBusyControls?.();
     this.sound?.play?.("gradingStart");
     if (resetTaskBtn) resetTaskBtn.disabled = true;
     if (skipTaskBtn) skipTaskBtn.disabled = true;
@@ -4197,17 +4246,20 @@ class Game {
       );
     } finally {
       this._cleaningUp = false;
+      this.updateBusyControls?.();
       if (resetTaskBtn) resetTaskBtn.disabled = false;
       if (skipTaskBtn) skipTaskBtn.disabled = false;
-      if (!this.api?.grading && !this.talking) {
+      if (!this.api?.grading && !this._gradingActive && !this.talking) {
         this.stopGradingClock?.();
       }
     }
   }
 
   async skipTask() {
-    if (this._cleaningUp) {
-      this._notifyBusyOperation("cleanup");
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
       return;
     }
     const confirmed = await this.confirmPlayerAction({
@@ -4222,6 +4274,7 @@ class Game {
     const skipTaskBtn = document.getElementById("skip-task");
     const taskDialog = document.getElementById("task-dialog");
     this._cleaningUp = true;
+    this.updateBusyControls?.();
     this.sound?.play?.("gradingStart");
     if (resetTaskBtn) resetTaskBtn.disabled = true;
     if (skipTaskBtn) skipTaskBtn.disabled = true;
@@ -4275,9 +4328,10 @@ class Game {
       );
     } finally {
       this._cleaningUp = false;
+      this.updateBusyControls?.();
       if (resetTaskBtn) resetTaskBtn.disabled = false;
       if (skipTaskBtn) skipTaskBtn.disabled = false;
-      if (!this.api?.grading && !this.talking) {
+      if (!this.api?.grading && !this._gradingActive && !this.talking) {
         this.stopGradingClock?.();
       }
     }
@@ -4291,11 +4345,13 @@ class Game {
       this.status("Press G near a guide to get an AWS task, complete its instructions, then defeat a monster to grade it.");
       return;
     }
-    if (this.api.grading) return;
+    if (this.api.grading || this._gradingActive) return;
     const account = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
     const version = this.progress.version;
     const questLabel = quest.name ? quest.name.split(".").pop().replace(/_/g, " ") : "AWS Mission";
     this._pendingTabOutcome = null;
+    this._gradingActive = true;
+    this.updateBusyControls?.();
     this.status("Checking AWS resources... You can keep exploring.");
     this.setQuestCardState?.("grading");
     this.setTabTitle?.("⏳ Checking... | AWS Warrior - V2");
@@ -4453,6 +4509,9 @@ class Game {
       this.setTabTitle?.("AWS Warrior - V2");
       this.setQuestCardState?.(this.api.quest ? "active" : "explore");
       this.status(`${error.message} Your task is saved; defeat another monster to retry grading.`);
+    } finally {
+      this._gradingActive = false;
+      this.updateBusyControls?.();
     }
   }
 

@@ -1958,21 +1958,21 @@ test('Game.prototype.talk shows running setup banner with live elapsed timer, st
     assert.equal(els['mission-result-timer'].hidden, false);
     assert.equal(activeIntervals, 1);
 
-    // Repeat talk() while setup is in progress (even after banner was dismissed) gives visible + audio feedback
+    // Repeat talk() while setup is in progress (even after banner was hidden) gives feedback without restarting clock or overwriting CFN detail
+    onProgress('CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+    assert.equal(els['mission-result-detail'].textContent, 'CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+    assert.equal(els['status'].textContent, 'CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+
     const callsBeforeRepeat = requestCalls;
-    Game.prototype.showMissionBanner.call(game, 'clear');
-    assert.equal(els['mission-result-banner'].hidden, true);
+    els['mission-result-banner'].hidden = true;
     await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
     assert.equal(requestCalls, callsBeforeRepeat);
     assert.equal(sounds.at(-1), 'uiClick');
     assert.equal(els['mission-result-banner'].hidden, false);
     assert.equal(els['mission-result-badge'].textContent, 'SETTING UP...');
-    assert.match(els['mission-result-detail'].textContent, /already running/i);
-    assert.match(els['status'].textContent, /already running/i);
-
-    onProgress('CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+    assert.equal(activeIntervals, 1); // Clock was never restarted
     assert.equal(els['mission-result-detail'].textContent, 'CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
-    assert.equal(els['status'].textContent, 'CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+    assert.match(els['status'].textContent, /already running/i);
 
     return {
       task: { name: '001_sqs_queue_basic', title: 'SQS Basics', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' },
@@ -2223,4 +2223,120 @@ test('GameApi forwards RUNNING WS frames to onProgress during setup, grade, rese
     'Deleting stack...',
     'Cleaning before skip...',
   ]);
+});
+
+test('NPC interaction entry points are strictly locked and task button is disabled during setup, cleanup, and grading', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(html, /<button type="button" data-control-action="task"/);
+
+  const makeEl = () => {
+    const classes = new Set();
+    const attrs = new Map();
+    return {
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      innerHTML: '<kbd>G</kbd> Get task',
+      setAttribute(k, v) { attrs.set(k, v); },
+      removeAttribute(k) { attrs.delete(k); },
+      getAttribute(k) { return attrs.get(k); },
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
+
+  const taskBtn = makeEl();
+  const els = {
+    'status': makeEl(),
+    'rpg-dialogue': { hidden: true },
+    'mission-result-banner': makeEl(),
+    'mission-result-detail': makeEl(),
+  };
+  els['mission-result-detail'].textContent = 'CloudFormation CREATE_IN_PROGRESS: Stack (3/5)';
+  const document = {
+    getElementById: id => els[id] || null,
+    querySelector: sel => (sel === 'button[data-control-action="task"]' || sel === '[data-control-action="task"]' ? taskBtn : null),
+  };
+
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ api_key: 'k1' }),
+    document,
+  });
+
+  let talkCalls = 0;
+  let openDialogCalls = 0;
+  let bannerCalls = 0;
+  let clockStarts = 0;
+  let broadcasts = 0;
+  const sounds = [];
+  const guide = {
+    guideInfo: { mapId: 'village', name: 'Elder' },
+    Broadcast() { broadcasts++; },
+  };
+  const game = {
+    api: { quest: null, grading: null },
+    map: { id: 'village' },
+    talking: false,
+    _cleaningUp: false,
+    _gradingActive: false,
+    sound: { play(name) { sounds.push(name); } },
+    guideRotation: { isVisited: () => true },
+    nearbyGuide: () => guide,
+    talk() { talkCalls++; },
+    openNpcDialog() { openDialogCalls++; els['rpg-dialogue'].hidden = false; },
+    showMissionBanner() { bannerCalls++; },
+    startGradingClock() { clockStarts++; },
+    status: Game.prototype.status,
+    _activeAwsOperation: Game.prototype._activeAwsOperation,
+    _notifyBusyOperation: Game.prototype._notifyBusyOperation,
+    updateBusyControls: Game.prototype.updateBusyControls,
+    interactWithGuide: Game.prototype.interactWithGuide,
+    talkToGuide: Game.prototype.talkToGuide,
+  };
+
+  for (const [mode, setFlag, expectedLabel, expectedMsg] of [
+    ['setup', () => { game.talking = true; }, 'Setting up...', /setup is already running/i],
+    ['cleanup', () => { game.talking = false; game._cleaningUp = true; }, 'Cleaning up...', /cleanup is already running/i],
+    ['grading', () => { game._cleaningUp = false; game.api.grading = Promise.resolve(); }, 'Grading...', /grading is already running/i],
+  ]) {
+    setFlag();
+    game.updateBusyControls();
+    assert.equal(taskBtn.disabled, true, `${mode} disables task button`);
+    assert.equal(taskBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(taskBtn.innerHTML, `<kbd>G</kbd> ${expectedLabel}`);
+
+    // Hide banner to verify busy notification un-hides it without restarting clock or calling showMissionBanner
+    els['mission-result-banner'].hidden = true;
+    game.interactWithGuide(guide);
+    assert.equal(talkCalls, 0, `${mode} blocks interactWithGuide -> talk`);
+    assert.equal(openDialogCalls, 0, `${mode} blocks interactWithGuide -> openNpcDialog`);
+    assert.equal(els['rpg-dialogue'].hidden, true);
+    assert.equal(bannerCalls, 0, `${mode} never re-calls showMissionBanner`);
+    assert.equal(clockStarts, 0, `${mode} never restarts startGradingClock`);
+    assert.equal(els['mission-result-banner'].hidden, false, `${mode} un-hides banner`);
+    assert.equal(els['mission-result-detail'].textContent, 'CloudFormation CREATE_IN_PROGRESS: Stack (3/5)');
+    assert.match(els['status'].textContent, expectedMsg);
+    assert.equal(sounds.at(-1), 'uiClick');
+
+    // talkToGuide is also completely blocked
+    game.talkToGuide();
+    assert.equal(broadcasts, 0, `${mode} blocks talkToGuide -> guide.Broadcast`);
+    assert.equal(talkCalls, 0);
+    assert.equal(bannerCalls, 0);
+    assert.equal(clockStarts, 0);
+  }
+
+  // When idle, task button is re-enabled and restored to original markup
+  game.talking = false;
+  game._cleaningUp = false;
+  game.api.grading = null;
+  game._gradingActive = false;
+  game.updateBusyControls();
+  assert.equal(taskBtn.disabled, false);
+  assert.equal(taskBtn.getAttribute('aria-disabled'), undefined);
+  assert.equal(taskBtn.innerHTML, '<kbd>G</kbd> Get task');
 });
