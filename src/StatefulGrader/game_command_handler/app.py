@@ -204,6 +204,8 @@ def _attach_progress_summary(
     payload["total_score"] = progress.total_score
     payload["completed_tasks"] = progress.completed_tasks
     payload["skipped_tasks"] = progress.skipped_tasks
+    payload["total_tasks"] = len(progress.task_ids)
+    payload["all_completed"] = progress.current_task is None
     payload["visited_npcs"] = list(cooldowns.keys())
     payload["visited_npc_cooldowns"] = cooldowns
     return payload
@@ -577,6 +579,8 @@ def execute_game_command_with_control(
                     "total_score": progress.total_score,
                     "completed_tasks": progress.completed_tasks,
                     "skipped_tasks": progress.skipped_tasks,
+                    "total_tasks": len(progress.task_ids),
+                    "all_completed": True,
                     "visited_npcs": list(cooldowns.keys()),
                     "visited_npc_cooldowns": cooldowns,
                 }
@@ -593,6 +597,8 @@ def execute_game_command_with_control(
                     "total_score": progress.total_score,
                     "completed_tasks": progress.completed_tasks,
                     "skipped_tasks": progress.skipped_tasks,
+                    "total_tasks": len(progress.task_ids),
+                    "all_completed": False,
                     "visited_npcs": list(cooldowns.keys()),
                     "visited_npc_cooldowns": cooldowns,
                 }
@@ -744,7 +750,13 @@ def execute_game_command_with_control(
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
-            return done(_attach_progress_summary(payload, svc, email, game))
+            payload = _attach_progress_summary(payload, svc, email, game)
+            if payload.get("all_completed"):
+                base_done = "Validation passed! You have completed all tasks in this lab pack!"
+                if completion.get("cleanup_note"):
+                    base_done = f"{base_done} {completion['cleanup_note']}"
+                payload["message"] = base_done
+            return done(payload)
 
         if allow_async_cfn_wait and state.current_phase_id == "setup":
             async_res = _try_begin_async_cfn_setup(
@@ -795,7 +807,13 @@ def execute_game_command_with_control(
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
-            return done(_attach_progress_summary(payload, svc, email, game))
+            payload = _attach_progress_summary(payload, svc, email, game)
+            if payload.get("all_completed"):
+                base_done = "Validation passed! You have completed all tasks in this lab pack!"
+                if completion.get("cleanup_note"):
+                    base_done = f"{base_done} {completion['cleanup_note']}"
+                payload["message"] = base_done
+            return done(payload)
 
         payload = _base_payload(state, manifest, status="OK", message=manifest.description, report_url=res["report_url"])
         return done(_attach_progress_summary(payload, svc, email, game))
@@ -993,7 +1011,13 @@ def execute_game_command_with_control(
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
-            return done(_attach_progress_summary(payload, svc, email, game))
+            payload = _attach_progress_summary(payload, svc, email, game)
+            if payload.get("all_completed"):
+                base_done = "Validation passed! You have completed all tasks in this lab pack!"
+                if completion.get("cleanup_note"):
+                    base_done = f"{base_done} {completion['cleanup_note']}"
+                payload["message"] = base_done
+            return done(payload)
 
         return done(
             _attach_progress_summary(

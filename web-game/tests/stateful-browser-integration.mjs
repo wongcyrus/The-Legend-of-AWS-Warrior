@@ -521,8 +521,10 @@ async function run() {
     assert.equal(failDialog.skipHidden, false);
     assert.equal(failDialog.savedQuest, null);
 
-    // Click Reset task directly from the setup-failed dialog -> sends WS reset for 101_cloudwatch_alarms_beginner!
+    // Click Reset task -> confirm in-game #confirm-dialog -> sends WS reset for 101_cloudwatch_alarms_beginner!
     await cdp.eval(`document.getElementById('reset-task').click()`);
+    await cdp.waitFor(`document.getElementById('confirm-dialog').open`);
+    await cdp.eval(`document.getElementById('confirm-dialog-ok').click()`);
     await cdp.waitFor(`!document.getElementById('task-dialog').open`);
     assert.ok(state.wsFramesReceived.some(f => f.action === "reset" && f.task_id === "101_cloudwatch_alarms_beginner"));
     console.log("✔ Browser E2E 3b: V2 surfaces raw CFN setup failure and Reset task works directly from failure dialog");
@@ -533,6 +535,8 @@ async function run() {
     await cdp.waitFor(`document.getElementById('task-dialog').open && document.getElementById('reader-kind').textContent === 'AWS TASK INSTRUCTIONS'`);
     assert.equal(await cdp.eval(`document.getElementById('skip-task').hidden`), false);
     await cdp.eval(`document.getElementById('skip-task').click()`);
+    await cdp.waitFor(`document.getElementById('confirm-dialog').open`);
+    await cdp.eval(`document.getElementById('confirm-dialog-ok').click()`);
     await cdp.waitFor(`!document.getElementById('task-dialog').open`);
     assert.ok(state.wsFramesReceived.some(f => f.action === "skip" && f.task_id === "001_sqs_queue_basic"));
     assert.equal(await cdp.eval(`globalThis.__game.api.quest`), null);

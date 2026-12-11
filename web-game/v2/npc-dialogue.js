@@ -272,39 +272,47 @@ export function formatShortMinutes(seconds) {
 }
 
 export function buildContextGreeting(persona, context = {}) {
-  const base = context.visited ? persona.visitedGreeting : persona.greeting;
-  const notes = [];
-
-  if (!context.hasKey) {
-    notes.push("No API key is loaded yet—set your key in Account & Keys whenever you are ready to accept live AWS labs, or stay and chat!");
-  } else if (context.awsStatus === "expired") {
-    notes.push("Alert: Your 4-hour AWS Academy Learner Lab credentials appear expired—refresh them in Account & Keys before starting or grading a lab.");
-  } else if (context.awsStatus === "missing") {
-    notes.push("Tip: Paste your AWS Academy Learner Lab credentials in Account & Keys before tackling your next mission.");
-  } else if (Number.isFinite(context.awsRemainingSeconds) && context.awsRemainingSeconds > 0 && context.awsRemainingSeconds <= 1800) {
-    notes.push(`Heads up: roughly ~${formatShortMinutes(context.awsRemainingSeconds)} remains on your Learner Lab session timer.`);
+  if (context.visited) {
+    if (context.cooldownMinutes > 0 && context.routeHint) {
+      const hint = `${context.routeHint.charAt(0).toLowerCase()}${context.routeHint.slice(1)}`;
+      return `${persona.visitedGreeting} Come back in ~${context.cooldownMinutes}m, or ${hint}`;
+    }
+    if (context.routeHint) {
+      return `${persona.visitedGreeting} ${context.routeHint}`;
+    }
+    return persona.visitedGreeting;
   }
 
+  const base = persona.greeting;
+  if (!context.hasKey) {
+    return `${base} Set your API key in Account & Keys when you are ready for AWS labs—or stay and chat!`;
+  }
+  if (context.awsStatus === "expired") {
+    return `${base} Your 4-hour AWS Academy credentials have expired—refresh them in Account & Keys before starting a lab.`;
+  }
+  if (context.awsStatus === "missing") {
+    return `${base} Remember to paste your AWS Academy credentials in Account & Keys before starting a lab.`;
+  }
+  if (Number.isFinite(context.awsRemainingSeconds) && context.awsRemainingSeconds > 0 && context.awsRemainingSeconds <= 1800) {
+    return `${base} Heads up: ~${formatShortMinutes(context.awsRemainingSeconds)} left on your Learner Lab timer.`;
+  }
   if (context.hasQuest) {
     const label = context.questTitle || context.questName || "your active mission";
     if (context.lastFailed) {
-      notes.push(`Your mission (${label}) needs a fix—check the S3 error log in Mission Details, adjust AWS, and defeat any monster to regrade.`);
-    } else {
-      notes.push(`You currently have an active mission (${label}). Defeat any monster to trigger automated grading!`);
+      return `${base} Your mission (${label}) needs a fix—check the S3 report in Mission Details, then slay a monster to regrade.`;
     }
-  } else if (context.visited && context.routeHint) {
-    notes.push(`Next mission lead: ${context.routeHint}`);
+    return `${base} Complete ${label}, then defeat any monster to trigger grading!`;
   }
-
   if (Number.isFinite(context.hpRatio) && context.hpRatio > 0 && context.hpRatio <= 0.4) {
-    notes.push("You look wounded! Hold R to block incoming hits, visit Sunspire Oasis to heal, or click Return to village for full HP.");
-  } else if (Number.isFinite(context.mp) && context.mp >= 87) {
-    notes.push(`With ${context.mp} MP charged, you have enough energy for an Ultimate 5-Art Global Deployment!`);
-  } else if (Number.isFinite(context.passedCount) && context.passedCount >= 6 && notes.length === 0) {
-    notes.push(`${context.passedCount} AWS missions mastered—all six Cloudhaven plaza buildings stand restored!`);
+    return `${base} You look wounded—hold R to block, heal at Sunspire Oasis, or return to Cloudhaven.`;
   }
-
-  return notes.length > 0 ? `${base}\n\n${notes[0]}` : base;
+  if (Number.isFinite(context.mp) && context.mp >= 87) {
+    return `${base} With ${context.mp} MP charged, you can unleash a 5-Art Global Deployment!`;
+  }
+  if (Number.isFinite(context.passedCount) && context.passedCount >= 6) {
+    return `${base} All six Cloudhaven plaza buildings stand restored from your ${context.passedCount} passed missions!`;
+  }
+  return base;
 }
 
 export function pickSmallTalkLine(mapId, guideName, index = 0) {

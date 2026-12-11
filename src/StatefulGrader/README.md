@@ -20,7 +20,9 @@ Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Accoun
   - `cleanup`, `skip`, `reset`, and `reset-all` fire `cfn.delete_stack()` asynchronously (**<1s compute**, never blocking marks, skip, or next task). Resetting a task increments `reset_count` to rotate stack suffixes (`-r2`, `-r3`), preventing `AlreadyExistsException` collisions with background deletions.
   - If a stack reaches `CREATE_FAILED` or `DELETE_FAILED`, the raw CloudFormation status, failing resource events, and CloudFormation Console URL are surfaced so students can debug directly.
   - Recovery commands (`reset`, `reset-all`, `skip`) can always preempt an in-flight execution lock immediately (0s wait), and `POST /Prod/resetmarks` clears `TaskStateTable` alongside `PassedTestTable` and `FailedTestTable`.
-- **Isolated Student Account Execution**: `StatefulGameCommandFunction` loads the student's 4-hour AWS Academy credentials from the shared `AwsAccountTable`, runs each phase (`setup` → `ready` → `check` → `cleanup`) in an isolated subprocess with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` stripped of Account A Lambda credentials, and passes pre-rendered Jinja variables via `AWS_GAME_SESSION_JSON` (read by the rule pack's `conftest.py`).
+- **Isolated Student Account Execution & Per-Task Session RNG**: `StatefulGameCommandFunction` loads the student's 4-hour AWS Academy credentials from the shared `AwsAccountTable`, runs each phase (`setup` → `ready` → `check` → `cleanup`) in an isolated subprocess with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` stripped of Account A Lambda credentials, and passes pre-rendered Jinja variables via `AWS_GAME_SESSION_JSON` (read by the rule pack's `conftest.py`). Deterministic variables in `common/session.py` (`generate_session()`) are seeded per `student_id:account_id:game:task_id` (plus `:r{attempt}` on reset), preventing cross-task resource name collisions (such as SQS 60-second `QueueDeletedRecently` windows).
+- **Archetype-Aware Cleanup Routing (`common/services/task_service.py`)**: `has_setup_cfn_resources()` inspects the rendered `setup.cfn.yaml`; `modify`/`debug` tasks with setup resources use `<1s` fire-and-forget async `cfn.delete_stack()`, whereas empty-setup `create` tasks execute their own idempotent per-task `test_06_cleanup.py` so student-created resources are cleaned cleanly before the next task.
+- **DB-Backed NPC Cooldown & Completion Metadata**: `TaskStateTable` persists visited `<mapId>:<guideName>` entries in `visited_npcs` with a `30`-minute (`NPC_COOLDOWN_SECONDS=1800`) cooldown and automatic 13-guide (`KNOWN_GUIDE_NPCS`) wrap-around (`NPC_VISITED` responses with `cooldown_remaining_seconds` and `visited_npc_cooldowns`). `_attach_progress_summary()` and `status` in `game_command_handler/app.py` also return `total_tasks` and `all_completed` so V2 immediately triggers its Lab Pack completion celebration upon passing the final mission.
 - **Shared Marks, MP Rewards & Reports**:
   - Passed tasks record marks in `PassedTestTable` as `stateful:<game>:<task_id>` (`GET /Prod/getpassedtest`), award server-authoritative **`+20 MP`** (once per task, up to 100 MP capacity) via `VoiceWalletRewardRepository` when Voice is enabled, and run automatic `cleanup` to delete both setup and student stacks.
   - Failed checks upload an HTML pytest report to `TestResultBucket` and record a presigned URL in `FailedTestTable` (opened directly inside V2's sandboxed `#report-dialog`).
@@ -150,7 +152,7 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ## 3-Layer Testing Suite & Code Coverage (85.5%)
 
-### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 43 offline tests)
+### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 47 offline tests)
 Runs completely offline with zero AWS credentials:
 ```bash
 pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v
@@ -170,7 +172,7 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
 ### Layer 2 — Web Game & Portal Unit + Browser Tests ($0)
-Runs local Node unit tests (`292/292` checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2`, `aws-theme`, `branding`, `sound`, `assets`, etc.) and real headless Chrome E2E:
+Runs local Node unit tests (`303/303` checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2`, `npc-dialogue`, `aws-theme`, `branding`, `sound`, `assets`, etc.) and real headless Chrome E2E:
 ```bash
 node --test web-game/tests/*.test.mjs
 node web-game/tests/stateful-browser-integration.mjs

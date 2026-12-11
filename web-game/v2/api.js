@@ -236,6 +236,10 @@ export class GameApi {
       status: data.status || "",
       taskId: data.task_id || "",
       npc: typeof data.npc === "string" ? data.npc : "",
+      allCompleted: Boolean(data.all_completed || data.status === "COMPLETED"),
+      totalTasks: Number(data.total_tasks) || 0,
+      completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
+      totalScore: Number(data.total_score) || 0,
       visitedNpcs: Array.isArray(data.visited_npcs) ? data.visited_npcs : [],
       visitedNpcCooldowns: data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
         ? data.visited_npc_cooldowns
@@ -314,6 +318,11 @@ export class GameApi {
       return {
         completed: true,
         message: data.message || "You have completed all tasks!",
+        ...(data.total_tasks != null ? {
+          totalTasks: Number(data.total_tasks) || 0,
+          completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
+          totalScore: Number(data.total_score) || 0,
+        } : {}),
         ...(visitedNpcs ? { visitedNpcs } : {}),
         ...(visitedNpcCooldowns ? { visitedNpcCooldowns } : {}),
       };
@@ -349,6 +358,10 @@ export class GameApi {
       message: data.message || "",
       mpRewarded: Number(data.mp_rewarded) || 0,
       pointsEarned: Number(data.points_earned) || 0,
+      allCompleted: Boolean(data.all_completed),
+      totalTasks: Number(data.total_tasks) || 0,
+      completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
+      totalScore: Number(data.total_score) || 0,
       npc: typeof data.npc === "string" ? data.npc : (quest.npc || ""),
       visitedNpcs: Array.isArray(data.visited_npcs) ? data.visited_npcs : null,
       visitedNpcCooldowns: data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"

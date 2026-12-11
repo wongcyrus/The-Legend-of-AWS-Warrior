@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261211-npc-dialogue-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-rpg-fix-1">
   <script type="importmap">
     {
       "imports": {
@@ -49,6 +49,25 @@
   <section class="v2-ui location"><span id="cloud-region" class="eyebrow">AWS Learning Hub</span><h2 id="region">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status">Local play - set a key to save</p><button id="game-save-retry" type="button" hidden>Retry save</button></section>
   <div id="combat-feedback" aria-hidden="true"></div>
   <div id="npc-bubbles" aria-hidden="true"></div>
+  <section id="rpg-dialogue" class="v2-ui rpg-dialogue" aria-label="Guide dialogue" aria-live="polite" hidden>
+    <div class="rpg-dialogue-header">
+      <div class="rpg-dialogue-speaker">
+        <strong id="rpg-dialogue-name">Village keeper</strong>
+        <span id="rpg-dialogue-role">Elder of Cloudhaven Village</span>
+      </div>
+      <div class="rpg-dialogue-badges">
+        <span id="rpg-dialogue-pill" class="rpg-dialogue-pill" hidden></span>
+        <span id="rpg-dialogue-counter" class="rpg-dialogue-counter" hidden></span>
+        <button id="rpg-dialogue-close" type="button" class="rpg-dialogue-close" aria-label="Close dialogue">&times;</button>
+      </div>
+    </div>
+    <p id="rpg-dialogue-speech" class="rpg-dialogue-speech"></p>
+    <div class="rpg-dialogue-actions">
+      <button id="rpg-accept-mission" type="button" class="rpg-btn-primary">Accept Mission</button>
+      <button id="rpg-chat-btn" type="button">Chat</button>
+      <button id="rpg-directions-btn" type="button">Directions</button>
+    </div>
+  </section>
   <div id="cloud-art-title" role="status" aria-live="polite"></div>
   <div id="mission-result-banner" class="mission-result-banner" role="status" aria-live="polite" hidden>
     <div class="mission-result-lead">
@@ -123,7 +142,7 @@
         <button id="task-font-dec" type="button" aria-label="Decrease task text size" title="Smaller task text">A&minus;</button>
         <span id="task-font-readout" class="task-font-readout" aria-live="polite">100%</span>
         <button id="task-font-inc" type="button" aria-label="Increase task text size" title="Larger task text">A+</button>
-        <button id="task-font-reset" type="button" aria-label="Reset task text size" title="Reset task text size">Reset</button>
+        <button id="task-font-reset" type="button" aria-label="Default task text size" title="Default task text size">Default</button>
       </div>
     </div>
     <h2 id="task-title"></h2>
@@ -133,11 +152,15 @@
     </div>
     <div id="task-instructions" class="task-instructions" tabindex="0" role="region" aria-labelledby="task-title"></div>
     <p id="task-help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
-    <div class="dialog-actions">
-      <button id="task-marks-link" type="button" class="task-marks-link" hidden>View My Marks</button>
-      <button id="reset-task" type="button" hidden>Reset task</button>
-      <button id="skip-task" type="button" hidden>Skip task</button>
-      <button id="close-task" type="button">Back to game</button>
+    <div class="dialog-actions task-dialog-actions">
+      <div class="task-danger-actions">
+        <button id="reset-task" type="button" class="danger-btn" hidden>Reset task</button>
+        <button id="skip-task" type="button" class="danger-btn" hidden>Skip task</button>
+      </div>
+      <div class="task-primary-actions">
+        <button id="task-marks-link" type="button" class="task-marks-link" hidden>View My Marks</button>
+        <button id="close-task" type="button" class="primary-close-btn">Back to game</button>
+      </div>
     </div>
   </dialog>
   <dialog id="key-dialog" class="v2-ui key-dialog" aria-describedby="key-help">
@@ -233,7 +256,20 @@
     </div>
     <div class="dialog-actions marks-dialog-actions">
       <button id="marks-reset" type="button" class="danger-btn">Reset Marks</button>
-      <button id="marks-close" type="button">Close</button>
+      <button id="marks-close" type="button" class="primary-close-btn">Close</button>
+    </div>
+  </dialog>
+  <dialog id="confirm-dialog" class="v2-ui confirm-dialog" aria-labelledby="confirm-dialog-title">
+    <span id="confirm-dialog-eyebrow" class="eyebrow">CONFIRM ACTION</span>
+    <h2 id="confirm-dialog-title">Confirm</h2>
+    <p id="confirm-dialog-message" class="confirm-dialog-message"></p>
+    <div id="confirm-dialog-guard" class="confirm-dialog-guard" hidden>
+      <label id="confirm-dialog-input-label" for="confirm-dialog-input">Type <strong>RESET</strong> to confirm</label>
+      <input id="confirm-dialog-input" type="text" autocomplete="off" spellcheck="false" placeholder="Type RESET">
+    </div>
+    <div class="dialog-actions confirm-dialog-actions">
+      <button id="confirm-dialog-ok" type="button" class="danger-btn">Confirm</button>
+      <button id="confirm-dialog-cancel" type="button" class="primary-close-btn">Cancel</button>
     </div>
   </dialog>
   <dialog id="report-dialog" class="v2-ui report-dialog" closedby="any" aria-labelledby="report-dialog-title">
@@ -305,28 +341,6 @@
       <button id="voice-desktop-close" type="button">Back to service</button>
     </div>
   </dialog>
-  <dialog id="npc-dialog" class="v2-ui task-dialog npc-dialog" closedby="any" aria-labelledby="npc-dialog-name">
-    <div class="npc-dialog-header">
-      <div class="npc-dialog-heading">
-        <span id="npc-dialog-role" class="eyebrow">CLOUDLANDS GUIDE</span>
-        <h2 id="npc-dialog-name">Village keeper</h2>
-      </div>
-      <div class="npc-dialog-header-right">
-        <span id="npc-dialog-badge" class="npc-badge">MISSION AVAILABLE</span>
-        <button id="npc-close-x" type="button" class="dialog-close-x" aria-label="Close conversation">&times;</button>
-      </div>
-    </div>
-    <div id="npc-dialogue-body" class="npc-dialogue-body" tabindex="0" role="region" aria-labelledby="npc-dialog-name">
-      <blockquote id="npc-dialog-speech" class="npc-dialog-speech"></blockquote>
-      <p id="npc-dialog-meta" class="npc-dialog-meta"></p>
-    </div>
-    <div class="dialog-actions npc-dialog-actions">
-      <button id="npc-accept-mission" type="button" class="npc-accept-btn">Accept AWS Mission</button>
-      <button id="npc-chat-btn" type="button">Chat / AWS Tip</button>
-      <button id="npc-directions-btn" type="button">Ask for Directions</button>
-      <button id="npc-close-btn" type="button">Farewell</button>
-    </div>
-  </dialog>
   <dialog id="combat-manual" class="v2-ui task-dialog" closedby="any" aria-labelledby="manual-title">
     <span class="eyebrow">WARRIOR FIELD GUIDE</span>
     <h2 id="manual-title">Weapons, shields and magic</h2>
@@ -379,7 +393,7 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261211-npc-cooldown-1" type="module"></script>
+  <script src="./v2/main.js?v=20261211-rpg-fix-1" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

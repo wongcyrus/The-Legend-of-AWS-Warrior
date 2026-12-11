@@ -664,3 +664,66 @@ def test_run_cleanup_uses_pytest_for_create_tasks_and_async_cfn_for_modify_tasks
     assert ("002_modify_sqs", "cleanup") not in runner.calls
     assert set(cfn.deleted) == {st_mod.session_data["answer_stack_name"], st_mod.session_data["stack_name"]}
     assert "deleting temporary stack" in note_m
+
+
+def test_final_task_completion_returns_all_completed_and_total_tasks(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    from common.services.task_service import KNOWN_GUIDE_NPCS
+
+    tasks_root = tmp_path / "sample" / "tests" / "sample"
+    for idx in (1, 2):
+        tdir = tasks_root / f"{idx:03d}_task"
+        tdir.mkdir(parents=True)
+        (tdir / "session.json").write_text("{}", encoding="utf-8")
+        (tdir / "instruction.md").write_text(f"Task {idx}", encoding="utf-8")
+        for fname in ("test_01_setup.py", "test_05_check.py"):
+            (tdir / fname).write_text("def test_x(): pass\n", encoding="utf-8")
+
+    class AlwaysOkRunner:
+        def run_phase(self, **_kwargs):
+            return (TestResult.OK, "")
+
+    svc = TaskService(
+        task_repo=_MemoryTaskRepo(),
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=_MemoryPassedRepo(),
+        failed_repo=_MemoryFailedRepo(),
+        test_runner=AlwaysOkRunner(),
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+
+    execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="sample", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    mid = execute_game_command(
+        action="talk", intent="grade", email="alice@example.com", game="sample", npc=KNOWN_GUIDE_NPCS[0],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert mid["total_tasks"] == 2
+    assert mid["all_completed"] is False
+
+    execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="sample", npc=KNOWN_GUIDE_NPCS[1],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    final = execute_game_command(
+        action="talk", intent="grade", email="alice@example.com", game="sample", npc=KNOWN_GUIDE_NPCS[1],
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert final["total_tasks"] == 2
+    assert final["all_completed"] is True
+    assert "all tasks in this lab pack" in final["message"].lower()
+
+    st = execute_game_command(
+        action="status", email="alice@example.com", game="sample", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert st["status"] == "COMPLETED"
+    assert st["total_tasks"] == 2
+    assert st["all_completed"] is True

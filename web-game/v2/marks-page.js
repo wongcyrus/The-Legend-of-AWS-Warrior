@@ -193,10 +193,18 @@ export function initMarksPage() {
   resetBtn?.addEventListener("click", async () => {
     const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
     if (!key) return;
-    if (!window.confirm(
+    if (typeof window.prompt === "function") {
+      const reply = window.prompt(
+        "Type RESET to permanently erase all of your AWS marks and failed-test history (your API key and AWS account link will be kept):",
+        "",
+      );
+      if ((reply || "").trim().toUpperCase() !== "RESET") {
+        setStatus("Reset cancelled. Type RESET to confirm.");
+        return;
+      }
+    } else if (!window.confirm(
       "Permanently reset all of your marks and failed-test history? " +
-      "Your API key and AWS account link will be kept. " +
-      "Close game tabs and wait for any grading to finish before continuing.",
+      "Your API key and AWS account link will be kept.",
     )) {
       return;
     }

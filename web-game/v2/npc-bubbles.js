@@ -1,4 +1,11 @@
-import { pickAmbientLine } from "./npc-dialogue.js?v=20261211-npc-cooldown-1";
+import { pickAmbientLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
+
+function isGuideActive(actor) {
+  if (!actor || !actor._position || !actor.guideInfo) return false;
+  if (actor.Active === false) return false;
+  if (actor._parent?._entities && !actor._parent._entities.includes(actor)) return false;
+  return true;
+}
 
 export class NpcSpeechBubbles {
   constructor(container) {
@@ -43,7 +50,7 @@ export class NpcSpeechBubbles {
     if (this.active) {
       this.active.remaining -= step;
       const gPos = this.active.guide?._position;
-      if (this.active.remaining <= 0 || !gPos || !this.active.guide?.Active) {
+      if (this.active.remaining <= 0 || !isGuideActive(this.active.guide)) {
         this.clear();
       } else if (typeof project === "function") {
         const anchor = gPos.clone ? gPos.clone() : { x: gPos.x, y: 0, z: gPos.z };
@@ -63,7 +70,7 @@ export class NpcSpeechBubbles {
     let closest = null;
     let closestDist = 18;
     for (const actor of guides) {
-      if (!actor?.Active || !actor.guideInfo || !actor._position) continue;
+      if (!isGuideActive(actor)) continue;
       const dx = actor._position.x - playerPosition.x;
       const dz = actor._position.z - playerPosition.z;
       const dist = Math.hypot(dx, dz);
