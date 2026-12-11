@@ -26,9 +26,13 @@ Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Accoun
 - **Shared Marks, MP Rewards & Reports**:
   - Passed tasks upload an HTML pytest report (`TestRunner.run_phase`) to `TestResultBucket`, record marks + `LogUrl` in `PassedTestTable` as `stateful:<game>:<task_id>` (`GET /Prod/getpassedtest`), award server-authoritative **`+20 MP`** (once per task, up to 100 MP capacity) via `VoiceWalletRewardRepository` when Voice is enabled, suppress older resolved failures in V2 **My Marks**, and run automatic `cleanup` to delete both setup and student stacks.
   - Failed checks upload an HTML pytest report to `TestResultBucket` and record its URL in `FailedTestTable` (re-signed on demand by `platform_api/app.py` and opened via **View Report** directly inside V2's cross-origin sandboxed `#report-dialog`).
-- **Rule Pack Storage**:
-  - Rule packs are `.zip` archives under `s3://<GameSourceBucket>/sources/<game>.zip` containing `conftest.py`, `helper/`, and `tests/<game>/`.
-  - On `npm run build`, CDK downloads `wongcyrus/aws-game-rule-sample` from GitHub, packages `sources/sample.zip` (`prune: false` so separately uploaded private packs are never deleted), and idempotently seeds initial DynamoDB records.
+- **Per-Phase Wait-Time Estimates & Live WebSocket `expected_seconds` (`common/models/task_manifest.py`, `game_command_handler/app.py`)**:
+  - `TaskManifest` reads 4 measured integer estimates from each task's `metadata.json` (with graceful sibling `catalog.json` fallback): `setup_seconds_estimate`, `check_seconds_estimate`, `check_fail_seconds_estimate`, and `cleanup_seconds_estimate` (via `expected_seconds_for_phase(phase_id)`).
+  - `game_command_handler/app.py` emits phase-aware `expected_seconds` on `RUNNING` WebSocket frames (`setup`, `check`, `cleanup`, `reset`, `skip`) and returns all 4 estimates on `talk`, `status`, `accessible-list`, `reset`, and `skip` so V2 displays `12s / ~35s` (transitioning cleanly to `42s (est. ~35s)` on overtime) plus compact `Est. wait: Setup · Check · Cleanup` pills.
+- **Rule Pack Storage, Fail-Fast Metadata Gate 2 & Zero-Restart Cache Refresh**:
+  - Rule packs are `.zip` archives under `s3://<GameSourceBucket>/sources/<game>.zip` containing `conftest.py`, `helper/`, and `tests/<game>/` (each task with validated `metadata.json`).
+  - **Fail-Fast Metadata Gate 2**: `upload_game_source.py` runs `validate_pack_metadata(source_repo, game=...)` by default (`require_metadata=True`, opt-out via `--allow-missing-metadata`) requiring valid `title`, `difficulty`, integer `estimated_minutes >= 1`, and integer `>= 0` timing fields on every task before building or uploading a zip; CDK (`cdk/lib/warrior-stack.ts` + `cdk/scripts/build.mjs`) likewise runs `validateRulePackMetadata()` before bundling `sources/sample.zip` (`prune: false`) so `cdk synth`/`deploy` fails fast on missing or invalid metadata.
+  - **Automatic Warm-Lambda S3 Zip Cache Refresh (`common/pytest_runner.py`)**: On every `get_tests(game)` call, `build_source_fingerprint()` queries `s3.head_object` (`{source}|etag={etag}|size={size}|lm={lm}`) and compares against `/tmp/<game>_source.txt`; whenever a pack zip is re-uploaded to S3, warm Lambda containers automatically clear `/tmp/<game>` and extract the updated archive with zero manual Lambda restart.
 
 ---
 
@@ -133,7 +137,7 @@ python3 src/StatefulGrader/scripts/upload_game_source.py \
   --order 10
 ```
 
-Supports `--disable`, `--starts-at`, `--ends-at`, `--allowed-emails student1@example.com,student2@example.com`, and `--key`.
+Supports `--disable`, `--starts-at`, `--ends-at`, `--allowed-emails student1@example.com,student2@example.com`, `--key`, and `--allow-missing-metadata` (by default `validate_pack_metadata()` fails fast if any task lacks a compliant `metadata.json`).
 
 ### Manage Backend & Source Toggles (`scripts/manage_grader_config.py`)
 
@@ -152,7 +156,7 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ## 3-Layer Testing Suite & Code Coverage (85.5%)
 
-### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 49 offline tests)
+### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 51 offline tests)
 Runs completely offline with zero AWS credentials:
 ```bash
 pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v
@@ -172,7 +176,7 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
 ### Layer 2 — Web Game, Portal & CDK Unit + Browser Tests ($0)
-Runs local Node unit tests (**`310/310`** checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2` including live `SETTING UP...`/`CLEANING UP...`/`GRADING...` banners and strict NPC busy lockout, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`, etc.), **8 CDK template/check tests** (`cd cdk && npm run check && npm test`), and real headless Chrome E2E:
+Runs local Node unit tests (**`312/312`** checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2` including live `SETTING UP...`/`CLEANING UP...`/`GRADING...` elapsed-vs-expected wait timers, Task Modal/Quest Card wait summaries, `G`/click AWS sign voice trigger priority, and strict NPC busy lockout, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`, etc.), **9 CDK template/check tests** (`cd cdk && npm run check && npm test`, including `validateRulePackMetadata` synth fail-fast), and real headless Chrome E2E:
 ```bash
 node --test web-game/tests/*.test.mjs
 cd cdk && npm run check && npm test

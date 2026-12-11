@@ -314,15 +314,20 @@ def test_cleanup(json_input):
             raise
 ```
 
-### 3.6 Why Every Generated Mission Must Pass Mandatory 3-Mode Live Verification
+### 3.6 Mandatory 3-Mode Live Verification, JUnit Wait-Time Capture & Metadata Gate 1
 
-`wrong_answer.cfn.yaml` is **mandatory** for every newly generated mission (statically checked by `cfn-lint`, Academy policy, portability, and non-identity to `answer.cfn.yaml`). Before `aws-game-rule-builder` ever accepts a newly generated mission into `aws-game-rule-private/tests/game01/`, it runs **three separate live pytest executions** against Account B, each with an isolated per-task/per-phase `AWS_GAME_SESSION_SEED`:
+`wrong_answer.cfn.yaml` is **mandatory** for every newly generated mission (statically checked by `cfn-lint`, Academy policy, portability, and non-identity to `answer.cfn.yaml`). Before `aws-game-rule-builder` ever accepts a newly generated mission into `aws-game-rule-private/tests/game01/`, it runs **three separate live pytest executions** against Account B with `--junitxml` and an isolated per-task/per-phase `AWS_GAME_SESSION_SEED`:
 
-| Verification Mode | Command / Flag | Required Outcome | Bug Class It Catches |
+| Verification Mode | Command / Flag | Required Outcome | Bug Class It Catches & Telemetry Captured |
 | --- | --- | --- | --- |
-| **1. Positive Proof** | `answer.cfn.yaml` | `test_01`–`test_06` all **PASS** | Broken CFN, missing IAM permissions, race conditions, assertion typos |
-| **2. Empty / Unfixed Proof** | `SKIP_ANSWER_TESTS=True` | `test_03` **SKIPPED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Vacuous tests that pass when the student did nothing, or non-idempotent cleanups that crash when resources were never created |
+| **1. Positive Proof** | `answer.cfn.yaml` | `test_01`–`test_06` all **PASS** | Broken CFN, missing IAM permissions, race conditions, assertion typos; captures measured `setup_seconds_estimate`, `check_seconds_estimate`, and `cleanup_seconds_estimate` from JUnit XML |
+| **2. Empty / Unfixed Proof** | `SKIP_ANSWER_TESTS=True` | `test_03` **SKIPPED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Vacuous tests that pass when the student did nothing, or non-idempotent cleanups that crash when resources were never created; captures measured `check_fail_seconds_estimate` |
 | **3. Mandatory Near-Miss Trap Proof** | `ANSWER_TEMPLATE_FILE=wrong_answer.cfn.yaml` | `test_03` **PASSED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Weak graders that only check whether a resource exists instead of checking required properties/behavior |
+
+**Mandatory Measured `metadata.json` Gate 1 (`agents/task_metadata.py`, `workflow/runner.py`, `static_tests/test_metadata_static.py`)**:
+- Immediately after all 3 live verification modes succeed, the builder automatically extracts exact per-phase durations from the 3-mode JUnit XML reports (`setup_seconds_estimate`, `check_seconds_estimate`, `check_fail_seconds_estimate`, `cleanup_seconds_estimate`), writes per-task `metadata.json` + pack `catalog.json` with `live_pytest_junit` provenance, and enforces **`validate_task_metadata_file(..., require_measured=True)`** as a hard runner gate before committing the task (backed offline by `static_tests/test_metadata_static.py` in both the public sample and private packs).
+- Those measured wait estimates flow straight into the runtime game so students see honest elapsed-vs-expected wait timers (`12s / ~35s`) during setup, grading, and cleanup instead of guessing whether a stack is stuck.
+- **Verified Live Scale Milestone (`90 / 90` Live Account B Runs)**: Across our complete 30-task private assignment pack, every task was live-verified across all 3 modes (**`90 / 90` live AWS Academy Learner Lab runs passed** with **`0` IAM/SCP/cleanup errors** and **`0` leftover `aws-game-*` stacks or resources**), alongside all 3 public sample tasks (`001`: `1s`/`1s`/`66s`, `002`: `72s`/`1s`/`66s`, `003`: `34s`/`2s`/`19s`) passing **`13 / 13`** offline static + metadata tests.
 
 ---
 

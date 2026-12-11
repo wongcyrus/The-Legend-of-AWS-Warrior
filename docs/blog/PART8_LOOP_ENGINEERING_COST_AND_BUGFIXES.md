@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (11 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **11 real production bug-fix & validator-hardening stories** caught in live AWS Academy Learner Lab runs, random-order independence audits, and Jaeger v2 traces.
+> **Scope (11 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **13 real production bug-fix & validator-hardening stories** caught in live AWS Academy Learner Lab runs, random-order independence audits, and Jaeger v2 traces.
 
 ![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
 
@@ -200,7 +200,7 @@ Inspecting `reports/artifacts/<task_id>/usage_trace.json` across our **pre-fix**
 
 ---
 
-## 4. Eleven Production Bug-Fix & Validator-Hardening War Stories (Symptom → Trace Evidence → Fix → Result)
+## 4. Thirteen Production Bug-Fix & Validator-Hardening War Stories (Symptom → Trace Evidence → Fix → Result)
 
 Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real failure caught in live Account B runs or Jaeger traces:
 
@@ -270,7 +270,24 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
   - Added **29 hardcoded CloudFormation physical resource name checks** (`_CFN_TOP_LEVEL_NAME_PROPS`) plus Python `boto3` resource-name literal checks, cross-task/`Fn::ImportValue` bans, and dual `{{random_name()}}` + `{{random_number(...)}}` entropy validation.
   - Added offline **`_validate_botocore_exceptions_and_paginators()`**, inspecting real `botocore` service models at `$0` to reject hallucinated `client.exceptions.<Name>` attributes (catching `ssm.exceptions.DocumentDoesNotExistException` offline!) and unsupported `client.get_paginator('<op>')` calls.
   - Banned bogus randomized IAM session keys (`iam_role_name`, `role_name`, `execution_role_name`, `lambda_role_name`, `instance_profile_name`) in favor of `LabRole`/`LabInstanceProfile`, enforced pagination across **6 AWS list APIs** (`_PAGINATED_LIST_API_METHODS`), required `uuid.uuid4().hex` suffixes in `test_04_challenge.py`, and added **`derive_task_session_seed()`** (`AWS_GAME_SESSION_SEED`) + **`shuffle_task_directories()`** in `agents/pytest_runner.py` for isolated per-task random-order verification.
-- **Result**: Offline unit tests in `aws-game-rule-builder` expanded to **126 passing tests**, turning an entire class of flaky random-order and runtime `AttributeError` bugs into instant `$0` static catches.
+- **Result**: Offline unit tests in `aws-game-rule-builder` jumped cleanly, turning an entire class of flaky random-order and runtime `AttributeError` bugs into instant `$0` static catches.
+
+### Bug #12 — The `\s+` Newline-Crossing Regex Bug Falsely Rejecting Passing `skip_answer` Runs (`da5f142`)
+- **Symptom**: During a live US`$5.00` task-generation batch after hardening `test_06_cleanup.py` validation, two brand-new `debug` tasks (`update_setup` with CFN-first cleanup) passed `full_answer` (`6/6`) AND genuinely passed `skip_answer` (`4 passed, 1 skipped, 1 failed` — with `test_06_cleanup.py` **PASSED**!), yet the runner falsely flagged `test_06_cleanup` as FAILED on **every** run and burned Fixer retries until the `$5` cap halted execution!
+- **Trace Evidence**: In `agents/pytest_runner.py`, `_parse_skip_answer_raw_output()` used `r"(?:FAILED|ERROR)\s+[^\n]*test_06_cleanup\.py::"`. In Python regexes, `\s+` matches `\n`! Standard `pytest -v` output prints:
+  ```text
+  tests/game01/.../test_05_check.py::test_check FAILED
+  tests/game01/.../test_06_cleanup.py::test_cleanup PASSED
+  ```
+  So `FAILED\n...test_06_cleanup.py::` matched across the newline, setting `raw_06_fail = True`—and `_detect_skip_answer_outcome()` OR'd `junit_06_fail or raw_06_fail`, overriding the passing JUnit XML! In the same run, an unhandled Strands `MaxTokensReachedException` and idea-novelty `ValueError` also crashed the outer loop instead of recovering cleanly per iteration.
+- **Fix ([`agents/pytest_runner.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/pytest_runner.py), [`workflow/runner.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/workflow/runner.py))**: Replaced all `\s+` quantifiers in raw stdout parsers with horizontal whitespace `[ \t]+`, made valid JUnit XML authoritative (falling back to raw stdout only when JUnit XML is missing/corrupt), and wrapped per-iteration `MaxTokensReachedException` and idea `ValueError` cleanly with partial-folder & stack cleanup.
+- **Result (Live US`$5.00` Retry Verified)**: On the immediately resumed US`$5.00` live retry on `da5f142` (`$5.15` total spend, clean `BudgetExceededError` stop, `0` Account B leftovers), **2 new `debug` tasks** (`203` — SNS subscription protocol mismatch at `$1.82`, and `209` — S3 event notifications debug at `$0.86`) passed all 3 live verification modes cleanly (`full_answer`, `skip_answer`, and `wrong_answer`) and landed into the 30-task pack!
+
+### Bug #13 — The 68.5-Second AWS Lambda Kinesis EventSourceMapping Cold-Start Polling Race (`182`)
+- **Symptom**: During a live 30-task AWS Academy Learner Lab sweep (shuffled with `seed=42`, `max_workers=3`), **29 of 30 tasks passed on the first run** with zero IAM/SCP/cleanup failures—leaving a single failure on `182` (a Kinesis Data Stream → Lambda EventSourceMapping → DynamoDB debug mission) where `test_05_check.py` timed out after `60s` (`20 × 3s`) without seeing the record in DynamoDB.
+- **Trace Evidence**: A live diagnostic probe revealed a real AWS Lambda behavior worth memorizing: right after `update_stack` flips a `KinesisEventSourceMapping` from `Disabled` → `Enabled`, `get_event_source_mapping()` **immediately** reports `State='Enabled', StateTransitionReason='User action', LastProcessingResult='No records processed'`, yet AWS Lambda's managed Kinesis shard poller took **`68.5s`** to cold-start and invoke the function (`Init Duration: 331.71 ms`)! Because `test_05_check.py` only polled DynamoDB for `60s`, it missed the invocation by ~8 seconds—and conversely, when `State == 'Disabled'` in `skip_answer` mode, the old ESM loop wasted a full `60s` sleeping before failing.
+- **Fix**: Updated `test_04_challenge.py` to wait briefly only while the ESM is in a transitional state (`Creating`/`Enabling`/`Updating`), updated `test_05_check.py` to break **immediately** on non-transitional states (failing `Disabled` in **`0.68s`** in `skip_answer` and wrong batch size in **`0.69s`** in `wrong_answer`), widened the DynamoDB polling window to `120s` (`40 × 3s`), and included the ESM `State` + `LastProcessingResult` in timeout errors.
+- **Result**: Re-running all 3 live modes passed cleanly (`full_answer` 6/6 PASSED with `test_05_check` at `75.40s`, `skip_answer` failed fast in `0.68s`, `wrong_answer` failed fast in `0.69s`, `0` leftovers)—completing a verified **`90 / 90` live 30-task × 3-mode** AWS Academy Learner Lab certification with measured per-phase `metadata.json` wait estimates enforced at both Gate 1 (`validate_task_metadata_file(require_measured=True)`) and Gate 2 (`upload_game_source.py` + CDK).
 
 ---
 
@@ -284,14 +301,14 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 | Repository / Component | Command | Passed | Key Coverage |
 | --- | --- | --- | --- |
-| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **126 passed** | 3-archetype balancing, mandatory `wrong_answer.cfn.yaml`, `_find_pre_stack_cfn_resource_deletions` (24 CFN ops), 29 hardcoded CFN name rules, offline `botocore` exception/paginator checks, bogus IAM key bans, pagination & UUID execution checks, `AWS_GAME_SESSION_SEED` & random-order runner, `VocLabPolicy1/2/3`, `TaskLessonsMemory`, Attempt Ledger, `early_abort`, Fairness hash cache, `$50` `BudgetExceededError` |
-| **`aws-game-rule-sample`** | `pytest static_tests -v` | **9 passed** | Offline schema, Jinja2, multi-region `cfn-lint`, AST, portability across `001` (`create`), `002` (`modify`), `003` (`debug`) |
-| **Python 3.14 Native Platform APIs & Stateful Grader** | `pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v` | **49 passed** | Platform REST APIs (`platform_api/app.py`, live STS status, on-demand S3 report re-signing), per-task `game:task_id` RNG, archetype-aware `create` cleanup, NPC cooldowns & `all_completed`, durable CFN replay, `_rewind_challenge_on_check_failure`, `voc-cancel-cred`, stack suffix rotation *(plus 5 live AWS WS integration tests)* |
-| **AWS Warrior V2 Frontend & Vanilla Portal** | `node --test web-game/tests/*.test.mjs` | **310 passed** | V2 RPG UI, live `SETTING UP...`/`CLEANING UP...`/`GRADING...` banners & strict NPC busy lockout, `Open Task`/`View Report`, `#confirm-dialog` guards, `My Marks` resolved failure suppression, 40 Kenney SFX `window.fetch` binding, combat/magic/maps/portal |
-| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **8 passed** | `tsc --noEmit` + native Python 3.14 CDK template & asset contracts |
+| **`aws-game-rule-builder`** | `.venv/bin/pytest unit_tests -v` | **132 passed** | 3-archetype balancing, mandatory `wrong_answer.cfn.yaml`, `_find_pre_stack_cfn_resource_deletions` (24 CFN ops), 29 hardcoded CFN name rules, offline `botocore` exception/paginator checks, bogus IAM key bans, pagination & UUID execution checks, JUnit-authoritative `[ \t]+` skip/wrong-answer parsing (`da5f142`), 4-phase JUnit wait-time capture (`74d9afb`), mandatory Gate 1 `validate_task_metadata_file(require_measured=True)` (`8c77d38`), per-iteration recovery, `$50` `BudgetExceededError` |
+| **`aws-game-rule-sample`** | `pytest static_tests -v` | **13 passed** | Offline schema, Jinja2, multi-region `cfn-lint`, AST, portability, plus mandatory measured `metadata.json` (`test_metadata_static.py`) across `001` (`create`), `002` (`modify`), `003` (`debug`) |
+| **Python 3.14 Native Platform APIs & Stateful Grader** | `pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v` | **51 passed** | Platform REST APIs (`platform_api/app.py`, live STS status, on-demand S3 report re-signing), per-task `game:task_id` RNG, `TaskManifest` 4-phase wait estimates + `RUNNING` `expected_seconds`, `upload_game_source.py` Gate 2 `validate_pack_metadata`, `build_source_fingerprint()` warm-Lambda cache refresh, archetype-aware `create` cleanup, NPC cooldowns & `all_completed`, durable CFN replay, `_rewind_challenge_on_check_failure`, `voc-cancel-cred`, stack suffix rotation *(plus 5 live AWS WS integration tests)* |
+| **AWS Warrior V2 Frontend & Vanilla Portal** | `node --test web-game/tests/*.test.mjs` | **312 passed** | V2 RPG UI, live `SETTING UP...`/`CLEANING UP...`/`GRADING...` elapsed-vs-expected wait banners (`12s / ~35s` → overtime), Task Modal/Quest Card wait pills, `G`/click AWS sign Voice Practice priority during active quests/busy ops, strict NPC busy lockout, `Open Task`/`View Report`, `#confirm-dialog` guards, `My Marks` resolved failure suppression, 40 Kenney SFX `window.fetch` binding, combat/magic/maps/portal |
+| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | **9 passed** | `tsc --noEmit` + native Python 3.14 CDK template, asset contracts & `validateRulePackMetadata` fail-fast synth gate |
 | **Strands JS VoiceAgent & VoicePractice** | `npm test` / `node --test tests/voice-practice/*.test.*` | **149 passed** (`22` + `127`) | Trilingual oral question generator & AgentCore voice grader |
 
-*(All **651 offline tests** + **live 3-archetype Sample Pack WS E2E** verified passing; legacy React CRA `web-app/` and .NET 8 backend retired.)*
+*(All **666 offline tests** + **90/90 live 30-task × 3-mode Learner Lab runs** + **live 3-archetype Sample Pack WS E2E** verified passing; legacy React CRA `web-app/` and .NET 8 backend retired.)*
 
 ---
 
