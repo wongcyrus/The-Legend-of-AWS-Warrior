@@ -3988,6 +3988,19 @@ class Game {
   }
 
   talkToGuide() {
+    const guide = this.nearbyGuide?.() || null;
+    const landmark = this.nearbyAwsLandmark?.(24) || null;
+    const pos = this.player?._position;
+    const guideDist = guide?._position && pos
+      ? Math.hypot(pos.x - guide._position.x, pos.z - guide._position.z)
+      : Infinity;
+    const landmarkDist = landmark && pos
+      ? Math.hypot(pos.x - landmark.x, pos.z - landmark.z)
+      : Infinity;
+    if (landmark && (!guide || landmarkDist < guideDist)) {
+      this.showService?.(landmark.service);
+      return;
+    }
     const busyOp = this._activeAwsOperation?.()
       || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
     if (busyOp) {
@@ -3995,12 +4008,6 @@ class Game {
       return;
     }
     const quest = this.api.quest;
-    const guide = this.nearbyGuide();
-    const landmark = !guide && !quest ? this.nearbyAwsLandmark?.(24) : null;
-    if (landmark) {
-      this.showService?.(landmark.service);
-      return;
-    }
     if (!quest && !guide) {
       this.status("Move closer to a character with a golden marker or an AWS sign, then press G.");
       return;
@@ -4831,19 +4838,33 @@ class Game {
       .sort((a, b) => a._position.distanceToSquared(position) - b._position.distanceToSquared(position))[0];
     const enemyHealth = nearbyEnemy?.GetComponent("HealthComponent");
     const eventHint = this.worldEvents?.activeZone?.label || "";
+    const nearbyGuideActor = this.nearbyGuide?.() || null;
     const landmark = this.nearbyAwsLandmark?.(24);
+    const guideDist = nearbyGuideActor?._position
+      ? Math.hypot(position.x - nearbyGuideActor._position.x, position.z - nearbyGuideActor._position.z)
+      : Infinity;
+    const landmarkDist = landmark
+      ? Math.hypot(position.x - landmark.x, position.z - landmark.z)
+      : Infinity;
+    const landmarkWinsG = Boolean(landmark && (!nearbyGuideActor || landmarkDist < guideDist));
     const lmSummary = landmark ? this.serviceVoiceSummary?.get?.(landmark.service) : null;
     const lmCounts = lmSummary
       ? ` (Speech ${lmSummary.readAvailableCount ?? 0}/${lmSummary.readTotal ?? 2}${lmSummary.qaTotal > 0 ? ` · Q&A ${lmSummary.qaAvailable}/${lmSummary.qaTotal}` : ""} available)`
       : "";
-    const landmarkHint = landmark ? `${AWS_SERVICES[landmark.service]?.label || landmark.service.toUpperCase()}${lmCounts}: Press G or click sign to learn` : "";
-    document.getElementById("explore-hint").textContent = gate ? MAPS[gate.to].name :
+    const landmarkHint = landmark
+      ? `${AWS_SERVICES[landmark.service]?.label || landmark.service.toUpperCase()}${lmCounts}: ${landmarkWinsG ? "Press G or click sign to learn" : "Click sign to learn"}`
+      : "";
+    const exploreHintEl = document.getElementById("explore-hint");
+    exploreHintEl.textContent = gate ? MAPS[gate.to].name :
       nearbyEnemy ? `${nearbyEnemy.GetComponent("NPCController").profile.label}: ${Math.ceil(enemyHealth._health)} / ${enemyHealth._maxHealth} HP` :
       landmarkHint ? landmarkHint :
       this.boss._position.distanceTo(position) < 35 && boss.IsAlive()
         ? `Optional: ${BOSS.name} ${Math.ceil(boss._health)} / ${boss._maxHealth} HP`
         : eventHint;
-    document.getElementById("explore-hint").hidden = !document.getElementById("explore-hint").textContent;
+    exploreHintEl.hidden = !exploreHintEl.textContent;
+    const showingLandmark = Boolean(!gate && !nearbyEnemy && landmarkHint);
+    if (exploreHintEl.dataset) exploreHintEl.dataset.awsService = showingLandmark ? landmark.service : "";
+    exploreHintEl.classList?.toggle?.("is-clickable", showingLandmark);
     const projectWorldToScreen = point => {
       const projected = (this._projected ??= new THREE.Vector3()).copy(point).project(this.camera);
       return { x: (projected.x + 1) * innerWidth / 2, y: (1 - projected.y) * innerHeight / 2, z: projected.z };

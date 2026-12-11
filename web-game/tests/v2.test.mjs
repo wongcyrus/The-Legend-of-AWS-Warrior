@@ -2340,3 +2340,75 @@ test('NPC interaction entry points are strictly locked and task button is disabl
   assert.equal(taskBtn.getAttribute('aria-disabled'), undefined);
   assert.equal(taskBtn.innerHTML, '<kbd>G</kbd> Get task');
 });
+
+test('talkToGuide opens nearby AWS service voice dialog with G even when a quest is active, when busy, or when sign is closer than a guide', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ api_key: 'k1' }),
+    document: { getElementById: () => null },
+  });
+
+  const shownServices = [];
+  let instructionsOpened = 0;
+  let guideBroadcasts = 0;
+  let busyNotified = 0;
+  const makeGuide = (x, z) => ({
+    _position: { x, y: 0, z },
+    Broadcast() { guideBroadcasts++; },
+  });
+
+  let currentGuide = null;
+  let currentLandmark = null;
+  const game = {
+    player: { _position: { x: 0, y: 0, z: 0 } },
+    api: { quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' }, grading: null },
+    talking: false,
+    _cleaningUp: false,
+    _gradingActive: false,
+    nearbyGuide: () => currentGuide,
+    nearbyAwsLandmark: () => currentLandmark,
+    showService: svc => shownServices.push(svc),
+    showInstructions: () => { instructionsOpened++; },
+    status: () => {},
+    _activeAwsOperation: Game.prototype._activeAwsOperation,
+    _notifyBusyOperation: () => { busyNotified++; },
+    talkToGuide: Game.prototype.talkToGuide,
+  };
+
+  // 1. Active quest + standing near AWS sign -> pressing G opens service/voice dialog, NOT task instructions
+  currentGuide = null;
+  currentLandmark = { service: 's3', x: 5, z: 0 };
+  game.talkToGuide();
+  assert.deepEqual(shownServices, ['s3']);
+  assert.equal(instructionsOpened, 0);
+
+  // 2. Active AWS setup/cleanup/grading + standing near AWS sign -> pressing G still opens voice dialog
+  game.talking = true;
+  currentLandmark = { service: 'lambda', x: 4, z: 0 };
+  game.talkToGuide();
+  assert.deepEqual(shownServices, ['s3', 'lambda']);
+  assert.equal(busyNotified, 0);
+  game.talking = false;
+
+  // 3. Both sign (dist 4) and guide (dist 18) within 24 units -> closer sign wins
+  currentGuide = makeGuide(18, 0);
+  currentLandmark = { service: 'dynamodb', x: 4, z: 0 };
+  game.talkToGuide();
+  assert.deepEqual(shownServices, ['s3', 'lambda', 'dynamodb']);
+  assert.equal(guideBroadcasts, 0);
+
+  // 4. Guide (dist 4) closer than sign (dist 18) with no quest -> guide wins
+  game.api.quest = null;
+  currentGuide = makeGuide(4, 0);
+  currentLandmark = { service: 'dynamodb', x: 18, z: 0 };
+  game.talkToGuide();
+  assert.equal(guideBroadcasts, 1);
+  assert.equal(shownServices.length, 3);
+
+  // 5. No sign nearby + active quest -> pressing G still opens quest instructions
+  game.api.quest = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' };
+  currentGuide = null;
+  currentLandmark = null;
+  game.talkToGuide();
+  assert.equal(instructionsOpened, 1);
+});
