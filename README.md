@@ -1,6 +1,8 @@
 # The Legend of AWS Warrior V2
 
-[![The Legend of AWS Warrior V2 — Gameplay & Demo](https://img.youtube.com/vi/-BF7dOc9sNs/maxresdefault.jpg)](https://www.youtube.com/watch?v=-BF7dOc9sNs)
+| V2 Gameplay & Voice Demo | Hands-On AWS Lab & Auto-Grading Demo |
+| :---: | :---: |
+| [![The Legend of AWS Warrior V2 — Gameplay & Demo](https://img.youtube.com/vi/-BF7dOc9sNs/maxresdefault.jpg)](https://www.youtube.com/watch?v=-BF7dOc9sNs) | [![THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://img.youtube.com/vi/WotO9UelefM/maxresdefault.jpg)](https://youtu.be/WotO9UelefM) |
 
 **The Legend of AWS Warrior V2** is an open-source 3D Action RPG and Generative AI cloud engineering platform built for **AWS Academy Learner Lab** courses and deployed end-to-end with **AWS CDK**:
 
