@@ -225,6 +225,59 @@ def test_dynamodb_repositories_full_crud_and_error_paths(monkeypatch):
     assert [s["id"] for s in py_backend["sources"]] == ["sample", "game01"]
 
 
+def test_voice_wallet_reward_repository_idempotent_cap_and_revision():
+    class _VoiceTable(_MemoryTable):
+        def put_item(self, Item: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+            cond = kwargs.get("ConditionExpression", "")
+            key = self._k(Item)
+            if "attribute_not_exists(PK)" in cond and key in self.items:
+                raise ClientError(
+                    {"Error": {"Code": "ConditionalCheckFailedException", "Message": "exists"}},
+                    "PutItem",
+                )
+            if "revision = :prev" in cond:
+                prev = kwargs.get("ExpressionAttributeValues", {}).get(":prev")
+                if self.items.get(key, {}).get("revision") != prev:
+                    raise ClientError(
+                        {"Error": {"Code": "ConditionalCheckFailedException", "Message": "stale"}},
+                        "PutItem",
+                    )
+            self.items[key] = dict(Item)
+            return {}
+
+    vtable = _VoiceTable(("PK", "SK"))
+    ddb = _MemoryDdb({"VoicePracticeTable": vtable})
+
+    # Unconfigured repo is a safe no-op
+    noop = repos.VoiceWalletRewardRepository("", dynamodb=ddb)
+    assert noop.is_configured is False
+    assert noop.credit_mission_mp(email="alice@example.com", game="sample", task_id="001") == 0
+
+    wallet_repo = repos.VoiceWalletRewardRepository("VoicePracticeTable", dynamodb=ddb)
+    assert wallet_repo.is_configured is True
+
+    # First completion credits +20 MP and initializes wallet (balance=20, max=100, revision=1)
+    assert wallet_repo.credit_mission_mp(email="alice@example.com", game="sample", task_id="001") == 20
+    # Re-completing the same task is idempotent (0 additional MP)
+    assert wallet_repo.credit_mission_mp(email="alice@example.com", game="sample", task_id="001") == 0
+
+    pk = f"PLAYER#{wallet_repo.owner_id('alice@example.com')}"
+    wallet = vtable.items[(pk, "WALLET")]
+    assert wallet["balance"] == 20
+    assert wallet["max"] == 100
+    assert wallet["earned"] == 20
+    assert wallet["revision"] == 1
+
+    # Credit up to cap of 100 MP
+    vtable.items[(pk, "WALLET")]["balance"] = 90
+    vtable.items[(pk, "WALLET")]["earned"] = 90
+    credited = wallet_repo.credit_mission_mp(email="alice@example.com", game="sample", task_id="002")
+    assert credited == 10
+    assert vtable.items[(pk, "WALLET")]["balance"] == 100
+    assert vtable.items[(pk, "WALLET")]["earned"] == 100
+    assert vtable.items[(pk, "WALLET")]["revision"] == 2
+
+
 def test_s3_report_upload_and_durable_invoker(tmp_path: Path, monkeypatch):
     assert sanitize_email_key("student+1@example.com") == "student_1_example.com"
     assert sanitize_email_key("   ") == "student"

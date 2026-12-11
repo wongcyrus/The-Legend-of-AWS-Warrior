@@ -1,6 +1,8 @@
 /**
  * Lightweight, XSS-safe Markdown-to-HTML renderer for task instructions.
  * All raw text is HTML-escaped before Markdown tags are emitted.
+ * Highlights AWS resource names / exact identifiers with a distinct chip style
+ * and attaches accessible one-click Copy buttons to copyable tokens and code blocks.
  */
 
 function escapeHtml(text) {
@@ -16,13 +18,64 @@ function isSafeHttpUrl(url) {
   return /^https?:\/\/[^\s<>"']+$/i.test(String(url || "").trim());
 }
 
+const COPY_ICON_SVG =
+  '<svg class="md-copy-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<rect x="5" y="5" width="9" height="9" rx="1.5"></rect>' +
+  '<path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"></path>' +
+  "</svg>";
+
+const CHECK_ICON_SVG =
+  '<svg class="md-copy-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<path d="M3 8.5l3.2 3.2L13 4.8"></path>' +
+  "</svg>";
+
+export function classifyInlineCode(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value || value.length < 4 || /\s/.test(value)) {
+    return { copyable: false, isResource: false };
+  }
+  const isResource =
+    /^aws[-_]/i.test(value) ||
+    /^arn:aws:/i.test(value) ||
+    /^[a-z0-9]+:[A-Za-z0-9*]+$/.test(value) ||
+    /^[A-Z][A-Z0-9_]{2,}$/.test(value) ||
+    /^[a-z0-9][a-z0-9._/-]*[-_.][a-z0-9._/-]+$/i.test(value);
+  return { copyable: true, isResource };
+}
+
+function buildCopyButton(rawText, labelText, extraClass = "") {
+  const escapedText = escapeHtml(rawText);
+  const shortLabel = rawText.length > 42 ? `${rawText.slice(0, 39)}...` : rawText;
+  const aria = escapeHtml(labelText || `Copy ${shortLabel}`);
+  const cls = extraClass ? `md-copy-btn ${extraClass}` : "md-copy-btn";
+  return (
+    `<button type="button" class="${cls}" data-copy-text="${escapedText}" aria-label="${aria}" title="Copy to clipboard">` +
+    `${COPY_ICON_SVG}<span class="md-copy-label">Copy</span>` +
+    `</button><span class="md-copy-tip" role="status"></span>`
+  );
+}
+
 function renderInline(raw) {
-  const escaped = escapeHtml(raw);
   const codeSpans = [];
-  let text = escaped.replace(/`([^`]+)`/g, (_, code) => {
-    const idx = codeSpans.push(`<code>${code}</code>`) - 1;
+  const rawWithPlaceholders = String(raw ?? "").replace(/`([^`]+)`/g, (_, rawCode) => {
+    const escapedCode = escapeHtml(rawCode);
+    const { copyable, isResource } = classifyInlineCode(rawCode);
+    let html;
+    if (copyable) {
+      const chipCls = isResource ? "md-code-chip is-resource" : "md-code-chip";
+      html =
+        `<span class="${chipCls}">` +
+        `<code>${escapedCode}</code>` +
+        `${buildCopyButton(rawCode, `Copy ${rawCode}`)}` +
+        `</span>`;
+    } else {
+      html = `<code>${escapedCode}</code>`;
+    }
+    const idx = codeSpans.push(html) - 1;
     return `\u0000CODE${idx}\u0000`;
   });
+
+  let text = escapeHtml(rawWithPlaceholders);
 
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
     const decodedUrl = url.replace(/&amp;/g, "&");
@@ -62,9 +115,16 @@ export function renderMarkdown(source) {
   const withPlaceholders = normalized.replace(
     /^```([A-Za-z0-9_-]*)\n([\s\S]*?)^```\s*$/gm,
     (_, lang, body) => {
+      const cleanBody = body.replace(/\n$/, "");
       const cls = lang ? ` class="language-${escapeHtml(lang)}"` : "";
+      const langBadge = lang ? `<span class="md-pre-lang">${escapeHtml(lang)}</span>` : '<span class="md-pre-lang">code</span>';
       const idx =
-        codeBlocks.push(`<pre><code${cls}>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>`) - 1;
+        codeBlocks.push(
+          `<div class="md-pre-wrap">` +
+            `<div class="md-pre-bar">${langBadge}${buildCopyButton(cleanBody, `Copy ${lang || "code"} snippet`, "md-copy-block")}</div>` +
+            `<pre><code${cls}>${escapeHtml(cleanBody)}</code></pre>` +
+            `</div>`
+        ) - 1;
       return `\u0000BLOCK${idx}\u0000`;
     }
   );
@@ -182,4 +242,83 @@ export function renderMarkdown(source) {
   }
 
   return out.join("\n");
+}
+
+function legacyCopyText(text, triggerEl) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  } finally {
+    ta.remove();
+    if (triggerEl && typeof triggerEl.focus === "function") {
+      triggerEl.focus({ preventScroll: true });
+    }
+  }
+  return ok;
+}
+
+export async function copyTextToClipboard(text, triggerEl = null) {
+  if (!text) return false;
+  if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy
+    }
+  }
+  if (typeof document !== "undefined" && document.body) {
+    return legacyCopyText(text, triggerEl);
+  }
+  return false;
+}
+
+export function handleMarkdownCopyClick(event) {
+  const btn = event && event.target && event.target.closest ? event.target.closest(".md-copy-btn") : null;
+  if (!btn) return false;
+  const text = btn.dataset ? btn.dataset.copyText : "";
+  if (!text) return false;
+  if (typeof event.preventDefault === "function") event.preventDefault();
+  if (typeof event.stopPropagation === "function") event.stopPropagation();
+
+  const tip =
+    btn.nextElementSibling && btn.nextElementSibling.classList.contains("md-copy-tip")
+      ? btn.nextElementSibling
+      : null;
+  const prevTimer = Number(btn.dataset.copyTimer || 0);
+  if (prevTimer) clearTimeout(prevTimer);
+
+  copyTextToClipboard(text, btn).then((ok) => {
+    const msg = ok ? "Copied" : "Copy failed";
+    btn.classList.toggle("is-copied", ok);
+    btn.classList.toggle("is-copy-error", !ok);
+    if (ok) {
+      btn.innerHTML = `${CHECK_ICON_SVG}<span class="md-copy-label">Copied</span>`;
+    }
+    if (tip) {
+      const toggle = btn.dataset.copyToggle === "1" ? "" : "\u00A0";
+      btn.dataset.copyToggle = toggle ? "1" : "0";
+      tip.textContent = `${msg}${toggle}`;
+      tip.classList.add("is-visible");
+    }
+    const timer = setTimeout(() => {
+      btn.classList.remove("is-copied", "is-copy-error");
+      btn.innerHTML = `${COPY_ICON_SVG}<span class="md-copy-label">Copy</span>`;
+      if (tip) {
+        tip.classList.remove("is-visible");
+        tip.textContent = "";
+      }
+      delete btn.dataset.copyTimer;
+    }, 1800);
+    btn.dataset.copyTimer = String(timer);
+  });
+  return true;
 }

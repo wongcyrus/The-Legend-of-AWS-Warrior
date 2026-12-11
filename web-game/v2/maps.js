@@ -31,7 +31,11 @@ export const MAPS = {
   mountains: {
     id: "mountains", name: "Frostpeak Highlands", limit: 220, spawn: [0, 180],
     sky: 0xb9cddc, ground: 0x8a999b, fogNear: 85, fogFar: 280,
-    guides: [{ x: 12, z: 170, name: "Mountain ranger" }],
+    guides: [
+      { x: 12, z: 170, name: "Mountain ranger" },
+      { x: -24, z: 45, name: "Glacier architect" },
+      { x: 20, z: -135, name: "Frostpeak sage" },
+    ],
     gates: [{ x: 0, z: 201, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
     obstacles: [
       wall(-80, 100, 40, 60, 25), wall(85, 75, 55, 45, 28),
@@ -44,7 +48,11 @@ export const MAPS = {
   desert: {
     id: "desert", name: "Sunspire Desert", limit: 240, spawn: [0, 200],
     sky: 0xe9c9a1, ground: 0xd4b174, fogNear: 105, fogFar: 330,
-    guides: [{ x: 12, z: 190, name: "Desert wayfinder" }],
+    guides: [
+      { x: 12, z: 190, name: "Desert wayfinder" },
+      { x: -18, z: 60, name: "Oasis cartographer" },
+      { x: 15, z: -155, name: "Sunspire oracle" },
+    ],
     gates: [{ x: 0, z: 221, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
     obstacles: [
       wall(-95, 75, 65, 65, 40), wall(100, -60, 70, 70, 45),
@@ -56,7 +64,11 @@ export const MAPS = {
   dungeon: {
     id: "dungeon", name: "Forgotten Vault", limit: 155, spawn: [0, 125],
     sky: 0x172330, ground: 0x3e4655, fogNear: 45, fogFar: 155,
-    guides: [{ x: 12, z: 118, name: "Vault scholar" }],
+    guides: [
+      { x: 12, z: 118, name: "Vault scholar" },
+      { x: 0, z: 10, name: "Archive sentinel" },
+      { x: 0, z: -80, name: "Sanctum keeper" },
+    ],
     gates: [{ x: 0, z: 140, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
     obstacles: [...dungeonWalls, wall(0, -110, 12, 12, 3)],
     enemies: [[-95, 100], [95, 100], [-95, 0], [95, 0], [-95, -95], [95, -95], [-20, -100],

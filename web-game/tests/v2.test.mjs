@@ -4,7 +4,9 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from '../v2/api.js';
-import { renderMarkdown } from '../v2/markdown.js';
+import { renderMarkdown, classifyInlineCode } from '../v2/markdown.js';
+import { MAPS, isMapWalkable } from '../v2/maps.js';
+import { GuideRotation, allMapGuides } from '../v2/guide-rotation.js';
 import { clearShot } from '../v2/monsters.js';
 import { createRenderer, WebGLUnavailableError } from '../v2/renderer.js';
 import { findMeleeTargets, findMovementBlockers, MELEE_RANGE } from '../v2/combat.js';
@@ -1578,4 +1580,254 @@ test('Game.prototype.showQuest renders metadata pills and structured title on th
   Game.prototype.showQuest.call(game);
   assert.equal(metaEl.hidden, true);
   assert.equal(children.length, 0);
+});
+
+test('all four world maps place at least 3 distinct walkable NPC guides', () => {
+  for (const map of Object.values(MAPS)) {
+    assert.ok(Array.isArray(map.guides) && map.guides.length >= 3, `${map.id} must have >= 3 guides`);
+    const names = new Set();
+    for (const guide of map.guides) {
+      assert.ok(!names.has(guide.name), `Duplicate guide name ${guide.name} on ${map.id}`);
+      names.add(guide.name);
+      assert.equal(
+        isMapWalkable(map, guide.x, guide.z, 2),
+        true,
+        `Guide ${guide.name} (${guide.x}, ${guide.z}) on ${map.id} must be walkable`,
+      );
+    }
+  }
+  assert.equal(allMapGuides(MAPS).length, 13);
+});
+
+test('GuideRotation prevents camping the same NPC, encourages exploring other regions, and wraps after all 13 guides', async () => {
+  const store = storage();
+  const rot = new GuideRotation({ storage: store, maps: MAPS });
+  rot.selectAccount('key-1', '');
+
+  assert.equal(rot.isVisited('village', 'Village keeper'), false);
+  const first = rot.markVisited('village', 'Village keeper');
+  assert.equal(first.wrapped, false);
+  assert.equal(rot.isVisited('village', 'Village keeper'), true);
+
+  // Suggests another map after completing a guide in village
+  const suggestion = rot.suggestNext({ currentMapId: 'village' });
+  assert.ok(suggestion && suggestion.mapId !== 'village');
+  assert.match(rot.describeRouteHint(suggestion, 'village'), new RegExp(suggestion.mapName));
+
+  // Verify Game.prototype.talk blocks camping a visited guide without calling requestQuest
+  let requestCalls = 0;
+  let conversationMsg = '';
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: store,
+  });
+  const fakeGame = {
+    talking: false,
+    map: MAPS.village,
+    guideRotation: rot,
+    api: { quest: null, requestQuest: async () => { requestCalls++; return {}; } },
+    status: () => {},
+    showConversation: msg => { conversationMsg = msg; },
+  };
+  await Game.prototype.talk.call(fakeGame, { guideInfo: { mapId: 'village', name: 'Village keeper' } });
+  assert.equal(requestCalls, 0);
+  assert.match(conversationMsg, /Village keeper/);
+  assert.match(conversationMsg, new RegExp(suggestion.mapName));
+
+  // Completing all remaining 12 guides wraps cleanly to a fresh rotation
+  for (const g of allMapGuides(MAPS)) {
+    if (g.mapId === 'village' && g.name === 'Village keeper') continue;
+    rot.markVisited(g.mapId, g.name);
+  }
+  assert.equal(rot.visited.size, 0);
+});
+
+test('renderMarkdown styles AWS resource identifiers distinctly and attaches Copy buttons to tokens and code blocks', () => {
+  assert.deepEqual(classifyInlineCode('aws-game-condescending-bhaskara-965-408'), { copyable: true, isResource: true });
+  assert.deepEqual(classifyInlineCode('sm-7737'), { copyable: true, isResource: true });
+  assert.deepEqual(classifyInlineCode('SECRET_NAME'), { copyable: true, isResource: true });
+  assert.deepEqual(classifyInlineCode('secretsmanager:GetSecretValue'), { copyable: true, isResource: true });
+  assert.deepEqual(classifyInlineCode('SuperSecret123!'), { copyable: true, isResource: false });
+  assert.deepEqual(classifyInlineCode('0'), { copyable: false, isResource: false });
+
+  const md = [
+    'Create secret `aws-game-condescending-bhaskara-965-408` with password `SuperSecret123!` and port `3306`.',
+    '',
+    '```json',
+    '{"statusCode": 200}',
+    '```',
+  ].join('\n');
+  const html = renderMarkdown(md);
+  assert.match(html, /class="md-code-chip is-resource"><code>aws-game-condescending-bhaskara-965-408<\/code><button type="button" class="md-copy-btn" data-copy-text="aws-game-condescending-bhaskara-965-408"/);
+  assert.match(html, /class="md-code-chip"><code>SuperSecret123!<\/code><button type="button" class="md-copy-btn" data-copy-text="SuperSecret123!"/);
+  assert.match(html, /class="md-pre-wrap"/);
+  assert.match(html, /class="md-copy-btn md-copy-block"/);
+});
+
+test('Game.prototype.setTaskFontSize scopes font scaling to #task-instructions and persists cleanly', () => {
+  const store = storage();
+  const cssVars = {};
+  const els = {
+    'task-instructions': { style: { setProperty: (k, v) => { cssVars[k] = v; } } },
+    'task-font-readout': { textContent: '' },
+    'task-font-dec': { disabled: false },
+    'task-font-inc': { disabled: false },
+    'task-font-reset': { disabled: false },
+  };
+  const document = { getElementById: id => els[id] || null };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: store,
+    document,
+  });
+
+  const game = {};
+  Game.prototype.setTaskFontSize.call(game, 20);
+  assert.equal(cssVars['--task-font-size'], '20px');
+  assert.equal(els['task-font-readout'].textContent, '125%');
+  assert.equal(store.getItem('aws-warrior:v2:task-font-size'), '20');
+  assert.equal(els['task-font-reset'].disabled, false);
+
+  Game.prototype.setTaskFontSize.call(game, 40); // clamped to 28
+  assert.equal(cssVars['--task-font-size'], '28px');
+  assert.equal(els['task-font-inc'].disabled, true);
+
+  Game.prototype.setTaskFontSize.call(game, 8); // clamped to 12
+  assert.equal(cssVars['--task-font-size'], '12px');
+  assert.equal(els['task-font-dec'].disabled, true);
+});
+
+test('mission pass grants HP/Power/XP/MP rewards, persists banner, updates tab title, and restores title on return', async () => {
+  const keys = storage({ api_key: 'k-pass' });
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      textContent: '',
+      href: '',
+      dataset: {},
+      classList: {
+        add: (...c) => c.forEach(x => classes.add(x)),
+        remove: (...c) => c.forEach(x => classes.delete(x)),
+        toggle: (x, f) => (f === undefined ? (classes.has(x) ? classes.delete(x) : classes.add(x)) : (f ? classes.add(x) : classes.delete(x))),
+        contains: x => classes.has(x),
+      },
+    };
+  };
+  const els = {
+    'task-dialog': { ...makeEl(), open: false, showModal() { this.open = true; }, close() { this.open = false; } },
+    'task-instructions': makeEl(),
+    'task-check-banner': makeEl(),
+    'task-check-message': makeEl(),
+    'task-check-log': makeEl(),
+    'task-marks-link': makeEl(),
+    'reader-kind': makeEl(),
+    'task-title': makeEl(),
+    'task-help': makeEl(),
+    'result-link': makeEl(),
+    'status': makeEl(),
+    'quest-state': makeEl(),
+    'quest-card': makeEl(),
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-result-timer': makeEl(),
+    'mission-result-notify': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
+    'last-result-pill': makeEl(),
+    'home-button': makeEl(),
+  };
+  const document = {
+    title: 'AWS Warrior - V2',
+    hidden: true,
+    getElementById: id => els[id] || makeEl(),
+    querySelector: sel => (sel === '.quest-card' ? els['quest-card'] : null),
+  };
+  let autoHideScheduled = 0;
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: keys,
+    document,
+    MARKS_RESET_KEY: 'marks_reset',
+    renderMarkdown: text => `<p>${text}</p>`,
+    URL,
+    setTimeout: () => { autoHideScheduled++; return 1; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+  });
+
+  const health = {
+    _health: 35,
+    _maxHealth: 100,
+    _params: { maxHealth: 100, strength: 50, experience: 0 },
+    _UpdateUI() { this.updated = true; },
+  };
+  let xpBroadcast = 0;
+  let walletRefreshed = 0;
+  const passedList = [];
+  const game = {
+    api: {
+      quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' },
+      grading: null,
+      activeWsUrl: 'wss://example.com/ws',
+      gradeQuest: async () => ({
+        isSuccess: true,
+        logUrl: 'https://s3.amazonaws.com/bucket/pass.html',
+        message: 'Task completed!',
+        mpRewarded: 20,
+      }),
+    },
+    progress: {
+      version: 1,
+      data: { finish: 'plain', passed: passedList },
+      unlocked: () => false,
+      pass: f => passedList.push(f),
+      selectFinish: () => {},
+    },
+    progressChanging: false,
+    player: {
+      GetComponent: name => (name === 'HealthComponent' ? health : { _keys: {} }),
+      Broadcast: msg => { if (msg.topic === 'health.add-experience') xpBroadcast += msg.value; },
+    },
+    dodge: { remaining: 0 },
+    guard: { release() {} },
+    sound: { play() {} },
+    updateAdventure() {},
+    saveCheckpoint() {},
+    showQuest() {},
+    refreshVoiceWallet() { walletRefreshed++; },
+    status: Game.prototype.status,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+    setQuestCardState: Game.prototype.setQuestCardState,
+    setTabTitle: Game.prototype.setTabTitle,
+    startGradingClock: Game.prototype.startGradingClock,
+    stopGradingClock: Game.prototype.stopGradingClock,
+    showMissionBanner: Game.prototype.showMissionBanner,
+    applyMissionStats: Game.prototype.applyMissionStats,
+    updateLastResultPill: Game.prototype.updateLastResultPill,
+    openLastGradeResult: Game.prototype.openLastGradeResult,
+    onReturnToTab: Game.prototype.onReturnToTab,
+    showReader: Game.prototype.showReader,
+  };
+
+  await Game.prototype.grade.call(game, { graded: false });
+  assert.equal(health._maxHealth, 120);
+  assert.equal(health._health, 120);
+  assert.equal(health._params.strength, 55);
+  assert.equal(xpBroadcast, 100);
+  assert.equal(walletRefreshed, 1);
+  assert.equal(autoHideScheduled, 0); // Banner stays pinned until dismissed!
+  assert.equal(els['mission-result-banner'].hidden, false);
+  assert.equal(els['mission-result-open'].hidden, false);
+  assert.equal(els['last-result-pill'].hidden, false);
+  assert.match(els['mission-result-detail'].textContent, /\+20 MP/);
+  assert.equal(document.title, '✅ PASSED! | AWS Warrior - V2');
+
+  // Returning to the game tab restores the normal title
+  document.hidden = false;
+  Game.prototype.onReturnToTab.call(game);
+  assert.equal(document.title, 'AWS Warrior - V2');
 });

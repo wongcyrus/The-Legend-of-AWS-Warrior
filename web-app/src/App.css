@@ -41,19 +41,42 @@
   padding: 20px;
 }
 
+.task-instruction-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.task-font-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.task-font-readout {
+  min-width: 44px;
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #495057;
+}
 .task-markdown {
+  --task-font-size: 16px;
+  font-size: var(--task-font-size);
   background: #f8f9fa;
   border: 1px solid #dee2e6;
   border-radius: 6px;
   padding: 14px 16px;
   margin: 8px 0 14px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 .task-markdown > :first-child { margin-top: 0; }
 .task-markdown > :last-child { margin-bottom: 0; }
-.task-markdown h1 { font-size: 1.35rem; margin: 0.75rem 0 0.5rem; }
-.task-markdown h2 { font-size: 1.15rem; margin: 0.75rem 0 0.4rem; }
-.task-markdown h3, .task-markdown h4 { font-size: 1rem; margin: 0.65rem 0 0.35rem; }
+.task-markdown h1 { font-size: 1.35em; margin: 0.75em 0 0.5em; }
+.task-markdown h2 { font-size: 1.15em; margin: 0.75em 0 0.4em; }
+.task-markdown h3, .task-markdown h4 { font-size: 1em; margin: 0.65em 0 0.35em; }
+.task-markdown p, .task-markdown li { font-size: 1em; }
 .task-markdown code {
   background: #e9ecef;
   color: #b02a37;
@@ -61,12 +84,106 @@
   border-radius: 4px;
   font-size: 0.9em;
 }
-.task-markdown pre {
+.task-markdown .md-code-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: baseline;
+  background: #edf2f7;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 1px 3px 1px 7px;
+  margin: 1px 2px;
+  max-width: 100%;
+}
+.task-markdown .md-code-chip.is-resource {
+  background: #fff4e0;
+  border-color: #d97706;
+  box-shadow: 0 1px 2px rgba(217, 119, 6, 0.14);
+}
+.task-markdown .md-code-chip code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #1e293b;
+  font-weight: 600;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.task-markdown .md-code-chip.is-resource code {
+  color: #9a3412;
+}
+.task-markdown .md-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.task-markdown .md-copy-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+.task-markdown .md-copy-btn.is-copied {
+  background: #15803d;
+  border-color: #15803d;
+  color: #ffffff;
+}
+.task-markdown .md-copy-btn.is-copy-error {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+.task-markdown .md-copy-tip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.task-markdown .md-pre-wrap {
+  position: relative;
+  margin: 10px 0;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #343a40;
   background: #212529;
+}
+.task-markdown .md-pre-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: #16191d;
+  border-bottom: 1px solid #343a40;
+  font-size: 11px;
+  color: #adb5bd;
+}
+.task-markdown .md-pre-lang {
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  font-weight: 700;
+}
+.task-markdown .md-pre-wrap pre {
+  background: transparent;
   color: #f8f9fa;
   padding: 12px;
-  border-radius: 6px;
+  margin: 0;
+  border-radius: 0;
   overflow-x: auto;
+  font-size: 0.88em;
 }
 .task-markdown pre code {
   background: none;
@@ -80,6 +197,6 @@
   margin: 8px 0;
 }
 .task-markdown .md-table-wrap { overflow-x: auto; }
-.task-markdown table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.task-markdown table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.92em; }
 .task-markdown th, .task-markdown td { border: 1px solid #ced4da; padding: 6px 10px; text-align: left; }
 .task-markdown thead { background: #e9ecef; }

@@ -196,6 +196,10 @@ test('voice deployment uses CDK assets and preserves encryption, async failures 
     },
   });
   assert.ok(!JSON.stringify(json.Resources.VoiceLogConfiguratorRole).includes('VoiceLogConfigurator-*'));
+  assert.deepEqual(
+    json.Resources.StatefulGameCommandFunction.Properties.Environment.Variables.VOICE_TABLE,
+    { Ref: 'VoicePracticeTable' },
+  );
 });
 
 test('rejects assets built for a different deployment mode', () => {

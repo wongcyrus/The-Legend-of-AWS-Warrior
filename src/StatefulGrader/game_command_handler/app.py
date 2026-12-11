@@ -268,6 +268,7 @@ def _finalize_setup_and_ready(
             msg = f"{msg} {completion['cleanup_note']}"
         payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
         payload["points_earned"] = completion["points_earned"]
+        payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
         return _attach_progress_summary(payload, svc, email, game)
 
     return _attach_progress_summary(
@@ -733,6 +734,7 @@ def execute_game_command_with_control(
                 msg = f"{msg} {completion['cleanup_note']}"
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
+            payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             return done(_attach_progress_summary(payload, svc, email, game))
 
         if allow_async_cfn_wait and state.current_phase_id == "setup":
@@ -783,6 +785,7 @@ def execute_game_command_with_control(
                 msg = f"{msg} {completion['cleanup_note']}"
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
+            payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             return done(_attach_progress_summary(payload, svc, email, game))
 
         payload = _base_payload(state, manifest, status="OK", message=manifest.description, report_url=res["report_url"])
@@ -874,6 +877,7 @@ def execute_game_command_with_control(
                     msg = f"{msg} {completion['cleanup_note']}"
                 payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
                 payload["points_earned"] = completion["points_earned"]
+                payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
                 return done(_attach_progress_summary(payload, svc, email, game))
 
             return done(
@@ -956,6 +960,7 @@ def execute_game_command_with_control(
                 msg = f"{msg} {completion['cleanup_note']}"
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
+            payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             return done(_attach_progress_summary(payload, svc, email, game))
 
         return done(

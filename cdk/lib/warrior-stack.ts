@@ -204,6 +204,7 @@ export class WarriorStack extends Stack {
       functions,
       deploySampleRules,
       props.enableFaultInjection ?? false,
+      Boolean(props.voiceEnabled),
     );
     const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
       defaultRootObject: 'index.html',
@@ -426,6 +427,7 @@ export class WarriorStack extends Stack {
     functions: Record<string, lambda.Function>,
     deploySampleRules = true,
     enableFaultInjection = false,
+    voiceEnabled = false,
   ): origins.HttpOrigin {
     const gameSourceBucket = new s3.Bucket(this, 'GameSourceBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -508,9 +510,16 @@ export class WarriorStack extends Stack {
         TestResultBucket: reports.bucketName,
         DEFAULT_PHASE_MAX_ATTEMPTS: '3',
         ENABLE_FAULT_INJECTION: enableFaultInjection ? 'true' : 'false',
+        ...(voiceEnabled ? { VOICE_TABLE: Fn.ref('VoicePracticeTable') } : {}),
       },
     });
     logicalId(commandFn, 'StatefulGameCommandFunction');
+    if (voiceEnabled) {
+      commandFn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        resources: [Fn.getAtt('VoicePracticeTable', 'Arn').toString()],
+      }));
+    }
     commandFn.role?.addManagedPolicy(
       iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicDurableExecutionRolePolicy'),
     );

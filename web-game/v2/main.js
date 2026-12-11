@@ -15,12 +15,13 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261210-mission-feedback-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-ux-rewards-1";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
-import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261029-monster-density-1";
+import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261029-v2-features-1";
+import { drawMinimap } from "./minimap.js?v=20261211-ux-rewards-1";
+import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-ux-rewards-1";
 import { WorldEvents } from "./world-events.js?v=20261029-v2-features-1";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
@@ -28,7 +29,7 @@ import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { SoundEffects } from "./audio.js?v=20261030-male-tts-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown } from "./markdown.js?v=20261210-markdown-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261211-ux-rewards-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -844,10 +845,17 @@ class Game {
       baseUrl,
       wsUrl,
       game: statefulGameId || "game01",
-      onStatus: message => this.status(message),
+      onStatus: message => this.onGraderStatus(message),
     });
     this.sound = new SoundEffects();
     this.progress = new AdventureProgress();
+    this.guideRotation = new GuideRotation({ storage: localStorage, maps: MAPS });
+    this.activeGuideInfo = null;
+    this.lastGradeOutcome = null;
+    this._pendingTabOutcome = null;
+    this._gradingStartMs = 0;
+    this._gradingTimer = null;
+    this.taskFontSize = this.loadTaskFontSize();
     this.map = MAPS.village;
     this.dodge = new DodgeMotion();
     this.guard = new ShieldGuard();
@@ -906,7 +914,94 @@ class Game {
     this.refreshVoiceWallet();
   }
 
-  status(message) { document.getElementById("status").textContent = message; }
+  status(message) {
+    const el = document.getElementById("status");
+    if (el) el.textContent = message;
+  }
+
+  onGraderStatus(message) {
+    this.status(message);
+    if (this.api?.grading) {
+      const detailEl = document.getElementById("mission-result-detail");
+      if (detailEl && message) detailEl.textContent = message;
+    }
+  }
+
+  loadTaskFontSize() {
+    try {
+      const raw = Number(localStorage.getItem("aws-warrior:v2:task-font-size"));
+      if (Number.isFinite(raw) && raw >= 12 && raw <= 28) return Math.round(raw);
+    } catch {}
+    return 16;
+  }
+
+  setTaskFontSize(size) {
+    const clamped = Math.max(12, Math.min(28, Math.round(Number(size) || 16)));
+    this.taskFontSize = clamped;
+    try {
+      localStorage.setItem("aws-warrior:v2:task-font-size", String(clamped));
+    } catch {}
+    const content = document.getElementById("task-instructions");
+    if (content?.style?.setProperty) {
+      content.style.setProperty("--task-font-size", `${clamped}px`);
+    }
+    const readout = document.getElementById("task-font-readout");
+    if (readout) readout.textContent = `${Math.round((clamped / 16) * 100)}%`;
+    const decBtn = document.getElementById("task-font-dec");
+    const incBtn = document.getElementById("task-font-inc");
+    const resetBtn = document.getElementById("task-font-reset");
+    if (decBtn) decBtn.disabled = clamped <= 12;
+    if (incBtn) incBtn.disabled = clamped >= 28;
+    if (resetBtn) resetBtn.disabled = clamped === 16;
+  }
+
+  applyMissionStats(healToFull = false, addMissionXp = 0) {
+    const passedCount = Array.isArray(this.progress?.data?.passed) ? this.progress.data.passed.length : 0;
+    const targetMaxHp = Math.min(300, 100 + passedCount * 20);
+    const targetPower = Math.min(150, 50 + passedCount * 5);
+    const health = this.player?.GetComponent?.("HealthComponent");
+    if (!health) return { maxHealth: targetMaxHp, strength: targetPower };
+    health._maxHealth = targetMaxHp;
+    if (health._params) {
+      health._params.maxHealth = targetMaxHp;
+      health._params.strength = Math.max(Number(health._params.strength) || 50, targetPower);
+    }
+    if (healToFull) {
+      health._health = health._maxHealth;
+      const homeButton = typeof document !== "undefined" ? document.getElementById("home-button") : null;
+      homeButton?.classList?.remove?.("revive-needed");
+      if (homeButton && homeButton.textContent !== "Return to village") {
+        homeButton.textContent = "Return to village";
+      }
+    } else if (health._health > health._maxHealth) {
+      health._health = health._maxHealth;
+    }
+    if (addMissionXp > 0) {
+      if (typeof this.player?.Broadcast === "function") {
+        this.player.Broadcast({ topic: "health.add-experience", value: addMissionXp });
+      } else if (health._params) {
+        health._params.experience = (Number(health._params.experience) || 0) + addMissionXp;
+      }
+    }
+    health._UpdateUI?.();
+    return { maxHealth: health._maxHealth, strength: health._params?.strength ?? targetPower };
+  }
+
+  refreshGuideMarkers() {
+    if (!Array.isArray(this.markers)) return;
+    for (const marker of this.markers) {
+      const info = marker?.userData?.guideInfo;
+      const mapId = marker?.userData?.mapId || this.map?.id || "village";
+      const visited = Boolean(info && this.guideRotation?.isVisited?.(mapId, info.name));
+      marker.userData.visited = visited;
+      const color = visited ? 0x6ce39a : 0xffd381;
+      marker.material?.color?.setHex?.(color);
+      if (marker.userData.ring?.material) {
+        marker.userData.ring.material.color?.setHex?.(color);
+        marker.userData.ring.material.opacity = visited ? 0.38 : 0.65;
+      }
+    }
+  }
 
   updateMagicUI() {
     if (!this.voiceWallet) return;
@@ -1176,6 +1271,7 @@ class Game {
     const key = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
     const changed = key !== this.progressKey || reset !== this.progressReset;
     this.progressKey = key; this.progressReset = reset; this.progressChanging = true;
+    this.guideRotation?.selectAccount?.(key, reset);
     this.guard.release();
     if (!await this.progress.selectAccount(key, reset)) return;
     const seed = initialGameSave(), data = this.progress.data;
@@ -1196,6 +1292,8 @@ class Game {
     this.world?.setAdventure(data);
     this.player?.GetComponent("EquipWeapon").applyFinish();
     this.player?.GetComponent("EquipShield").applyFinish();
+    this.applyMissionStats?.(false, 0);
+    this.refreshGuideMarkers?.();
     document.getElementById("village-progress").textContent =
       `AWS missions: ${data.passed.length} | Village: ${Math.min(data.passed.length, BUILDINGS.length)} / ${BUILDINGS.length} restored`;
   }
@@ -1560,6 +1658,43 @@ class Game {
     document.getElementById("instructions-button").onclick = () => this.showInstructions();
     document.getElementById("conversation-button").onclick = () => this.showConversation();
     document.getElementById("close-task").onclick = () => taskDialog.close();
+    const taskInstructionsEl = document.getElementById("task-instructions");
+    taskInstructionsEl?.addEventListener?.("click", event => handleMarkdownCopyClick(event));
+    const fontDec = document.getElementById("task-font-dec");
+    const fontInc = document.getElementById("task-font-inc");
+    const fontReset = document.getElementById("task-font-reset");
+    if (fontDec) fontDec.onclick = () => this.setTaskFontSize((this.taskFontSize || 16) - 2);
+    if (fontInc) fontInc.onclick = () => this.setTaskFontSize((this.taskFontSize || 16) + 2);
+    if (fontReset) fontReset.onclick = () => this.setTaskFontSize(16);
+    this.setTaskFontSize(this.taskFontSize || 16);
+    const bannerClose = document.getElementById("mission-result-close");
+    if (bannerClose) {
+      bannerClose.onclick = () => {
+        this.showMissionBanner("clear");
+        if (!this.api?.grading) this.setTabTitle?.("AWS Warrior - V2");
+      };
+    }
+    const bannerOpen = document.getElementById("mission-result-open");
+    if (bannerOpen) bannerOpen.onclick = () => this.openLastGradeResult();
+    const lastResultPill = document.getElementById("last-result-pill");
+    if (lastResultPill) lastResultPill.onclick = () => this.openLastGradeResult();
+    const bannerNotify = document.getElementById("mission-result-notify");
+    if (bannerNotify) {
+      bannerNotify.onclick = async () => {
+        if (typeof Notification === "undefined") return;
+        try {
+          const perm = await Notification.requestPermission();
+          bannerNotify.hidden = perm !== "default";
+          if (perm === "granted") {
+            this.status("Desktop alerts enabled. We will notify you when background grading finishes.");
+          }
+        } catch {}
+      };
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) this.onReturnToTab();
+    });
+    window.addEventListener("focus", () => this.onReturnToTab());
     const resetTaskBtn = document.getElementById("reset-task");
     if (resetTaskBtn) {
       resetTaskBtn.onclick = async () => {
@@ -1821,6 +1956,7 @@ class Game {
   spawnGuides() {
     GUIDES.forEach((guide, index) => {
       const npc = new entity.Entity();
+      npc.guideInfo = { ...guide, mapId: "village" };
       npc.AddComponent(new GuideController(this, guide, index));
       npc.AddComponent(new SpatialGridController({ grid: this.grid }));
       npc.AddComponent(new QuestComponent(this));
@@ -1831,6 +1967,8 @@ class Game {
         new THREE.MeshBasicMaterial({ color: 0xffd381 }));
       marker.position.set(guide.x, 9, guide.z);
       marker.userData.guide = npc;
+      marker.userData.guideInfo = guide;
+      marker.userData.mapId = "village";
       this.scene.add(marker);
       this.markers.push(marker);
       const circle = new THREE.Mesh(new THREE.RingGeometry(2, 2.2, 32),
@@ -1841,6 +1979,7 @@ class Game {
       this.scene.add(circle);
       marker.userData.ring = circle;
     });
+    this.refreshGuideMarkers();
   }
 
   spawnEnemies() {
@@ -2017,15 +2156,18 @@ class Game {
     if (id === "village" || returning) {
       this.recoverHealth(false);
     }
-    const expeditionGuideSlot = { mountains: 1, desert: 2, dungeon: 3 }[id];
+    const modelOffset = { village: 0, mountains: 1, desert: 2, dungeon: 3 }[id] || 0;
     this.guideActors.forEach((actor, index) => {
-      const guide = id === "village" ? map.guides[index] :
-        (index === expeditionGuideSlot ? map.guides[0] : null);
+      const slot = (index - modelOffset + this.guideActors.length) % this.guideActors.length;
+      const guide = map.guides[slot] || null;
       const active = Boolean(guide);
+      actor.guideInfo = guide ? { ...guide, mapId: id } : null;
       register(actor, active, guide ? [guide.x, guide.z] : null);
       const patrol = actor.GetComponent("GuideController");
       patrol.model.visible = active;
       this.markers[index].visible = this.markers[index].userData.ring.visible = active;
+      this.markers[index].userData.guideInfo = guide;
+      this.markers[index].userData.mapId = id;
       if (guide) {
         patrol.patrol.home = { x: guide.x, z: guide.z };
         patrol.patrol.position = { x: guide.x, z: guide.z };
@@ -2034,6 +2176,7 @@ class Game {
         patrol.syncModel();
       }
     });
+    this.refreshGuideMarkers();
     this.enemies.forEach((actor, index) => {
       const position = index === MAPS.village.enemies.length && id === "village" ? [BOSS.x, BOSS.z] : map.enemies[index];
       const active = Boolean(position);
@@ -2092,7 +2235,115 @@ class Game {
     }
   }
 
-  showMissionBanner(tone, badge = "", title = "", detail = "", autoHideMs = 4500) {
+  setTabTitle(title = "AWS Warrior - V2") {
+    if (typeof document !== "undefined") {
+      document.title = title;
+    }
+  }
+
+  stopGradingClock() {
+    if (this._gradingTimer) {
+      clearInterval(this._gradingTimer);
+      this._gradingTimer = null;
+    }
+    const timerEl = typeof document !== "undefined" ? document.getElementById("mission-result-timer") : null;
+    if (timerEl) {
+      timerEl.hidden = true;
+      timerEl.textContent = "";
+    }
+  }
+
+  startGradingClock() {
+    this.stopGradingClock();
+    this._gradingStartMs = Date.now();
+    const timerEl = typeof document !== "undefined" ? document.getElementById("mission-result-timer") : null;
+    const renderElapsed = () => {
+      if (!timerEl) return;
+      const secs = Math.max(0, Math.floor((Date.now() - this._gradingStartMs) / 1000));
+      const m = Math.floor(secs / 60);
+      const s = String(secs % 60).padStart(2, "0");
+      timerEl.textContent = `${m}:${s}`;
+      timerEl.hidden = false;
+    };
+    renderElapsed();
+    this._gradingTimer = setInterval(renderElapsed, 1000);
+  }
+
+  sendDesktopNotification(title, body) {
+    if (typeof document === "undefined" || !document.hidden) return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    try {
+      const note = new Notification(title, { body });
+      note.onclick = () => {
+        try { window.focus(); } catch {}
+        note.close?.();
+      };
+    } catch {}
+  }
+
+  onReturnToTab() {
+    if (!this.api?.grading && !this._pendingTabOutcome) {
+      if (typeof document !== "undefined" && document.title !== "AWS Warrior - V2") {
+        this.setTabTitle("AWS Warrior - V2");
+      }
+      return;
+    }
+    if (this._pendingTabOutcome) {
+      const pending = this._pendingTabOutcome;
+      this._pendingTabOutcome = null;
+      this.setTabTitle("AWS Warrior - V2");
+      this.sound?.play?.(pending.isSuccess ? "success" : "failure");
+      const dialog = typeof document !== "undefined" ? document.getElementById("task-dialog") : null;
+      if (dialog && !dialog.open) {
+        this.openLastGradeResult();
+      }
+    }
+  }
+
+  updateLastResultPill(outcome) {
+    const pill = typeof document !== "undefined" ? document.getElementById("last-result-pill") : null;
+    if (!pill) return;
+    if (!outcome) {
+      pill.hidden = true;
+      pill.classList?.remove?.("is-pass", "is-fail");
+      return;
+    }
+    pill.classList?.remove?.("is-pass", "is-fail");
+    pill.classList?.add?.(outcome.isSuccess ? "is-pass" : "is-fail");
+    pill.textContent = outcome.isSuccess ? "Last check: PASSED ✓" : "Last check: NEEDS FIX ✕";
+    pill.hidden = false;
+  }
+
+  openLastGradeResult() {
+    const outcome = this.lastGradeOutcome;
+    if (!outcome) return;
+    if (outcome.isSuccess) {
+      const parts = [outcome.message || "Validation passed! Your AWS marks are saved."];
+      parts.push(`Mission: ${outcome.questLabel}`);
+      if (outcome.rewardSummary) parts.push(outcome.rewardSummary);
+      if (outcome.nextGuideHint) parts.push(`Next mission: ${outcome.nextGuideHint}`);
+      this.showReader(outcome.questLabel, parts.join("\n\n"), "pass", {
+        checkMessage: outcome.rewardSummary
+          ? `${outcome.message || "Validation passed!"} · ${outcome.rewardSummary}`
+          : (outcome.message || "Validation passed! Your AWS marks are saved."),
+        logUrl: outcome.logUrl || "",
+      });
+    } else if (this.api?.quest) {
+      this.showInstructions({
+        checkFailed: true,
+        checkMessage: outcome.message || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
+        logUrl: outcome.logUrl || "",
+      });
+    } else {
+      this.showReader(outcome.questLabel, outcome.message || "Validation failed.", "task", {
+        checkFailed: true,
+        checkMessage: outcome.message || "Validation failed.",
+        logUrl: outcome.logUrl || "",
+      });
+    }
+  }
+
+  showMissionBanner(tone, badge = "", title = "", detail = "", autoHideMs = 0, options = {}) {
     const banner = document.getElementById("mission-result-banner");
     if (!banner) return;
     if (this._missionBannerTimer) {
@@ -2101,6 +2352,7 @@ class Game {
     }
     banner.classList?.remove?.("is-pass", "is-fail", "is-grading");
     if (!tone || tone === "clear" || !title) {
+      this.stopGradingClock?.();
       banner.hidden = true;
       return;
     }
@@ -2108,9 +2360,35 @@ class Game {
     const badgeEl = document.getElementById("mission-result-badge");
     const titleEl = document.getElementById("mission-result-title");
     const detailEl = document.getElementById("mission-result-detail");
+    const notifyBtn = document.getElementById("mission-result-notify");
+    const openBtn = document.getElementById("mission-result-open");
+    const linkEl = document.getElementById("mission-result-link");
     if (badgeEl) badgeEl.textContent = badge;
     if (titleEl) titleEl.textContent = title;
     if (detailEl) detailEl.textContent = detail;
+    if (tone === "grading") {
+      this.startGradingClock?.();
+      if (notifyBtn) {
+        notifyBtn.hidden = !(typeof Notification !== "undefined" && Notification.permission === "default");
+      }
+      if (openBtn) openBtn.hidden = true;
+      if (linkEl) linkEl.hidden = true;
+    } else {
+      this.stopGradingClock?.();
+      if (notifyBtn) notifyBtn.hidden = true;
+      if (openBtn) {
+        openBtn.hidden = false;
+        openBtn.textContent = tone === "pass" ? "Open Result" : "Open Task & Error Log";
+      }
+      if (linkEl) {
+        const href = options.linkHref || "";
+        linkEl.hidden = !href;
+        if (href) {
+          linkEl.href = href;
+          linkEl.textContent = options.linkLabel || (tone === "pass" ? "View My Marks" : "S3 Error Log");
+        }
+      }
+    }
     banner.hidden = false;
     if (autoHideMs > 0) {
       this._missionBannerTimer = setTimeout(() => {
@@ -2176,10 +2454,16 @@ class Game {
       ? (quest.title || quest.name.split(".").pop().replace(/_/g, " "))
       : completed ? "All AWS tasks complete" : "A world worth saving";
     document.getElementById("quest-title").textContent = displayTitle;
+    const exploreHint = this.guideRotation?.visited?.size > 0
+      ? this.guideRotation.describeRouteHint(
+          this.guideRotation.suggestNext({ currentMapId: this.map?.id || "village" }),
+          this.map?.id || "village",
+        )
+      : "Press G near a character with a golden marker to receive an AWS task.";
     document.getElementById("quest-description").textContent = quest
       ? "Complete the AWS task, then defeat a monster to check your work."
       : completed ? "Every available task has passed. Your marks are saved."
-        : "Press G near a character with a golden marker to receive an AWS task.";
+        : exploreHint;
     this.setQuestCardState?.(quest ? "active" : completed ? "complete" : "explore");
     document.getElementById("instructions-button").hidden = !quest;
     const dialog = document.getElementById("task-dialog");
@@ -2349,6 +2633,19 @@ class Game {
 
   async talk(guide = null) {
     if (this.talking) return;
+    const guideInfo = guide?.guideInfo || null;
+    const currentMapId = guideInfo?.mapId || this.map?.id || "village";
+    if (!this.api.quest && guideInfo && this.guideRotation?.isVisited?.(currentMapId, guideInfo.name)) {
+      const next = this.guideRotation.suggestNext({
+        currentMapId,
+        excludeKey: `${currentMapId}:${guideInfo.name}`,
+      });
+      const hint = this.guideRotation.describeRouteHint(next, currentMapId);
+      const msg = `You already completed a mission from ${guideInfo.name}! ${hint}`;
+      this.status(msg);
+      this.showConversation(msg);
+      return;
+    }
     this.speakingGuide = guide;
     this.talking = true;
     this.status("Loading your next AWS task...");
@@ -2365,6 +2662,9 @@ class Game {
         return;
       }
       this.failedTaskId = "";
+      if (response.task && guideInfo) {
+        this.activeGuideInfo = { mapId: currentMapId, name: guideInfo.name };
+      }
       this.showQuest(response.completed);
       this.status(response.completed ? "You have completed all tasks!"
         : response.task ? "Task received. Read its instructions, then defeat a monster to check your work."
@@ -2394,29 +2694,49 @@ class Game {
     const account = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
     const version = this.progress.version;
     const questLabel = quest.name ? quest.name.split(".").pop().replace(/_/g, " ") : "AWS Mission";
+    this._pendingTabOutcome = null;
     this.status("Checking AWS resources... You can keep exploring.");
     this.setQuestCardState?.("grading");
+    this.setTabTitle?.("⏳ Checking... | AWS Warrior - V2");
     this.showMissionBanner?.("grading", "GRADING", `Checking ${questLabel}...`, "Validating your AWS resources against mission tests.", 0);
     try {
       const result = await this.api.gradeQuest();
       if (!result || account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) {
         this.showMissionBanner?.("clear");
+        this.setTabTitle?.("AWS Warrior - V2");
         this.showQuest?.();
         return;
       }
+      let rewardSummary = "";
+      let nextGuideHint = "";
       if (result.isSuccess) {
         const emerald = this.progress.unlocked("verdant");
         this.progress.pass(quest.filter);
         if (!emerald && this.progress.data.finish === "plain") this.progress.selectFinish("verdant");
+        if (this.activeGuideInfo && this.guideRotation?.markVisited) {
+          this.guideRotation.markVisited(this.activeGuideInfo.mapId, this.activeGuideInfo.name);
+          this.activeGuideInfo = null;
+        }
         this.updateAdventure();
+        this.applyMissionStats?.(true, 100);
+        this.refreshVoiceWallet?.();
         this.saveCheckpoint();
+        const mpGain = Number(result.mpRewarded) || 0;
+        const rewardParts = ["Full HP restored", "+20 Max HP", "+5 Power", "+100 XP"];
+        if (mpGain > 0) rewardParts.push(`+${mpGain} MP`);
+        rewardSummary = `Rewards: ${rewardParts.join(" · ")}`;
+        if (this.player?._position && this.feedback?.show) {
+          const floatPos = this.player._position.clone().add(new THREE.Vector3(0, 9.5, 0));
+          this.feedback.show(floatPos, mpGain > 0 ? `MISSION PASSED! FULL HP · +${mpGain} MP` : "MISSION PASSED! FULL HP · +20 MAX HP", "#6ce39a");
+        }
+        if (this.guideRotation?.suggestNext) {
+          const next = this.guideRotation.suggestNext({ currentMapId: this.map?.id || "village" });
+          nextGuideHint = this.guideRotation.describeRouteHint(next, this.map?.id || "village");
+        }
       }
       this.sound.play(result.isSuccess ? "success" : "failure");
       this.showQuest();
-      this.status(result.isSuccess
-        ? "Validation passed! Your AWS marks are saved. Visit a guide for the next mission."
-        : "Changes needed. Fix your AWS resources, then defeat another monster to retry. Your mission instructions are still saved.");
       const link = document.getElementById("result-link");
       const safeLogUrl = this._safeHttpUrl(result.logUrl);
       if (link) {
@@ -2425,31 +2745,71 @@ class Game {
       }
       if (result.isSuccess) {
         const passMessage = result.message || "Validation passed! Your AWS marks are saved.";
+        this.status(
+          `${passMessage} ${rewardSummary}${nextGuideHint ? ` ${nextGuideHint}` : " Visit a guide for the next mission."}`.trim()
+        );
+        this.lastGradeOutcome = {
+          isSuccess: true,
+          questLabel,
+          message: passMessage,
+          logUrl: safeLogUrl,
+          rewardSummary,
+          nextGuideHint,
+        };
+        this.updateLastResultPill?.(this.lastGradeOutcome);
         this.setQuestCardState?.("passed");
+        this.setTabTitle?.("✅ PASSED! | AWS Warrior - V2");
         this.showMissionBanner?.(
           "pass",
           "PASSED ✓",
           `Mission Passed: ${questLabel}`,
-          "Your AWS marks are saved. Visit a guide for the next mission.",
-          5000
+          rewardSummary || "Your AWS marks are saved. Visit a guide for the next mission.",
+          0,
+          { linkHref: "/marks", linkLabel: "View My Marks" },
         );
-        const passBody = `${passMessage}\n\nMission: ${questLabel}\n\nNext step: Visit a guide with a golden marker (or open View My Marks below) to continue your AWS journey.`;
+        this.sendDesktopNotification?.(`✅ Mission Passed: ${questLabel}`, rewardSummary || passMessage);
+        if (typeof document !== "undefined" && document.hidden) {
+          this._pendingTabOutcome = this.lastGradeOutcome;
+        }
+        const passBody = [
+          passMessage,
+          `Mission: ${questLabel}`,
+          rewardSummary,
+          nextGuideHint ? `Next step: ${nextGuideHint}` : "Next step: Visit a guide with a golden marker (or open View My Marks below) to continue your AWS journey.",
+        ].filter(Boolean).join("\n\n");
         this.showReader(questLabel, passBody, "pass", {
-          checkMessage: passMessage,
+          checkMessage: rewardSummary ? `${passMessage} · ${rewardSummary}` : passMessage,
           logUrl: safeLogUrl,
         });
       } else {
+        const failMessage = result.message || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.";
+        this.status("Changes needed. Fix your AWS resources, then defeat another monster to retry. Your mission instructions are still saved.");
+        this.lastGradeOutcome = {
+          isSuccess: false,
+          questLabel,
+          message: failMessage,
+          logUrl: safeLogUrl,
+          rewardSummary: "",
+          nextGuideHint: "",
+        };
+        this.updateLastResultPill?.(this.lastGradeOutcome);
         this.setQuestCardState?.("failed");
+        this.setTabTitle?.("❌ NEEDS FIX | AWS Warrior - V2");
         this.showMissionBanner?.(
           "fail",
           "NEEDS FIX ✕",
           `Validation Failed: ${questLabel}`,
           "Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
-          5000
+          0,
+          safeLogUrl ? { linkHref: safeLogUrl, linkLabel: "S3 Error Log" } : {},
         );
+        this.sendDesktopNotification?.(`❌ Needs Fix: ${questLabel}`, "Open AWS Warrior to view the unit test error log and retry.");
+        if (typeof document !== "undefined" && document.hidden) {
+          this._pendingTabOutcome = this.lastGradeOutcome;
+        }
         this.showInstructions({
           checkFailed: true,
-          checkMessage: result.message || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
+          checkMessage: failMessage,
           logUrl: safeLogUrl,
         });
       }
@@ -2457,6 +2817,7 @@ class Game {
       if (account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) return;
       this.showMissionBanner?.("clear");
+      this.setTabTitle?.("AWS Warrior - V2");
       this.setQuestCardState?.(this.api.quest ? "active" : "explore");
       this.status(`${error.message} Your task is saved; defeat another monster to retry grading.`);
     }

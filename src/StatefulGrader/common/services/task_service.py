@@ -11,6 +11,7 @@ from common.database.repositories import (
     GameSourceRepository,
     PassedTestRepository,
     TaskStateRepository,
+    VoiceWalletRewardRepository,
 )
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
@@ -80,6 +81,7 @@ class TaskService:
         game_source_repo: Optional[GameSourceRepository] = None,
         passed_repo: Optional[PassedTestRepository] = None,
         failed_repo: Optional[FailedTestRepository] = None,
+        wallet_repo: Optional[VoiceWalletRewardRepository] = None,
         test_runner: Optional[TestRunner] = None,
         s3_client: Any = None,
         cfn_client: Any = None,
@@ -88,6 +90,7 @@ class TaskService:
         self.game_source_repo = game_source_repo or GameSourceRepository()
         self.passed_repo = passed_repo or PassedTestRepository()
         self.failed_repo = failed_repo or FailedTestRepository()
+        self.wallet_repo = wallet_repo or VoiceWalletRewardRepository()
         self.s3_client = s3_client
         self.cfn_client = cfn_client
         self.test_runner = test_runner or TestRunner(
@@ -358,12 +361,24 @@ class TaskService:
         except Exception as exc:
             logger.warning("Failed to record pass in PassedTestTable: %s", exc)
 
+        mp_rewarded = 0
+        if self.wallet_repo is not None and self.wallet_repo.is_configured:
+            try:
+                mp_rewarded = self.wallet_repo.credit_mission_mp(
+                    email=email,
+                    game=game,
+                    task_id=task_id,
+                )
+            except Exception as exc:
+                logger.warning("Failed to credit mission MP reward in VoicePracticeTable: %s", exc)
+
         return {
             "state": state,
             "manifest": manifest,
             "cleanup_ok": cleanup_ok,
             "cleanup_note": cleanup_note,
             "points_earned": marks,
+            "mp_rewarded": mp_rewarded,
         }
 
     def skip_task(

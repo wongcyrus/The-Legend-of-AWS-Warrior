@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#182e30">
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261210-mission-feedback-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261211-ux-rewards-1">
   <script type="importmap">
     {
       "imports": {
@@ -44,10 +44,19 @@
   <div id="combat-feedback" aria-hidden="true"></div>
   <div id="cloud-art-title" role="status" aria-live="polite"></div>
   <div id="mission-result-banner" class="mission-result-banner" role="status" aria-live="polite" hidden>
-    <span id="mission-result-badge"></span>
+    <div class="mission-result-lead">
+      <span id="mission-result-badge"></span>
+      <span id="mission-result-timer" class="mission-result-timer" hidden></span>
+    </div>
     <div class="mission-result-copy">
       <strong id="mission-result-title"></strong>
       <span id="mission-result-detail"></span>
+    </div>
+    <div class="mission-result-actions">
+      <button id="mission-result-notify" type="button" class="mission-banner-btn is-secondary" hidden>Notify me</button>
+      <button id="mission-result-open" type="button" class="mission-banner-btn" hidden>Open details</button>
+      <a id="mission-result-link" class="mission-banner-btn is-secondary" target="_blank" rel="noopener noreferrer" hidden>View log</a>
+      <button id="mission-result-close" type="button" class="mission-banner-close" aria-label="Dismiss grading notification">&times;</button>
     </div>
   </div>
   <aside class="v2-ui quest-card" aria-label="Current AWS mission">
@@ -59,6 +68,7 @@
     <div class="quest-actions">
       <button id="instructions-button" type="button" aria-haspopup="dialog" hidden>Mission details</button>
       <button id="conversation-button" type="button" aria-haspopup="dialog" hidden>Read conversation</button>
+      <button id="last-result-pill" type="button" class="last-result-pill" hidden></button>
     </div>
     <p id="status" role="status" aria-live="polite">Set your API key to connect chat and quest grading. You can explore without a key.</p>
     <a id="result-link" target="_blank" rel="noopener noreferrer" hidden>View test log</a>
@@ -100,7 +110,15 @@
     <div id="loading-actions" hidden><button id="reload-button" type="button">Try again</button><a href="/playground">Open Tasks</a></div>
   </section>
   <dialog id="task-dialog" class="v2-ui task-dialog" aria-labelledby="task-title">
-    <span id="reader-kind" class="eyebrow">AWS TASK INSTRUCTIONS</span>
+    <div class="task-dialog-header">
+      <span id="reader-kind" class="eyebrow">AWS TASK INSTRUCTIONS</span>
+      <div class="task-font-controls" role="group" aria-label="Task text size">
+        <button id="task-font-dec" type="button" aria-label="Decrease task text size" title="Smaller task text">A&minus;</button>
+        <span id="task-font-readout" class="task-font-readout" aria-live="polite">100%</span>
+        <button id="task-font-inc" type="button" aria-label="Increase task text size" title="Larger task text">A+</button>
+        <button id="task-font-reset" type="button" aria-label="Reset task text size" title="Reset task text size">Reset</button>
+      </div>
+    </div>
     <h2 id="task-title"></h2>
     <div id="task-check-banner" class="task-check-banner" role="alert" hidden>
       <p id="task-check-message"></p>
@@ -188,7 +206,7 @@
     <div id="manual-content" class="combat-manual-content" tabindex="0" role="region" aria-label="Combat instructions and power tables">
       <p>The game pauses while this manual is open. Complete AWS tasks in your account, then defeat a monster to grade your work. Magic kills use the same grading rules as melee kills.</p>
       <h3>How to play &amp; quest loop</h3>
-      <p>1. Set your API key using Set Key in the top bar (or explore freely without a key). 2. Approach any guide with a golden marker (Cloudhaven Keeper, Highland Knight, Sunspire Guardian, or Vault Construct) and press G to receive an AWS task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building and unlocks cosmetic weapon finishes.</p>
+      <p>1. Set your API key using Set Key in the top bar (or explore freely without a key). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
       <h3>Controls</h3>
       <p>WASD: move and turn. Shift: run. Space: melee attack. X or Cast: unleash your selected cloud art. 3-7: toggle cloud arts. Each art has a fixed MP cost; there are no power levels. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Click weapon or shield icons to equip; 1 / 2 / 0 select Sword / Axe / Unarmed. G near a guide: get a task. Walk into a glowing gate at a road end to travel automatically. You can also click the interactive action chips in the bottom control bar.</p>
       <h3>All weapons</h3>
@@ -224,7 +242,7 @@
         <tr><th scope="row">Global Deployment / 全域部署</th><td>All 5 Arts: [3]+[4]+[5]+[6]+[7]<br>(50% chance)</td><td><button type="button" class="manual-service-link" data-aws-service="globalaccelerator"><img src="./v2/assets/aws/globalaccelerator.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Global Infrastructure</button></td><td>Summons four giant Cloud Avatars (6x player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone. Unleashes three expanding execution waves that defeat ordinary monsters and bosses on contact.</td></tr>
         <tr><th scope="row">Hyperscale Rumbling / 地鳴・超大規模踏境</th><td>All 5 Arts: [3]+[4]+[5]+[6]+[7]<br>(50% chance)</td><td><button type="button" class="manual-service-link" data-aws-service="ec2"><img src="./v2/assets/aws/ec2.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Hyperscale Infrastructure</button></td><td>Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a ring of 7.5x crimson Colossal Titans marching outward across the 128-unit radius in clouds of scalding steam and molten footsteps. Unleashes three expanding execution waves that defeat all enemies on contact.</td></tr>
       </tbody></table></div>
-      <p>MP comes only from passed voice activities: 60-74 earns 5 MP, 75-89 earns 10 MP, and 90-100 earns 15 MP, credited up to the 100 MP capacity. Each activity rewards once. Reading, repeated passes, kills, waiting and missions never replenish MP. Dialogs, loading, travel and death block casting.</p>
+      <p>MP comes from passed voice activities (60-74 earns 5 MP, 75-89 earns 10 MP, and 90-100 earns 15 MP) and passed AWS missions (+20 MP once per mission), credited up to the 100 MP capacity. Each activity or mission rewards MP once. Reading, repeated passes, kills, and waiting never replenish MP. Dialogs, loading, travel and death block casting.</p>
       <h3>Shields &amp; Perfect Parry</h3>
       <p id="manual-shields"></p>
       <h3>World regions, dynamic events &amp; bestiary</h3>
@@ -234,6 +252,6 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261210-mission-feedback-1" type="module"></script>
+  <script src="./v2/main.js?v=20261211-ux-rewards-1" type="module"></script>
 </body>
 </html>

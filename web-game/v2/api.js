@@ -296,6 +296,8 @@ export class GameApi {
       isSuccess: data.status === "COMPLETED",
       logUrl: data.report_url || "",
       message: data.message || "",
+      mpRewarded: Number(data.mp_rewarded) || 0,
+      pointsEarned: Number(data.points_earned) || 0,
     }));
     this.grading = pending
       .then(result => {

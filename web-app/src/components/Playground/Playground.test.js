@@ -87,3 +87,63 @@ test('loads Python stateful tasks with metadata filters and clears spinner on WS
   await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
   expect(await screen.findByText('Stateful WebSocket error.')).toBeInTheDocument();
 });
+
+test('renders copyable AWS resource chips and task-only font size controls', async () => {
+  localStorage.setItem('api_key', 'example-key');
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  global.fetch.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      backends: [{ id: 'python', wsPath: '/ws', sources: [{ id: 'sample', label: 'AWS Sample Pack' }] }],
+      defaultBackend: 'python',
+      defaultSource: 'sample',
+    }),
+  });
+  class FakeWebSocket {
+    constructor() { setTimeout(() => this.onopen?.(), 0); }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      setTimeout(() => {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'game_status',
+            request_id: frame.requestId,
+            data: {
+              status: 'TASK_LIST',
+              tasks: [
+                {
+                  name: '104_secretsmanager_beginner',
+                  task_id: '104_secretsmanager_beginner',
+                  title: 'Secrets Manager Challenge',
+                  instruction: 'Create secret `aws-game-demo-965-408` and set `SECRET_NAME`.',
+                },
+              ],
+            },
+          }),
+        });
+      }, 0);
+    }
+    close() {}
+  }
+  global.WebSocket = FakeWebSocket;
+
+  const { container } = render(<Playground wsUrl="wss://example.com/ws" />);
+  const toggle = await screen.findByRole('button', { name: 'Select a Task' });
+  await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByText('Secrets Manager Challenge'));
+
+  const copyBtn = await screen.findByRole('button', { name: 'Copy aws-game-demo-965-408' });
+  fireEvent.click(copyBtn);
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith('aws-game-demo-965-408'));
+
+  const incBtn = screen.getByRole('button', { name: 'Increase task text size' });
+  fireEvent.click(incBtn);
+  expect(screen.getByText('113%')).toBeInTheDocument();
+  expect(localStorage.getItem('aws-warrior:v2:task-font-size')).toBe('18');
+  expect(container.querySelector('.task-markdown').style.getPropertyValue('--task-font-size')).toBe('18px');
+});

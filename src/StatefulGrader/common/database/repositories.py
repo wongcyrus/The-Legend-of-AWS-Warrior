@@ -1,6 +1,7 @@
 """DynamoDB repositories bridging AWS Warrior tables and stateful game tables."""
 from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
 import logging
 import os
 import time
@@ -140,6 +141,102 @@ class PassedTestRepository:
             if code == "ConditionalCheckFailedException":
                 return
             raise
+
+
+class VoiceWalletRewardRepository:
+    """Credits server-authoritative Cloud Arts MP into VoicePracticeTable once per passed AWS mission."""
+
+    MAX_BALANCE = 100
+    MISSION_MP_REWARD = 20
+
+    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
+        self.table_name = table_name if table_name is not None else os.getenv("VOICE_TABLE", "").strip()
+        self._dynamodb = dynamodb
+        self._table = None
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.table_name)
+
+    @property
+    def table(self):
+        if self._table is None:
+            ddb = self._dynamodb or _default_dynamodb_resource()
+            self._table = ddb.Table(self.table_name)
+        return self._table
+
+    @staticmethod
+    def owner_id(email: str) -> str:
+        return hashlib.sha256(email.encode("utf-8")).hexdigest()
+
+    def credit_mission_mp(
+        self,
+        *,
+        email: str,
+        game: str,
+        task_id: str,
+        amount: int = MISSION_MP_REWARD,
+    ) -> int:
+        """Idempotently credit MP into VoicePracticeTable WALLET once per passed task. Returns credited MP."""
+        if not self.is_configured or not email or amount <= 0:
+            return 0
+        pk = f"PLAYER#{self.owner_id(email)}"
+        marker_sk = f"AWS_TASK_REWARD#{game}#{task_id}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        try:
+            self.table.put_item(
+                Item={
+                    "PK": pk,
+                    "SK": marker_sk,
+                    "game": game,
+                    "task_id": task_id,
+                    "reward": int(amount),
+                    "awardedAt": now_iso,
+                },
+                ConditionExpression="attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return 0
+            raise
+
+        # Update WALLET item with optimistic concurrency retry (matching VoicePractice/economy.mjs schema)
+        for _ in range(3):
+            resp = self.table.get_item(Key={"PK": pk, "SK": "WALLET"})
+            before = _to_plain_python(resp.get("Item") or {})
+            balance = int(before.get("balance", 0))
+            earned = int(before.get("earned", 0))
+            spent = int(before.get("spent", 0))
+            revision = int(before.get("revision", 0))
+            credited = min(int(amount), max(0, self.MAX_BALANCE - balance))
+            updated_item = {
+                **before,
+                "PK": pk,
+                "SK": "WALLET",
+                "balance": balance + credited,
+                "max": self.MAX_BALANCE,
+                "earned": earned + credited,
+                "spent": spent,
+                "revision": revision + 1,
+            }
+            try:
+                if before:
+                    self.table.put_item(
+                        Item=updated_item,
+                        ConditionExpression="revision = :prev",
+                        ExpressionAttributeValues={":prev": revision},
+                    )
+                else:
+                    self.table.put_item(
+                        Item=updated_item,
+                        ConditionExpression="attribute_not_exists(PK)",
+                    )
+                return credited
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    continue
+                raise
+        return 0
 
 
 class FailedTestRepository:

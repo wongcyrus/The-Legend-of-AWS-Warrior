@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { Dropdown } from "react-bootstrap";
 import Aws from "../../lib/Aws";
-import { renderMarkdown } from "../../lib/markdown";
+import { renderMarkdown, handleMarkdownCopyClick } from "../../lib/markdown";
 import { wsUrl, statefulGameId } from "../../Constant";
 import Spinner from "react-bootstrap/Spinner";
 
@@ -21,8 +21,21 @@ class Playground extends Component {
       archetypeFilter: "ALL",
       difficultyFilter: "ALL",
       serviceFilter: "ALL",
+      taskFontSize: this._loadTaskFontSize(),
     };
   }
+
+  _loadTaskFontSize = () => {
+    const raw = Number(localStorage.getItem("aws-warrior:v2:task-font-size"));
+    if (Number.isFinite(raw) && raw >= 12 && raw <= 28) return raw;
+    return 16;
+  };
+
+  _setTaskFontSize = (next) => {
+    const clamped = Math.max(12, Math.min(28, Math.round(next)));
+    localStorage.setItem("aws-warrior:v2:task-font-size", String(clamped));
+    this.setState({ taskFontSize: clamped });
+  };
 
   _resolvedWsUrl = () => {
     if (this.props.wsUrl) return this.props.wsUrl;
@@ -452,9 +465,45 @@ class Playground extends Component {
               </div>
             )}
             <div>
-              <strong>Instruction:</strong>
+              <div className="task-instruction-toolbar">
+                <strong>Instruction:</strong>
+                <div className="task-font-controls" role="group" aria-label="Task instruction text size">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    aria-label="Decrease task text size"
+                    disabled={this.state.taskFontSize <= 12}
+                    onClick={() => this._setTaskFontSize(this.state.taskFontSize - 2)}
+                  >
+                    A-
+                  </button>
+                  <span className="task-font-readout" aria-live="polite">
+                    {Math.round((this.state.taskFontSize / 16) * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    aria-label="Increase task text size"
+                    disabled={this.state.taskFontSize >= 28}
+                    onClick={() => this._setTaskFontSize(this.state.taskFontSize + 2)}
+                  >
+                    A+
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    aria-label="Reset task text size"
+                    disabled={this.state.taskFontSize === 16}
+                    onClick={() => this._setTaskFontSize(16)}
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
               <div
                 className="task-markdown"
+                style={{ "--task-font-size": `${this.state.taskFontSize}px` }}
+                onClick={handleMarkdownCopyClick}
                 dangerouslySetInnerHTML={{
                   __html: renderMarkdown(selectedItemDetails.instruction),
                 }}

@@ -128,6 +128,20 @@ class _MemoryFailedRepo:
         self.failures.append(kwargs)
 
 
+class _MemoryWalletRepo:
+    is_configured = True
+
+    def __init__(self):
+        self.credits = []
+
+    def credit_mission_mp(self, *, email: str, game: str, task_id: str, amount: int = 20) -> int:
+        key = (email, game, task_id)
+        if key in self.credits:
+            return 0
+        self.credits.append(key)
+        return amount
+
+
 class _MemoryGameSourceRepo:
     def get(self, _game: str):
         return None
@@ -175,11 +189,13 @@ def test_two_turn_rpg_talk_setup_check_fail_then_pass(tmp_path: Path, monkeypatc
 
     passed_repo = _MemoryPassedRepo()
     failed_repo = _MemoryFailedRepo()
+    wallet_repo = _MemoryWalletRepo()
     svc = TaskService(
         task_repo=_MemoryTaskRepo(),
         game_source_repo=_MemoryGameSourceRepo(),
         passed_repo=passed_repo,
         failed_repo=failed_repo,
+        wallet_repo=wallet_repo,
         test_runner=FakeRunner(),
     )
     creds = StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1")
@@ -240,9 +256,11 @@ def test_two_turn_rpg_talk_setup_check_fail_then_pass(tmp_path: Path, monkeypatc
         send_ws=send_ws,
     )
     assert turn2_pass["status"] == "COMPLETED"
+    assert turn2_pass["mp_rewarded"] == 20
     assert executed_phases == ["setup", "ready", "check", "check", "cleanup"]
     assert len(passed_repo.passes) == 1
     assert passed_repo.passes[0]["test_name"] == "stateful:game01:101_vpc"
+    assert wallet_repo.credits == [("alice@example.com", "game01", "101_vpc")]
 
 
 def test_ws_handler_forwards_intent_and_start_talk_resumes_check_phase(tmp_path: Path, monkeypatch):

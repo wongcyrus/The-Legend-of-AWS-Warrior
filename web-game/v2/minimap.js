@@ -31,10 +31,10 @@ export function drawMinimap(ctx, map, markers, player, outage = null) {
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(...point(outage.x, outage.z), Math.max(5, outage.radius * scale), 0, Math.PI * 2); ctx.stroke();
   }
-  ctx.fillStyle = "#ffda88";
   markers.forEach(marker => {
     if (!marker.visible) return;
     const guide = marker.userData.guide._position;
+    ctx.fillStyle = marker.userData.visited ? "#6ce39a" : "#ffda88";
     ctx.beginPath(); ctx.arc(...point(guide.x, guide.z), 2.5, 0, Math.PI * 2); ctx.fill();
   });
   ctx.fillStyle = "#ffffff";
