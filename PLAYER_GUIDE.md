@@ -6,17 +6,20 @@ Welcome to **The Legend of AWS Warrior V2**, an interactive 3D RPG adventure whe
 
 ## 1. Quick Start & Core Quest Loop
 
-1. **Explore or Connect Your API Key**:
+1. **Explore or Connect Your Key & AWS Account**:
    - You can freely explore all four maps, fight monsters, test weapons/shields, and read AWS service plaques without an API key.
-   - To receive graded AWS missions, earn MP from Voice Practice, and save checkpoints to the cloud, click **Set Key** in the top navigation bar and enter your student API key.
-2. **Receive an AWS Mission (`E`)**:
-   - Approach any NPC Guide marked with a floating golden octahedron and ground ring (also shown as golden dots on your minimap) and press **`E`** (or click **`E Get task`** on the bottom control bar).
-   - Read the generated task instructions in the scrollable **AWS Task Instructions** window. You can reopen the instructions at any time from the **Mission details** button on the right-hand quest card.
+   - If you do not have a saved key yet, **Account & Keys** opens automatically when the world loads. Enter your student API key, click **Save** (choosing your **Lab Pack** if prompted), and paste your **4-hour AWS Academy Learner Lab credentials** (you can reopen **Account & Keys** anytime from the top navigation bar or the status pill next to it).
+   - A live status pill next to **Account & Keys** monitors your AWS credentials and displays your estimated remaining session time (or alerts you with an **AWS KEY EXPIRED** banner when it is time to paste fresh credentials from AWS Academy Learner Lab).
+2. **Receive an AWS Mission (`G`)**:
+   - Approach any NPC Guide marked with a glowing **golden marker** (shown as golden dots on your minimap) and press **`G`** (or click **`G Get task`** on the bottom control bar). Guides whose missions you already completed turn **emerald green**, and your quest card suggests an active golden guide in the world so you never have to stay at one spot.
+   - Read the task instructions in the scrollable **AWS Task Instructions** window, featuring highlighted AWS resource **Copy** buttons and task-only text sizing (`A−`, `100%`, `A+`, `Reset`). You can reopen the instructions anytime from **Mission details** on the quest card.
 3. **Build in AWS & Defeat a Monster to Grade**:
-   - Complete the required infrastructure configuration in your AWS Academy Learner Lab account.
-   - Return to the game and **defeat any monster** (using melee weapons or Cloud Arts) to trigger automated NUnit grading in AWS Lambda.
-   - **Passed validation**: Repairs one of the six buildings in Cloudhaven Village, saves your marks, and unlocks cosmetic weapon finishes.
-   - **Failed validation**: Check the test log link on the quest card, adjust your AWS resources, and defeat another monster to retry.
+   - Complete the required AWS setup, modification, or debugging task in your AWS Academy Learner Lab account.
+   - Return to the game and **defeat any monster** (using melee weapons or Cloud Arts) to trigger automated Python (`pytest`) grading in AWS Lambda. Background grading shows a live elapsed timer in the top-center banner and can optionally send a desktop notification when finished.
+   - **Passed validation**: Awards **`+20 MP`** (server-backed, up to 100 MP cap), **`+20 Max HP`** (up to 300), **`+5 Power`** (up to 150), **`+100 XP`**, full HP restore, repairs one village building, saves your marks, and unlocks cosmetic weapon finishes.
+   - **Failed validation**: Reopens the mission dialog with a direct S3 **Test Report** viewer inside the game (`#report-dialog`—no extra tab needed). Fix your AWS resources and defeat another monster to retry, or use **Reset task** / **Skip task** if needed.
+4. **Track Progress in `My Marks`**:
+   - Click **`My Marks`** in the top navigation bar to switch between your **AWS Labs** marks (scoped to your active Lab Pack, with one-click in-game S3 reports) and your **Voice Scores** (with instant search and status filters), all inside the game without opening new browser tabs.
 
 ---
 
@@ -36,7 +39,7 @@ You can use keyboard/mouse shortcuts or click the interactive action chips in th
 | **`Q`** *(or click `Q Dodge`)* | Dodge Roll | Dash backward (or toward held movement key) with brief invulnerability |
 | **`3` `4` `5` `6` `7`** | Toggle Cloud Arts | Toggles selection of the 5 Cloud Arts in your HUD |
 | **`X`** *(or click `Cast` / `X Magic`)* | Cast Cloud Arts | Unleashes all currently selected Cloud Arts |
-| **`E`** *(or click `E Get task`)* | Talk to Guide / View Task | Requests a quest near a golden guide marker, or reopens active instructions |
+| **`G`** *(or click `G Get task`)* | Talk to Guide / View Task | Requests a quest near a golden guide marker, or reopens active instructions |
 | **`F`** *(or click `F Open chest`)* | Open Hidden Cache | Opens a nearby glowing treasure chest in Cloudlands Village |
 | **Walk into Gate** *(or press `T`)* | Region Travel | Teleports between Cloudlands Village and the three outer realms |
 | **`Mouse Scroll`** | Camera Zoom | Smoothly zooms the 3D camera in or out |
@@ -64,7 +67,7 @@ You begin with a **Round Shield** equipped (`Shield_Round`, `Shield_Round_2`, `S
 
 ## 4. Cloud Arts, Elemental Synergies & Global Deployment
 
-Earn **MP** (up to 100 MP) by passing graded **Voice Practice** activities on AWS service discovery signs. Select one or more Cloud Arts using keys **`3`–`7`** or clicking their buttons, then press **`X`** to cast.
+Earn **MP** (up to 100 MP) by passing **AWS Missions** (`+20 MP` once per mission) or graded **Voice Practice** activities (`5–30 MP` on AWS service discovery signs). Select one or more Cloud Arts using keys **`3`–`7`** or clicking their buttons, then press **`X`** to cast.
 
 | Key | Cloud Art | AWS Theme | Cost / Cooldown | Effect |
 |---:|---|---|---|---|
@@ -109,22 +112,17 @@ Select **all 5 Cloud Arts (`3`–`7`)** to transform the cast button into **全�
 
 ---
 
-## 5. World Regions, Guides, Dynamic Events & Bestiary
+## 5. World Regions, Guides & Bestiary
 
-### Four Regions & NPC Guides
-Each region features its own distinct **NPC Guide character**, environmental modifiers, and AWS service discoveries (302 total across the world):
+### Four Regions & 13 NPC Guides
+Each realm features distinct **NPC Guide characters** across **13 guide spots**, passive environmental modifiers, and AWS service discoveries (302 total across the world). Active guides display a **golden marker**; completed guides turn **emerald green**:
 
-| Region | NPC Guide Character | Environmental Modifier | Boss / Super Monster |
+| Region | NPC Guide Characters | Environmental Modifier | Boss / Super Monster |
 |---|---|---|---|
-| **Cloudlands Village** | **Village Keeper** (`peasant_girl.fbx`), **Forest Watcher** (`KnightCharacter.glb`), **Lake Guardian** (`castle_guard_01.fbx`), **Ruins Scholar** (`RobotExpressive.glb`) | Safe central village hub + 3 hidden cosmetic caches | **Crystal Warden** *(northeast of Crystal Ruins)* |
-| **Frostpeak Highlands** *(Northwest Gate)* | **Mountain Ranger** *(Highland Knight — `KnightCharacter.glb`)* | **Highland Tailwind**: `+12%` movement speed in the northern highlands (`z < 0`) | **Frostpeak Titan** *(Glacial Shockwave + 2.5s Frost Slow)* |
-| **Sunspire Desert** *(Northeast Gate)* | **Desert Wayfinder** *(Sunspire Guardian — `castle_guard_01.fbx`)* | **Sunspire Oasis**: `+2 HP/s` regeneration near the central oasis (`(45, -35)`) | **Sunspire Overlord** *(3-Way Fan Spike Volley)* |
-| **Forgotten Vault** *(South Gate)* | **Vault Scholar** *(Vault Construct — `RobotExpressive.glb`)* | **Compute Overclock**: `+15%` melee attack speed in the central chamber | **Vault Nightlord** *(Shadow Step teleport ambush)* |
-
-### Dynamic World Events: AZ Outage Alerts
-Every `75 seconds`, an **Availability Zone Outage Alert** can trigger on your current map, highlighted by a pulsing amber ring on your **minimap** and a status prompt in your HUD:
-- Defeat **2 monsters** near the outage zone within **45 seconds** to restore the Availability Zone.
-- Restoring an AZ immediately heals **`+20 HP`** and grants a **High Availability Surge** (`+20%` movement speed and `+20%` attack speed for `20 seconds`).
+| **Cloudlands Village** | **4 Village Guides** (`peasant_girl.fbx`, `KnightCharacter.glb`, `castle_guard_01.fbx`, `RobotExpressive.glb`) | Safe central village hub + 3 hidden cosmetic caches | **Crystal Warden** *(northeast of Crystal Ruins)* |
+| **Frostpeak Highlands** *(Northwest Gate)* | **3 Highland Rangers** *(Knight / Guard / Scholar)* | **Highland Tailwind**: `+20%` movement speed in the northern highlands (`z < 0`) | **Frostpeak Titan** *(Glacial Shockwave + 2.5s Frost Slow)* |
+| **Sunspire Desert** *(Northeast Gate)* | **3 Desert Wayfinders** *(Knight / Guard / Keeper)* | **Sunspire Oasis**: `+4 HP/s` regeneration near the central oasis (`(45, -35)`) | **Sunspire Overlord** *(3-Way Fan Spike Volley)* |
+| **Forgotten Vault** *(South Gate)* | **3 Vault Scholars** *(Construct / Knight / Guard)* | **Compute Overclock**: `+20%` melee attack speed in the central chamber | **Vault Nightlord** *(Shadow Step teleport ambush)* |
 
 ### 16-Monster Bestiary
 Across the four maps, you will battle **16 animated creature species** from the Quaternius CC0 collection:

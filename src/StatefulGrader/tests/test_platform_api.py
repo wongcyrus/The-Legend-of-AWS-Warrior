@@ -272,6 +272,84 @@ def test_keytest_and_aws_account_registration_rules():
     assert json.loads(r_share["body"]) == "Your AWS account is 111122223333 and not allowed to share aws account."
 
 
+def test_aws_account_status_missing_valid_expired_and_invalid_key():
+    from datetime import datetime, timedelta, timezone
+
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
+    accounts = _MemoryTable(pk="User")
+    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup, "AwsAccountTable": accounts})
+    apigw = _FakeApiGw()
+
+    # 1. Invalid API key -> 401
+    r_bad_key = handle_aws_account(
+        {"headers": {"x-api-key": "unknown"}, "queryStringParameters": {"action": "status"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_bad_key["statusCode"] == 401
+
+    # 2. Missing stored AWS credentials -> status=missing
+    r_missing = handle_aws_account(
+        {"headers": {"x-api-key": "k-alice"}, "queryStringParameters": {"action": "status"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_missing["statusCode"] == 200
+    body_missing = json.loads(r_missing["body"])
+    assert body_missing["status"] == "missing"
+    assert body_missing["labDurationSeconds"] == 14400
+
+    # 3. Valid temporary ASIA... credentials saved 1 hour ago -> ~3h left
+    saved_1h_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y%m%d%H%M%S")
+    accounts.put_item(
+        Item={
+            "User": "alice@example.com",
+            "AwsAccountNumber": "111122223333",
+            "AccessKeyId": "ASIAEXAMPLEKEY1234",
+            "SecretAccessKey": "SK1",
+            "SessionToken": "ST1",
+            "Time": saved_1h_ago,
+        }
+    )
+    r_valid = handle_aws_account(
+        {"headers": {"x-api-key": "k-alice"}, "queryStringParameters": {"action": "status"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=lambda *_: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_valid["statusCode"] == 200
+    body_valid = json.loads(r_valid["body"])
+    assert body_valid["status"] == "valid"
+    assert body_valid["accountId"] == "111122223333"
+    assert body_valid["isTemporary"] is True
+    assert 10700 <= body_valid["estimatedRemainingSeconds"] <= 10850
+    assert body_valid["savedAt"].endswith("Z")
+
+    # 4. Expired credentials -> ClientError yields status=expired & 0 remaining
+    def _expired(*_):
+        raise ClientError({"Error": {"Code": "ExpiredToken", "Message": "security token expired"}}, "GetCallerIdentity")
+
+    r_exp = handle_aws_account(
+        {"headers": {"x-api-key": "k-alice"}, "queryStringParameters": {"action": "status"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=_expired,
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_exp["statusCode"] == 200
+    body_exp = json.loads(r_exp["body"])
+    assert body_exp["status"] == "expired"
+    assert body_exp["estimatedRemainingSeconds"] == 0
+    assert body_exp["errorCode"] == "ExpiredToken"
+
+
 def test_marks_and_reset_marks_full_lifecycle():
     lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
     passed = _MemoryTable(

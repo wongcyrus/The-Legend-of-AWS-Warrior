@@ -8,6 +8,8 @@ import {
   filterMarksBySource,
   saveAwsCredentials,
   fetchMarksData,
+  fetchAwsAccountStatus,
+  formatRemainingTime,
   resetStudentMarks,
   safeHttpUrl,
 } from '../v2/account-api.js';
@@ -171,8 +173,7 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     'marks-panel-voice': makeEl({ hidden: true }),
     'marks-status': makeEl(),
     'marks-summary': makeEl(),
-    'marks-source-wrap': makeEl(),
-    'marks-source-select': makeEl(),
+    'marks-pack-label': makeEl({ hidden: true }),
     'marks-last-failed': makeEl(),
     'marks-last-failed-text': makeEl(),
     'marks-last-failed-log': makeEl(),
@@ -198,6 +199,14 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     'report-dialog-title': makeEl(),
     'report-status': makeEl({ hidden: true }),
     'report-frame': makeEl(),
+    'aws-session-pill': makeEl({ hidden: true }),
+    'mission-result-banner': makeEl({ hidden: true }),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-result-notify': makeEl(),
+    'mission-result-open': makeEl({ hidden: true }),
+    'mission-result-link': makeEl({ hidden: true }),
   };
 
   const document = {
@@ -232,6 +241,14 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
       ],
       lastFailed: { test: 'stateful:sample:002_s3', time: '2026-12-11', logUrl: 'https://s3.example/f.html' },
     }),
+    fetchAwsAccountStatus: async () => ({
+      status: 'valid',
+      accountId: '123456789012',
+      isTemporary: true,
+      estimatedRemainingSeconds: 12600,
+      checkedAtMs: Date.now(),
+    }),
+    formatRemainingTime,
     fetchVoiceMarksData: async () => {
       voiceFetchCalls++;
       return {
@@ -294,6 +311,9 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
       return srcs;
     },
     updateKeyButtonState: Game.prototype.updateKeyButtonState,
+    getRemainingAwsSessionSeconds: Game.prototype.getRemainingAwsSessionSeconds,
+    renderAwsSessionStatus: Game.prototype.renderAwsSessionStatus,
+    checkAwsCredentialStatus: Game.prototype.checkAwsCredentialStatus,
     selectMarksTab: Game.prototype.selectMarksTab,
     loadInGameMarks: Game.prototype.loadInGameMarks,
     renderInGameMarks: Game.prototype.renderInGameMarks,
@@ -334,23 +354,25 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
   assert.equal(els['aws-credentials'].value, '');
   assert.equal(keyDialog.open, false);
 
-  // 4. My Marks defaults to AWS Labs ("ALL" Lab Packs) and supports clicking report links inside #report-dialog
+  // 4. My Marks scopes AWS Labs strictly to active Lab Pack (game01), with 4 columns and no "All Lab Packs"
   await Game.prototype.openMarksDialog.call(game);
   assert.equal(els['marks-dialog'].open, true);
-  assert.equal(els['marks-source-select'].value, 'ALL');
-  assert.match(els['marks-summary'].textContent, /2 passed · 65 total marks/);
-  assert.equal(els['marks-last-failed'].hidden, false);
-  assert.equal(els['marks-passed-body'].children.length, 2);
+  assert.equal(els['marks-pack-label'].hidden, false);
+  assert.equal(els['marks-pack-label'].textContent, 'Lab Pack: AWS Fundamentals (game01)');
+  assert.match(els['marks-summary'].textContent, /1 passed · 40 total marks/);
+  assert.equal(els['marks-last-failed'].hidden, true);
+  assert.equal(els['marks-passed-body'].children.length, 1);
+  assert.equal(els['marks-passed-body'].children[0].children.length, 4);
   assert.equal(els['marks-reset'].hidden, false);
 
-  // Clicking a table row's S3 report opens in-game #report-dialog without opening a new tab
-  const firstRowReportLink = els['marks-passed-body'].children[0].children[4].children[0];
+  // Clicking the row's S3 report opens in-game #report-dialog without opening a new tab
+  const firstRowReportLink = els['marks-passed-body'].children[0].children[3].children[0];
   assert.equal(firstRowReportLink.target, undefined);
   let prevented = false;
   firstRowReportLink.onclick({ preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
   assert.equal(els['report-dialog'].open, true);
-  assert.equal(els['report-frame'].src, 'https://s3.example/p.html');
+  assert.equal(els['report-frame'].src, 'https://s3.example/g1.html');
 
   // Unsafe javascript: report URLs are rejected
   assert.equal(Game.prototype.openReportDialog.call(game, 'javascript:alert(1)', 'Bad'), false);
@@ -391,6 +413,10 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.match(gameV2Html, /id="key-button"[^>]*>Account &amp; Keys</);
   assert.match(gameV2Html, /id="sound-button"[^>]*>Sound: On</);
   assert.match(gameV2Html, /id="marks-dialog"/);
+  assert.match(gameV2Html, /id="aws-session-pill"/);
+  assert.match(gameV2Html, /id="marks-pack-label"/);
+  assert.doesNotMatch(gameV2Html, /id="marks-source-select"/);
+  assert.doesNotMatch(gameV2Html, /All Lab Packs/);
   assert.match(gameV2Html, /id="marks-tab-aws"/);
   assert.match(gameV2Html, /id="marks-tab-voice"/);
   assert.match(gameV2Html, /id="report-dialog"[^>]*closedby="any"/);
@@ -415,6 +441,111 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.match(styleCss, /\.task-dialog\[open\]\s*\{[^}]*overflow:\s*hidden/);
   assert.match(styleCss, /\.report-dialog\[open\]\s*\{[^}]*overflow:\s*hidden/);
   assert.match(styleCss, /@container\s*\(width < 700px\)/);
+});
+
+test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and show time remaining', async () => {
+  assert.equal(formatRemainingTime(12600), '3h 30m');
+  assert.equal(formatRemainingTime(900), '15m');
+  assert.equal(formatRemainingTime(30), '<1m');
+  assert.equal(formatRemainingTime(0), '0m');
+
+  const validRes = await fetchAwsAccountStatus({
+    baseUrl: 'https://example.com/Prod/',
+    apiKey: 'k1',
+    fetcher: async url => {
+      assert.equal(new URL(url).searchParams.get('action'), 'status');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'valid',
+          accountId: '111122223333',
+          isTemporary: true,
+          estimatedRemainingSeconds: 12600,
+        }),
+      };
+    },
+  });
+  assert.equal(validRes.status, 'valid');
+  assert.equal(validRes.estimatedRemainingSeconds, 12600);
+
+  const local = storage({ api_key: 'k1' });
+  const makeEl = (extra = {}) => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      textContent: '',
+      title: '',
+      classList: {
+        add(...n) { n.forEach(x => classes.add(x)); },
+        remove(...n) { n.forEach(x => classes.delete(x)); },
+        contains(x) { return classes.has(x); },
+      },
+      ...extra,
+    };
+  };
+  const els = {
+    'aws-session-pill': makeEl(),
+    'aws-credentials-status': makeEl(),
+    'key-dialog': { open: false },
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-result-notify': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
+  };
+  let mockStatus = { status: 'valid', accountId: '111122223333', isTemporary: true, estimatedRemainingSeconds: 12600, checkedAtMs: Date.now() };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: local,
+    document: { getElementById: id => els[id] || null },
+    baseUrl: 'https://example.com/Prod/',
+    fetchAwsAccountStatus: async () => mockStatus,
+    formatRemainingTime,
+    setInterval: () => 0,
+  });
+
+  const statuses = [];
+  const game = {
+    api: { baseUrl: 'https://example.com/Prod/' },
+    status: msg => statuses.push(msg),
+    stopGradingClock: () => {},
+    getRemainingAwsSessionSeconds: Game.prototype.getRemainingAwsSessionSeconds,
+    renderAwsSessionStatus: Game.prototype.renderAwsSessionStatus,
+    showMissionBanner: Game.prototype.showMissionBanner,
+    checkAwsCredentialStatus: Game.prototype.checkAwsCredentialStatus,
+  };
+
+  // 1. Valid temporary credentials -> emerald pill with ~3h 30m
+  await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
+  assert.equal(els['aws-session-pill'].hidden, false);
+  assert.equal(els['aws-session-pill'].classList.contains('is-valid'), true);
+  assert.equal(els['aws-session-pill'].textContent, 'AWS: ~3h 30m');
+  assert.equal(els['mission-result-banner'].hidden, true);
+
+  // 2. Expiring soon (15m) -> amber pill
+  mockStatus = { status: 'valid', accountId: '111122223333', isTemporary: true, estimatedRemainingSeconds: 900, checkedAtMs: Date.now() };
+  await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
+  assert.equal(els['aws-session-pill'].classList.contains('is-expiring'), true);
+  assert.equal(els['aws-session-pill'].textContent, 'AWS: ~15m left');
+
+  // 3. Expired -> red pill + alert banner with Update AWS Key button
+  mockStatus = { status: 'expired', accountId: '111122223333', isTemporary: true, estimatedRemainingSeconds: 0, checkedAtMs: Date.now() };
+  await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
+  assert.equal(els['aws-session-pill'].classList.contains('is-expired'), true);
+  assert.equal(els['aws-session-pill'].textContent, 'AWS Key Expired');
+  assert.equal(els['mission-result-banner'].hidden, false);
+  assert.equal(els['mission-result-badge'].textContent, 'AWS KEY EXPIRED');
+  assert.equal(els['mission-result-open'].textContent, 'Update AWS Key');
+  assert.match(statuses.at(-1), /expired/i);
+
+  // 4. Missing -> red Set AWS Key pill
+  mockStatus = { status: 'missing', accountId: '', isTemporary: false, estimatedRemainingSeconds: null, checkedAtMs: Date.now() };
+  await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
+  assert.equal(els['aws-session-pill'].classList.contains('is-missing'), true);
+  assert.equal(els['aws-session-pill'].textContent, 'Set AWS Key');
 });
 
 test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_key is absent and updateKeyButtonState reflects state', () => {

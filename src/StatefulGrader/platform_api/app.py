@@ -72,6 +72,26 @@ def _is_valid_email(email: Optional[str]) -> bool:
     return bool(email and _EMAIL_RE.match(email))
 
 
+AWS_ACADEMY_SESSION_SECONDS = 4 * 3600
+
+
+def _parse_saved_time_utc(raw_time: str) -> Optional[datetime]:
+    """Parse stored compact UTC timestamp (`yyyyMMddHHmmss`) or ISO-8601 into UTC datetime."""
+    text = str(raw_time or "").strip()
+    if len(text) == 14 and text.isdigit():
+        try:
+            return datetime.strptime(text, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    if text:
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
 def _format_record_time(raw_time: str) -> str:
     """Convert compact yyyyMMddHHmmss timestamp into ISO-8601 string matching C# DateTime JSON."""
     text = str(raw_time or "").strip()
@@ -312,6 +332,95 @@ def _default_get_aws_account_number(access_key: str, secret_key: str, session_to
     return str(resp["Account"])
 
 
+def _handle_aws_account_status(
+    *,
+    api_key: str,
+    dynamodb: Any = None,
+    apigw_client: Any = None,
+    get_account_number: Optional[Callable[[str, str, str], str]] = None,
+    aws_account_table_name: Optional[str] = None,
+    lookup_table_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inspect stored AWS Learner Lab credentials, verify live STS validity, and estimate time left."""
+    email = _resolve_email_from_api_key(
+        api_key,
+        dynamodb=dynamodb,
+        apigw_client=apigw_client,
+        lookup_table_name=lookup_table_name,
+    )
+    if not email:
+        return _json_response(401, "Invalid API key")
+    if not _is_valid_email(email):
+        return _json_response(400, "Invalid email")
+
+    ddb = dynamodb or boto3.resource("dynamodb")
+    table_name = aws_account_table_name or os.getenv("AWS_ACCOUNT_TABLE", "AwsAccountTable")
+    item = (ddb.Table(table_name).get_item(Key={"User": email}) or {}).get("Item") or {}
+    access_key = str(item.get("AccessKeyId") or "")
+    secret_key = str(item.get("SecretAccessKey") or "")
+    session_token = str(item.get("SessionToken") or "")
+    if not access_key or not secret_key or not session_token:
+        return _json_response(
+            200,
+            {
+                "status": "missing",
+                "email": email,
+                "accountId": "",
+                "isTemporary": False,
+                "savedAt": None,
+                "ageSeconds": None,
+                "estimatedRemainingSeconds": None,
+                "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+            },
+        )
+
+    stored_account = str(item.get("AwsAccountNumber") or "")
+    is_temporary = access_key.startswith("ASIA")
+    saved_dt = _parse_saved_time_utc(str(item.get("Time") or ""))
+    now_utc = datetime.now(timezone.utc)
+    age_seconds = max(0, int((now_utc - saved_dt).total_seconds())) if saved_dt else None
+    est_remaining = (
+        max(0, AWS_ACADEMY_SESSION_SECONDS - age_seconds)
+        if (is_temporary and age_seconds is not None)
+        else None
+    )
+    saved_at_iso = saved_dt.isoformat().replace("+00:00", "Z") if saved_dt else None
+
+    sts_fn = get_account_number or _default_get_aws_account_number
+    try:
+        verified_account = sts_fn(access_key, secret_key, session_token)
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "ExpiredToken")
+        return _json_response(
+            200,
+            {
+                "status": "expired",
+                "email": email,
+                "accountId": stored_account,
+                "isTemporary": is_temporary,
+                "savedAt": saved_at_iso,
+                "ageSeconds": age_seconds,
+                "estimatedRemainingSeconds": 0,
+                "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+                "errorCode": code,
+            },
+        )
+
+    return _json_response(
+        200,
+        {
+            "status": "valid",
+            "email": email,
+            "accountId": verified_account or stored_account,
+            "isTemporary": is_temporary,
+            "savedAt": saved_at_iso,
+            "ageSeconds": age_seconds,
+            "estimatedRemainingSeconds": est_remaining,
+            "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+        },
+    )
+
+
 def handle_aws_account(
     event: Dict[str, Any],
     *,
@@ -321,10 +430,20 @@ def handle_aws_account(
     aws_account_table_name: Optional[str] = None,
     lookup_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """GET /awsaccount -> verify student STS credentials and bind/update AwsAccountTable."""
+    """GET /awsaccount -> verify student STS credentials, bind AwsAccountTable, or report status."""
     api_key = _header(event, "x-api-key")
     if not api_key:
         return _json_response(200, "Options request")
+
+    if _query(event, "action").strip().lower() == "status":
+        return _handle_aws_account_status(
+            api_key=api_key,
+            dynamodb=dynamodb,
+            apigw_client=apigw_client,
+            get_account_number=get_account_number,
+            aws_account_table_name=aws_account_table_name,
+            lookup_table_name=lookup_table_name,
+        )
 
     access_key = _query(event, "aws_access_key")
     secret_key = _query(event, "aws_secret_access_key")

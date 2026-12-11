@@ -461,7 +461,7 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .danger-btn { border-color: #e06a56 !important; color: #ffd4c9 !important; background: rgba(130, 32, 24, 0.45) !important; }
 .danger-btn:hover:not(:disabled) { background: rgba(168, 42, 32, 0.72) !important; }
 .marks-dialog-actions { justify-content: space-between; }
-.marks-pack-tag { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #14333a; border: 1px solid #598178; color: #9be8d8; white-space: nowrap; }
+.marks-pack-tag { display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #14333a; border: 1px solid #598178; color: #9be8d8; white-space: nowrap; }
 .portal-nav { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 18px; }
 .portal-nav a { display: inline-flex; align-items: center; padding: 7px 13px; border-radius: 7px; border: 1px solid #74938b; background: #12292e; color: #f6efe0; text-decoration: none; font-size: 13px; font-weight: 600; margin-top: 0; }
 .portal-nav a:hover { background: #1f444c; border-color: #ffd381; }
@@ -478,3 +478,10 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .portal-task-box { margin-top: 12px; padding: 16px; border-radius: 8px; border: 1px solid #517970; background: #0e2226; }
 #key-button.needs-key { border-color: #ffd381; background: rgba(145, 92, 18, 0.72); color: #fff6de; box-shadow: 0 0 12px rgba(255, 211, 129, 0.4); }
 #key-button.needs-key:hover { background: rgba(180, 114, 22, 0.88); }
+.aws-session-pill { border-radius: 999px; font-size: 11px; font-weight: 700; padding: 6px 11px; white-space: nowrap; }
+.aws-session-pill.is-valid { color: #b7f7cf; border-color: rgba(108, 227, 154, 0.55); background: rgba(16, 56, 38, 0.85); }
+.aws-session-pill.is-valid:hover { background: rgba(24, 78, 52, 0.92); }
+.aws-session-pill.is-expiring { color: #ffe2a3; border-color: #ffb454; background: rgba(120, 68, 12, 0.88); }
+.aws-session-pill.is-expiring:hover { background: rgba(145, 84, 18, 0.94); }
+.aws-session-pill.is-expired, .aws-session-pill.is-missing { color: #ffe7e1; border-color: #ff8e72; background: rgba(145, 34, 24, 0.92); box-shadow: 0 0 12px rgba(255, 110, 88, 0.45); }
+.aws-session-pill.is-expired:hover, .aws-session-pill.is-missing:hover { background: rgba(176, 44, 32, 0.96); }

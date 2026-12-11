@@ -269,12 +269,12 @@ Tests AWS account configuration.
 
 ---
 
-## Stateful Grader & Multi-Backend Management (`src/StatefulGrader/scripts/`)
+## Stateful Grader & Lab Pack Management (`src/StatefulGrader/scripts/`)
 
-When the stack is deployed with `-c stateful=true`, manage Python rule packs and independent C#/Python backend toggles with:
+Manage Python rule packs and config toggles with:
 
 - **`src/StatefulGrader/scripts/upload_game_source.py`**: Packages an external rule repository (`conftest.py`, `helper/`, `tests/<game>/`) into `sources/<game>.zip`, uploads to `GameSourceBucket`, and registers it in `GameSourceTable` and `GraderConfigTable`.
-- **`src/StatefulGrader/scripts/manage_grader_config.py`**: Lists or updates `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#<game>` rows (enable/disable, display order, UTC `startsAt`/`endsAt` windows, and `allowedEmails` allowlists).
+- **`src/StatefulGrader/scripts/manage_grader_config.py`**: Lists or updates `BACKEND#python` and `PYTHON_SOURCE#<game>` rows (enable/disable, display order, UTC `startsAt`/`endsAt` windows, and `allowedEmails` allowlists).
 - **`AdminGraderConfigEndpoint` (`GET/POST /Prod/admin/grader-config`)**: Same toggles over HTTPS using header `x-admin-secret: <SecretHash>`.
 
 See [`src/StatefulGrader/README.md`](../src/StatefulGrader/README.md) for full CLI examples and schema details.

@@ -2,6 +2,18 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-11] — Python-Native Platform Migration, Offline Self-Hosted Game, Zero-New-Tab UX & Live AWS Session Alerts
+
+### Added
+- **Live AWS Academy Session Status & Expiry Alerts (`GET /Prod/awsaccount?action=status`)**: Added live STS `GetCallerIdentity` verification and 4-hour session estimation (`savedAt`, `ageSeconds`, `estimatedRemainingSeconds`) in `src/StatefulGrader/platform_api/app.py`, paired with top-bar `#aws-session-pill` countdown (`is-valid`, `is-expiring`, `is-expired`, `is-missing`) and an `AWS KEY EXPIRED` alert banner in `web-game/v2/main.js`.
+- **In-Game Zero-New-Tab UI (`My Marks` Tabs & `#report-dialog`)**: Unified **AWS Labs** (scoped strictly to the active Lab Pack with 4 columns) and **Voice Scores** (local search, type, and status filters) inside a single tabbed `#marks-dialog`, plus an in-game sandboxed `#report-dialog` viewer for S3 HTML pytest reports and license files with single-scroll `@container` responsive tables and `dialog:modal` / `dialog::backdrop` scroll containment.
+- **Gameplay, Guide Rotation & Mission Rewards (`4737ad471`)**: Added server-authoritative **`+20 MP`** rewards on passed AWS missions (`VoiceWalletRewardRepository`, capped at 100 MP) alongside `+20 Max HP` (cap 300), `+5 Power` (cap 150), `+100 XP`, full HP recovery, 13 multi-map NPC guides with golden/emerald anti-camping rotation (`web-game/v2/guide-rotation.js`), AWS resource copy chips (`markdown.js`), task-only font-size controls (`A− / 100% / A+ / Reset`), and background grading elapsed timers / notifications.
+- **Bare-Domain Entry & Offline Service Worker (`5d547c536`)**: Served `game-v2.html` directly at `/` via `cdk/scripts/build.mjs`, vendored all `Three.js 0.118.1` modules locally under `web-game/v2/vendor/three/`, and added an offline-first Service Worker (`web-game/sw.js`) + background monster pre-warming (`warmOfflineMapAssets()`).
+
+### Changed & Removed
+- **Retired C# / .NET 8 Backend & CRA `web-app/` (`c16c99f75`)**: Migrated all platform Lambdas (`/keygen`, `/keytest`, `/awsaccount`, `/getpassedtest`, `/getthelastfailedtest`, `/resetmarks`) to Python 3.14 (`src/StatefulGrader/platform_api/app.py`) and replaced the React CRA portal with vanilla standalone pages (`index.html`, `marks.html`, `tasks.html`).
+- **Streamlined Onboarding & World HUD**: Auto-prompted **Account & Keys** (`#key-dialog`) on initial load when `api_key` is missing, unified key saving to a single **Save** button with Lab Pack selection pause, removed `"All Lab Packs"` filtering from **My Marks**, and removed periodic flashing **AZ Outage Alert** banners.
+
 ## [2026-12-10] — Stateful Durable Grader Hardening, V2 Pass/Fail UX, Strands JS Cost Guardrails & Part 5–8 Blogs
 
 ### Added

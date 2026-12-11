@@ -4,9 +4,9 @@
 
 **The Legend of AWS Warrior V2** is an open-source 3D Action RPG and Generative AI cloud engineering platform built for **AWS Academy Learner Lab** courses and deployed end-to-end with **AWS CDK**:
 
-- **4-Region 3D Open-World Action RPG (`Three.js r118`)**: Explore *Cloudlands Village*, *Frostpeak Highlands*, *Sunspire Desert*, and *The Forgotten Vault* featuring **302 discoverable AWS service landmarks**, **16 animated monster species + 4 regional bosses**, **15 melee weapons / 5 shields + Timed Perfect Parry**, dynamic **AZ Outage Alerts**, and **19 Anime × AWS Cloud Arts + 5-Art Ultimates** (**Global Deployment / 全域部署** and **Hyperscale Rumbling / 地鳴・超大規模踏境**).
-- **Dual Hands-On AWS Grading Backends (`CDK`)**: Deploys both the **.NET 8 Stateless Grader** (NUnitLite) and the **Python 3.14 Durable Stateful WebSocket Grader** ([`src/StatefulGrader`](src/StatefulGrader/README.md)) side-by-side (toggled live via DynamoDB `GraderConfigTable`), featuring `$0`-wait-cost AWS Lambda Durable Execution `context.wait()`, 3-archetype missions (`create`, `modify`, `debug`), `challenge -> check` retry rewind, and unmistakable V2 Pass/Fail banners + S3 HTML test reports.
-- **Trilingual Oral Practice & Autonomous Content Pipelines**: Read-only browser speech recognition (`en-US`, `zh-HK`, `zh-CN`) with **Ephemeral Mobile QR-Code Handoff** for mic-less lab PCs, graded by a **Zero-Trust Referee Lambda + Amazon Bedrock AgentCore Runtime** (`@strands-agents/harness` + **Amazon Nova 2 Lite** `us.amazon.nova-2-lite-v1:0`), backed by the **Strands JS Question Generator** (`src/VoiceAgent`, `src/VoicePractice`) and sibling **Strands Python AWS Game Rule Builder** (`aws-game-rule-builder`).
+- **4-Region 3D Open-World Action RPG (`Three.js r118.1`, Offline-Ready)**: Served directly at the bare domain root `/` (`game-v2.html`), featuring self-hosted vendored `Three.js` modules, offline-first Service Worker caching (`sw.js`) + background map pre-warming, **302 discoverable AWS service landmarks**, **13 walkable NPC guides** with anti-camping rotation across 4 regions, **16 animated monster species + 4 regional bosses**, **15 melee weapons / 5 shields + Timed Perfect Parry**, and **19 Anime × AWS Cloud Arts + 5-Art Ultimates** (**Global Deployment / 全域部署** and **Hyperscale Rumbling / 地鳴・超大規模踏境**).
+- **100% Native Python 3.14 Backend & Durable Stateful Grader ([`src/StatefulGrader`](src/StatefulGrader/README.md))**: Native Python platform REST APIs (`platform_api/app.py` for KeyGen, KeyTest, AwsAccount + live STS `action=status` expiry/countdown check, Passed/Failed Marks, ResetMarks) paired with the **Python 3.14 Durable Stateful WebSocket Grader** (`context.wait()` for `$0` compute cost while polling CloudFormation, 3 archetypes `create`/`modify`/`debug`, `challenge -> check` retry rewind, server-authoritative **`+20 MP`** reward per passed mission, plus `+20 Max HP`, `+5 Power`, `+100 XP`, and full HP restore in-game).
+- **Zero-New-Tab In-Game UX & Trilingual Oral Practice**: Native `<dialog>` top-layer modals for **Account & Keys** (auto-prompted when missing key, Lab Pack picker, AWS Academy credentials + live top-bar countdown/expiry banner), **My Marks** (accessible **AWS Labs** active-pack tab + **Voice Scores** tab with zero double scrolling), and sandboxed **`#report-dialog`** viewing of S3 `pytest-html` reports inside the game. Includes read-only browser speech recognition (`en-US`, `zh-HK`, `zh-CN`) with **Ephemeral Mobile QR-Code Handoff**, graded by **Zero-Trust Referee Lambda + Amazon Bedrock AgentCore Runtime** (`Amazon Nova 2 Lite`), backed by the **Strands JS Question Generator** (`src/VoiceAgent`, `src/VoicePractice`) and sibling **Strands Python AWS Game Rule Builder** (`aws-game-rule-builder`).
 
 ## Gameplay Showcase & Key Guides
 
@@ -32,61 +32,47 @@
 
 | Repository | Visibility | Role |
 | --- | --- | --- |
-| [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | *(this repo)* 3D Action RPG frontend, .NET 8 stateless grader, Python 3.14 Durable Stateful Grader (`src/StatefulGrader`), Strands JS Voice Agent & Question Generator (`src/VoiceAgent`, `src/VoicePractice`), and CDK deployment |
+| [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | *(this repo)* Self-hosted 3D Action RPG frontend (`web-game/`) + vanilla standalone portal pages (`marks.html`, `tasks.html`, `voice-marks.html`), Python 3.14 Platform APIs & Durable Stateful Grader (`src/StatefulGrader`), Strands JS Voice Agent & Question Generator (`src/VoiceAgent`, `src/VoicePractice`), and CDK deployment |
 | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | Public | Strands Python multi-agent rule builder generating and dual-account verifying 12-file stateful CFN challenges with OTLP tracing, Price List costing, and cross-run `TaskLessonsMemory` |
 | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | Public 12-file stateful Python sample challenge pack (`conftest.py`, `helper/aws_cfn_helper.py`, `static_tests/`, `tests/sample/`), bundled into `sources/sample.zip` at CDK build time |
 | `aws-game-rule-private` | Private | Generated private assignment packs (`tests/game01/`), `task_ideas_memory.json`, `task_lessons.json`, and runtime telemetry uploaded separately via `src/StatefulGrader/scripts/upload_game_source.py` |
 
 ## Architecture
 
-The application is deployed with AWS CDK (`cdk/`), defaulting to the
-`CloudProjectMarkerCdk` stack in `us-east-1`. Solid arrows below show requests and
-data access; dashed arrows show optional paths or supporting configuration.
+The application is deployed with **AWS CDK** (`cdk/`), defaulting to the
+`AwsWarrior` stack (`AwsWarriorExam` for `-c mode=exam`) in `us-east-1`. Solid arrows
+below show requests and data access; dashed arrows show optional paths or supporting configuration.
 
 ```mermaid
 flowchart TB
-    PC["PC browser<br/>React account app, Three.js game, voice and marks"]
+    PC["PC browser<br/>Three.js V2 RPG at /, in-game Keys/Marks/Reports & Voice"]
     Phone["Phone browser<br/>Optional voice input"]
-    CDN["CloudFront"]
-    Web["Private S3 bucket<br/>Web apps, icons and 3D assets"]
+    CDN["CloudFront<br/>/ -> game-v2.html (or tasks.html in exam mode)<br/>/Prod/* & /ws uncached"]
+    Web["Private S3 bucket<br/>Self-hosted Three.js, SW cache, icons & 3D assets"]
     API["API Gateway<br/>PC: API key<br/>Phone: session capability validated by Lambda"]
 
     PC -->|Load frontend| CDN
     Phone -->|Load frontend| CDN
     CDN -->|Origin Access Control| Web
     PC -.->|Short-lived QR transfer| Phone
-    PC -->|HTTPS API requests / recognised speech text| API
+    PC -->|HTTPS API / recognised speech| API
     Phone -->|Recognised speech text| API
-    PC -->|WebSocket /ws| WS["API Gateway WebSocket<br/>Stateful Python grader"]
+    PC -->|WebSocket /ws| WS["API Gateway WebSocket<br/>Python stateful grader"]
 
-    subgraph Missions["Accounts, AWS missions and assessment"]
-        Core[".NET 8 Lambda functions<br/>Accounts, quests, grading and marks"]
-        Student["Student AWS account<br/>Resources validated by NUnit / Pytest"]
-        CoreDB["DynamoDB<br/>Accounts, passed/failed tests, instruction cache"]
-        Reports["S3<br/>Test reports"]
-        NPC["Amazon Bedrock<br/>NPC dialogue / instruction rewriting"]
-        Scheduler["EventBridge Scheduler"]
-        Workflow["Step Functions<br/>Bulk grading"]
-        API --> Core
-        Core --> Student
-        Core --> CoreDB
-        Core --> Reports
-        Core --> NPC
-        Scheduler -.->|Optional scheduled grading| Workflow
-        Workflow --> Core
-    end
-
-    Identity["DynamoDB API-key lookup<br/>Canonical player identity"]
-    Core --> Identity
-
-    subgraph Stateful["Python 3.14 Stateful Grader (enabled by default; opt out -c stateful=false)"]
+    subgraph Stateful["Python 3.14 Native Platform & Durable Stateful Grader"]
+        PlatformApi["Python 3.14 Platform API Lambdas<br/>KeyGen, KeyTest, AwsAccount (live STS status), Marks, ResetMarks"]
         WsHandler["Python Lambda<br/>WebSocket router & throttle guard"]
-        CmdFn["Durable Python Lambda<br/>Multi-phase setup/check/cleanup runner"]
+        CmdFn["Durable Python Lambda<br/>Multi-phase setup/check/cleanup runner (pytest)"]
         CfgFn["Python Lambda<br/>/grader-options & /admin/grader-config"]
+        Student["Student AWS Account B<br/>Resources validated by Pytest"]
+        CoreDB["DynamoDB<br/>AwsAccountTable, PassedTestTable, FailedTestTable"]
         StatefulDB["DynamoDB<br/>GraderConfigTable, TaskStateTable, GameSourceTable"]
         RuleBucket["Private S3 GameSourceBucket<br/>sample.zip (CDK asset) + private packs"]
+        Reports["S3<br/>pytest HTML reports"]
+        API --> PlatformApi
+        PlatformApi --> CoreDB
+        PlatformApi --> Student
         WS --> WsHandler
-        WsHandler --> Identity
         WsHandler --> StatefulDB
         WsHandler -->|Async durable invoke| CmdFn
         CmdFn --> RuleBucket
@@ -96,8 +82,11 @@ flowchart TB
         CmdFn --> Student
         API --> CfgFn
         CfgFn --> StatefulDB
-        Core -.->|Check BACKEND#csharp toggle| StatefulDB
     end
+
+    Identity["DynamoDB API-key lookup<br/>Canonical player identity"]
+    PlatformApi --> Identity
+    WsHandler --> Identity
 
     subgraph VoiceAndSaves["Voice grading, MP and V2 checkpoint saves"]
         Voice["Node.js 22 Lambda<br/>Voice sessions, wallet, casts and game saves"]
@@ -115,12 +104,13 @@ flowchart TB
         Worker --> Agent
         Agent --> Model
         Worker -->|Validated grades and atomic MP rewards| VoiceDB
+        CmdFn -->|Authoritative +20 MP on passed mission| VoiceDB
         Worker -.->|Failed invocation| Failure
         Config -.-> Voice
     end
 
     Logs["CloudWatch logs<br/>Default encryption"]
-    Core -.-> Logs
+    PlatformApi -.-> Logs
     Voice -.-> Logs
     Worker -.-> Logs
     Agent -.-> Logs
@@ -204,27 +194,18 @@ for the content fields, service-specific exports, retirement and conflict handli
 
 ## Environments and Deployment
 
-This repository deploys with **AWS CDK** (`cdk/`) in a single deployment supporting:
-1. **Production (`CloudProjectMarkerCdk`)**: Full 3D RPG adventure game (Classic & AWS Warrior V2), NPC quest generation, and combat grading.
-2. **Exam Mode (`CloudProjectMarkerCdkExam`)**: Direct task playground (`/playground`) and grading without game assets.
-3. **Stateful Python WebSocket Grader (`-c stateful=true`)**: Enabled-by-default side-by-side Python 3.14 WebSocket grader (`src/StatefulGrader`, opt out with `--no-stateful` / `-c stateful=false`) with DB-driven `GraderConfigTable` toggles for C# vs Python backends and selectable game source zips.
+This repository deploys with **AWS CDK** (`cdk/`) supporting:
+1. **Production (`AwsWarrior`, default)**: Serves AWS Warrior V2 (`game-v2.html` packaged as `index.html`) directly at `/` with self-hosted Three.js, offline Service Worker caching, and Python 3.14 Stateful WebSocket grading (`src/StatefulGrader`).
+2. **Exam Mode (`AwsWarriorExam`, `-c mode=exam`)**: Serves lightweight vanilla `tasks.html` at `/` (and `/playground`, `/marks`) without 3D game assets.
+3. **Custom & Development Stacks (`-c stackName=...`)**: Deploy isolated stacks (for example `-c stackName=AwsWarriorDev`) with optional `-c voice=true`, `-c deploySample=true|false`, and `-c enableFaultInjection=true|false`.
 
 For central configuration details, see [**`CONFIG.md`**](CONFIG.md).
 
 ### Deploying with AWS CDK
 
-The `cdk/` app provisions the backend, optional voice runtime, stateful Python WebSocket grader (enabled by default), private website bucket, and CloudFront distribution in
-**one `cdk deploy`**. CDK publishes content-addressed Lambda, AgentCore, and
-website assets automatically; no manual artifact bucket upload or multi-phase
-deployment is needed. CloudFront forwards `/Prod/*` to API Gateway without
-caching, forwarding query strings and API-key headers. Both frontend builds use
-their own website origin, so no deployed API endpoint is needed at build time.
+The `cdk/` app provisions the Python 3.14 platform & durable grader backend, optional voice runtime, private website bucket, and CloudFront distribution in **one `cdk deploy`**. CDK publishes content-addressed Lambda, AgentCore, and website assets automatically; no manual artifact bucket upload or multi-phase deployment is needed. CloudFront forwards `/Prod/*` and `/ws` with caching disabled, while `/` serves `game-v2.html` directly (or `tasks.html` under `--exam`) alongside `/marks` (`marks.html`) and `/playground` / `/tasks` (`tasks.html`).
 
-Prerequisites: Node.js 22+, .NET 8 SDK, and AWS CLI credentials authorised to
-deploy CDK/CloudFormation resources. Voice additionally requires AgentCore
-availability and access to the configured Nova model/inference profile in the
-target region. Stateful grading additionally requires Python 3.14 (or matching
-runtime) to bundle the grader layer. Docker is not required.
+Prerequisites: Node.js 22+, Python 3.14+ (or matching virtual environment on `PATH`), and AWS CLI credentials authorised to deploy CDK/CloudFormation resources. Voice additionally requires AgentCore availability and access to the configured Nova model/inference profile in the target region. Docker is not required.
 
 ```bash
 cd cdk
@@ -234,8 +215,8 @@ export AWS_REGION=us-east-1
 # Once per target account/region (shared CDK bootstrap):
 npx cdk bootstrap "aws://$(aws sts get-caller-identity --query Account --output text)/$AWS_REGION"
 
-# Production, including voice practice and checkpoint saves:
-npm run build -- --voice
+# Production, including voice practice, checkpoint saves, and bundled Sample Pack:
+npm run build -- --voice --sample-dir=/path/to/aws-game-rule-sample
 npm run synth -- -c voice=true --quiet
 npm run diff -- -c voice=true
 npm run deploy -- -c voice=true --parameters SecretHash='replace-with-a-stable-secret'
@@ -252,24 +233,14 @@ secret through `SECRET_HASH`; it cannot be read back from this masked parameter.
 - **Production without voice**: omit both `--voice` and `-c voice=true`.
 - **Exam mode**: build with `npm run build -- --exam` and pass `-c mode=exam`
   on synth/diff/deploy (add `--voice` / `-c voice=true` if voice is needed).
-- **Stateful Python WebSocket grader (enabled by default)**: `npm run build` and
-  `cdk deploy` deploy both the .NET 8 C# stateless grader and the Python 3.14
-  stateful WebSocket grader together so admins can toggle either backend live in
-  `GraderConfigTable` without redeploying.
-  By default, `npm run build` downloads the public sample rule pack
-  from `wongcyrus/aws-game-rule-sample` (override with `SAMPLE_RULES_REPO`,
-  `SAMPLE_RULES_REF`, `SAMPLE_RULES_URL`, `GITHUB_TOKEN`, or `--sample-dir=/path`),
-  packages `sources/sample.zip` as a CDK asset (`prune: false`), and idempotently
-  seeds initial DynamoDB records (using `attribute_not_exists`, so future deploys
-  never overwrite admin toggles):
-  - `GraderConfigTable`: `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#sample`
+- **Stateful Python Grader & Sample Pack**: `npm run build` and `cdk deploy` deploy the native Python 3.14 platform APIs (`platform_api/app.py`) and durable stateful WebSocket grader (`src/StatefulGrader`). By default, `npm run build` downloads `wongcyrus/aws-game-rule-sample` (override with `SAMPLE_RULES_REPO`, `SAMPLE_RULES_REF`, `SAMPLE_RULES_URL`, `GITHUB_TOKEN`, or `--sample-dir=/path`), packages `sources/sample.zip` (`prune: false`), and idempotently seeds initial DynamoDB records (using `attribute_not_exists`, so future deploys never overwrite admin toggles):
+  - `GraderConfigTable`: `BACKEND#python` and `PYTHON_SOURCE#sample`
   - `GameSourceTable`: `sample` → `s3://<GameSourceBucket>/sources/sample.zip`
   - Omit the public sample pack on exam/private-only stacks with `--no-sample`
-    and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
-  - Deploy C#-only (omit Python WebSocket grader) with `--no-stateful` and `-c stateful=false`.
+    and `-c deploySample=false` (`BACKEND#python` is still seeded).
   - Enable staging-only fault injection on a **non-production** stack with `-c enableFaultInjection=true` (defaults to `false`, stripping `inject_fault` at WebSocket ingress in production).
   - Upload private rule packs (or the admin-only `src/StatefulGrader/qa_chaos_pack` fault pack) with `src/StatefulGrader/scripts/upload_game_source.py`
-    and toggle backends, packs, time windows, or email allowlists via
+    and toggle packs, time windows, or email allowlists via
     `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config`,
     or the DynamoDB console.
 - **Custom stack name**: pass `-c stackName=MyNewCdkStack`.
@@ -277,26 +248,18 @@ secret through `SECRET_HASH`; it cannot be read back from this masked parameter.
 The build manifest rejects mismatched build/deployment modes. Reuse the same
 context options for every operation. The CDK app stages generated frontend
 constants under `cdk/.build/` and does not rewrite `.env` files or tracked
-frontend constants.
+frontend constants. CDK retains student tables, test reports, and voice audio
+on deletion; the website bucket is emptied and deleted automatically.
 
-Scheduled grading is disabled by default; enable it with
-`--parameters ScheduleGrader=enable` and optionally `ScheduleExpression`.
-CDK retains student tables, test reports, and voice audio on deletion; review
-retained data and dynamically issued API keys before manual cleanup. The website
-bucket is emptied and deleted by CDK.
+All resources are defined natively in `cdk/lib/warrior-stack.ts` (`cdk/lib/warrior-resources.ts` is retained as reference metadata). Validate infrastructure changes with `npm run check && npm test`.
 
-All resources are defined natively in `cdk/lib/warrior-stack.ts` and
-`cdk/lib/warrior-resources.ts`. Validate infrastructure changes with
-`npm run check && npm test`.
+### Stateful Python WebSocket Grader & Account Session Lifecycle
 
-### Stateful Python WebSocket Grader & Multi-Backend Configuration
-
-Every default CDK deployment deploys both the .NET 8 stateless grader and the Python 3.14 stateful CloudFormation grader together (opt out with `--no-stateful` / `-c stateful=false`):
-- **Dynamic UI Visibility**: **Marks** (`Play Classic` / `Play AWS Warrior V2`), **AWS Warrior V2** (`web-game/game-v2.html`), and **Playground / Tasks** (`web-app`) query `GET /Prod/grader-options`. Disabling `BACKEND#csharp` in DynamoDB immediately hides `Play Classic` on Marks and hides C# from all pickers (and returns `403` server-side) with zero rebuild/redeploy. When only one backend is enabled, the backend selector is hidden automatically.
-- **Zero-Wait-Cost Durable CloudFormation & Deadlock-Free Recovery**: `setup` uses AWS Lambda Durable Execution `context.wait()` (adaptive `10s` → `20s` → `30s` polling, $0 Lambda compute billed while suspended, supporting up to ~50+ minute RDS/VPC stacks) with live CloudFormation event streaming over WebSocket and automatic retry on transient CloudFormation `Throttling` errors. `cleanup`, `skip`, `reset`, and `reset-all` fire async `cfn.delete_stack()` (<1s) without blocking marks or the next task, rotate stack suffixes (`-r2`, `-r3`) on reset to prevent `AlreadyExistsException`, preempt active locks immediately (`0s`), auto-heal `ROLLBACK_COMPLETE`/`ROLLBACK_FAILED` stacks, surface raw CloudFormation failure events + Console link for student debugging, tolerate S3 report-upload errors gracefully, enforce zip-slip extraction safety, sync `TaskStateTable` on **Reset my marks**, and expose **Reset Task** / **Skip Task** controls in both V2 and Playground. In AWS Warrior V2 (`game-v2.html`), check failures automatically re-open the mission dialog with a safe S3 unit test error log link and preserve `lastLogUrl` across reloads, while grading outcomes update the top-center `#mission-result-banner`, semantic quest card states (`GRADING...`, `PASSED ✓`, `NEEDS FIX ✕`), and a dedicated Mission Passed dialog (`MISSION PASSED · MARKS SAVED`) with a **View My Marks** link.
-- **Independent Toggles & Access Control**: Teachers can enable/disable `BACKEND#csharp`, `BACKEND#python`, or any `PYTHON_SOURCE#<game>` pack independently (with optional UTC `startsAt`/`endsAt` windows and `allowedEmails` allowlists) via `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config` (`x-admin-secret: <SecretHash>`), or the DynamoDB console.
-- **Built-in Sample Pack**: CDK downloads `wongcyrus/aws-game-rule-sample` as a GitHub zip at build time (featuring 3 tool-agnostic missions across all 3 archetypes: `001_sqs_queue_basic` create, `002_sqs_fix_visibility_timeout` modify, and `003_lambda_dynamodb_debug` debug), uploads `sources/sample.zip` (`prune: false`), and idempotently seeds `BACKEND#csharp`, `BACKEND#python`, `PYTHON_SOURCE#sample`, and `GameSourceTable[sample]`.
-- **Intentional Failure Testing & Verification**: Ships an admin-only `src/StatefulGrader/qa_chaos_pack/` pack (real `ROLLBACK_COMPLETE`, failed-check HTML reports, real `DELETE_FAILED`, slow durable preemption), a staging-only opt-in fault injector (`ENABLE_FAULT_INJECTION=false` in prod), **34 offline unit & durable-replay tests** (including `challenge -> check` retry rewind), **8 local headless Chrome E2E checks**, **5 live AWS integration tests** (including the live 3-archetype Sample Pack happy+unhappy E2E test), and **3 live CloudFront headless Chrome smoke checks**. See [**Part 6 — Autonomous AWS Game Rule Generation**](docs/blog/PART6_AWS_GAME_RULE_GENERATION.md).
+- **In-Game Account Setup & Live AWS Session Countdown**: When a student loads `/` without an `api_key`, **Account & Keys** (`#key-dialog`) opens automatically with a single **Save** button. When multiple Lab Packs exist and none is saved yet, the first Save pauses so the student chooses their **Lab Pack** before starting; pasting 4-hour AWS Academy Learner Lab credentials updates `AwsAccountTable` via `GET /Prod/awsaccount`. On startup, credential save, tab focus return, and periodically in play, the game queries `GET /Prod/awsaccount?action=status` to run a live STS `GetCallerIdentity` check: the top-bar pill (`#aws-session-pill`) displays estimated time remaining in the 4-hour session (`AWS: ~3h 40m` emerald, `~15m left` amber), or immediately raises an alert banner (`AWS KEY EXPIRED`) when credentials expire or are missing.
+- **Zero-Wait-Cost Durable CloudFormation & Deadlock-Free Recovery**: `setup` uses AWS Lambda Durable Execution `context.wait()` (adaptive `10s` → `20s` → `30s` polling, $0 Lambda compute billed while suspended, supporting up to ~50+ minute RDS/VPC stacks) with live CloudFormation event streaming over WebSocket and automatic retry on transient CloudFormation `Throttling` errors. `cleanup`, `skip`, `reset`, and `reset-all` fire async `cfn.delete_stack()` (<1s) without blocking marks or the next task, rotate stack suffixes (`-r2`, `-r3`) on reset to prevent `AlreadyExistsException`, preempt active locks immediately (`0s`), auto-heal `ROLLBACK_COMPLETE`/`ROLLBACK_FAILED` stacks, surface raw CloudFormation failure events + Console link for student debugging, tolerate S3 report-upload errors gracefully, enforce zip-slip extraction safety, award server-authoritative **`+20 MP`** on passed missions (`VoiceWalletRewardRepository`, capped at 100 MP), sync `TaskStateTable` on **Reset Marks**, and expose **Reset task** / **Skip task** controls in both V2 and standalone Tasks (`tasks.html`). In AWS Warrior V2, check failures automatically re-open the mission dialog with an in-game S3 test report link and preserve `lastLogUrl` across reloads, while grading outcomes update `#mission-result-banner`, semantic quest card states (`GRADING...`, `PASSED ✓`, `NEEDS FIX ✕`), and a dedicated Mission Passed dialog (`MISSION PASSED · MARKS SAVED`).
+- **Independent Toggles & Access Control**: Teachers can enable/disable `BACKEND#python` or any `PYTHON_SOURCE#<game>` pack independently (with optional UTC `startsAt`/`endsAt` windows and `allowedEmails` allowlists) via `src/StatefulGrader/scripts/manage_grader_config.py`, `POST /Prod/admin/grader-config` (`x-admin-secret: <SecretHash>`), or the DynamoDB console.
+- **Built-in Sample Pack**: CDK downloads `wongcyrus/aws-game-rule-sample` as a GitHub zip at build time (featuring 3 tool-agnostic missions across all 3 archetypes: `001_sqs_queue_basic` create, `002_sqs_fix_visibility_timeout` modify, and `003_lambda_dynamodb_debug` debug), uploads `sources/sample.zip` (`prune: false`), and idempotently seeds `BACKEND#python`, `PYTHON_SOURCE#sample`, and `GameSourceTable[sample]`.
+- **Intentional Failure Testing & Verification**: Ships an admin-only `src/StatefulGrader/qa_chaos_pack/` pack (real `ROLLBACK_COMPLETE`, failed-check HTML reports, real `DELETE_FAILED`, slow durable preemption), a staging-only opt-in fault injector (`ENABLE_FAULT_INJECTION=false` in prod), **43 offline Python unit & durable-replay tests** (including `test_platform_api.py` and `challenge -> check` retry rewind), **292 web-game Node unit tests**, **8 CDK tests**, and **5 live AWS WebSocket integration tests**. See [**`src/StatefulGrader/README.md`**](src/StatefulGrader/README.md).
 
 See [**`src/StatefulGrader/README.md`**](src/StatefulGrader/README.md) for WebSocket actions, `GraderConfigTable` schema, private pack upload commands, fault-injection testing, and the full 3-layer test suite.
 
@@ -331,32 +294,30 @@ log groups), use `./teardown.sh`:
 
 For a complete player-facing handbook covering controls, combat mechanics, Cloud Art synergies, world regions, and the 16-monster bestiary, see [**`PLAYER_GUIDE.md`**](PLAYER_GUIDE.md) or click the **Combat manual** book icon in the top navigation bar while playing.
 
-Classic remains at `/game.html`; V2 is at `/game-v2.html`.
-The Marks page offers both versions. V2 adds a village, market, forest, lake,
-bridge, ruins, minimap, quest markers and adjustable graphics quality.
-Both versions share the API key and backend marks. V2 stores its active quest
-separately in `sessionStorage`, so it does not overwrite Classic's quest.
+In production deployments (`cdk/`), AWS Warrior V2 (`game-v2.html`) is packaged directly as `/` (`index.html`), while `/marks` (`marks.html`) and `/playground` / `/tasks` (`tasks.html`) remain available as lightweight standalone portal routes. Both game entrypoints share your API key and backend marks; V2 stores its active quest state in `sessionStorage`.
 
-Serve the game directory locally, then open either entry point:
+Serve the game directory locally, then open the V2 entrypoint:
 
 ```
 cd web-game
 python3 -m http.server
 ```
 
-Open `http://localhost:8000/game-v2.html` for V2. Use WASD to move and turn,
+Open `http://localhost:8000/game-v2.html` for V2 (or visit the deployed CloudFront root `/` directly). Use WASD to move and turn,
 Shift to run, Space to attack, and G near a guide to get a task. Walk into a
 glowing gate to travel automatically; T remains an optional nearby-gate shortcut.
 Scroll over the world to zoom the camera; Shift + scroll switches weapons.
-You can explore without an API key; set a key to request and grade quests.
-Receive new tasks only by pressing G near a character with a golden marker.
+You can explore without an API key; when loading without a saved key, **Account & Keys** opens automatically with a single **Save** flow for your API key, Lab Pack, and AWS Academy credentials. Clicking **Account & Keys** (or the live `#aws-session-pill` timer in the top bar) manages credentials and shows estimated remaining Learner Lab time.
+Receive new tasks only by pressing G near one of the 13 guides across the four regions with a golden marker; once you complete a guide's mission, its marker turns emerald and the quest card suggests an active golden guide elsewhere in the world.
 Clicking characters or markers does not request tasks, and there is no task-fetch button.
 V2 includes synthesized footsteps, distinct sword/axe/punch sounds, dodges,
 monster warnings and attacks, spikes, travel gates, chests, healing, impacts,
 monster deaths, and task/result sounds. Enemy cues fade with distance and are
-rate-limited to avoid overlapping noise. Audio starts after the first key press or click. Mute and
+rate-limited to avoid overlapping noise. Audio starts after the first key press or click. Mute (`Sound: On/Off`) and
 volume controls are in the top navigation; their settings persist in this browser.
-The **Voice marks** link opens a separate tab so the current game stays open.
+Clicking **My Marks** opens an in-game tabbed dialog (**AWS Labs** scoped to your active Lab Pack + **Voice Scores** with local search and status filters), and all S3 HTML test reports open inside an in-game sandboxed viewer (`#report-dialog`) so students stay inside the game with zero extra tabs or double scrollbars.
+Task instructions render with highlighted AWS resource copy chips (one-click Copy) and task-only font-size controls (`A−`, `100%`, `A+`, `Reset`).
+Clicking `Learn more on AWS` in a Service Reader or `Kenney / CC0` in credits still opens external third-party pages in a new tab.
 Click the weapon and shield icons to equip items, press `C` / `V` (or `Shift + scroll` over the game) to
 cycle weapons and shields, or press keys `1` / `2` / `0` to select Sword / Axe / Unarmed and keys `3`–`7` to toggle the five Cloud Arts.
 The equipped icons have an orange border. Hover an icon for its name; the weapon
@@ -402,13 +363,8 @@ bouncing back. Each map has a return gate; **Return to village** uses the villag
 safe spawn and also works after death.
 Highlands mix slow, heavy-hitting Yetis with Highland Stags, Bamboo Guardians, Sunspire Wyverns, Whispering Treants, Cyclopes, and Ghosts; the desert adds
 stationary Cacti (with aimed, dodgeable spikes) alongside Sunspire Wyverns, Cloud Hornets, Mirrorwater Crabs, Crimson Demons, Green Demons, and Skulls; the vault adds fast, fragile Bats alongside Void Stalkers, Vault Sentinels, Crimson Demons, Ghosts, Skulls, and Green Demons. Across all four maps, 16 animated CC0 Quaternius creature models and 4 distinct NPC Guide character models (`peasant_girl.fbx`, `KnightCharacter.glb`, `castle_guard_01.fbx`, and `RobotExpressive.glb`) bring the regions to life.
-Each region also features environmental modifiers (**Highland Tailwind** +12% movement speed in northern Frostpeak Highlands, **Sunspire Oasis** +2 HP/s regeneration in the desert oasis, and **Compute Overclock** +15% melee attack speed in the central Vault chamber) and periodic **AZ Outage Alert** world events (marked on the minimap; defeating 2 monsters near the outage within 45s restores the AZ for +20 HP and a 20s **High Availability Surge** granting +20% speed and attack haste).
-New monster models load on the first visit and are cached for later trips.
-Each destination has a guide and ordinary monsters that keep the same G-to-task,
-kill-to-grade loop. Travel does not change the active task, key, marks, equipment,
-or cosmetic progress. Only the current map is built: old terrain, signs and
-map-specific GPU resources are disposed, while the shared asset templates and a
-fixed character pool are reused. Inactive characters do not update or collide.
+Each region also features passive environmental modifiers (**Glacial Tailwind** +20% movement speed in northern Frostpeak Highlands, **Sunspire Oasis** +4 HP/s regeneration in the desert oasis, and **Vault Overclock** +20% melee attack speed / +15% movement speed in the central Vault chamber). Periodic **AZ Outage Alert** banners have been removed so grading banners stay clear and prominent.
+Self-hosted `Three.js 0.118.1` vendor modules load locally with an offline-first Service Worker (`web-game/sw.js`) and idle background pre-warming of regional monster assets (`warmOfflineMapAssets()`). Each destination keeps the same G-to-task, kill-to-grade loop across 13 walkable guides distributed over all four maps (`guide-rotation.js`). Travel does not change the active task, key, marks, equipment, or cosmetic progress. Only the current map is built: old terrain, signs and map-specific GPU resources are disposed, while the shared asset templates and a fixed character pool are reused. Inactive characters do not update or collide.
 The new terrain uses procedural geometry and the existing licensed asset packs.
 Shared scenery is cached at startup; map-specific monster models download on the
 first visit only. Terrain is built on demand rather than loading every map at once.
@@ -555,9 +511,12 @@ account-change safeguard, including intentionally repeated availability reads.
 #### MP and attack announcements
 
 The MP bar below HP shows the server-backed balance out of **100**; using Global
-Deployment at 100 leaves 13 MP. First-pass graded readings earn 5/10/15 MP and Q&A
-earns 10/20/30 MP at the corresponding score thresholds. Reading signs, waiting,
-kills and missions do not replenish MP. An API key and a working connection are
+Deployment at 100 leaves 13 MP. First-pass graded readings earn 5/10/15 MP, Q&A
+earns 10/20/30 MP at the corresponding score thresholds, and each passed AWS
+mission rewards server-authoritative **`+20 MP`** (`+20 Max HP` up to 300,
+`+5 Power` up to 150, `+100 XP`, and full HP recovery in-game), credited up to
+the 100 MP capacity. Reading signs, waiting, kills, and repeated passes do not
+replenish MP. An API key and a working connection are
 required for cast reservations. Combat runs locally; the server controls MP
 accounting and reservation cooldowns.
 
@@ -607,59 +566,11 @@ replay/devtools cheating; this is learning practice, not a secure oral exam.
 Choose an available reading language before speaking; matching authored text
 appears immediately. English (`en-US`), Hong Kong Cantonese (`zh-HK`) and
 Mandarin with Simplified Chinese (`zh-CN`) are configured on PC and phone.
-An LLM grades recognised passage coverage (70 points) and
-content (30), tolerating speech-recognition errors and mixed AWS terminology.
-It does not grade pronunciation or assess comprehension. Score 60 passes:
-60-74 earns 5 MP, 75-89 earns 10 MP, and 90-100 earns 15 MP, credited up to
-the 100 MP capacity. Each versioned activity rewards only its first pass.
-Retries, repeated QR sessions and better subsequent scores cannot farm MP.
+An LLM grades recognised passage coverage (70 points) and content (30), tolerating speech-recognition errors and mixed AWS terminology.
+**My Marks** in the top navigation opens the in-game **Voice Scores** tab (and `voice-marks.html` remains available standalone) for saved grades, feedback, activity progress, and MP without leaving the game.
+The in-game Voice Scores tab separates configured graded activities from the six historical service-completion records. Grades, feedback, actual MP awarded and Hong Kong completion times come from the server, not browser reading flags. Service search and status/type filters run against loaded activities without extra API calls, and changing accounts clears loaded results.
 
-The configuration contains 308 authored activities covering all 302 discoveries:
-one round per service and the existing second round for S3, EC2, IAM, VPC,
-Lambda and DynamoDB. Within the selected service, unfinished reading activities
-are preferred, starting with the earliest available round. Passing any reading
-locks all reading rounds at that service for seven days, across devices and
-languages. Q&A questions have independent seven-day locks; other services remain
-available. After a lock expires, completed tasks can be retried but cannot earn
-their reward again. An unfinished reading round can earn its first reward when
-the service unlocks. A first pass consumes its
-reward even when the MP bar is full; capped rewards are not held for later.
-Existing participation records
-remain ungraded and do not receive invented grades or historical MP.
-
-Each student can submit 100 times per UTC day (reset at 08:00 Hong Kong time)
-and six times per session. Submission immediately shows saving/grading progress.
-Grading runs asynchronously; the active input device checks every four seconds
-with a bounded retry count. Desktop checks for phone results remain manual.
-Model failures award neither a failing grade nor MP and allow a retry.
-Requests time out after twenty seconds with recovery guidance.
-
-All discovery signs offer authored English, Cantonese and Mandarin reading activities;
-Q&A is offered where the database has approved questions.
-Historical reading records are preserved. Spoken grades and MP are stored
-separately from AWS task grades; normal task assignment and kill-to-grade do
-not change.
-
-New practices use server-owned translated activity snapshots and versioned
-rubrics. AgentCore provides a validated score, breakdown and feedback; backend
-code alone decides pass thresholds and MP. DynamoDB transactions protect
-grades, once-only rewards and MP deductions. **Voice marks** in game navigation
-opens `voice-marks.html` in a separate tab for saved grades, feedback, activity
-progress and MP, keeping the current game session open.
-Existing sessions retain their saved content/language snapshots. Approved Q&A
-questions use their own understanding rubrics without changing the wallet rules.
-
-The marks page separates configured graded activities from the six historical
-service-completion records. Grades, feedback, actual MP awarded and Hong Kong
-completion times come from the server, not browser reading flags. A saved game
-API key is reused on the same origin; a different device can enter its own key
-without putting it in the URL. Existing project assessment marks are unchanged.
-Service search and All, Attempted, Passed, Needs retry and Not started filters run
-against the loaded activities without extra API calls; the shown count is separate
-from overall completion. Changing accounts clears the loaded results and filters.
-
-The web app and both game versions use the bundled HKIIT logo for favicon and
-home-screen branding, replacing the default React icons.
+The game, offline web manifest, and standalone portals use the bundled HKIIT logo for favicon and home-screen branding.
 
 For contracts, reward atomicity, retry behavior and deployment permissions, see
 [`src/VoicePractice/OPERATIONS.md`](src/VoicePractice/OPERATIONS.md).
@@ -681,10 +592,9 @@ Run the local feature checks from the repository root:
 ```sh
 npm test --prefix src/VoicePractice
 npm test --prefix src/VoiceAgent
-npm test --prefix cdk
-(cd web-app && CI=true npm test -- --watchAll=false)
+(cd cdk && npm run check && npm test)
 node --test web-game/tests/*.test.mjs
-pytest src/StatefulGrader/tests -k "not live_ws and not test_live_sample" -v
+pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v
 ```
 
 `node web-game/tests/voice-browser-integration.mjs` additionally runs the
@@ -748,20 +658,15 @@ without losing the current task. Instructions open when you accept a task.
 Complete those steps in AWS, then defeat a
 monster to grade the task. If grading fails, keep the same task, fix your resources,
 and defeat another monster to retry. There is no separate grading button.
-The game needs a desktop browser with WebGL and import-map support, and internet
-access for the pinned Three.js modules. Low quality disables shadows and ground
-decoration. V2 uses desktop keyboard/mouse controls, not full touch movement controls.
+The game needs a desktop browser with WebGL and import-map support. All `Three.js` modules (`0.118.1`) are vendored locally under `web-game/v2/vendor/three/` and cached by an offline-first Service Worker (`web-game/sw.js`) alongside background monster model pre-warming, improving resilience on slow or congested classroom networks once initially loaded. Low quality disables shadows and ground decoration. V2 uses desktop keyboard/mouse controls, not full touch movement controls.
 
 If WebGL cannot start, V2 retries without antialiasing and with WebGL 1 when
-instanced rendering is available, using Low quality for compatibility. It does
-not require the high-performance GPU. If all attempts fail, enable graphics
+instanced rendering is available, using Low quality for compatibility, and offers a fallback link to standalone Tasks (`tasks.html`). It does
+not require a high-performance GPU. If all attempts fail, enable graphics
 acceleration in your browser settings and restart the browser, close other 3D
-tabs, or try another browser with an up-to-date graphics driver. Both Classic
-and V2 require working WebGL; reducing graphics quality cannot enable disabled
-browser graphics.
+tabs, or try another browser with an up-to-date graphics driver.
 
-V2's code and new assets live under `web-game/v2/`; Classic's entry point and
-modules are unchanged. The existing deployment uploads both versions together.
+V2's code and new assets live under `web-game/v2/`, packaged cleanly by `cdk/scripts/build.mjs` so `/` serves `game-v2.html` directly (or `tasks.html` under `--exam`).
 Town models are a curated subset of Kenney's CC0 Fantasy Town Kit 2.0
 (26 GLBs and a shared texture, about 526 KiB). Their original license and
 provenance are included under `web-game/v2/assets/`. Existing characters,
@@ -769,15 +674,14 @@ animations, and Quaternius packs are reused without duplicating their files.
 
 ## Reset your marks
 
-On the Marks page, choose **Reset my marks** and confirm. This permanently clears
-only the authenticated student's passed marks and failed-test history. It keeps
+Inside **My Marks** (or the standalone `/marks` portal), choose **Reset Marks** and confirm. This permanently clears
+only the authenticated student's passed marks, failed-test history, and stateful `TaskStateTable` progress. It keeps
 their API key, saved credentials, linked AWS account, and actual AWS resources.
 Other students' records are not changed.
 
-Close game tabs and wait for grading to finish first: an in-progress or scheduled
-grader can award marks again afterward. A successful reset clears Classic's saved
-quest filter and invalidates V2 quests in other tabs in the same browser.
-The Home page's **Reset** button only clears locally saved credentials.
+Wait for any in-progress grading to finish first: an in-progress
+grader could award marks again afterward. A successful reset clears local
+quest filters and invalidates V2 quests in other tabs in the same browser.
 
 The feature requires deploying the `/resetmarks` POST endpoint in the CDK stack
 as well as the rebuilt frontend; a frontend-only deployment is not sufficient.

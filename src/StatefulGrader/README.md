@@ -1,13 +1,19 @@
-# Stateful Python WebSocket Grader (`src/StatefulGrader`)
+# Native Python 3.14 Platform APIs & Stateful Grader (`src/StatefulGrader`)
 
-Python 3.14 stateful CloudFormation grading backend deployed **by default** side-by-side with the .NET 8 stateless grader via AWS CDK (`npm run build` and `cdk deploy`; opt out with `--no-stateful` and `-c stateful=false`).
+`src/StatefulGrader` is the **sole native Python 3.14 backend** deployed by AWS CDK (`cdk/`), combining platform REST APIs (`platform_api/app.py`) with the Durable Stateful CloudFormation WebSocket Grader (`game_ws_handler/`, `game_command_handler/`, `grader_config_handler/`).
 
-Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful CloudFormation Lab (Python)**—and pick among enabled Python lab packs—directly from **AWS Warrior V2** (`web-game/v2`) and **Playground / Tasks** (`web-app`). Disabling `BACKEND#csharp` in `GraderConfigTable` immediately hides **Play Classic** on the Marks page and removes C# from all pickers with zero rebuild or redeploy.
+Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Account & Keys` at `/`) or standalone **`Tasks`** (`/tasks.html` / `/playground`), and review marks and S3 reports inside the in-game **`My Marks`** dialog (`AWS Labs` and `Voice Scores` tabs). Disabling `BACKEND#python` or individual `PYTHON_SOURCE#<game>` rows in `GraderConfigTable` enforces access server-side with zero rebuild or redeploy.
 
 ---
 
 ## Architecture
 
+- **Platform REST APIs (`platform_api/app.py`)**:
+  - `GET /Prod/keygen`: AES-256 encrypted deterministic student API key provisioning + `ApiKeyLookupTable` caching and API Gateway Usage Plan attachment.
+  - `GET /Prod/keytest`: Validates `x-api-key` (and optional `email`) against `ApiKeyLookupTable` / API Gateway.
+  - `GET /Prod/awsaccount`: Verifies temporary 4-hour AWS Academy Learner Lab STS credentials via `sts:GetCallerIdentity` and binds `AwsAccountTable` (preventing cross-student account sharing).
+  - `GET /Prod/awsaccount?action=status`: Live-checks stored Account B STS validity (`valid` / `expired` / `missing`), returns saved UTC timestamp, age, and estimated remaining seconds out of the 4-hour (`14,400s`) Learner Lab session window for V2's top-bar countdown pill and `AWS KEY EXPIRED` alerts.
+  - `GET /Prod/getpassedtest`, `GET /Prod/getthelastfailedtest`, `POST /Prod/resetmarks`: Returns passed/failed marks with presigned S3 HTML report URLs (`PassedTestTable` / `FailedTestTable`) and resets student marks + `TaskStateTable` state atomically.
 - **WebSocket Ingress**: CloudFront forwards `/ws` (caching disabled) to an API Gateway v2 WebSocket API (`GameWebSocketApi`), invoking `StatefulGameWebSocketHandlerFunction` (`game_ws_handler/app.py`).
 - **Zero-Wait-Cost Durable Execution & Async CloudFormation**:
   - `setup` starts `setup.cfn.yaml` asynchronously (`cfn.create_stack`, <1s) and polls via AWS Lambda Durable Execution `context.wait()` (adaptive 10s → 20s → 30s intervals, up to 1 hour total) so **$0 Lambda compute is billed while waiting** on slow CloudFormation stacks (e.g., RDS/VPC/CloudFront) and live CloudFormation events stream over WebSocket.
@@ -15,12 +21,12 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
   - If a stack reaches `CREATE_FAILED` or `DELETE_FAILED`, the raw CloudFormation status, failing resource events, and CloudFormation Console URL are surfaced so students can debug directly.
   - Recovery commands (`reset`, `reset-all`, `skip`) can always preempt an in-flight execution lock immediately (0s wait), and `POST /Prod/resetmarks` clears `TaskStateTable` alongside `PassedTestTable` and `FailedTestTable`.
 - **Isolated Student Account Execution**: `StatefulGameCommandFunction` loads the student's 4-hour AWS Academy credentials from the shared `AwsAccountTable`, runs each phase (`setup` → `ready` → `check` → `cleanup`) in an isolated subprocess with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` stripped of Account A Lambda credentials, and passes pre-rendered Jinja variables via `AWS_GAME_SESSION_JSON` (read by the rule pack's `conftest.py`).
-- **Shared Marks & Reports**:
-  - Passed tasks record marks in the shared `PassedTestTable` as `stateful:<game>:<task_id>` (visible automatically in `GET /Prod/getpassedtest` and the Marks page) and run automatic `cleanup` to delete both setup and student stacks.
-  - Failed checks upload an HTML pytest report to the shared `TestResultBucket` and record a presigned URL in `FailedTestTable`.
+- **Shared Marks, MP Rewards & Reports**:
+  - Passed tasks record marks in `PassedTestTable` as `stateful:<game>:<task_id>` (`GET /Prod/getpassedtest`), award server-authoritative **`+20 MP`** (once per task, up to 100 MP capacity) via `VoiceWalletRewardRepository` when Voice is enabled, and run automatic `cleanup` to delete both setup and student stacks.
+  - Failed checks upload an HTML pytest report to `TestResultBucket` and record a presigned URL in `FailedTestTable` (opened directly inside V2's sandboxed `#report-dialog`).
 - **Rule Pack Storage**:
   - Rule packs are `.zip` archives under `s3://<GameSourceBucket>/sources/<game>.zip` containing `conftest.py`, `helper/`, and `tests/<game>/`.
-  - On `npm run build -- --stateful`, CDK downloads `wongcyrus/aws-game-rule-sample` from GitHub, packages `sources/sample.zip` (`prune: false` so separately uploaded private packs are never deleted), and idempotently seeds initial DynamoDB records.
+  - On `npm run build`, CDK downloads `wongcyrus/aws-game-rule-sample` from GitHub, packages `sources/sample.zip` (`prune: false` so separately uploaded private packs are never deleted), and idempotently seeds initial DynamoDB records.
 
 ---
 
@@ -76,9 +82,9 @@ Students can switch between **Classic AWS Lab (C# Stateless)** and **Stateful Cl
 
 ---
 
-## Multi-Backend & Multi-Source Configuration (`GraderConfigTable`)
+## Lab Pack & Access Configuration (`GraderConfigTable`)
 
-Both backends (`csharp` and `python`) and every Python rule pack (`PYTHON_SOURCE#<game>`) can be toggled independently at runtime without redeploying.
+The Python backend (`BACKEND#python`) and every Python rule pack (`PYTHON_SOURCE#<game>`) can be toggled independently at runtime without redeploying.
 
 ### CDK-Seeded Default Records (Idempotent)
 
@@ -86,13 +92,11 @@ CDK uses `ConditionExpression: attribute_not_exists(...)` so subsequent `cdk dep
 
 | Table | Key | Default | Seeded When |
 |---|---|---|---|
-| `GraderConfigTable` | `kind="BACKEND"`, `id="csharp"` | `enabled=true`, `order=1` | `-c stateful=true` |
-| `GraderConfigTable` | `kind="BACKEND"`, `id="python"` | `enabled=true`, `order=2` | `-c stateful=true` |
-| `GraderConfigTable` | `kind="PYTHON_SOURCE"`, `id="sample"` | `enabled=true`, `order=5`, `source="s3://.../sources/sample.zip"` | `-c stateful=true` & `deploySample=true` (default) |
-| `GameSourceTable` | `game="sample"` | `source="s3://.../sources/sample.zip"` | `-c stateful=true` & `deploySample=true` (default) |
+| `GraderConfigTable` | `kind="BACKEND"`, `id="python"` | `enabled=true`, `order=2` | Always (default) |
+| `GraderConfigTable` | `kind="PYTHON_SOURCE"`, `id="sample"` | `enabled=true`, `order=5`, `source="s3://.../sources/sample.zip"` | `deploySample=true` (default) |
+| `GameSourceTable` | `game="sample"` | `source="s3://.../sources/sample.zip"` | `deploySample=true` (default) |
 
 ### Server-Side Enforcement & Security
-- **C# Backend (`GameFunction`, `GraderFunction`, `StepFunctionGraderFunction`)**: Checks `BACKEND#csharp` in `GraderConfigTable` and returns `403` when disabled.
 - **Python Backend (`StatefulGameWebSocketHandlerFunction`, `StatefulGameCommandFunction`)**: Checks `BACKEND#python` and `PYTHON_SOURCE#<game>` (`enabled`, optional UTC `startsAt`/`endsAt` window, optional `allowedEmails` allowlist). Blocks `talk` / `accessible-list` when disabled or unauthorized, while allowing `reset` / `reset-all` for cleanup.
 - **Zero URI Leakage**: `GET /Prod/grader-options` (API-key authenticated) returns only enabled backends and accessible pack metadata (`id`, `label`, `description`, `order`)—never S3 bucket names or `s3://` URIs.
 
@@ -103,11 +107,6 @@ Protected by header `x-admin-secret: <SecretHash>` (constant-time comparison, no
 ```bash
 # Inspect all backends and Python source packs
 curl -s -H "x-admin-secret: $SECRET_HASH" "$ADMIN_GRADER_CONFIG_ENDPOINT" | jq .
-
-# Independently disable the C# backend
-curl -s -X POST -H "x-admin-secret: $SECRET_HASH" -H "Content-Type: application/json" \
-  -d '{"kind":"BACKEND","id":"csharp","enabled":false}' \
-  "$ADMIN_GRADER_CONFIG_ENDPOINT"
 
 # Restrict a private pack to an exam window and specific student emails
 curl -s -X POST -H "x-admin-secret: $SECRET_HASH" -H "Content-Type: application/json" \
@@ -140,11 +139,8 @@ Supports `--disable`, `--starts-at`, `--ends-at`, `--allowed-emails student1@exa
 # Show current configuration
 python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> list
 
-# Enable/disable a backend
-python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-backend csharp --disable
+# Enable/disable the Python grader backend or a Python source pack
 python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-backend python --enable
-
-# Enable/disable or schedule a Python source pack
 python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-source sample --disable
 python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> set-source game01 \
   --enable --starts-at 2026-12-10T01:00:00Z --ends-at 2026-12-10T05:00:00Z
@@ -154,27 +150,29 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfig
 
 ## 3-Layer Testing Suite & Code Coverage (85.5%)
 
-### Layer 1 — Offline Unit, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 34 offline tests, 85.5% baseline coverage)
+### Layer 1 — Offline Unit, Platform API, Durable Replay & Fault-Injection Suite ($0, ~0.9s, 43 offline tests)
 Runs completely offline with zero AWS credentials:
 ```bash
-pytest src/StatefulGrader/tests -k "not live_ws and not test_live_sample" -v
+pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -v
 ```
 
 | Test Module | What It Verifies |
 |---|---|
+| `test_platform_api.py` | KeyGen AES encryption + rollback, KeyTest, AwsAccount STS verification + live `action=status` expiry/countdown checks, Marks + ResetMarks |
 | `test_durable_replay_matrix.py` | True AWS Lambda Durable Execution checkpoint replay across multi-wait `SuspendExecution` pauses, `ROLLBACK_COMPLETE` self-healing, `0s` mid-setup `reset`/`skip` preemption, and raw CFN failure + Console URL surfacing |
 | `test_durable_async_cfn_and_recovery.py` | Non-blocking setup/cleanup, `DELETE_FAILED` never blocking marks/skip, `-r2` suffix rotation, Playground unlimited retries & skipped-task restart, stale guard override |
 | `test_fault_injection_and_chaos_pack.py` | Strict production disablement (`ENABLE_FAULT_INJECTION=false` strips `inject_fault`), staging faults (`expired_token`, `ws_disconnect`, `cfn_throttled` durable retry, `report_upload_fail` graceful fallback), and static/zip validation of `qa_chaos_pack` |
-| `test_repositories_runner_and_scripts.py` | All 9 DynamoDB repositories (CRUD, write-once `PassedTestTable`, throttle/guard leases, `GraderConfigTable` windows/allowlists), S3 report upload, `durable_invoker`, S3 zip cache + zip-slip rejection + subprocess pytest exit codes, `manage_grader_config.py` & `upload_game_source.py` CLIs |
+| `test_repositories_runner_and_scripts.py` | DynamoDB repositories (CRUD, write-once `PassedTestTable`, throttle/guard leases, `GraderConfigTable` windows/allowlists, `VoiceWalletRewardRepository` `+20 MP` cap), S3 report upload, `durable_invoker`, S3 zip cache + zip-slip rejection + subprocess pytest exit codes, `manage_grader_config.py` & `upload_game_source.py` CLIs |
 | `test_handlers_and_cfn_edge_cases.py` | Full `cfn_monitor` state matrix (`LabInstanceProfileName` forwarding), `game_command_handler` actions/timeouts/exceptions (`_rewind_challenge_on_check_failure()` `challenge -> check` retry rewind & report URL preservation), `game_ws_handler` routes/auth/500 guard cleanup, `grader_config_handler` REST validation, `PhaseConfig` |
-| `test_grader_config.py` / `test_ws_and_command_handlers.py` / `test_state_machine_and_manifest.py` / `test_aws_credentials_and_session.py` | Independent C#/Python toggles, admin secret auth, two-turn RPG flow, deterministic Jinja session rendering, isolated Account B subprocess environment |
+| `test_grader_config.py` / `test_ws_and_command_handlers.py` / `test_state_machine_and_manifest.py` / `test_aws_credentials_and_session.py` | Config toggles, admin secret auth, two-turn RPG flow, deterministic Jinja session rendering, isolated Account B subprocess environment |
 
 **Module Line Coverage Snapshot (`3,028 / 3,542` executable lines = `85.5%`)**:
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
-### Layer 2 — Real Headless Chrome Browser E2E ($0, ~5s, 8 scenarios)
-Starts a local HTTP + RFC-6455 WebSocket server and drives headless Chrome through **Marks** (dynamic `Play Classic` hiding), **Playground** (single-backend hiding, Lab Pack selector, Reset/Skip over WS), and **AWS Warrior V2** (Set Key picker, `TASK SETUP FAILED` dialog with raw CFN events + Reset/Skip, normal quest Skip):
+### Layer 2 — Web Game & Portal Unit + Browser Tests ($0)
+Runs local Node unit tests (`292/292` checks across `account-portal`, `voice-marks`, `adventure`, `magic`, `equipment`, `v2`, `aws-theme`, `branding`, `sound`, `assets`, etc.) and real headless Chrome E2E:
 ```bash
+node --test web-game/tests/*.test.mjs
 node web-game/tests/stateful-browser-integration.mjs
 ```
 

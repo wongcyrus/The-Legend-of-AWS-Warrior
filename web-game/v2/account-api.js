@@ -29,10 +29,54 @@ export function safeHttpUrl(raw) {
 
 export function filterMarksBySource(results, sourceId, sources = []) {
   const list = Array.isArray(results) ? results : [];
-  if (!sourceId || sourceId === "ALL" || !Array.isArray(sources) || sources.length === 0) {
+  if (!sourceId || !Array.isArray(sources) || sources.length === 0) {
     return list;
   }
   return list.filter(result => String(result?.test || "").startsWith(`stateful:${sourceId}:`));
+}
+
+export function formatRemainingTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds === 0) return "0m";
+  if (seconds < 60) return "<1m";
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  return `${mins}m`;
+}
+
+export async function fetchAwsAccountStatus({
+  baseUrl,
+  apiKey,
+  fetcher = globalThis.fetch,
+}) {
+  const key = String(apiKey || "").trim();
+  const checkedAtMs = Date.now();
+  if (!key) {
+    return { status: "missing", checkedAtMs };
+  }
+  try {
+    const url = new URL("awsaccount", baseUrl);
+    url.searchParams.set("action", "status");
+    const response = await fetcher(url, {
+      headers: { "x-api-key": key },
+      cache: "no-store",
+    });
+    if (response.status === 401 || response.status === 403) {
+      return { status: "invalid_api_key", checkedAtMs };
+    }
+    if (!response.ok) {
+      return { status: "error", checkedAtMs };
+    }
+    const data = await response.json();
+    if (data && typeof data === "object" && !Array.isArray(data) &&
+        ["valid", "expired", "missing"].includes(data.status)) {
+      return { ...data, checkedAtMs: Date.now() };
+    }
+    return { status: "error", checkedAtMs: Date.now() };
+  } catch {
+    return { status: "error", checkedAtMs: Date.now() };
+  }
 }
 
 export async function saveAwsCredentials({

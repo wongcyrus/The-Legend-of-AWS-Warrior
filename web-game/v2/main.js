@@ -19,11 +19,13 @@ import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-marks-p
 import {
   saveAwsCredentials,
   fetchMarksData,
+  fetchAwsAccountStatus,
+  formatRemainingTime,
   resetStudentMarks,
   filterMarksBySource,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261211-marks-pack-1";
+} from "./account-api.js?v=20261211-aws-status-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -1240,9 +1242,13 @@ class Game {
     });
   }
 
-  showKeyDialog(message = "Classic and V2 share your key and marks. Your active V2 quest stays separate in this browser tab.") {
+  showKeyDialog(
+    message = "Classic and V2 share your key and marks. Your active V2 quest stays separate in this browser tab.",
+    focusField = "api-key",
+  ) {
     const dialog = document.getElementById("key-dialog");
     const input = document.getElementById("api-key");
+    const credEl = document.getElementById("aws-credentials");
     input.value = localStorage.getItem("api_key") || "";
     document.getElementById("key-help").textContent = message;
     const credStatus = document.getElementById("aws-credentials-status");
@@ -1259,8 +1265,169 @@ class Game {
       Object.keys(keys).forEach(key => { keys[key] = false; });
     }
     if (!dialog.open) dialog.showModal();
-    input.focus();
+    this.renderAwsSessionStatus?.();
+    const shouldFocusCreds = focusField === "aws-credentials" || (
+      Boolean(input.value.trim()) &&
+      (this._awsAccountStatus?.status === "expired" || this._awsAccountStatus?.status === "missing")
+    );
+    if (shouldFocusCreds && credEl?.focus) credEl.focus();
+    else input.focus();
     this.refreshGraderModePicker?.();
+  }
+
+  getRemainingAwsSessionSeconds(info = this._awsAccountStatus) {
+    if (!info || info.status !== "valid" || !info.isTemporary || !Number.isFinite(info.estimatedRemainingSeconds)) {
+      return null;
+    }
+    const elapsedSec = Math.max(0, (Date.now() - (info.checkedAtMs || Date.now())) / 1000);
+    return Math.max(0, Math.round(info.estimatedRemainingSeconds - elapsedSec));
+  }
+
+  renderAwsSessionStatus() {
+    const pill = typeof document !== "undefined" ? document.getElementById("aws-session-pill") : null;
+    const credStatus = typeof document !== "undefined" ? document.getElementById("aws-credentials-status") : null;
+    const keyDialog = typeof document !== "undefined" ? document.getElementById("key-dialog") : null;
+    const hasKey = Boolean(localStorage.getItem("api_key")?.trim());
+    const info = this._awsAccountStatus;
+
+    if (pill) {
+      pill.classList?.remove?.("is-valid", "is-expiring", "is-expired", "is-missing");
+      if (!hasKey || !info || info.status === "error") {
+        pill.hidden = true;
+        pill.textContent = "";
+      } else if (info.status === "expired") {
+        pill.hidden = false;
+        pill.classList?.add?.("is-expired");
+        pill.textContent = "AWS Key Expired";
+        pill.title = "Your AWS Academy Learner Lab credentials expired. Click to paste fresh credentials.";
+      } else if (info.status === "missing") {
+        pill.hidden = false;
+        pill.classList?.add?.("is-missing");
+        pill.textContent = "Set AWS Key";
+        pill.title = "Paste your AWS Academy Learner Lab credentials before grading missions.";
+      } else if (info.status === "invalid_api_key") {
+        pill.hidden = false;
+        pill.classList?.add?.("is-expired");
+        pill.textContent = "Invalid API Key";
+        pill.title = "Your saved API key was rejected. Click to update.";
+      } else if (info.status === "valid") {
+        const rem = this.getRemainingAwsSessionSeconds(info);
+        pill.hidden = false;
+        if (rem === null) {
+          pill.classList?.add?.("is-valid");
+          pill.textContent = "AWS: Connected";
+          pill.title = info.accountId
+            ? `AWS account ${info.accountId} connected. Click to manage credentials.`
+            : "AWS account connected. Click to manage credentials.";
+        } else if (rem <= 0) {
+          pill.classList?.add?.("is-expiring");
+          pill.textContent = "AWS: Active (4h+)";
+          pill.title = "Credentials were saved over 4 hours ago and may expire any moment. Click to refresh.";
+        } else if (rem <= 1800) {
+          const text = formatRemainingTime(rem);
+          pill.classList?.add?.("is-expiring");
+          pill.textContent = `AWS: ~${text} left`;
+          pill.title = `AWS account ${info.accountId || ""} · Estimated ~${text} remaining in 4-hour Learner Lab session.`;
+        } else {
+          const text = formatRemainingTime(rem);
+          pill.classList?.add?.("is-valid");
+          pill.textContent = `AWS: ~${text}`;
+          pill.title = `AWS account ${info.accountId || ""} · Estimated ~${text} remaining in 4-hour Learner Lab session.`;
+        }
+      } else {
+        pill.hidden = true;
+      }
+    }
+
+    if (keyDialog?.open && credStatus && !credStatus.textContent && hasKey && info) {
+      if (info.status === "expired") {
+        credStatus.textContent = "AWS credentials expired! Paste fresh credentials from AWS Academy Learner Lab.";
+        credStatus.hidden = false;
+        credStatus.classList?.add?.("is-error");
+      } else if (info.status === "missing") {
+        credStatus.textContent = "No AWS Learner Lab credentials saved yet for this key. Paste them above before grading.";
+        credStatus.hidden = false;
+        credStatus.classList?.remove?.("is-error");
+      } else if (info.status === "valid") {
+        const rem = this.getRemainingAwsSessionSeconds(info);
+        const acctLabel = info.accountId ? `AWS account ${info.accountId} connected` : "AWS account connected";
+        if (rem === null) {
+          credStatus.textContent = `${acctLabel}.`;
+        } else if (rem <= 0) {
+          credStatus.textContent = `${acctLabel} · Saved 4h+ ago (may expire soon).`;
+        } else {
+          credStatus.textContent = `${acctLabel} · Est. ~${formatRemainingTime(rem)} remaining (4h Learner Lab max from save time).`;
+        }
+        credStatus.hidden = false;
+        credStatus.classList?.remove?.("is-error");
+      }
+    }
+  }
+
+  async checkAwsCredentialStatus({ alertOnExpired = true } = {}) {
+    const key = localStorage.getItem("api_key")?.trim();
+    if (!key) {
+      this._awsAccountStatus = null;
+      this.renderAwsSessionStatus?.();
+      return null;
+    }
+    const info = await fetchAwsAccountStatus({
+      baseUrl: this.api?.baseUrl || baseUrl,
+      apiKey: key,
+    });
+    if (localStorage.getItem("api_key")?.trim() !== key) return null;
+    this._awsAccountStatus = info;
+    this.renderAwsSessionStatus?.();
+
+    if (!this._awsStatusTickTimer && typeof setInterval === "function") {
+      this._awsStatusTickTimer = setInterval(() => {
+        if (!localStorage.getItem("api_key")?.trim()) return;
+        this.renderAwsSessionStatus?.();
+        const cur = this._awsAccountStatus;
+        const rem = this.getRemainingAwsSessionSeconds?.(cur);
+        if (
+          cur?.status === "valid" &&
+          rem === 0 &&
+          Date.now() - (cur.checkedAtMs || 0) >= 3 * 60 * 1000
+        ) {
+          this.checkAwsCredentialStatus?.({ alertOnExpired: true });
+        }
+      }, 60 * 1000);
+    }
+
+    if (alertOnExpired) {
+      if (info.status === "expired") {
+        const expireMsg = "Your AWS Learner Lab credentials have expired. Click Account & Keys to paste fresh credentials.";
+        this.status?.(expireMsg);
+        if (!this.api?.grading) {
+          this.showMissionBanner?.(
+            "fail",
+            "AWS KEY EXPIRED",
+            "Your AWS Learner Lab credentials have expired",
+            "Paste fresh credentials from AWS Academy Learner Lab to continue grading missions.",
+            0,
+            { action: "update-aws-key" },
+          );
+          const openBtn = document.getElementById("mission-result-open");
+          const linkEl = document.getElementById("mission-result-link");
+          if (openBtn) {
+            openBtn.hidden = false;
+            openBtn.textContent = "Update AWS Key";
+          }
+          if (linkEl) linkEl.hidden = true;
+        }
+      } else if (info.status === "missing") {
+        this.status?.("API key loaded. Paste your AWS Academy Learner Lab credentials in Account & Keys before grading.");
+      } else if (info.status === "invalid_api_key") {
+        this.showKeyDialog?.("Your saved API key was rejected by the server. Please enter a valid API key.");
+      } else if (info.status === "valid" && this._bannerAction === "update-aws-key") {
+        this.showMissionBanner?.("clear");
+      }
+    } else if (info.status === "valid" && this._bannerAction === "update-aws-key") {
+      this.showMissionBanner?.("clear");
+    }
+
+    return info;
   }
 
   updateKeyButtonState() {
@@ -1680,6 +1847,20 @@ class Game {
     const dialog = document.getElementById("key-dialog");
     this.updateKeyButtonState();
     document.getElementById("key-button").onclick = () => this.showKeyDialog();
+    const awsSessionPill = document.getElementById("aws-session-pill");
+    if (awsSessionPill) {
+      awsSessionPill.onclick = () => {
+        const st = this._awsAccountStatus?.status;
+        this.showKeyDialog(
+          st === "expired"
+            ? "Your AWS Academy Learner Lab credentials expired. Paste fresh credentials below."
+            : st === "missing"
+              ? "Paste your AWS Academy Learner Lab credentials below to enable grading."
+              : undefined,
+          st === "expired" || st === "missing" ? "aws-credentials" : "api-key",
+        );
+      };
+    }
     const marksButton = document.getElementById("marks-button");
     if (marksButton) marksButton.onclick = () => this.openMarksDialog();
     const taskMarksBtn = document.getElementById("task-marks-link");
@@ -1697,7 +1878,6 @@ class Game {
       const refreshMarksBtn = document.getElementById("marks-refresh");
       if (refreshMarksBtn) refreshMarksBtn.onclick = () => this.loadInGameMarks();
       document.getElementById("marks-reset").onclick = () => this.resetInGameMarks();
-      document.getElementById("marks-source-select").onchange = () => this.renderInGameMarks();
       const tabAws = document.getElementById("marks-tab-aws");
       const tabVoice = document.getElementById("marks-tab-voice");
       if (tabAws) tabAws.onclick = () => this.selectMarksTab("aws");
@@ -1851,7 +2031,15 @@ class Game {
       };
     }
     const bannerOpen = document.getElementById("mission-result-open");
-    if (bannerOpen) bannerOpen.onclick = () => this.openLastGradeResult();
+    if (bannerOpen) {
+      bannerOpen.onclick = () => {
+        if (this._bannerAction === "update-aws-key") {
+          this.showKeyDialog?.("Your AWS Academy Learner Lab credentials expired. Paste fresh credentials below.", "aws-credentials");
+          return;
+        }
+        this.openLastGradeResult();
+      };
+    }
     const lastResultPill = document.getElementById("last-result-pill");
     if (lastResultPill) lastResultPill.onclick = () => this.openLastGradeResult();
     const bannerNotify = document.getElementById("mission-result-notify");
@@ -2459,12 +2647,6 @@ class Game {
   }
 
   onReturnToTab() {
-    if (!this.api?.grading && !this._pendingTabOutcome) {
-      if (typeof document !== "undefined" && document.title !== "AWS Warrior - V2") {
-        this.setTabTitle("AWS Warrior - V2");
-      }
-      return;
-    }
     if (this._pendingTabOutcome) {
       const pending = this._pendingTabOutcome;
       this._pendingTabOutcome = null;
@@ -2474,6 +2656,14 @@ class Game {
       if (dialog && !dialog.open) {
         this.openLastGradeResult();
       }
+    } else if (!this.api?.grading) {
+      if (typeof document !== "undefined" && document.title !== "AWS Warrior - V2") {
+        this.setTabTitle("AWS Warrior - V2");
+      }
+    }
+    const lastChecked = this._awsAccountStatus?.checkedAtMs || 0;
+    if (localStorage.getItem("api_key")?.trim() && Date.now() - lastChecked >= 5 * 60 * 1000) {
+      this.checkAwsCredentialStatus?.({ alertOnExpired: true });
     }
   }
 
@@ -2527,8 +2717,10 @@ class Game {
       clearTimeout(this._missionBannerTimer);
       this._missionBannerTimer = null;
     }
+    this._bannerAction = options.action || null;
     banner.classList?.remove?.("is-pass", "is-fail", "is-grading");
     if (!tone || tone === "clear" || !title) {
+      this._bannerAction = null;
       this.stopGradingClock?.();
       banner.hidden = true;
       return;
@@ -2724,6 +2916,7 @@ class Game {
       dialog?.close?.();
       this.renderer?.domElement?.focus?.();
       this.status?.("Key saved. Press G near a guide to receive a quest.");
+      this.checkAwsCredentialStatus?.({ alertOnExpired: true });
       return true;
     }
 
@@ -2743,6 +2936,10 @@ class Game {
         ? result
         : (result?.message || "Key and AWS credentials saved. Press G near a guide to receive a quest.");
       this.status?.(text);
+      if (this._bannerAction === "update-aws-key") {
+        this.showMissionBanner?.("clear");
+      }
+      this.checkAwsCredentialStatus?.({ alertOnExpired: false });
       return true;
     } catch (error) {
       setCredStatus(error?.message || "Unable to save AWS account.", true);
@@ -2979,30 +3176,18 @@ class Game {
         await this.api.fetchGraderOptions();
       }
       const sources = this.api?.graderOptions?.backends?.find(b => b.id === "python")?.sources || [];
-      const sourceWrap = document.getElementById("marks-source-wrap");
-      const sourceSelect = document.getElementById("marks-source-select");
-      if (sourceWrap && sourceSelect) {
-        if (sources.length > 1) {
-          sourceSelect.replaceChildren?.();
-          const allOpt = document.createElement("option");
-          allOpt.value = "ALL";
-          allOpt.textContent = "All Lab Packs";
-          sourceSelect.appendChild(allOpt);
-          for (const s of sources) {
-            const opt = document.createElement("option");
-            opt.value = s.id;
-            opt.textContent = s.label || s.id;
-            sourceSelect.appendChild(opt);
-          }
-          sourceSelect.value = "ALL";
-          sourceWrap.hidden = false;
-        } else {
-          sourceSelect.replaceChildren?.();
-          sourceWrap.hidden = true;
-        }
+      const activeSourceId = this.api?.game || localStorage.getItem(SOURCE_STORAGE_KEY) || sources[0]?.id || "";
+      const activeSource = sources.find(s => s.id === activeSourceId);
+      const packLabelEl = document.getElementById("marks-pack-label");
+      if (packLabelEl) {
+        const label = activeSource
+          ? `Lab Pack: ${activeSource.label || activeSource.id}`
+          : (activeSourceId ? `Lab Pack: ${activeSourceId}` : "");
+        packLabelEl.textContent = label;
+        packLabelEl.hidden = !label;
       }
       const data = await fetchMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
-      this._marksState = { passed: data.passed, lastFailed: data.lastFailed, sources };
+      this._marksState = { passed: data.passed, lastFailed: data.lastFailed, sources, activeSourceId };
       if (statusEl) {
         statusEl.hidden = true;
         statusEl.textContent = "";
@@ -3020,12 +3205,9 @@ class Game {
   }
 
   renderInGameMarks() {
-    const state = this._marksState || { passed: [], lastFailed: null, sources: [] };
-    const sourceSelect = document.getElementById("marks-source-select");
-    const selectedSource = sourceSelect?.value || "ALL";
-    const filtered = selectedSource === "ALL"
-      ? (Array.isArray(state.passed) ? state.passed : [])
-      : filterMarksBySource(state.passed, selectedSource, state.sources);
+    const state = this._marksState || { passed: [], lastFailed: null, sources: [], activeSourceId: "" };
+    const activeSourceId = state.activeSourceId || this.api?.game || localStorage.getItem(SOURCE_STORAGE_KEY) || state.sources?.[0]?.id || "";
+    const filtered = filterMarksBySource(state.passed, activeSourceId, state.sources);
     const totalMarks = filtered.reduce((sum, item) => sum + (Number(item?.mark) || 0), 0);
     const summaryEl = document.getElementById("marks-summary");
     if (summaryEl) {
@@ -3036,7 +3218,13 @@ class Game {
     const failText = document.getElementById("marks-last-failed-text");
     const failLog = document.getElementById("marks-last-failed-log");
     if (failCard) {
-      const lf = state.lastFailed;
+      const rawFailed = state.lastFailed;
+      const lfMatchesPack = rawFailed && (
+        !activeSourceId ||
+        !String(rawFailed.test || "").startsWith("stateful:") ||
+        String(rawFailed.test || "").startsWith(`stateful:${activeSourceId}:`)
+      );
+      const lf = lfMatchesPack ? rawFailed : null;
       failCard.hidden = !lf;
       if (lf) {
         if (failText) {
@@ -3060,7 +3248,6 @@ class Game {
       for (const item of filtered) {
         const rawName = String(item?.test || "");
         const parts = rawName.split(":");
-        const packName = parts[0] === "stateful" && parts.length >= 3 ? parts[1] : "classic";
         const displayTask = (parts[0] === "stateful" && parts.length >= 3 ? parts.slice(2).join(":") : rawName)
           .replace(/_/g, " ");
 
@@ -3068,12 +3255,6 @@ class Game {
         const tdTask = document.createElement("th");
         tdTask.scope = "row";
         tdTask.textContent = displayTask;
-        const tdPack = document.createElement("td");
-        tdPack.setAttribute?.("data-label", "Pack");
-        const packTag = document.createElement("span");
-        packTag.className = "marks-pack-tag";
-        packTag.textContent = packName;
-        tdPack.appendChild(packTag);
         const tdMark = document.createElement("td");
         tdMark.setAttribute?.("data-label", "Marks");
         tdMark.textContent = String(item?.mark ?? 0);
@@ -3096,7 +3277,7 @@ class Game {
         } else {
           tdLog.textContent = "-";
         }
-        tr.append(tdTask, tdPack, tdMark, tdTime, tdLog);
+        tr.append(tdTask, tdMark, tdTime, tdLog);
         tbody.appendChild(tr);
       }
     }
@@ -3679,6 +3860,7 @@ class Game {
       sessionStorage.removeItem(QUEST_KEY);
       this.syncProgress();
       this.showQuest();
+      this.checkAwsCredentialStatus?.({ alertOnExpired: false });
     }
     if (!this.ready && controller._stateMachine._currentState) {
       this.ready = true;
@@ -3687,7 +3869,9 @@ class Game {
       clearTimeout(this.loadTimeout);
       document.getElementById("loading").hidden = true;
       document.body.dataset.ready = "true";
-      this.promptForKeyIfMissing();
+      if (!this.promptForKeyIfMissing()) {
+        this.checkAwsCredentialStatus?.({ alertOnExpired: true });
+      }
       this.warmOfflineMapAssets?.();
     }
     this.restoreCheckpoint();

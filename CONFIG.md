@@ -6,19 +6,19 @@ This project uses a centralized configuration system to manage environment-speci
 
 Deployments use **AWS CDK** ([`README.md`](README.md#deploying-with-aws-cdk)) with
 explicit CDK context:
-- Default production stack: `CloudProjectMarkerCdk` (`-c mode=prod`, deploys both C# + Python WebSocket graders by default)
-- Exam mode stack: `CloudProjectMarkerCdkExam` (`-c mode=exam`)
-- Opt out of Python stateful grader (C#-only): `--no-stateful` and `-c stateful=false`
+- Default production stack: `AwsWarrior` (`-c mode=prod`, Python 3.14 Platform APIs + Stateful WebSocket Grader + V2 3D Game served directly at `/`)
+- Exam mode stack: `AwsWarriorExam` (`-c mode=exam`, lightweight vanilla `tasks.html` served directly at `/`, 3D assets excluded)
 - Opt out of built-in public sample pack: `--no-sample` and `-c deploySample=false`
-- Optional voice practice: `-c voice=true`
+- Optional voice practice: `--voice` and `-c voice=true`
+- Enable staging fault injection: `-c enableFaultInjection=true` (keep `false` in production)
 - Custom stack name: `-c stackName=MyCustomStack`
 
-Build assets with matching `npm run build -- [--exam] [--voice] [--no-stateful] [--no-sample]` flags.
+Build assets with matching `npm run build -- [--exam] [--voice] [--no-sample] [--sample-dir=/path]` flags.
 The region follows `AWS_REGION`, then the CDK environment, then `us-east-1`.
 Use an AWS CLI profile or `AWS_PROFILE` for account selection.
 
 The CDK build stages generated frontend constants under `cdk/.build/` and never
-changes `.env.local`, `web-app/src/Constant.js` or `web-game/src/constant.js`.
+changes `.env.local` or `web-game/src/constant.js`.
 For admin scripts targeting a CDK stack, set the exact stack name in `.env.local`
 (or run `./switch-env.sh prod|exam|stateful`). Keep `SECRET_HASH` available
 separately for admin key generation: CDK masks its `SecretHash` stack parameter.
@@ -67,15 +67,12 @@ echo "Region: $AWS_REGION"
 table_name=$(get_table_name "PassedTestTable")
 ```
 
-### JavaScript/Node.js Scripts
-The `web-app/scripts/deploy.js` script reads the `.env` file directly and uses those values for AWS CLI commands.
-
 ## Updated Scripts
 
 All scripts have been updated to use the centralized configuration:
 
 ### Root & CDK Scripts
-- `cdk/` (`npm run build` / `npm run deploy`) - Unified AWS CDK build and deployment (backend Lambdas, optional voice runtime & stateful Python WebSocket grader, React frontend, S3 & CloudFront)
+- `cdk/` (`npm run build` / `npm run deploy`) - Unified AWS CDK build and deployment (Python 3.14 Platform APIs & Stateful WebSocket Grader, optional Voice runtime, self-hosted `web-game/` assets, S3 & CloudFront)
 - `teardown.sh` - Clean stack teardown script (empties S3, removes API keys, deletes stack)
 - `switch-env.sh` - Active stack switcher for admin scripts & local dev (`prod` | `exam` | `stateful`)
 - `describe_stack.sh` - Stack information viewer
@@ -84,12 +81,10 @@ All scripts have been updated to use the centralized configuration:
 ### Admin Scripts (`admin/`)
 - `list_api_keys.sh` - List API keys from usage plan
 - `delete_all_api_keys.sh` - Delete all API keys
+- `delete_orphan_api_keys.sh` - Purge orphaned API Gateway keys after stack teardowns
 - `delete_all_passed_test_items.sh` - Clear PassedTestTable
 - `delete_all_failed_test_items.sh` - Clear FailedTestTable
 - `export_marks.sh` - Export marks to CSV
-
-### Web App Scripts
-- `web-app/scripts/deploy.js` - Deploy web app to S3/CloudFront
 
 ## Quick Switch Between Environments
 
@@ -99,20 +94,17 @@ You can easily switch between environments using the helper script:
 # Check current active environment
 ./switch-env.sh status
 
-# Switch to Production (CloudProjectMarkerCdk, 3D Game enabled)
+# Switch to Production (CloudProjectMarkerCdk)
 ./switch-env.sh prod
 
-# Switch to Exam Mode (CloudProjectMarkerCdkExam, Tasks only, Game disabled)
+# Switch to Exam Mode (CloudProjectMarkerCdkExam)
 ./switch-env.sh exam
 
-# Switch to Stateful Grader (CloudProjectMarkerCdkStateful, C# + Python WS grader)
+# Switch to Stateful Grader (CloudProjectMarkerCdkStateful)
 ./switch-env.sh stateful
 ```
 
-This helper automatically:
-1. Updates `.env.local` and `web-app/.env.local`.
-2. Sets `REACT_APP_EXAM_MODE` appropriately.
-3. Updates `web-app/src/Constant.js` and `web-game/src/constant.js` to point to the active stack's Web API endpoint.
+This helper automatically updates `.env.local` and `web-game/src/constant.js` to point to the active stack's Web API and WebSocket endpoints.
 
 ---
 
@@ -146,42 +138,44 @@ To completely and cleanly remove a stack without leaving orphaned API keys, non-
 
 ## Setup for Different Environments
 
-### Production (`CloudProjectMarkerCdk`)
+### Production (`AwsWarrior` / `CloudProjectMarkerCdkStateful`)
 ```bash
 cd cdk
-npm run build -- --voice
+npm run build -- --voice --sample-dir=/path/to/aws-game-rule-sample
 npm run deploy -- -c voice=true --parameters SecretHash='<your-secret>'
 ```
+In production mode:
+- Bare domain `/` serves `game-v2.html` (with self-hosted Three.js + offline Service Worker `sw.js`).
+- Standalone portals `/marks` (`marks.html`), `/playground` / `/tasks` (`tasks.html`), and `/voice-marks.html` remain directly accessible.
 
-### Exam Mode (`CloudProjectMarkerCdkExam`)
-Deploy a dedicated exam stack where students select tasks, run grading tests, and review marks directly without playing the 3D game:
+### Exam Mode (`AwsWarriorExam` / `CloudProjectMarkerCdkExam`)
+Deploy a dedicated exam stack where students select tasks, run grading tests, and review marks directly without loading 3D game assets:
 ```bash
 cd cdk
 npm run build -- --exam
 npm run deploy -- -c mode=exam --parameters SecretHash='<your-secret>'
 ```
 In exam mode:
-- The React web app displays the **Tasks** (`/playground`) route and navigation link.
-- "Play Classic" and "Play AWS Warrior V2" buttons are hidden on the Marks page.
-- 3D game assets (`web-game/`) are excluded from the website bundle.
+- Bare domain `/` (and `/playground`) serves lightweight vanilla `tasks.html` directly.
+- Game links are hidden in `marks.html` and `tasks.html`.
+- 3D game assets (`web-game/game-v2.html`, models, Three.js vendor files) are excluded from the website bundle.
 
-### Stateful Python WebSocket Grader (Enabled by Default)
-Both C# stateless and Python 3.14 stateful WebSocket graders are deployed together by default so admins can toggle either backend live in `GraderConfigTable` without redeploying:
+### Stateful Python Grader & Sample Pack
+The Python 3.14 Platform APIs (`platform_api/app.py`) and Stateful WebSocket Grader deploy together by default:
 ```bash
 cd cdk
-npm run build
-npx cdk deploy --parameters SecretHash='<your-secret>'
+npm run build -- --voice
+npx cdk deploy -c voice=true --parameters SecretHash='<your-secret>'
 ```
 On first deploy, CDK automatically:
 - Downloads and packages `wongcyrus/aws-game-rule-sample` into `s3://<GameSourceBucket>/sources/sample.zip` (`prune: false` preserves any separately uploaded private packs).
-- Conditionally seeds `GraderConfigTable` with `BACKEND#csharp`, `BACKEND#python`, and `PYTHON_SOURCE#sample` (plus `GameSourceTable` with `sample`) using `attribute_not_exists(...)` so subsequent `cdk deploy` runs never overwrite manual admin toggles.
+- Conditionally seeds `GraderConfigTable` with `BACKEND#python` and `PYTHON_SOURCE#sample` (plus `GameSourceTable` with `sample`) using `attribute_not_exists(...)` so subsequent `cdk deploy` runs never overwrite manual admin toggles.
 
-To customize or omit the built-in sample pack or Python grader:
-- Override source repo/ref: `SAMPLE_RULES_REPO=org/repo SAMPLE_RULES_REF=v1.0.0 npm run build` (or `--sample-dir=/local/path`).
-- Omit the public sample pack (e.g. exam/private-only stack): `npm run build -- --no-sample` and `-c deploySample=false` (`BACKEND#csharp` and `BACKEND#python` are still seeded).
-- Deploy C#-only (omit Python WebSocket grader): `npm run build -- --no-stateful` and `-c stateful=false`.
+To customize or omit the built-in sample pack:
+- Override source repo/ref/local path: `SAMPLE_RULES_REPO=org/repo SAMPLE_RULES_REF=v1.0.0 npm run build` (or `--sample-dir=/local/path`).
+- Omit the public sample pack (e.g. exam/private-only stack): `npm run build -- --no-sample` and `-c deploySample=false` (`BACKEND#python` is still seeded).
 - Upload private packs: `python3 src/StatefulGrader/scripts/upload_game_source.py --source-repo /path/to/private-repo --bucket <GameSourceBucketName> --table <GameSourceTableName> --config-table <GraderConfigTableName> --game game01`.
-- Toggle backends or packs independently: `python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> ...` or `POST /Prod/admin/grader-config` with header `x-admin-secret: <SecretHash>`.
+- Toggle backend or packs independently: `python3 src/StatefulGrader/scripts/manage_grader_config.py --table <GraderConfigTableName> ...` or `POST /Prod/admin/grader-config` with header `x-admin-secret: <SecretHash>`.
 
 ### Development (Custom Stack)
 ```bash
