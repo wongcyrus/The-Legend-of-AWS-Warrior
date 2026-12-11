@@ -5,7 +5,7 @@
 
 > **Scope (11 December 2026).** Traditional cloud labs ask students to read a static PDF, click through five browser tabs, and stare at a plain-text pass/fail log. This post walks through **what it actually feels like to play real hands-on AWS missions inside [The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)**—from spawning into an offline-ready 3D open world and taking quests from 13 roaming NPC guides, to fixing live AWS resources in your own Learner Lab account and slaying a monster to trigger automated Python grading.
 
-![The Legend of AWS Warrior V2 — Playing Hands-On AWS Missions in a 3D Action RPG](../images/aws_warrior_v2_part5_aws_missions_rpg_cover.jpg)
+![The Legend of AWS Warrior V2 — Playing Hands-On AWS Missions in a 3D Action RPG](../images/aws_warrior_v2_blog_part5_cover.jpg)
 
 ---
 

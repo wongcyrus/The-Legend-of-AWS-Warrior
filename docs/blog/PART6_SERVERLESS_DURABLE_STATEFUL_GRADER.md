@@ -5,7 +5,7 @@
 
 > **Scope (11 December 2026).** Generating hands-on AWS missions happens offline before class. **This post is about how the game itself works at runtime** when hundreds of students play **The Legend of AWS Warrior V2** ([`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)) in a browser and trigger live CloudFormation provisioning, workload testing, grading, and cleanup inside their own **AWS Academy Learner Lab** accounts—powered by **CloudFront** (serving self-hosted `game-v2.html` directly at `/`), **100% native Python 3.14 Platform REST APIs & AWS Lambda Durable Execution (`src/StatefulGrader`)**, **API Gateway WebSocket (`/ws`)**, and **DynamoDB**.
 
-![The Legend of AWS Warrior V2 — Serverless Durable Stateful Grader Runtime Architecture](../images/aws_warrior_v2_part8_stateful_durable_grader.jpg)
+![The Legend of AWS Warrior V2 — Inside the Serverless Stateful Grader](../images/aws_warrior_v2_blog_part6_cover.jpg)
 
 ---
 
@@ -33,6 +33,8 @@ Every stateful mission follows a deterministic **Two-Turn WebSocket Lifecycle** 
   - Maps `apiKey` → canonical student email via `ApiKeyLookupTable`, enforces live `GraderConfigTable` toggles / UTC exam windows / email allowlists, applies per-action cooldowns (`talk: 2s`, `reset: 4s`, `reset-all: 8s`, `skip: 4s`), acquires a per-student lease in `WebSocketExecutionGuardTable`, fires an **asynchronous** invocation to the durable worker, and returns immediately so API Gateway never blocks.
 - **`StatefulGameCommandFunction` (`game_command_handler/app.py`) — Durable Orchestrator**:
   - Uses `@durable_execution`, `@durable_step`, and `context.wait(Duration.from_seconds(...))` from `aws_durable_execution_sdk_python`, pushing live progress frames back to the browser over `apigatewaymanagementapi.post_to_connection()`.
+
+![The Legend of AWS Warrior V2 — Serverless Durable Stateful Grader Runtime Architecture](../images/aws_warrior_v2_part8_stateful_durable_grader.jpg)
 
 ---
 

@@ -5,7 +5,7 @@
 
 > **Scope (11 December 2026).** This post goes under the hood of **both** autonomous AWS Strands multi-agent pipelines powering **The Legend of AWS Warrior V2**: (1) the **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoiceAgent) / [`src/VoicePractice`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoicePractice)), and (2) the **Strands Python AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)). Together they demonstrate our **4-Loop Engineering architecture**, **heterogeneous Amazon Bedrock cost economics** reconciled against AWS Cost Explorer, and **18 real production bug-fix & validator-hardening lessons** (5 in Strands JS + 13 in Strands Python) caught in live AWS runs and Jaeger v2 traces.
 
-![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
+![The Legend of AWS Warrior V2 — Loop Engineering, Cost Optimization & Bug Fixes](../images/aws_warrior_v2_blog_part8_cover.jpg)
 
 ---
 
@@ -113,6 +113,8 @@ can reliably pass `test_05_check.py`:
 ---
 
 ## 3. Deep-Dive Bedrock Costing & Per-Role Economics
+
+![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
 
 ### 3.1 The `13.75×` Fixer Escalation Tax
 

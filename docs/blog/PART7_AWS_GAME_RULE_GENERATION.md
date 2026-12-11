@@ -7,7 +7,7 @@
 >
 > *(Note: `aws-game-rule-builder` runs **offline** to author and verify mission packs into `.zip` archives; it is not the runtime grading Lambda used during gameplay inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).)*
 
-![Autonomous AWS Game Rule Generation and Verification Architecture](../images/aws_warrior_v2_part6_aws_rule_builder_architecture.jpg)
+![The Legend of AWS Warrior V2 — Autonomous AWS Mission Generation](../images/aws_warrior_v2_blog_part7_cover.jpg)
 
 ---
 
@@ -28,6 +28,8 @@ To automate this safely without leaking assignment answers on GitHub or exposing
 | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | 3 public 12-file reference missions covering all 3 archetypes (`001` create, `002` modify, `003` debug), portable `conftest.py`, `helper/aws_cfn_helper.py` (`update_setup`), and offline `static_tests/`, bundled into `sources/sample.zip` at CDK build time |
 | `aws-game-rule-private` | Private | Generated private assignment packs (`tests/game01/`), `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json`, uploaded to S3 `GameSourceBucket` via `upload_game_source.py` |
 | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | Public | AWS CDK stack, Python 3.14 Durable WebSocket Grader (`src/StatefulGrader`), and AWS Warrior V2 Pass/Fail mission UI (`web-game/game-v2.html`) |
+
+![Autonomous AWS Game Rule Generation and Verification Architecture](../images/aws_warrior_v2_part6_aws_rule_builder_architecture.jpg)
 
 ---
 
