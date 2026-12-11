@@ -106,6 +106,43 @@ def _phase_hint(phase_id: Optional[str]) -> str:
     return phase_id.upper() if phase_id else ""
 
 
+def _phase_estimate_fields(
+    manifest: Optional[TaskManifest],
+    *,
+    phase_id: Optional[str] = None,
+    expected_seconds: Optional[int] = None,
+    include_expected: bool = False,
+) -> Dict[str, Any]:
+    setup_est = manifest.setup_seconds_estimate if manifest else 0
+    check_est = manifest.check_seconds_estimate if manifest else 0
+    check_fail_est = manifest.check_fail_seconds_estimate if manifest else 0
+    cleanup_est = manifest.cleanup_seconds_estimate if manifest else 0
+    fields: Dict[str, Any] = {
+        "setup_seconds_estimate": setup_est,
+        "check_seconds_estimate": check_est,
+        "check_fail_seconds_estimate": check_fail_est,
+        "cleanup_seconds_estimate": cleanup_est,
+    }
+    if include_expected or expected_seconds is not None:
+        resolved = (
+            max(0, int(expected_seconds))
+            if expected_seconds is not None
+            else (manifest.expected_seconds_for_phase(phase_id) if manifest else 0)
+        )
+        if resolved > 0:
+            fields["expected_seconds"] = resolved
+    return fields
+
+
+def _safe_load_manifest(svc: TaskService, game: str, task_id: Optional[str]) -> Optional[TaskManifest]:
+    if not task_id:
+        return None
+    try:
+        return svc.load_manifest(game, task_id)
+    except Exception:
+        return None
+
+
 def _base_payload(
     state: TaskState,
     manifest: TaskManifest,
@@ -113,8 +150,11 @@ def _base_payload(
     status: str,
     message: str,
     report_url: str = "",
+    expected_seconds: Optional[int] = None,
+    phase_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    phase = manifest.get_phase(state.current_phase_id) if state.current_phase_id else None
+    effective_phase = phase_override if phase_override is not None else state.current_phase_id
+    phase = manifest.get_phase(effective_phase) if effective_phase else None
     desc = manifest.description or message
     payload: Dict[str, Any] = {
         "status": status,
@@ -126,18 +166,23 @@ def _base_payload(
         "task_type": manifest.task_type,
         "difficulty": manifest.difficulty,
         "estimated_minutes": manifest.estimated_minutes,
-        "setup_seconds_estimate": manifest.setup_seconds_estimate,
+        **_phase_estimate_fields(
+            manifest,
+            phase_id=effective_phase,
+            expected_seconds=expected_seconds,
+            include_expected=(status == "RUNNING"),
+        ),
         "services": list(manifest.services),
         "skills": list(manifest.skills),
         "tags": list(manifest.tags),
         "filter": stateful_test_key(state.game, state.task_id),
-        "current_phase": state.current_phase_id,
-        "phase_name": phase.name if phase else "",
+        "current_phase": effective_phase,
+        "phase_name": phase.name if phase else (effective_phase.title() if effective_phase else ""),
         "message": _render_text(message, state.session_data),
         "task_description": _render_text(desc, state.session_data),
         "progress": state.calculate_progress(manifest),
         "total_points": state.total_points,
-        "next_game_phrase": _phase_hint(state.current_phase_id),
+        "next_game_phrase": _phase_hint(effective_phase),
     }
     if report_url:
         payload["report_url"] = report_url
@@ -593,6 +638,7 @@ def execute_game_command_with_control(
                     "status": "NOT_STARTED",
                     "game": game,
                     "task_id": current_id,
+                    **_phase_estimate_fields(manifest),
                     "message": "Talk to your guide to start the next AWS task.",
                     "total_score": progress.total_score,
                     "completed_tasks": progress.completed_tasks,
@@ -630,7 +676,7 @@ def execute_game_command_with_control(
                     "task_type": manifest.task_type,
                     "difficulty": manifest.difficulty,
                     "estimated_minutes": manifest.estimated_minutes,
-                    "setup_seconds_estimate": manifest.setup_seconds_estimate,
+                    **_phase_estimate_fields(manifest),
                     "services": list(manifest.services),
                     "skills": list(manifest.skills),
                     "tags": list(manifest.tags),
@@ -666,8 +712,18 @@ def execute_game_command_with_control(
     if action == "reset":
         progress = svc.get_game_progress(email, game)
         target_task = task_id or progress.current_task
+        target_manifest = _safe_load_manifest(svc, game, target_task)
         note = ""
         if target_task:
+            push(
+                {
+                    "status": "RUNNING",
+                    "task_id": target_task,
+                    "current_phase": "cleanup",
+                    "message": f"Cleaning up AWS resources for '{target_task}'...",
+                    **_phase_estimate_fields(target_manifest, phase_id="cleanup", include_expected=True),
+                }
+            )
             _, note = svc.reset_task(email=email, game=game, task_id=target_task, creds=creds)
         msg = f"Task '{target_task}' reset. Talk to a guide to start fresh."
         if note:
@@ -677,6 +733,7 @@ def execute_game_command_with_control(
                 {
                     "status": "RESET",
                     "task_id": target_task,
+                    **_phase_estimate_fields(target_manifest),
                     "message": msg,
                 },
                 svc,
@@ -697,6 +754,16 @@ def execute_game_command_with_control(
         target_task = task_id or progress.current_task
         if not target_task:
             return done({"status": "COMPLETED", "message": "All tasks are already completed."})
+        target_manifest = _safe_load_manifest(svc, game, target_task)
+        push(
+            {
+                "status": "RUNNING",
+                "task_id": target_task,
+                "current_phase": "cleanup",
+                "message": f"Cleaning up AWS resources before skipping '{target_task}'...",
+                **_phase_estimate_fields(target_manifest, phase_id="cleanup", include_expected=True),
+            }
+        )
         _, note = svc.skip_task(email=email, game=game, task_id=target_task, creds=creds)
         msg = f"Skipped task '{target_task}'. Talk to a guide for the next task."
         if note:
@@ -707,6 +774,7 @@ def execute_game_command_with_control(
                     "status": "OK",
                     "task_id": target_task,
                     "skipped_task_id": target_task,
+                    **_phase_estimate_fields(target_manifest),
                     "message": msg,
                 },
                 svc,
@@ -792,6 +860,15 @@ def execute_game_command_with_control(
 
         can_complete, _ = TaskStateMachine(manifest, state).can_complete_task()
         if can_complete:
+            push(
+                _base_payload(
+                    state,
+                    manifest,
+                    status="RUNNING",
+                    message="Validation passed! Cleaning up AWS lab resources...",
+                    phase_override="cleanup",
+                )
+            )
             completion = svc.complete_task(
                 email=email,
                 game=game,
@@ -866,7 +943,16 @@ def execute_game_command_with_control(
                         game,
                     )
                 )
-            push({"status": "RUNNING", "task_id": current_task, "message": f"Starting {current_task}..."})
+            pre_manifest = _safe_load_manifest(svc, game, current_task)
+            push(
+                {
+                    "status": "RUNNING",
+                    "task_id": current_task,
+                    "current_phase": "setup",
+                    "message": f"Starting {current_task}...",
+                    **_phase_estimate_fields(pre_manifest, phase_id="setup", include_expected=True),
+                }
+            )
             state, manifest = svc.start_task(
                 email=email, game=game, task_id=current_task, npc=npc or "warrior", creds=creds
             )
@@ -1002,6 +1088,15 @@ def execute_game_command_with_control(
 
         can_complete, _ = TaskStateMachine(manifest, state).can_complete_task()
         if can_complete:
+            push(
+                _base_payload(
+                    state,
+                    manifest,
+                    status="RUNNING",
+                    message="Validation passed! Cleaning up AWS lab resources...",
+                    phase_override="cleanup",
+                )
+            )
             completion = svc.complete_task(
                 email=email,
                 game=game,

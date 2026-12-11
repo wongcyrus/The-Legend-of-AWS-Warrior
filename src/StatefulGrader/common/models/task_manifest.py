@@ -16,6 +16,32 @@ DEFAULT_PHASE_TIMEOUTS = {
 }
 
 
+def _safe_nonneg_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _load_catalog_task_entry(task_dir: str, task_id: str) -> Dict[str, Any]:
+    catalog_path = os.path.join(os.path.dirname(task_dir), "catalog.json")
+    if not os.path.exists(catalog_path):
+        return {}
+    try:
+        with open(catalog_path, "r", encoding="utf-8") as cfh:
+            loaded = json.load(cfh)
+    except (json.JSONDecodeError, OSError):
+        return {}
+    tasks = loaded.get("tasks") if isinstance(loaded, dict) else loaded
+    if isinstance(tasks, list):
+        for entry in tasks:
+            if isinstance(entry, dict) and entry.get("task_id") == task_id:
+                return entry
+    elif isinstance(tasks, dict) and isinstance(tasks.get(task_id), dict):
+        return tasks[task_id]
+    return {}
+
+
 @dataclass
 class TaskManifest:
     """Complete task configuration loaded from manifest.json or auto-generated from test files."""
@@ -34,6 +60,9 @@ class TaskManifest:
     services: List[str] = field(default_factory=list)
     skills: List[str] = field(default_factory=list)
     setup_seconds_estimate: int = 0
+    check_seconds_estimate: int = 0
+    check_fail_seconds_estimate: int = 0
+    cleanup_seconds_estimate: int = 0
     provenance: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -112,6 +141,11 @@ class TaskManifest:
                         meta = loaded
             except (json.JSONDecodeError, OSError):
                 meta = {}
+        catalog_entry = _load_catalog_task_entry(task_dir, task_id)
+        if catalog_entry:
+            merged = dict(catalog_entry)
+            merged.update(meta)
+            meta = merged
 
         return cls(
             task_id=task_id,
@@ -127,7 +161,10 @@ class TaskManifest:
             task_type=str(meta.get("task_type") or "create").lower(),
             services=[str(s) for s in (meta.get("services") or []) if str(s).strip()],
             skills=[str(s) for s in (meta.get("skills") or []) if str(s).strip()],
-            setup_seconds_estimate=int(meta.get("setup_seconds_estimate") or 0),
+            setup_seconds_estimate=_safe_nonneg_int(meta.get("setup_seconds_estimate")),
+            check_seconds_estimate=_safe_nonneg_int(meta.get("check_seconds_estimate")),
+            check_fail_seconds_estimate=_safe_nonneg_int(meta.get("check_fail_seconds_estimate")),
+            cleanup_seconds_estimate=_safe_nonneg_int(meta.get("cleanup_seconds_estimate")),
             provenance=dict(meta.get("provenance") or {}),
         )
 
@@ -147,9 +184,21 @@ class TaskManifest:
             task_type=str(data.get("task_type") or "create").lower(),
             services=[str(s) for s in (data.get("services") or []) if str(s).strip()],
             skills=[str(s) for s in (data.get("skills") or []) if str(s).strip()],
-            setup_seconds_estimate=int(data.get("setup_seconds_estimate") or 0),
+            setup_seconds_estimate=_safe_nonneg_int(data.get("setup_seconds_estimate")),
+            check_seconds_estimate=_safe_nonneg_int(data.get("check_seconds_estimate")),
+            check_fail_seconds_estimate=_safe_nonneg_int(data.get("check_fail_seconds_estimate")),
+            cleanup_seconds_estimate=_safe_nonneg_int(data.get("cleanup_seconds_estimate")),
             provenance=dict(data.get("provenance") or {}),
         )
+
+    def expected_seconds_for_phase(self, phase_id: Optional[str]) -> int:
+        if phase_id in {"setup", "ready"}:
+            return self.setup_seconds_estimate
+        if phase_id in {"challenge", "check"}:
+            return self.check_seconds_estimate
+        if phase_id == "cleanup":
+            return self.cleanup_seconds_estimate
+        return 0
 
     def get_phase(self, phase_id: str) -> Optional[PhaseConfig]:
         return next((p for p in self.phases if p.id == phase_id), None)

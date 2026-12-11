@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-npc-lock-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-wait-estimates-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -883,7 +883,7 @@ class Game {
       baseUrl,
       wsUrl,
       game: statefulGameId || "game01",
-      onStatus: message => this.onGraderStatus(message),
+      onStatus: (message, data) => this.onGraderStatus(message, data),
     });
     this.sound = new SoundEffects();
     this.progress = new AdventureProgress();
@@ -894,9 +894,11 @@ class Game {
     this._initialKeyPrompted = false;
     this._gradingStartMs = 0;
     this._gradingTimer = null;
+    this._gradingExpectedSeconds = 0;
     this._gradingActive = false;
     this._cleaningUp = false;
     this._missionBannerTone = "";
+    this._nextTaskEstimates = null;
     this._deathReturnTimer = null;
     this._npcTalkIndexes = new Map();
     this._npcDialogGuide = null;
@@ -968,11 +970,29 @@ class Game {
     if (el) el.textContent = message;
   }
 
-  onGraderStatus(message) {
-    this.status(message);
+  onGraderStatus(message, data = null) {
+    if (message) this.status(message);
     if (this.api?.grading || this._gradingActive || this.talking || this._cleaningUp || this._missionBannerTone === "running") {
       const detailEl = document.getElementById("mission-result-detail");
       if (detailEl && message) detailEl.textContent = message;
+      if (data && typeof data === "object") {
+        const phase = String(data.current_phase || "").toLowerCase();
+        const rawExpected = Number(data.expected_seconds) || (
+          phase === "cleanup" ? Number(data.cleanup_seconds_estimate)
+            : (phase === "setup" || phase === "ready") ? Number(data.setup_seconds_estimate)
+              : (phase === "challenge" || phase === "check") ? Number(data.check_seconds_estimate)
+                : 0
+        ) || 0;
+        const switchedToCleanup = phase === "cleanup" && (this.api?.grading || this._gradingActive) && this._bannerPhase !== "cleanup";
+        if (switchedToCleanup) {
+          this._bannerPhase = "cleanup";
+          const badgeEl = document.getElementById("mission-result-badge");
+          if (badgeEl) badgeEl.textContent = "CLEANING UP...";
+          this.setGradingExpectedSeconds?.(rawExpected, { resetClock: true });
+        } else if (rawExpected > 0) {
+          this.setGradingExpectedSeconds?.(rawExpected);
+        }
+      }
     }
   }
 
@@ -2655,11 +2675,73 @@ class Game {
     }
   }
 
+  formatWaitEstimate(seconds, { allowInstant = false } = {}) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    if (s <= 0) return "";
+    if (allowInstant && s <= 1) return "Instant";
+    if (s < 60) return `~${s}s`;
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem === 0 ? `~${m}m` : `~${m}m ${rem}s`;
+  }
+
+  formatQuestWaitSummary(quest) {
+    if (!quest) return "";
+    const parts = [];
+    const setup = Math.max(0, Math.round(Number(quest.setupSecondsEstimate) || 0));
+    const check = Math.max(0, Math.round(Number(quest.checkSecondsEstimate) || 0));
+    const checkFail = Math.max(0, Math.round(Number(quest.checkFailSecondsEstimate) || 0));
+    const cleanup = Math.max(0, Math.round(Number(quest.cleanupSecondsEstimate) || 0));
+    if (setup > 0) parts.push(`Setup ${this.formatWaitEstimate(setup, { allowInstant: true })}`);
+    if (check > 0) {
+      const failNote = checkFail > 0 && Math.abs(checkFail - check) >= 10
+        ? ` (fail ${this.formatWaitEstimate(checkFail)})`
+        : "";
+      parts.push(`Check ${this.formatWaitEstimate(check)}${failNote}`);
+    }
+    if (cleanup > 0) parts.push(`Cleanup ${this.formatWaitEstimate(cleanup)}`);
+    return parts.length ? `Est. wait: ${parts.join(" · ")}` : "";
+  }
+
+  _renderGradingClock() {
+    const timerEl = typeof document !== "undefined" ? document.getElementById("mission-result-timer") : null;
+    if (!timerEl) return;
+    const secs = Math.max(0, Math.floor((Date.now() - (this._gradingStartMs || Date.now())) / 1000));
+    const est = Math.max(0, Math.round(Number(this._gradingExpectedSeconds) || 0));
+    if (est > 0) {
+      const elapsedStr = secs < 60
+        ? `${secs}s`
+        : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
+      const fmt = this.formatWaitEstimate || Game.prototype.formatWaitEstimate;
+      const estStr = fmt.call(this, est) || `~${est}s`;
+      timerEl.textContent = secs <= est
+        ? `${elapsedStr} / ${estStr}`
+        : `${elapsedStr} (est. ${estStr})`;
+    } else {
+      const m = Math.floor(secs / 60);
+      const s = String(secs % 60).padStart(2, "0");
+      timerEl.textContent = `${m}:${s}`;
+    }
+    timerEl.hidden = false;
+  }
+
+  setGradingExpectedSeconds(expectedSeconds = 0, { resetClock = false } = {}) {
+    const nextEst = Math.max(0, Math.round(Number(expectedSeconds) || 0));
+    if (resetClock) this._gradingStartMs = Date.now();
+    this._gradingExpectedSeconds = nextEst;
+    if (this._gradingTimer || this._missionBannerTone === "running") {
+      const render = this._renderGradingClock || Game.prototype._renderGradingClock;
+      render.call(this);
+    }
+  }
+
   stopGradingClock() {
     if (this._gradingTimer) {
       clearInterval(this._gradingTimer);
       this._gradingTimer = null;
     }
+    this._gradingExpectedSeconds = 0;
+    this._bannerPhase = "";
     const timerEl = typeof document !== "undefined" ? document.getElementById("mission-result-timer") : null;
     if (timerEl) {
       timerEl.hidden = true;
@@ -2667,20 +2749,13 @@ class Game {
     }
   }
 
-  startGradingClock() {
+  startGradingClock(expectedSeconds = 0) {
     this.stopGradingClock();
     this._gradingStartMs = Date.now();
-    const timerEl = typeof document !== "undefined" ? document.getElementById("mission-result-timer") : null;
-    const renderElapsed = () => {
-      if (!timerEl) return;
-      const secs = Math.max(0, Math.floor((Date.now() - this._gradingStartMs) / 1000));
-      const m = Math.floor(secs / 60);
-      const s = String(secs % 60).padStart(2, "0");
-      timerEl.textContent = `${m}:${s}`;
-      timerEl.hidden = false;
-    };
-    renderElapsed();
-    this._gradingTimer = setInterval(renderElapsed, 1000);
+    this._gradingExpectedSeconds = Math.max(0, Math.round(Number(expectedSeconds) || 0));
+    const render = this._renderGradingClock || Game.prototype._renderGradingClock;
+    render.call(this);
+    this._gradingTimer = setInterval(() => render.call(this), 1000);
   }
 
   sendDesktopNotification(title, body) {
@@ -2793,7 +2868,8 @@ class Game {
     if (titleEl) titleEl.textContent = title;
     if (detailEl) detailEl.textContent = detail;
     if (isRunning) {
-      this.startGradingClock?.();
+      this._bannerPhase = options.phase || (tone === "grading" ? "check" : "");
+      this.startGradingClock?.(options.expectedSeconds || 0);
       if (notifyBtn) {
         notifyBtn.hidden = !(tone === "grading" && typeof Notification !== "undefined" && Notification.permission === "default");
       }
@@ -2867,11 +2943,19 @@ class Game {
     if (metaEl && typeof metaEl.replaceChildren === "function") {
       metaEl.replaceChildren();
       if (quest) {
+        const waitParts = [];
+        const setupEst = Math.max(0, Math.round(Number(quest.setupSecondsEstimate) || 0));
+        const checkEst = Math.max(0, Math.round(Number(quest.checkSecondsEstimate) || 0));
+        const cleanupEst = Math.max(0, Math.round(Number(quest.cleanupSecondsEstimate) || 0));
+        if (setupEst > 0) waitParts.push(`Setup ${this.formatWaitEstimate?.(setupEst, { allowInstant: true }) || `~${setupEst}s`}`);
+        if (checkEst > 0) waitParts.push(`Check ${this.formatWaitEstimate?.(checkEst) || `~${checkEst}s`}`);
+        if (cleanupEst > 0) waitParts.push(`Cleanup ${this.formatWaitEstimate?.(cleanupEst) || `~${cleanupEst}s`}`);
         const pills = [
           quest.category ? { text: quest.category, cls: "meta-pill is-cat" } : null,
           quest.taskType ? { text: String(quest.taskType).toUpperCase(), cls: "meta-pill is-type" } : null,
           quest.difficulty ? { text: String(quest.difficulty), cls: "meta-pill" } : null,
           quest.estimatedMinutes ? { text: `~${quest.estimatedMinutes}m`, cls: "meta-pill" } : null,
+          waitParts.length ? { text: waitParts.join(" · "), cls: "meta-pill is-wait" } : null,
         ].filter(Boolean);
         for (const p of pills) {
           const span = document.createElement("span");
@@ -3584,6 +3668,12 @@ class Game {
               ? "TASK SETUP FAILED"
               : "NPC CONVERSATION";
     document.getElementById("task-title").textContent = title;
+    const waitSummaryEl = document.getElementById("task-wait-summary");
+    if (waitSummaryEl) {
+      const waitSummary = kind === "task" ? (this.formatQuestWaitSummary?.(this.api?.quest) || "") : "";
+      waitSummaryEl.textContent = waitSummary;
+      waitSummaryEl.hidden = !waitSummary;
+    }
     document.getElementById("task-help").hidden = kind !== "task";
     const showStatefulControls = (kind === "task" || kind === "setup-error") && Boolean(this.api?.activeWsUrl);
     const resetBtn = document.getElementById("reset-task");
@@ -3645,6 +3735,15 @@ class Game {
             completedCount: Number(status.completedCount) || 0,
             totalTasks: Number(status.totalTasks) || 0,
             totalScore: Number(status.totalScore) || 0,
+          }
+        : null;
+      this._nextTaskEstimates = status?.taskId
+        ? {
+            taskId: status.taskId,
+            setupSecondsEstimate: Number(status.setupSecondsEstimate) || 0,
+            checkSecondsEstimate: Number(status.checkSecondsEstimate) || 0,
+            checkFailSecondsEstimate: Number(status.checkFailSecondsEstimate) || 0,
+            cleanupSecondsEstimate: Number(status.cleanupSecondsEstimate) || 0,
           }
         : null;
       if (status && Array.isArray(status.visitedNpcs)) {
@@ -4061,16 +4160,18 @@ class Game {
     const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
     if (questTitleEl) questTitleEl.textContent = "Setting up AWS mission...";
     this.setTabTitle?.("⏳ Setting up... | AWS Warrior - V2");
+    const expectedSetup = Number(this._nextTaskEstimates?.setupSecondsEstimate) || 0;
     this.showMissionBanner?.(
       "running",
       "SETTING UP...",
       "Preparing AWS Mission...",
       "Waiting for AWS to set up your task resources — this may take a moment.",
       0,
+      { phase: "setup", expectedSeconds: expectedSetup },
     );
     try {
       const response = await this.api.requestQuest(npcId, {
-        onProgress: message => this.onGraderStatus?.(message),
+        onProgress: (message, data) => this.onGraderStatus?.(message, data),
       });
       if (Array.isArray(response.visitedNpcs)) {
         this.syncVisitedNpcsFromServer?.(response.visitedNpcs, response.visitedNpcCooldowns);
@@ -4209,16 +4310,18 @@ class Game {
     if (questTitleEl) questTitleEl.textContent = "Cleaning up AWS mission...";
     this.status("Resetting mission and cleaning up AWS resources...");
     this.setTabTitle?.("⏳ Cleaning up... | AWS Warrior - V2");
+    const expectedCleanup = Number(this.api?.quest?.cleanupSecondsEstimate) || 0;
     this.showMissionBanner?.(
       "running",
       "CLEANING UP...",
       "Resetting Mission & Cleaning AWS",
       "Waiting for AWS to clean up task resources...",
       0,
+      { phase: "cleanup", expectedSeconds: expectedCleanup },
     );
     try {
       const res = await this.api.resetQuest(this.api.quest?.name || this.failedTaskId || "", {
-        onProgress: message => this.onGraderStatus?.(message),
+        onProgress: (message, data) => this.onGraderStatus?.(message, data),
       });
       this.failedTaskId = "";
       this.activeGuideInfo = null;
@@ -4291,16 +4394,18 @@ class Game {
     if (questTitleEl) questTitleEl.textContent = "Cleaning up AWS mission...";
     this.status("Skipping mission and cleaning up AWS resources...");
     this.setTabTitle?.("⏳ Cleaning up... | AWS Warrior - V2");
+    const expectedCleanup = Number(this.api?.quest?.cleanupSecondsEstimate) || 0;
     this.showMissionBanner?.(
       "running",
       "CLEANING UP...",
       "Skipping Mission & Cleaning AWS",
       "Waiting for AWS to clean up task resources...",
       0,
+      { phase: "cleanup", expectedSeconds: expectedCleanup },
     );
     try {
       const res = await this.api.skipQuest(this.api.quest?.name || this.failedTaskId || "", {
-        onProgress: message => this.onGraderStatus?.(message),
+        onProgress: (message, data) => this.onGraderStatus?.(message, data),
       });
       this.failedTaskId = "";
       this.activeGuideInfo = null;
@@ -4362,11 +4467,19 @@ class Game {
     this.status("Checking AWS resources... You can keep exploring.");
     this.setQuestCardState?.("grading");
     this.setTabTitle?.("⏳ Checking... | AWS Warrior - V2");
-    this.showMissionBanner?.("grading", "GRADING", `Checking ${questLabel}...`, "Validating your AWS resources against mission tests.", 0);
+    const expectedCheck = Number(quest.checkSecondsEstimate) || 0;
+    this.showMissionBanner?.(
+      "grading",
+      "GRADING",
+      `Checking ${questLabel}...`,
+      "Validating your AWS resources against mission tests.",
+      0,
+      { phase: "check", expectedSeconds: expectedCheck },
+    );
     this.sound?.play?.("gradingStart");
     try {
       const result = await this.api.gradeQuest({
-        onProgress: message => this.onGraderStatus?.(message),
+        onProgress: (message, data) => this.onGraderStatus?.(message, data),
       });
       if (!result || account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) {

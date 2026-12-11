@@ -116,10 +116,18 @@ def test_task_manifest_loads_metadata_json_with_provenance(tmp_path: Path, monke
                 "difficulty": "intermediate",
                 "estimated_minutes": 25,
                 "setup_seconds_estimate": 60,
+                "check_seconds_estimate": 35,
+                "check_fail_seconds_estimate": 33,
+                "cleanup_seconds_estimate": 72,
                 "services": ["efs", "ec2", "vpc"],
                 "skills": ["EFS security groups"],
                 "tags": ["debug", "efs", "intermediate"],
-                "provenance": {"setup_seconds_estimate": "live_pytest_junit"},
+                "provenance": {
+                    "setup_seconds_estimate": "live_pytest_junit",
+                    "check_seconds_estimate": "live_pytest_junit",
+                    "check_fail_seconds_estimate": "live_pytest_junit",
+                    "cleanup_seconds_estimate": "live_pytest_junit",
+                },
             }
         ),
         encoding="utf-8",
@@ -132,6 +140,87 @@ def test_task_manifest_loads_metadata_json_with_provenance(tmp_path: Path, monke
     assert manifest.difficulty == "intermediate"
     assert manifest.estimated_minutes == 25
     assert manifest.setup_seconds_estimate == 60
+    assert manifest.check_seconds_estimate == 35
+    assert manifest.check_fail_seconds_estimate == 33
+    assert manifest.cleanup_seconds_estimate == 72
+    assert manifest.expected_seconds_for_phase("setup") == 60
+    assert manifest.expected_seconds_for_phase("ready") == 60
+    assert manifest.expected_seconds_for_phase("challenge") == 35
+    assert manifest.expected_seconds_for_phase("check") == 35
+    assert manifest.expected_seconds_for_phase("cleanup") == 72
+    assert manifest.expected_seconds_for_phase(None) == 0
     assert manifest.services == ["efs", "ec2", "vpc"]
     assert manifest.skills == ["EFS security groups"]
     assert manifest.provenance["setup_seconds_estimate"] == "live_pytest_junit"
+    assert manifest.provenance["cleanup_seconds_estimate"] == "live_pytest_junit"
+
+
+def test_task_manifest_falls_back_to_catalog_json_and_emits_running_estimates(tmp_path: Path, monkeypatch):
+    import json
+    from game_command_handler.app import _base_payload, _phase_estimate_fields
+
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    game_dir = tmp_path / "game01" / "tests" / "game01"
+    task_dir = game_dir / "209_s3_events"
+    task_dir.mkdir(parents=True)
+    (task_dir / "instruction.md").write_text("# S3 Events\nFix trigger.\n", encoding="utf-8")
+    (task_dir / "test_01_setup.py").write_text("def test_setup(): pass\n", encoding="utf-8")
+    (task_dir / "test_05_check.py").write_text("def test_check(): pass\n", encoding="utf-8")
+    (task_dir / "test_06_cleanup.py").write_text("def test_cleanup(): pass\n", encoding="utf-8")
+    (game_dir / "catalog.json").write_text(
+        json.dumps(
+            {
+                "tasks": [
+                    {
+                        "task_id": "209_s3_events",
+                        "title": "S3 Events",
+                        "setup_seconds_estimate": 32,
+                        "check_seconds_estimate": 17,
+                        "check_fail_seconds_estimate": 18,
+                        "cleanup_seconds_estimate": 17,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest = TaskManifest.load("game01", "209_s3_events", game_source_repo=_EmptySourceRepo())
+    assert manifest.setup_seconds_estimate == 32
+    assert manifest.check_seconds_estimate == 17
+    assert manifest.check_fail_seconds_estimate == 18
+    assert manifest.cleanup_seconds_estimate == 17
+
+    state = TaskState(
+        email="student@example.com",
+        game="game01",
+        task_id="209_s3_events",
+        npc="village:Elder",
+        current_phase_id="setup",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    setup_running = _base_payload(state, manifest, status="RUNNING", message="Deploying...")
+    assert setup_running["expected_seconds"] == 32
+    assert setup_running["setup_seconds_estimate"] == 32
+    assert setup_running["check_seconds_estimate"] == 17
+    assert setup_running["check_fail_seconds_estimate"] == 18
+    assert setup_running["cleanup_seconds_estimate"] == 17
+
+    state.current_phase_id = "check"
+    check_running = _base_payload(state, manifest, status="RUNNING", message="Checking...")
+    assert check_running["expected_seconds"] == 17
+
+    cleanup_running = _base_payload(
+        state, manifest, status="RUNNING", message="Cleaning up...", phase_override="cleanup"
+    )
+    assert cleanup_running["current_phase"] == "cleanup"
+    assert cleanup_running["expected_seconds"] == 17
+
+    fields = _phase_estimate_fields(manifest, phase_id="cleanup", include_expected=True)
+    assert fields == {
+        "setup_seconds_estimate": 32,
+        "check_seconds_estimate": 17,
+        "check_fail_seconds_estimate": 18,
+        "cleanup_seconds_estimate": 17,
+        "expected_seconds": 17,
+    }

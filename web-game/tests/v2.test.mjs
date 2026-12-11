@@ -2412,3 +2412,235 @@ test('talkToGuide opens nearby AWS service voice dialog with G even when a quest
   game.talkToGuide();
   assert.equal(instructionsOpened, 1);
 });
+
+test('per-phase wait-time estimates render in live banner timer, Task Modal, Quest Card, and persist via GameApi', async () => {
+  const makeEl = () => {
+    const classes = new Set();
+    const children = [];
+    return {
+      hidden: true,
+      textContent: '',
+      innerHTML: '',
+      href: '',
+      dataset: {},
+      scrollTop: 0,
+      children,
+      get childElementCount() { return children.length; },
+      replaceChildren(...items) { children.length = 0; children.push(...items); },
+      appendChild(item) { children.push(item); return item; },
+      append(...items) { children.push(...items); },
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) classes.delete(name);
+            else classes.add(name);
+          } else if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
+
+  let nowMs = 1_000_000;
+  let tickFn = null;
+  const els = {
+    'status': makeEl(),
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-result-timer': makeEl(),
+    'mission-result-notify': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
+    'task-dialog': { open: false, dataset: {}, showModal() { this.open = true; }, close() { this.open = false; } },
+    'task-instructions': makeEl(),
+    'task-wait-summary': makeEl(),
+    'task-check-banner': makeEl(),
+    'task-check-message': makeEl(),
+    'task-check-log': makeEl(),
+    'task-marks-link': makeEl(),
+    'reader-kind': makeEl(),
+    'task-title': makeEl(),
+    'task-help': makeEl(),
+    'reset-task': makeEl(),
+    'skip-task': makeEl(),
+    'result-link': makeEl(),
+    'mission-services': makeEl(),
+    'quest-meta': makeEl(),
+    'quest-title': makeEl(),
+    'quest-description': makeEl(),
+    'quest-state': makeEl(),
+    'instructions-button': makeEl(),
+  };
+  const document = {
+    getElementById: id => els[id] || null,
+    createElement: () => makeEl(),
+  };
+
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ api_key: 'k1' }),
+    document,
+    Date: { now: () => nowMs },
+    URL,
+    renderMarkdown: text => `<p>${text}</p>`,
+    missionServices: () => [],
+    AWS_SERVICES: {},
+    setInterval: fn => { tickFn = fn; return 1; },
+    clearInterval: () => { tickFn = null; },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  });
+
+  const game = {
+    api: {
+      quest: {
+        name: '182_kinesis_lambda_mapping_beginner',
+        title: 'Kinesis Lambda Mapping',
+        category: 'Streaming',
+        taskType: 'modify',
+        difficulty: 'beginner',
+        estimatedMinutes: 20,
+        instruction: 'Configure mapping',
+        setupSecondsEstimate: 24,
+        checkSecondsEstimate: 77,
+        checkFailSecondsEstimate: 2,
+        cleanupSecondsEstimate: 25,
+      },
+      activeWsUrl: 'wss://example.com/ws',
+      grading: null,
+    },
+    dodge: { remaining: 0 },
+    guard: { release() {} },
+    status: Game.prototype.status,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+    formatWaitEstimate: Game.prototype.formatWaitEstimate,
+    formatQuestWaitSummary: Game.prototype.formatQuestWaitSummary,
+    _renderGradingClock: Game.prototype._renderGradingClock,
+    setGradingExpectedSeconds: Game.prototype.setGradingExpectedSeconds,
+    startGradingClock: Game.prototype.startGradingClock,
+    stopGradingClock: Game.prototype.stopGradingClock,
+    showMissionBanner: Game.prototype.showMissionBanner,
+    onGraderStatus: Game.prototype.onGraderStatus,
+    showQuest: Game.prototype.showQuest,
+    showReader: Game.prototype.showReader,
+  };
+
+  // 1. Live wait banner: 0s / ~35s -> 12s / ~35s -> 42s (est. ~35s) (never negative!)
+  game.showMissionBanner('grading', 'GRADING', 'Checking mission...', 'Validating...', 0, { phase: 'check', expectedSeconds: 35 });
+  assert.equal(els['mission-result-timer'].textContent, '0s / ~35s');
+  nowMs += 12_000;
+  tickFn();
+  assert.equal(els['mission-result-timer'].textContent, '12s / ~35s');
+  nowMs += 30_000;
+  tickFn();
+  assert.equal(els['mission-result-timer'].textContent, '42s (est. ~35s)');
+
+  // 2. Dynamic WS RUNNING frame transitioning from check -> cleanup updates badge + estimate cleanly
+  game._gradingActive = true;
+  game.onGraderStatus('Validation passed! Cleaning up AWS lab resources...', {
+    current_phase: 'cleanup',
+    expected_seconds: 17,
+    cleanup_seconds_estimate: 17,
+  });
+  assert.equal(els['mission-result-badge'].textContent, 'CLEANING UP...');
+  assert.equal(els['mission-result-timer'].textContent, '0s / ~17s');
+  game._gradingActive = false;
+  game.stopGradingClock();
+
+  // 3. Task Modal & Quest Card wait-time summaries
+  game.showQuest(false);
+  const metaTexts = els['quest-meta'].children.map(c => c.textContent);
+  assert.ok(metaTexts.includes('Setup ~24s · Check ~1m 17s · Cleanup ~25s'), `Unexpected quest meta: ${metaTexts}`);
+
+  game.showReader('Kinesis Lambda Mapping', 'Configure mapping', 'task');
+  assert.equal(els['task-wait-summary'].hidden, false);
+  assert.equal(els['task-wait-summary'].textContent, 'Est. wait: Setup ~24s · Check ~1m 17s (fail ~2s) · Cleanup ~25s');
+
+  // 4. 1s create-task setup renders "Setup Instant"
+  game.api.quest = {
+    name: '101_cloudwatch_alarms_beginner',
+    instruction: 'Create alarm',
+    setupSecondsEstimate: 1,
+    checkSecondsEstimate: 3,
+    checkFailSecondsEstimate: 2,
+    cleanupSecondsEstimate: 57,
+  };
+  game.showReader('CloudWatch Alarms', 'Create alarm', 'task');
+  assert.equal(els['task-wait-summary'].textContent, 'Est. wait: Setup Instant · Check ~3s · Cleanup ~57s');
+
+  // 5. GameApi persists all 4 wait estimates on requestQuest and backfills on fetchStatus
+  const keys = storage({ api_key: 'k-wait' });
+  const session = storage();
+  class WaitMockSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = {};
+      queueMicrotask(() => this.emit('open', {}));
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    removeEventListener(ev, fn) { this.listeners[ev] = (this.listeners[ev] || []).filter(f => f !== fn); }
+    emit(ev, payload) { for (const fn of [...(this.listeners[ev] || [])]) fn(payload); }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      queueMicrotask(() => {
+        if (frame.action === 'talk') {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: frame.requestId,
+              data: {
+                status: 'OK',
+                task_id: '001_sqs_queue_basic',
+                task_description: 'Create queue',
+                setup_seconds_estimate: 1,
+                check_seconds_estimate: 4,
+                check_fail_seconds_estimate: 2,
+                cleanup_seconds_estimate: 18,
+              },
+            }),
+          });
+        } else if (frame.action === 'status') {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: frame.requestId,
+              data: {
+                status: 'IN_PROGRESS',
+                task_id: '001_sqs_queue_basic',
+                setup_seconds_estimate: 1,
+                check_seconds_estimate: 5,
+                check_fail_seconds_estimate: 3,
+                cleanup_seconds_estimate: 20,
+              },
+            }),
+          });
+        }
+      });
+    }
+  }
+  const api = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
+    keys,
+    storage: session,
+    WebSocketCtor: WaitMockSocket,
+  });
+  const res = await api.requestQuest('village:Elder');
+  assert.equal(res.task.setupSecondsEstimate, 1);
+  assert.equal(res.task.checkSecondsEstimate, 4);
+  assert.equal(res.task.checkFailSecondsEstimate, 2);
+  assert.equal(res.task.cleanupSecondsEstimate, 18);
+
+  const st = await api.fetchStatus();
+  assert.equal(st.checkSecondsEstimate, 5);
+  assert.equal(st.cleanupSecondsEstimate, 20);
+  assert.equal(api.quest.checkSecondsEstimate, 5);
+  assert.equal(api.quest.cleanupSecondsEstimate, 20);
+});

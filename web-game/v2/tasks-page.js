@@ -110,7 +110,9 @@ export function initTasksPage() {
         task.task_type ? { text: String(task.task_type).toUpperCase(), cls: "portal-badge" } : null,
         task.difficulty ? { text: String(task.difficulty), cls: "portal-badge" } : null,
         task.estimated_minutes > 0 ? { text: `~${task.estimated_minutes} min`, cls: "portal-badge" } : null,
-        task.setup_seconds_estimate > 0 ? { text: `Setup ~${task.setup_seconds_estimate}s`, cls: "portal-badge" } : null,
+        task.setup_seconds_estimate > 0 ? { text: `Setup ${task.setup_seconds_estimate <= 1 ? "Instant" : `~${task.setup_seconds_estimate}s`}`, cls: "portal-badge" } : null,
+        task.check_seconds_estimate > 0 ? { text: `Check ~${task.check_seconds_estimate}s`, cls: "portal-badge" } : null,
+        task.cleanup_seconds_estimate > 0 ? { text: `Cleanup ~${task.cleanup_seconds_estimate}s`, cls: "portal-badge" } : null,
         ...((task.services || []).map(s => ({ text: String(s).toUpperCase(), cls: "portal-badge" }))),
       ].filter(Boolean);
       for (const p of pills) {

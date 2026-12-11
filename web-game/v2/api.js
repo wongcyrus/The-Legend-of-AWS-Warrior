@@ -208,9 +208,10 @@ export class GameApi {
         if (msg.request_id && msg.request_id !== requestId) return;
         const data = msg.data || {};
         if (data.status === "RUNNING") {
-          if (data.message) {
-            if (typeof onProgress === "function") onProgress(data.message, data);
-            if (typeof this.onStatus === "function") this.onStatus(data.message, data);
+          const msg = data.message || "";
+          if (msg || Number(data.expected_seconds) > 0) {
+            if (typeof onProgress === "function") onProgress(msg, data);
+            if (typeof this.onStatus === "function") this.onStatus(msg, data);
           }
           return;
         }
@@ -235,10 +236,30 @@ export class GameApi {
   async fetchStatus() {
     this.syncMarksReset();
     const data = await this.sendWsCommand({ action: "status" }, { timeoutMs: 20000 });
+    const estimates = {
+      setupSecondsEstimate: Math.max(0, Number(data.setup_seconds_estimate) || 0),
+      checkSecondsEstimate: Math.max(0, Number(data.check_seconds_estimate) || 0),
+      checkFailSecondsEstimate: Math.max(0, Number(data.check_fail_seconds_estimate) || 0),
+      cleanupSecondsEstimate: Math.max(0, Number(data.cleanup_seconds_estimate) || 0),
+    };
+    const existingQuest = this.quest;
+    if (existingQuest && data.task_id && existingQuest.name === data.task_id &&
+        (estimates.setupSecondsEstimate || estimates.checkSecondsEstimate ||
+         estimates.checkFailSecondsEstimate || estimates.cleanupSecondsEstimate)) {
+      const updated = {
+        ...existingQuest,
+        ...(estimates.setupSecondsEstimate ? { setupSecondsEstimate: estimates.setupSecondsEstimate } : {}),
+        ...(estimates.checkSecondsEstimate ? { checkSecondsEstimate: estimates.checkSecondsEstimate } : {}),
+        ...(estimates.checkFailSecondsEstimate ? { checkFailSecondsEstimate: estimates.checkFailSecondsEstimate } : {}),
+        ...(estimates.cleanupSecondsEstimate ? { cleanupSecondsEstimate: estimates.cleanupSecondsEstimate } : {}),
+      };
+      try { this.storage.setItem(this.questStorageKey, JSON.stringify(updated)); } catch {}
+    }
     return {
       status: data.status || "",
       taskId: data.task_id || "",
       npc: typeof data.npc === "string" ? data.npc : "",
+      ...estimates,
       allCompleted: Boolean(data.all_completed || data.status === "COMPLETED"),
       totalTasks: Number(data.total_tasks) || 0,
       completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
@@ -286,7 +307,10 @@ export class GameApi {
       ...(data.task_type ? { taskType: data.task_type } : {}),
       ...(data.difficulty ? { difficulty: data.difficulty } : {}),
       ...(data.estimated_minutes ? { estimatedMinutes: data.estimated_minutes } : {}),
-      ...(data.setup_seconds_estimate ? { setupSecondsEstimate: data.setup_seconds_estimate } : {}),
+      ...(Number(data.setup_seconds_estimate) > 0 ? { setupSecondsEstimate: Number(data.setup_seconds_estimate) } : {}),
+      ...(Number(data.check_seconds_estimate) > 0 ? { checkSecondsEstimate: Number(data.check_seconds_estimate) } : {}),
+      ...(Number(data.check_fail_seconds_estimate) > 0 ? { checkFailSecondsEstimate: Number(data.check_fail_seconds_estimate) } : {}),
+      ...(Number(data.cleanup_seconds_estimate) > 0 ? { cleanupSecondsEstimate: Number(data.cleanup_seconds_estimate) } : {}),
       ...(Array.isArray(data.services) && data.services.length ? { services: data.services } : {}),
       ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills } : {}),
     };
