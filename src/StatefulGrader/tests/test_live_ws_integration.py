@@ -209,6 +209,88 @@ def _delete_stack_if_exists(stack_name: str, acct_b: Dict[str, str]) -> None:
             pass
 
 
+def _wait_for_api_key_ready(website_url: str, api_key: str, *, max_attempts: int = 20) -> None:
+    """Wait for brand-new API Gateway Usage Plan key propagation (avoids 403 race right after /keygen)."""
+    consecutive_ok = 0
+    for _ in range(max_attempts):
+        resp = requests.get(
+            f"{website_url}/Prod/keytest",
+            headers={"x-api-key": api_key},
+            timeout=20,
+        )
+        if resp.status_code == 200:
+            consecutive_ok += 1
+            if consecutive_ok >= 2:
+                return
+            time.sleep(1)
+            continue
+        consecutive_ok = 0
+        if resp.status_code == 403:
+            time.sleep(2)
+            continue
+        break
+
+
+def _cleanup_test_user_identity(stack_name: str, region: str, email: str) -> None:
+    """Tear down ephemeral test user API key, ApiKeyLookupTable, AwsAccountTable, and marks/states."""
+    outputs = _get_stack_outputs(stack_name, region)
+    website_url = outputs["WebsiteUrl"].rstrip("/")
+    lookup_table_name = outputs["ApiKeyLookupTable"]
+    usage_plan_id = outputs.get("UsagePlanId", "")
+
+    apigw = boto3.client("apigateway", region_name=region)
+    ddb = boto3.resource("dynamodb", region_name=region)
+    cfn = boto3.client("cloudformation", region_name=region)
+
+    matched_keys = [
+        k
+        for k in apigw.get_api_keys(nameQuery=email, includeValues=True).get("items", [])
+        if k.get("name") == email
+    ]
+    # Keep cleanup scoped strictly to keys on this stack's usage plan (if UsagePlanId is present).
+    scoped_keys = []
+    for k in matched_keys:
+        if not usage_plan_id:
+            scoped_keys.append(k)
+            continue
+        try:
+            apigw.get_usage_plan_key(usagePlanId=usage_plan_id, keyId=k["id"])
+            scoped_keys.append(k)
+        except Exception:
+            pass
+
+    for k in scoped_keys:
+        val = k.get("value")
+        if val:
+            try:
+                requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": val}, timeout=20)
+            except Exception:
+                pass
+            try:
+                ddb.Table(lookup_table_name).delete_item(Key={"ApiKey": val})
+            except Exception:
+                pass
+        try:
+            apigw.delete_api_key(apiKey=k["id"])
+        except Exception:
+            pass
+
+    try:
+        res = cfn.describe_stack_resource(StackName=stack_name, LogicalResourceId="AwsAccountTable")
+        aws_acct_table = res["StackResourceDetail"]["PhysicalResourceId"]
+        ddb.Table(aws_acct_table).delete_item(Key={"User": email})
+    except Exception:
+        pass
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _cleanup_ephemeral_test_identity():
+    """Ensure live integration tests clean up generated API key and DynamoDB rows after the module runs."""
+    yield
+    if _STACK_NAME and _SECRET_HASH and not _API_KEY:
+        _cleanup_test_user_identity(_STACK_NAME, _REGION, _TEST_EMAIL)
+
+
 def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
     """Account-A-only live smoke test (no Account B 4-hour Academy token required)."""
     outputs = _get_stack_outputs(_STACK_NAME, _REGION)
@@ -223,11 +305,13 @@ def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
         kg = requests.get(keygen_url, params={"hash": _SECRET_HASH, "email": _TEST_EMAIL}, timeout=30)
         assert kg.status_code == 200
         api_key = kg.text.strip().strip('"')
+        _wait_for_api_key_ready(website_url, api_key)
 
-    # 1. /Prod/grader-options exposes enabled backends without leaking s3:// URIs.
+    # 1. /Prod/grader-options exposes enabled Python backend without leaking s3:// URIs.
     opts_resp = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30)
     assert opts_resp.status_code == 200, opts_resp.text
     assert "s3://" not in opts_resp.text
+    assert [b["id"] for b in opts_resp.json().get("backends", [])] == ["python"]
 
     # 2. CloudFront WebSocket accessible-list lists all 3 sample tasks.
     lst, _ = asyncio.run(
@@ -507,8 +591,7 @@ def test_live_multi_backend_and_source_toggles():
         return r.json()
 
     try:
-        # 2. Configure both backends enabled + game01 enabled + game02 restricted by allowedEmails
-        _admin_post({"kind": "BACKEND", "id": "csharp", "enabled": True})
+        # 2. Configure Python backend enabled + game01 enabled + game02 restricted by allowedEmails
         _admin_post({"kind": "BACKEND", "id": "python", "enabled": True})
         _admin_post(
             {
@@ -537,7 +620,7 @@ def test_live_multi_backend_and_source_toggles():
             }
         )
 
-        # Student /Prod/grader-options sees both csharp & python, includes game01 (not restricted game02), no s3://
+        # Student /Prod/grader-options sees Python backend only, includes game01 (not restricted game02), no s3://
         opt_resp = requests.get(
             f"{website_url}/Prod/grader-options",
             headers={"x-api-key": api_key},
@@ -546,36 +629,18 @@ def test_live_multi_backend_and_source_toggles():
         assert opt_resp.status_code == 200, f"/grader-options failed: {opt_resp.status_code} {opt_resp.text}"
         opts = opt_resp.json()
         assert "s3://" not in opt_resp.text
-        assert [b["id"] for b in opts["backends"]] == ["csharp", "python"]
-        py_sources = [s["id"] for s in opts["backends"][1]["sources"]]
+        assert [b["id"] for b in opts["backends"]] == ["python"]
+        py_sources = [s["id"] for s in opts["backends"][0]["sources"]]
         assert "game01" in py_sources
         assert "game02" not in py_sources
 
-        # 3. Independently disable C# -> C# /Prod/game returns 403 while Python WS still works
-        _admin_post({"kind": "BACKEND", "id": "csharp", "enabled": False})
-        cs_disabled = requests.get(
-            f"{website_url}/Prod/game",
-            headers={"x-api-key": api_key},
-            timeout=30,
-        )
-        assert cs_disabled.status_code == 403, f"Expected 403 when C# disabled, got {cs_disabled.status_code} {cs_disabled.text}"
-        assert "disabled" in cs_disabled.text.lower()
-
+        # 3. Python WS accessible-list works on game01
         py_list, _ = asyncio.run(
             _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": "game01"}, timeout_seconds=60)
         )
         assert py_list["status"] == "TASK_LIST"
 
-        # 4. Re-enable C# -> /Prod/game returns 200 again
-        _admin_post({"kind": "BACKEND", "id": "csharp", "enabled": True})
-        cs_ok = requests.get(
-            f"{website_url}/Prod/game",
-            headers={"x-api-key": api_key},
-            timeout=30,
-        )
-        assert cs_ok.status_code == 200, f"Expected 200 when C# re-enabled, got {cs_ok.status_code} {cs_ok.text}"
-
-        # 5. Independently disable game01 -> WS talk blocked (ERROR), but reset-all still succeeds for cleanup
+        # 4. Independently disable game01 -> WS talk blocked (ERROR), but reset-all still succeeds for cleanup
         _admin_post({"kind": "PYTHON_SOURCE", "id": "game01", "enabled": False})
         talk_blocked, _ = asyncio.run(
             _ws_command(cf_ws_url, {"action": "talk", "apiKey": api_key, "game": "game01", "npc": "warrior"}, timeout_seconds=30)
@@ -588,7 +653,7 @@ def test_live_multi_backend_and_source_toggles():
         )
         assert reset_ok["status"] == "RESET_ALL"
 
-        # 6. Allow _TEST_EMAIL on game02 -> appears in /Prod/grader-options and works on WS accessible-list
+        # 5. Allow _TEST_EMAIL on game02 -> appears in /Prod/grader-options and hides disabled game01
         _admin_post({"kind": "PYTHON_SOURCE", "id": "game02", "allowedEmails": [_TEST_EMAIL]})
         opt2 = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30).json()
         py2 = next(b for b in opt2["backends"] if b["id"] == "python")
@@ -596,18 +661,17 @@ def test_live_multi_backend_and_source_toggles():
         assert "game02" in py2_sources
         assert "game01" not in py2_sources
 
-        # 7. Independently disable Python master toggle -> /grader-options shows only csharp & WS talk blocked
+        # 6. Independently disable Python master toggle -> /grader-options returns [] & WS talk blocked
         _admin_post({"kind": "BACKEND", "id": "python", "enabled": False})
         opt3 = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30).json()
-        assert [b["id"] for b in opt3["backends"]] == ["csharp"]
+        assert opt3["backends"] == []
         py_blocked, _ = asyncio.run(
             _ws_command(cf_ws_url, {"action": "talk", "apiKey": api_key, "game": "game02", "npc": "warrior"}, timeout_seconds=30)
         )
         assert py_blocked["status"] == "ERROR"
         assert "disabled" in py_blocked["message"].lower()
     finally:
-        # Restore both backends enabled and game01 enabled cleanly
-        _admin_post({"kind": "BACKEND", "id": "csharp", "enabled": True})
+        # Restore Python backend and game01 enabled cleanly
         _admin_post({"kind": "BACKEND", "id": "python", "enabled": True})
         _admin_post({"kind": "PYTHON_SOURCE", "id": "game01", "enabled": True})
         _admin_post({"kind": "PYTHON_SOURCE", "id": "game02", "enabled": False, "allowedEmails": []})
