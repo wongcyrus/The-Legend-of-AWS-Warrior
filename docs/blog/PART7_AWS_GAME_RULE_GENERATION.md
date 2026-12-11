@@ -369,14 +369,7 @@ To verify archetype balancing end-to-end against real AWS Academy Account B, we 
 
 Once `aws-game-rule-builder` verifies a mission across all three live Account B modes (`answer` PASS, `SKIP_ANSWER_TESTS=True` FAIL, `wrong_answer.cfn.yaml` FAIL) and saves it to the target repository, packaging it for **The Legend of AWS Warrior V2** stays completely decoupled from generation:
 
-```mermaid
-flowchart LR
-    GEN["Offline: aws-game-rule-builder\n(Account A Bedrock + Account B 3-Mode Proof)"] -->|"Public samples"| PUB["aws-game-rule-sample\n(001 create / 002 modify / 003 debug)"]
-    GEN -->|"Private assignments"| PRIV["aws-game-rule-private\n(tests/game01/ + atomic memory)"]
-    PUB -->|"CDK build asset (prune: false)"| S3["S3 GameSourceBucket\nsources/sample.zip & sources/game01.zip"]
-    PRIV -->|"upload_game_source.py CLI"| S3
-    S3 -->|"Consumed at gameplay runtime"| GAME["The-Legend-of-AWS-Warrior\n(Separate Serverless WebSocket + Durable Lambda Grader)"]
-```
+![Offline-to-Online Rule Pack Supply Chain](../images/aws_warrior_v2_part7_rule_pack_supply_chain_diagram.jpg)
 
 - **Public Sample Pack (`sources/sample.zip`)**: Bundled automatically from [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) at `cdk deploy` time (`prune: false` so uploaded private packs are never deleted), showcasing `001` (`create`), `002` (`modify`), and `003` (`debug`).
 - **Private Assignment Packs (`sources/game01.zip`)**: Uploaded directly from `aws-game-rule-private` via `upload_game_source.py` and registered in `GameSourceTable` / `GraderConfigTable`—so assignment answers (`answer.cfn.yaml`) never appear in any public repository.

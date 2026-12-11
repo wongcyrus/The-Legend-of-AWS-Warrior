@@ -540,6 +540,6 @@ Expanding any span in the Jaeger UI reveals the full GenAI OpenTelemetry attribu
 ## 6. Related Repositories
 
 - [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) *(this repo)*: Strands JS question generator (`src/VoiceAgent`, `src/VoicePractice`), Python 3.14 Stateful WebSocket Grader (`src/StatefulGrader`), and AWS CDK deployment.
-- [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder): Sibling Strands Python multi-agent generator for 12-file hands-on AWS missions ([Part 6 Blog](blog/PART6_AWS_GAME_RULE_GENERATION.md)).
+- [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder): Sibling Strands Python multi-agent generator for 12-file hands-on AWS missions ([Part 7 Blog](blog/PART7_AWS_GAME_RULE_GENERATION.md)).
 - [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample): Public 12-file stateful sample pack bundled by CDK (`sources/sample.zip`).
 - `aws-game-rule-private` *(private)*: Live generated assignment packs (`tests/game01/`).

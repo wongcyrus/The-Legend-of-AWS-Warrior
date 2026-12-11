@@ -15,16 +15,15 @@
 
 ## Tech Blog
 
-- **V2 9-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
+- **V2 8-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
   1. [**Part 1 — The Game**](docs/blog/PART1_THE_GAME.md): *Gamifying Cloud Architecture, Oral Interview Prep & 19 Anime × AWS Cloud Arts in a 3D Action RPG*
   2. [**Part 2 — The AWS Design**](docs/blog/PART2_AWS_DESIGN.md): *Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime & Single-Table DynamoDB Architecture*
   3. [**Part 3 — Gen Question**](docs/blog/PART3_GEN_QUESTION.md): *Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins & Live OpenTelemetry Tracing*
   4. [**Part 4 — Question Quality**](docs/blog/PART4_STRUCTURED_OUTPUT_AND_QUALITY.md): *From Valid JSON to Better Drafts with Strands Structured Output and Source-Backed Review*
   5. [**Part 5 — Playing Real AWS Labs Inside a 3D Action RPG**](docs/blog/PART5_AWS_MISSIONS_IN_THE_3D_RPG.md): *Walkable NPC Guides, Live CloudFormation Banners, Monster-Kill Grading & Zero-Tab Classroom UX*
-  6. [**Part 6 — Hardening the Strands JS Question Generator**](docs/blog/PART6_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md): *Per-Step Cost Deltas, Single-Reader Grounding, Early-Abort Retries & a US$50 Budget Cap*
+  6. [**Part 6 — Inside the Serverless Stateful Grader**](docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md): *Browser-to-WebSocket Lifecycle, Python 3.14 Lambda Durable Execution (`$0` Idle Wait), Async Cost Optimization & Deadlock-Free Exception Handling*
   7. [**Part 7 — Autonomous AWS Mission Generation**](docs/blog/PART7_AWS_GAME_RULE_GENERATION.md): *The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification*
-  8. [**Part 8 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART8_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Four Cooperating Loops, Bedrock Model Routing & Titan Embed V2, Strands SDK Patterns, Real Per-Role Economics (`$46.99` → `$0.79–$1.22/task`) & 13 Bug-Fix Stories*
-  9. [**Part 9 — Inside the Serverless Stateful Grader**](docs/blog/PART9_SERVERLESS_DURABLE_STATEFUL_GRADER.md): *Browser-to-WebSocket Lifecycle, Python 3.14 Lambda Durable Execution (`$0` Idle Wait), Async Cost Optimization & Deadlock-Free Exception Handling*
+  8. [**Part 8 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART8_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Hardening Both Strands JS & Strands Python Multi-Agent Loops, Bedrock Model Routing & Titan Embed V2, Real Per-Role Economics (`$46.99` → `$0.79–$1.22/task`) & 18 Bug-Fix Stories*
 - **V1 Background Articles**:
   - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
   - [AWS Community — *The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS*](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)
@@ -177,7 +176,7 @@ OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
   --count=1 --no-publish --force --max-cost-usd=50 --otel --trace-console --trace-json=/tmp/s3-single-trace.json
 ```
 
-For the full multi-agent Loop Engineering architecture, `@strands-agents/harness` (`createHarness`, `GoalLoop`, `ContextOffloader`) plugins, multi-layer turn limits, US`$50` cost guardrail, and live Jaeger v2 OpenTelemetry tracing guide, see [**`docs/QUESTION_GENERATOR_AGENT.md`**](docs/QUESTION_GENERATOR_AGENT.md) and [**Part 6 — Hardening the Strands JS Question Generator**](docs/blog/PART6_STRANDS_LOOP_BUGS_AND_COST_LESSONS.md).
+For the full multi-agent Loop Engineering architecture, `@strands-agents/harness` (`createHarness`, `GoalLoop`, `ContextOffloader`) plugins, multi-layer turn limits, US`$50` cost guardrail, and live Jaeger v2 OpenTelemetry tracing guide, see [**`docs/QUESTION_GENERATOR_AGENT.md`**](docs/QUESTION_GENERATOR_AGENT.md) and [**Part 8 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART8_LOOP_ENGINEERING_COST_AND_BUGFIXES.md).
 
 For **new questions**, use a unique ID, `status:"approved"`, `version:1` and
 `expectedRevision:null`. For **existing questions**, keep the exported ID and

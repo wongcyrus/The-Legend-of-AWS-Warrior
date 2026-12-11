@@ -1,59 +1,21 @@
-## The Legend of AWS Warrior V2 (Part 8 — Loop Engineering, Bedrock Cost Optimization & Production Bug Fixes): How Four Cooperating Loops Cut Rule Generation from $46.99 to $0.79–$1.22/Task
+## The Legend of AWS Warrior V2 (Part 8 — Loop Engineering, Bedrock Cost Optimization & Production Bug Fixes): Hardening Both Strands JS & Strands Python Multi-Agent Loops from $46.99 to $0.79–$1.22/Task
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (11 December 2026).** This post goes under the hood of [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) to explain **our complete 4-Loop Engineering architecture**, break down **exact per-role and per-task Amazon Bedrock costs** from `usage_trace.json` and AWS Cost Explorer, and document **13 real production bug-fix & validator-hardening stories** caught in live AWS Academy Learner Lab runs, random-order independence audits, and Jaeger v2 traces.
+> **Scope (11 December 2026).** This post goes under the hood of **both** autonomous AWS Strands multi-agent pipelines powering **The Legend of AWS Warrior V2**: (1) the **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoiceAgent) / [`src/VoicePractice`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoicePractice)), and (2) the **Strands Python AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)). Together they demonstrate our **4-Loop Engineering architecture**, **heterogeneous Amazon Bedrock cost economics** reconciled against AWS Cost Explorer, and **18 real production bug-fix & validator-hardening lessons** (5 in Strands JS + 13 in Strands Python) caught in live AWS runs and Jaeger v2 traces.
 
 ![AWS Game Rule Builder — Multi-Level Loop Engineering & Cost Control Architecture](../images/aws_warrior_v2_part7_loop_engineering_architecture.jpg)
 
 ---
 
-## 1. The Complete Loop Engineering Architecture — and How Each Loop Helps the System
+## 1. The Complete 4-Loop Engineering Architecture (Strands Python Rule Builder)
 
 Prompt engineering tells a single LLM call what you want. **Loop engineering** wraps multiple specialized models inside deterministic verification gates, bounded feedback channels, and cross-run memory so the system **converges on real-world AWS correctness at predictable cost**.
 
 Why did `aws-game-rule-builder` use **`strands.Agent` + `ContextOffloader` directly** instead of wrapping `strands-harness` (`create_harness()`)? Because our pipeline coordinates four role-specific Bedrock sessions, SHA-256 cached Fairness Reviews, 3-mode live Account B pytest runs, and crash-atomic `TaskLessonsMemory` persistence outside a single chat loop—documented in [`ADR_STRANDS_HARNESS_VS_SDK.md`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/docs/ADR_STRANDS_HARNESS_VS_SDK.md).
 
-```mermaid
-flowchart TB
-    subgraph L1["LOOP 1: Idea, Curriculum & Archetype Balancing (Account A — Nova 2 Lite + Titan Embed V2)"]
-        COV["Pre-computed 18-Service Coverage\n+ 3-Archetype Counts (create / modify / debug)"] --> IDEA["AwsTaskIdeaAgent (No fs_tools)\nClear History per Call"]
-        IDEA --> BAL{"Archetype Gap\nmax - min >= 2?"}
-        BAL -->|"Reject over-represented"| IDEA
-        BAL -->|"Balanced"| DEDUP{"3-Tier Novelty Gate\nTitle / Jaccard >= 0.65 /\nTitan Cosine >= 0.70?"}
-        DEDUP -->|"Duplicate (up to 4x retry)"| IDEA
-    end
-
-    DEDUP -->|"Novel Concept"| CAP1{"Spent < Budget Cap?\n(Default $50)"}
-    CAP1 -->|"No"| ABORT["BudgetExceededError\nDelete Partial Stacks & Dir"]
-
-    subgraph L2["LOOP 2: Inner $0 Self-Check Loop (Account A — Qwen3 Coder Next)"]
-        LESSONS["TaskLessonsMemory\n(8 Pinned + Distilled Rules)\n+ Inline update_setup Snippet\n+ AWS Knowledge MCP (ContextOffloader)"] --> GEN["AwsTaskGeneratorAgent\nWrite 12 Mission Files"]
-        GEN --> SELF["@tool validate_cfn_local & validate_task_local\n(cfn-lint, VocLabPolicy1/2/3,\n_CFN_IN_INSTRUCTION_RE, AST/Jinja)"]
-        SELF -->|"Fix lint/schema at $0\nBEFORE escalating!"| GEN
-    end
-
-    CAP1 -->|"Yes"| GEN
-    SELF -->|"Clean Local Pass"| GATE["Deterministic Static Gate\n(aws_task_validator.py + academy_policy.py)"]
-
-    subgraph L3["LOOP 3: Outer Verification, Fairness Cache & Fault-Isolated Fixer (Account A <-> Account B)"]
-        GATE -->|"Pass"| CACHE{"Fairness SHA-256\nCache Hit?"}
-        CACHE -->|"Hit ($0!)"| LIVE
-        CACHE -->|"Miss"| CAP2{"Spent < Cap?"} --> REV["Read-Only Kimi K3\nTaskFairnessReviewer"] --> LIVE
-        LIVE["Account B 3-Mode Live Pytest\n1. answer.cfn.yaml -> PASS\n2. SKIP_ANSWER_TESTS=True -> FAIL\n3. wrong_answer.cfn.yaml -> FAIL\n(Always cleanup aws-game-* stacks)"]
-        LIVE -->|"ALL 3 PASS"| SAVE["Commit Mission + Atomic Save\ntask_ideas_memory.json &\ntask_embeddings.json"]
-        GATE -->|"Fail"| SIG
-        REV -->|"Reject"| SIG
-        LIVE -->|"Fail"| SIG{"Same Normalized\n(stage, summary) x2?"}
-        SIG -->|"Yes"| EARLY["Early Abort\n(phase='early_abort')"]
-        SIG -->|"No"| DISTILL["$0 distill_lessons_from_failure()\n+ Append Attempt Ledger"]
-        DISTILL --> CAP3{"Spent < Cap?"} --> FIX["Isolated Kimi K3 Fixer\n(clear_history=True,\nNo Sibling search_files)"]
-        FIX --> GATE
-    end
-
-    DISTILL -.->|"LOOP 4: Cross-Run Learning\nAtomic task_lessons.json"| LESSONS
-```
+![Four Nested Engineering Loops — Autonomous AWS Rule Builder](../images/aws_warrior_v2_part8_multi_level_loop_flow_diagram.jpg)
 
 ### How Each of the Four Cooperating Loops Helps the System
 
@@ -291,11 +253,31 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 ---
 
-## 5. Budget Caps, Crash-Atomic Memory, Jaeger v2 & Verified Test Matrix
+## 5. Hardening the Sibling Strands JS Oral Question Generator (`VoiceAgent` & `VoicePractice`)
 
-- **Hard `--max-cost-usd` Budget Guardrail**: Checks cumulative Price List USD before every iteration, after Idea, before uncached Fairness Review, and before every Fixer retry. Reaching the cap raises `BudgetExceededError`, deletes any partial `aws-game-*` stacks, removes incomplete directories, and exits cleanly.
+The exact same loop-engineering discipline applies to our **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoiceAgent/question-generator.mjs) and [`src/VoicePractice/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoicePractice/question-generator.mjs)). Even after adopting Strands structured outputs and source-backed review—and even though Strands JS already avoided cross-invocation memory leaks by constructing a fresh `createHarness(...)` and fresh `buildGraph()` per run alongside a `{ question, claims, passages }` factual-review cache—live Jaeger v2 traces quickly uncovered **five operational loop bugs**:
+
+![Hardening the Strands JS Question Generator Architecture](../images/aws_warrior_v2_part5_question_generator_hardening.jpg)
+
+![Hardened Strands JS Voice Question Loop & Cost Guardrails](../images/aws_warrior_v2_part8_voice_loop_cost_guardrail_diagram.jpg)
+
+### Five Strands JS Loop Fixes & Live Validation Results (`us-east-1`, `--max-cost-usd=1`)
+
+1. **Per-Step Usage Deltas on Looped `Graph` Nodes**: `trace.usage` summed raw AWS SDK `response.usage` accurately at the top level, but `trace.steps[i].usage` read cumulative `NodeResultEvent.result.usage` when a `Graph` looped back with `preserveContext: true`. Maintaining `prevNodeUsage = new Map()` keyed by `nodeId` inside `graph.stream()` and subtracting previous cumulative usage before recording each step fixed per-step cost dashboards immediately.
+2. **Attempt Ledger & 2-Cycle Early Abort**: `evaluateCriticOutcome()` previously passed only a single `lastCritique` string and kept retrying up to `boundedMaxAttempts` on identical errors. Appending every attempt to `priorAttemptLedger` and stopping immediately (`earlyAborted: true`, `shouldRetry: false`) when consecutive post-fix turns share the exact same `(failureStage, critique)` signature eliminated wasted cycle-3+ retries.
+3. **Partial-Slot Batch Resume (`continueOnError`)**: Under `runQuestionBatchJob(..., { continueOnError: true })` with `countPerService > 1`, resuming after slot 2 failed restarted `for (let i = 0; ...)` from scratch and triggered draft-status clashes against existing `approved` records. Starting from `i = checkpointForService.length` and validating only `generatedForService` made partial batch recovery idempotent.
+4. **Single Canonical Source Reader (`read_aws_sources`) & Redirect/Citation Hints**: Originally, `aws_docs_fact_checker` had access to *both* external MCP `aws___read_documentation` and local `read_aws_sources` under `maxToolCalls = 2`. Whenever the model picked `aws___read_documentation`, `sourcePassages` stayed empty, trapping turns 3–8 in failing `strands_structured_output` loops (causing **4 of 6** pre-fix Jaeger traces to fail at the 8-turn ceiling). Excluding `aws___read_documentation` from `loadAwsKnowledgeMcpTools()` and `aws_docs_fact_checker`, recording allowlisted HTTP redirect `resolvedUrl` values into `sourcePassages`, and appending `. Valid URLs from this visit: ...` inside `validateWriterEvidence()` eliminated competing-reader failures completely (**5 of 5** post-fix runs finished cleanly in `17.4s–60.6s`, `0` competing calls, `0` 8-turn failures).
+5. **Hard US`$50.00` Budget Cap (`--max-cost-usd=50` / `QUESTION_MAX_COST_USD`)**: Wrapping every `measuredSend` model call plus Nova Web Grounding (`$0.03`/request) and Web Answer tool calls (`$0.01`/call) throws `CostLimitExceededError`, cleanly unwraps through Strands `Graph` failures, flushes completed drafts to the checkpoint file, and halts concurrent batch workers—even under `continueOnError`.
+- **Verified Live Post-Fix Economics**: Four newly generated trilingual questions across `vpc` (`$0.1374`), `lambda` (`$0.1252`), `dynamodb` (`$0.1419`), and `s3` (`$0.1174`) completed cleanly in **`cycles: 1` (`$0.1174–$0.1419` per question)**, backed by **149 passing offline VoiceAgent/VoicePractice tests** (`22` + `127`).
+
+---
+
+## 6. Unified Budget Caps, Crash-Atomic Memory, Jaeger v2 & Verified Test Matrix
+
+Both pipelines share the same operational safety net across Account A:
+- **Hard `--max-cost-usd` Budget Guardrail (`$50.00` Default)**: Both Strands Python (`BudgetExceededError`) and Strands JS (`CostLimitExceededError`) enforce dollar caps before every expensive model/grounding/review/fixer step, flushing checkpoints or cleaning up partial `aws-game-*` stacks cleanly before exit.
 - **Crash-Atomic Persistence**: `task_ideas_memory.json`, `task_embeddings.json`, and `task_lessons.json` all save via `NamedTemporaryFile` → `flush()` → `os.fsync()` → `os.replace()`. Even a server restart mid-generation leaves completed tasks and embeddings 100% intact.
-- **Jaeger v2 Live OTLP Tracing**: Replaced EOL Jaeger v1 with **Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0`)**—Web UI on port `16686`, OTLP HTTP on `4318`, and `/api/v3/services` API—streaming nested `workflow.iteration` → `phase.*` → Strands `chat` / `execute_tool` spans alongside append-flushed `reports/trace_events.jsonl` and `reports/live_progress.json`.
+- **Jaeger v2 Live OTLP Tracing**: Replaced EOL Jaeger v1 (`v1.76.0`, which suffered Chrome dark-mode white-on-white CSS bugs) with **Jaeger v2 (`jaegertracing/jaeger:latest`, `v2.23.0`)**—Web UI on port `16686`, OTLP HTTP on `4318`, and `/api/v3/services` API—streaming nested `workflow.iteration` / `graph` → `phase.*` → Strands `chat` / `execute_tool` spans alongside append-flushed `reports/trace_events.jsonl` and `reports/live_progress.json`.
 
 ### Freshly Verified Ecosystem Test Coverage (11 December 2026)
 
@@ -312,10 +294,10 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 ---
 
-## 6. Related Repositories
+## 7. Related Repositories
 
 | Repository | Scope |
 | --- | --- |
 | [**`aws-game-rule-builder`**](https://github.com/wongcyrus/aws-game-rule-builder) | Strands Python multi-agent builder (`ADR_STRANDS_HARNESS_VS_SDK.md`, `ARCHITECTURE.md`, `scripts/bedrock_cost_report.py`) |
 | [**`aws-game-rule-sample`**](https://github.com/wongcyrus/aws-game-rule-sample) | Public 3-archetype reference pack (`001`, `002`, `003`), `conftest.py`, `helper/aws_cfn_helper.py`, and `static_tests/` |
-| [**`The-Legend-of-AWS-Warrior`**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | 3D RPG frontend (`game-v2.html`), Python 3.14 Durable Stateful Grader (`src/StatefulGrader`), and AWS CDK infrastructure |
+| [**`The-Legend-of-AWS-Warrior`**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | 3D RPG frontend (`game-v2.html`), Strands JS Question Generator (`src/VoiceAgent`, `src/VoicePractice`, [`docs/QUESTION_GENERATOR_AGENT.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/QUESTION_GENERATOR_AGENT.md)), Python 3.14 Durable Stateful Grader (`src/StatefulGrader`), and AWS CDK infrastructure |

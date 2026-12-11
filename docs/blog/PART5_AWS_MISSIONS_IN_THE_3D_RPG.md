@@ -31,22 +31,7 @@ Now imagine flipping that loop upside down:
 
 Everything in AWS Warrior V2 is engineered around a **Zero-New-Tab Quest Loop**: students stay immersed inside the 3D game for credentials, mission briefs, live CloudFormation progress, combat grading, interactive `pytest-html` reports, and marks—leaving the game *only* to build inside their real AWS Console or terminal.
 
-```mermaid
-flowchart TB
-    START["1. Load / (Instant Bare-Domain Entry)\nVendored Three.js + Offline Service Worker"] --> KEYS["2. Account & Keys (#key-dialog)\nStudent API Key + Lab Pack Picker +\n4-Hour Learner Lab STS Countdown Pill"]
-    KEYS --> GUIDE["3. Explore 4 Realms & Approach Golden Guide\n13 Roaming NPCs (30-Min Cooldown + 13-Guide Wrap)"]
-    GUIDE -->|"Press G (Mission-First!)"| SETUP["4. Live SETTING UP... Banner\nStrict NPC Busy Lockout + Disabled G Button\nReal-Time CloudFormation Events over /ws"]
-    SETUP --> BRIEF["5. AWS Task Instructions Dialog\nOne-Click AWS Resource Copy Chips +\nTask Font Controls (A- / 100% / A+ / Default)"]
-    BRIEF --> BUILD["6. Build / Modify / Debug in Real AWS\nConsole, CLI, SDK, CDK, Terraform, or CFN\n(Zero Tool Lock-In!)"]
-    BUILD --> SLAY["7. Return to 3D World & Slay Any Monster!\n15 Weapons, Timed Perfect Parry, 19 Cloud Arts,\n40 Kenney SFX + Auto-Revive if Defeated"]
-    SLAY --> GRADE["8. Live GRADING... Banner & Timer\nBackground Python pytest Against Account B"]
-    GRADE -->|"PASSED!"| WIN["9A. Instant RPG Rewards & Marks\n+20 MP, +20 Max HP, +5 Power, +100 XP,\nVillage House Repaired + Saved View Report Link"]
-    WIN -->|"Final Task in Pack"| TROPHY["Lab Pack Mastery Celebration!\n3D Golden Particle Burst + PACK COMPLETE Banner"]
-    WIN -->|"More Tasks Left"| GUIDE
-    GRADE -->|"NEEDS FIX"| FIX["9B. Zero-Tab Debugging\nOpen Task / View Report (#report-dialog)\nInteractive pytest-html v4.2.0 Inside Game"]
-    FIX -->|"Fix & Re-Slay"| BUILD
-    FIX -.->|"Stuck? Far-Left Guarded Actions"| SAFE["Reset task / Skip task\nNative #confirm-dialog -> Live CLEANING UP..."]
-```
+![3D RPG AWS Mission Gameplay Loop](../images/aws_warrior_v2_part5_rpg_mission_loop_diagram.jpg)
 
 Let's walk through each stage of the journey and see why every small UX detail matters in a real classroom.
 
