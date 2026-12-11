@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import {
   MARKS_RESET_KEY,
@@ -114,8 +114,9 @@ test('resetStudentMarks posts to /resetmarks, clears quest keys, and sets owner 
   assert.ok(resetPayload.stamp);
 });
 
-test('in-game Game.prototype.saveAwsCredentialsFromDialog and openMarksDialog integrate with dialogs cleanly', async () => {
-  const local = storage({ api_key: 'student-key' });
+test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, invalid credentials, and openMarksDialog', async () => {
+  const local = storage();
+  const sess = storage({ 'aws-warrior:v2:quest': '{"name":"old"}' });
   const makeEl = (extra = {}) => ({
     hidden: false,
     disabled: false,
@@ -135,11 +136,17 @@ test('in-game Game.prototype.saveAwsCredentialsFromDialog and openMarksDialog in
     ...extra,
   });
 
+  const keyDialog = { ...makeEl(), open: true, showModal() { this.open = true; }, close() { this.open = false; } };
   const els = {
+    'key-dialog': keyDialog,
+    'key-button': makeEl(),
+    'cancel-key': makeEl(),
+    'save-key-submit': makeEl(),
     'api-key': makeEl({ value: 'student-key' }),
-    'aws-credentials': makeEl({ value: 'aws_access_key_id=AK1\naws_secret_access_key=SK1\naws_session_token=TK1' }),
-    'save-aws-credentials': makeEl(),
-    'aws-credentials-status': makeEl(),
+    'aws-credentials': makeEl({ value: '' }),
+    'aws-credentials-status': makeEl({ hidden: true }),
+    'conversation-button': makeEl(),
+    'task-dialog': { ...makeEl(), open: false, showModal() { this.open = true; }, close() { this.open = false; } },
     'marks-dialog': { ...makeEl(), open: false, showModal() { this.open = true; }, close() { this.open = false; } },
     'marks-status': makeEl(),
     'marks-summary': makeEl(),
@@ -160,14 +167,20 @@ test('in-game Game.prototype.saveAwsCredentialsFromDialog and openMarksDialog in
     createElement: tag => makeEl({ tagName: tag.toUpperCase() }),
   };
 
+  let saveCalls = 0;
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
     localStorage: local,
+    sessionStorage: sess,
     document,
+    window: { dispatchEvent() {} },
+    Event: class {},
     baseUrl: 'https://example.com/Prod/',
+    QUEST_KEY: 'aws-warrior:v2:quest',
     SOURCE_STORAGE_KEY: 'aws-warrior:python-source',
     saveAwsCredentials: async ({ apiKey, rawCredentials }) => {
       const parsed = extractAWSCredentials(rawCredentials);
+      saveCalls++;
       assert.equal(apiKey, 'student-key');
       assert.equal(parsed.aws_access_key_id, 'AK1');
       return 'AWS account linked: 123456789012';
@@ -189,13 +202,32 @@ test('in-game Game.prototype.saveAwsCredentialsFromDialog and openMarksDialog in
     guard: { release() {} },
     dodge: { remaining: 0 },
     status: () => {},
+    refreshVoiceWallet: () => {},
+    updateKeyButtonState: Game.prototype.updateKeyButtonState,
     loadInGameMarks: Game.prototype.loadInGameMarks,
     renderInGameMarks: Game.prototype.renderInGameMarks,
   };
 
-  await Game.prototype.saveAwsCredentialsFromDialog.call(game);
-  assert.equal(els['aws-credentials-status'].textContent, 'AWS account linked: 123456789012');
+  // 1. Key-only save closes dialog without calling /awsaccount
+  assert.equal(await Game.prototype.submitKeyDialog.call(game), true);
+  assert.equal(saveCalls, 0);
+  assert.equal(local.getItem('api_key'), 'student-key');
+  assert.equal(keyDialog.open, false);
+
+  // 2. Incomplete credentials keep dialog open and show error
+  keyDialog.open = true;
+  els['aws-credentials'].value = 'aws_access_key_id=ONLY_ONE';
+  assert.equal(await Game.prototype.submitKeyDialog.call(game), false);
+  assert.equal(keyDialog.open, true);
+  assert.equal(els['aws-credentials-status'].hidden, false);
+  assert.equal(els['aws-credentials-status'].classList.contains('is-error'), true);
+
+  // 3. Valid key + credentials saves both, clears textarea, and closes dialog
+  els['aws-credentials'].value = 'aws_access_key_id=AK1\naws_secret_access_key=SK1\naws_session_token=TK1';
+  assert.equal(await Game.prototype.submitKeyDialog.call(game), true);
+  assert.equal(saveCalls, 1);
   assert.equal(els['aws-credentials'].value, '');
+  assert.equal(keyDialog.open, false);
 
   await Game.prototype.openMarksDialog.call(game);
   assert.equal(els['marks-dialog'].open, true);
@@ -215,8 +247,111 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.match(indexHtml, /examMode \? "\.\/tasks\.html" : "\.\/game-v2\.html"/);
   assert.match(marksHtml, /src="\.\/v2\/marks-page\.js\?v=[^"]+"/);
   assert.match(tasksHtml, /src="\.\/v2\/tasks-page\.js\?v=[^"]+"/);
-  assert.match(gameV2Html, /id="marks-button"/);
+  assert.match(gameV2Html, /id="marks-button"[^>]*>AWS Lab Marks</);
+  assert.match(gameV2Html, /id="key-button"[^>]*>Account &amp; Keys</);
+  assert.match(gameV2Html, /id="sound-button"[^>]*>Sound: On</);
+  assert.match(gameV2Html, /Voice Scores<\/a>/);
   assert.match(gameV2Html, /id="marks-dialog"/);
   assert.match(gameV2Html, /id="aws-credentials"/);
+  assert.match(gameV2Html, /id="save-key-submit"[^>]*>Save</);
+  assert.doesNotMatch(gameV2Html, /id="save-aws-credentials"/);
   assert.match(gameV2Html, /href="\.\/tasks\.html"/);
+});
+
+test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_key is absent and updateKeyButtonState reflects state', () => {
+  const store = storage();
+  const makeEl = (extra = {}) => ({
+    textContent: '',
+    value: '',
+    classList: {
+      set: new Set(),
+      toggle(c, f) { if (f === undefined) { this.set.has(c) ? this.set.delete(c) : this.set.add(c); } else if (f) this.set.add(c); else this.set.delete(c); },
+      contains(c) { return this.set.has(c); },
+    },
+    ...extra,
+  });
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  const els = {
+    'key-dialog': dialog,
+    'api-key': makeEl(),
+    'key-help': makeEl(),
+    'key-button': makeEl(),
+    'cancel-key': makeEl(),
+  };
+  const document = {
+    getElementById: id => els[id] || null,
+    querySelector: sel => (sel === 'dialog[open]' && dialog.open ? dialog : null),
+  };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: store,
+    document,
+  });
+
+  let prompted = 0;
+  const game = {
+    _initialKeyPrompted: false,
+    dodge: { remaining: 0 },
+    guard: { release() {} },
+    updateKeyButtonState: Game.prototype.updateKeyButtonState,
+    showKeyDialog(msg) {
+      prompted++;
+      dialog.open = true;
+      els['key-help'].textContent = msg;
+      this.updateKeyButtonState();
+    },
+  };
+
+  assert.equal(Game.prototype.promptForKeyIfMissing.call(game), true);
+  assert.equal(prompted, 1);
+  assert.equal(dialog.open, true);
+  assert.equal(els['key-button'].classList.contains('needs-key'), true);
+  assert.equal(els['key-button'].textContent, 'Set Key & AWS');
+  assert.equal(els['cancel-key'].textContent, 'Explore without key');
+
+  // Closing without a key must not auto-pop again in the same session
+  dialog.open = false;
+  assert.equal(Game.prototype.promptForKeyIfMissing.call(game), false);
+  assert.equal(prompted, 1);
+
+  // Saving an API key updates the button label and clears .needs-key
+  store.setItem('api_key', 'k-saved');
+  Game.prototype.updateKeyButtonState.call(game);
+  assert.equal(els['key-button'].classList.contains('needs-key'), false);
+  assert.equal(els['key-button'].textContent, 'Account & Keys');
+  assert.equal(els['cancel-key'].textContent, 'Close');
+
+  // With a saved key, even a fresh Game instance does not auto-open the dialog
+  const gameWithKey = { ...game, _initialKeyPrompted: false };
+  assert.equal(Game.prototype.promptForKeyIfMissing.call(gameWithKey), false);
+  assert.equal(prompted, 1);
+});
+
+test('Three.js 0.118.1 is vendored locally and offline Service Worker excludes API and WebSocket traffic', () => {
+  const vendorFiles = [
+    '../v2/vendor/three/build/three.module.js',
+    '../v2/vendor/three/examples/jsm/loaders/FBXLoader.js',
+    '../v2/vendor/three/examples/jsm/loaders/GLTFLoader.js',
+    '../v2/vendor/three/examples/jsm/utils/SkeletonUtils.js',
+    '../v2/vendor/three/examples/jsm/curves/NURBSCurve.js',
+    '../v2/vendor/three/examples/jsm/curves/NURBSUtils.js',
+    '../v2/vendor/three/examples/jsm/libs/inflate.module.min.js',
+    '../v2/vendor/three/LICENSE',
+  ];
+  for (const rel of vendorFiles) {
+    assert.equal(existsSync(new URL(rel, import.meta.url)), true, `Missing vendored file: ${rel}`);
+  }
+
+  const gameV2Html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(gameV2Html, /"\.\/v2\/vendor\/three\/build\/three\.module\.js"/);
+  assert.match(gameV2Html, /"\.\/v2\/vendor\/three\/examples\/jsm\/loaders\/FBXLoader\.js"/);
+  assert.match(gameV2Html, /"\.\/v2\/vendor\/three\/examples\/jsm\/loaders\/GLTFLoader\.js"/);
+  assert.match(gameV2Html, /"\.\/v2\/vendor\/three\/examples\/jsm\/utils\/SkeletonUtils\.js"/);
+  assert.match(gameV2Html, /serviceWorker\.register\("\.\/sw\.js"\)/);
+
+  const swJs = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.match(swJs, /caches\.match/);
+  assert.match(swJs, /\/Prod\//);
+  assert.match(swJs, /"\/ws"/);
+  assert.match(swJs, /cacheFirst/);
 });

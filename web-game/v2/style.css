@@ -397,9 +397,8 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .key-cred-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(116, 147, 139, 0.35); }
 .key-cred-section label { margin-top: 4px; }
 #aws-credentials, .aws-credentials-input { width: 100%; box-sizing: border-box; padding: 10px; background: #0f272c; color: #e2f5ec; border: 1px solid #74938b; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; resize: vertical; }
-.key-cred-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
-#aws-credentials-status { font-size: 12px; color: #9be8d8; }
-#aws-credentials-status.is-error { color: #ffab96; }
+.key-cred-status, #aws-credentials-status { margin: 6px 0 0; font-size: 12px; color: #9be8d8; }
+.key-cred-status.is-error, #aws-credentials-status.is-error { color: #ffab96; }
 .marks-source-wrap { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
 .marks-source-wrap label { margin: 0; font-size: 12px; color: #c2d4c9; }
 .marks-source-wrap select { padding: 5px 8px; background: #0f272c; color: #fff1ce; border: 1px solid #74938b; border-radius: 6px; font-size: 12px; }
@@ -421,3 +420,5 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .portal-badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #173a42; border: 1px solid #6b9188; color: #e4f7f2; }
 .portal-badge.is-gold { background: rgba(255, 211, 129, 0.16); border-color: #ffd381; color: #ffd381; }
 .portal-task-box { margin-top: 12px; padding: 16px; border-radius: 8px; border: 1px solid #517970; background: #0e2226; }
+#key-button.needs-key { border-color: #ffd381; background: rgba(145, 92, 18, 0.72); color: #fff6de; box-shadow: 0 0 12px rgba(255, 211, 129, 0.4); }
+#key-button.needs-key:hover { background: rgba(180, 114, 22, 0.88); }

@@ -687,7 +687,7 @@ try {
   await waitFor(desktop, `document.querySelector('#mp-value').textContent.includes('3 / 100')`, 15000);
   assert.equal(backend.wallet.spent, 12);
   assert.equal(await desktop.evaluate(`document.querySelector('#mp-bar').style.width`), "3%");
-  assert.equal(await desktop.evaluate(`document.querySelector('a[href="./voice-marks.html"]')?.textContent`), "Voice marks");
+  assert.equal(await desktop.evaluate(`document.querySelector('a[href="./voice-marks.html"]')?.textContent`), "Voice Scores");
   const marks = await makeTarget("/voice-marks.html");
   mobileBrowsers.push(marks);
   await waitFor(marks, `document.querySelector('#voice-marks-results')?.hidden === false`);

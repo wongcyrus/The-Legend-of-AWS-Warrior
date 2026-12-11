@@ -30,7 +30,7 @@ import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261211-ux-rewards-1";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-ux-rewards-1";
-import { WorldEvents } from "./world-events.js?v=20261029-v2-features-1";
+import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
@@ -861,6 +861,7 @@ class Game {
     this.activeGuideInfo = null;
     this.lastGradeOutcome = null;
     this._pendingTabOutcome = null;
+    this._initialKeyPrompted = false;
     this._gradingStartMs = 0;
     this._gradingTimer = null;
     this.taskFontSize = this.loadTaskFontSize();
@@ -1238,6 +1239,13 @@ class Game {
     const input = document.getElementById("api-key");
     input.value = localStorage.getItem("api_key") || "";
     document.getElementById("key-help").textContent = message;
+    const credStatus = document.getElementById("aws-credentials-status");
+    if (credStatus) {
+      credStatus.textContent = "";
+      credStatus.hidden = true;
+      credStatus.classList?.remove?.("is-error");
+    }
+    this.updateKeyButtonState?.();
     this.dodge.remaining = 0;
     this.guard.release();
     if (this.player) {
@@ -1247,6 +1255,31 @@ class Game {
     if (!dialog.open) dialog.showModal();
     input.focus();
     this.refreshGraderModePicker?.();
+  }
+
+  updateKeyButtonState() {
+    const hasKey = Boolean(localStorage.getItem("api_key")?.trim());
+    const keyBtn = typeof document !== "undefined" ? document.getElementById("key-button") : null;
+    if (keyBtn) {
+      keyBtn.classList?.toggle?.("needs-key", !hasKey);
+      keyBtn.textContent = hasKey ? "Account & Keys" : "Set Key & AWS";
+    }
+    const cancelBtn = typeof document !== "undefined" ? document.getElementById("cancel-key") : null;
+    if (cancelBtn) {
+      cancelBtn.textContent = hasKey ? "Close" : "Explore without key";
+    }
+    return hasKey;
+  }
+
+  promptForKeyIfMissing() {
+    if (this._initialKeyPrompted) return false;
+    if (localStorage.getItem("api_key")?.trim()) return false;
+    if (typeof document !== "undefined" && document.querySelector?.("dialog[open]")) return false;
+    this._initialKeyPrompted = true;
+    this.showKeyDialog(
+      "Welcome! Enter your API key and AWS Academy credentials to start graded AWS missions — or click Explore without key to look around first.",
+    );
+    return true;
   }
 
   async refreshGraderModePicker() {
@@ -1605,7 +1638,7 @@ class Game {
     updateVoices();
     const updateSound = () => {
       soundButton.textContent = this.sound.available
-        ? this.sound.muted ? "Unmute sound" : "Mute sound" : "Sound unavailable";
+        ? this.sound.muted ? "Sound: Off" : "Sound: On" : "Sound: N/A";
       soundButton.setAttribute("aria-pressed", String(this.sound.muted));
       soundButton.disabled = soundVolume.disabled = !this.sound.available;
       soundVolume.value = Math.round(this.sound.volume * 100);
@@ -1631,6 +1664,7 @@ class Game {
     });
     updateSound();
     const dialog = document.getElementById("key-dialog");
+    this.updateKeyButtonState();
     document.getElementById("key-button").onclick = () => this.showKeyDialog();
     const marksButton = document.getElementById("marks-button");
     if (marksButton) marksButton.onclick = () => this.openMarksDialog();
@@ -1641,8 +1675,6 @@ class Game {
         this.openMarksDialog();
       };
     }
-    const saveCredsBtn = document.getElementById("save-aws-credentials");
-    if (saveCredsBtn) saveCredsBtn.onclick = () => this.saveAwsCredentialsFromDialog();
     const marksDialog = document.getElementById("marks-dialog");
     if (marksDialog) {
       document.getElementById("marks-close").onclick = () => marksDialog.close();
@@ -1665,30 +1697,7 @@ class Game {
     };
     document.getElementById("cancel-key").onclick = closeDialog;
     dialog.addEventListener("close", () => this.renderer?.domElement.focus());
-    document.getElementById("key-form").onsubmit = event => {
-      event.preventDefault();
-      const key = document.getElementById("api-key").value.trim();
-      if (!key) return;
-      if (key !== localStorage.getItem("api_key")) {
-        sessionStorage.removeItem(QUEST_KEY);
-        this.conversation = "";
-        document.getElementById("conversation-button").hidden = true;
-        document.getElementById("task-dialog").close();
-        this.showQuest();
-      }
-      localStorage.setItem("api_key", key);
-      const sourceEl = document.getElementById("grader-source");
-      if (sourceEl && sourceEl.value) {
-        this.api.setSource({ source: sourceEl.value });
-        this.showQuest();
-      }
-      this.refreshGraderModePicker?.();
-      this.refreshVoiceWallet();
-      window.dispatchEvent(new Event("voice-owner-changed"));
-      this.syncProgress();
-      closeDialog();
-      this.status("Key saved. Press G near a guide to receive a quest.");
-    };
+    document.getElementById("key-form").onsubmit = event => this.submitKeyDialog(event);
     const bannerLink = document.getElementById("mission-result-link");
     if (bannerLink) {
       bannerLink.onclick = event => {
@@ -1828,6 +1837,7 @@ class Game {
         this.status("Your marks were reset. Press G near a guide to start again.");
       } else if (event.key === "api_key" || event.key === null) {
         this.refreshVoiceWallet();
+        this.updateKeyButtonState?.();
         sessionStorage.removeItem(QUEST_KEY);
         document.getElementById("task-dialog").close();
         this.syncProgress();
@@ -2529,51 +2539,77 @@ class Game {
     }
   }
 
-  async saveAwsCredentialsFromDialog() {
-    const statusEl = document.getElementById("aws-credentials-status");
-    const credEl = document.getElementById("aws-credentials");
+  async submitKeyDialog(event) {
+    event?.preventDefault?.();
+    const dialog = document.getElementById("key-dialog");
     const keyEl = document.getElementById("api-key");
-    const btn = document.getElementById("save-aws-credentials");
-    const apiKey = keyEl?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
-    const setStatus = (msg, isError = false) => {
+    const credEl = document.getElementById("aws-credentials");
+    const statusEl = document.getElementById("aws-credentials-status");
+    const submitBtn = document.getElementById("save-key-submit");
+    const key = keyEl?.value?.trim() || "";
+    const setCredStatus = (msg, isError = false) => {
       if (!statusEl) return;
       statusEl.textContent = msg;
+      statusEl.hidden = !msg;
       statusEl.classList?.toggle?.("is-error", isError);
     };
-    if (!apiKey) {
-      setStatus("Enter your API key above first.", true);
+    if (!key) {
+      setCredStatus("Enter your API key first.", true);
       keyEl?.focus?.();
-      return;
+      return false;
     }
-    if (keyEl?.value?.trim() && keyEl.value.trim() !== localStorage.getItem("api_key")) {
-      localStorage.setItem("api_key", apiKey);
-      this.refreshVoiceWallet?.();
-      this.syncProgress?.();
+    if (key !== localStorage.getItem("api_key")) {
+      sessionStorage.removeItem(QUEST_KEY);
+      this.conversation = "";
+      const convBtn = document.getElementById("conversation-button");
+      if (convBtn) convBtn.hidden = true;
+      document.getElementById("task-dialog")?.close?.();
+      this.showQuest?.();
     }
+    localStorage.setItem("api_key", key);
+    const sourceEl = document.getElementById("grader-source");
+    if (sourceEl?.value) {
+      this.api?.setSource?.({ source: sourceEl.value });
+      this.showQuest?.();
+    }
+    this.refreshGraderModePicker?.();
+    this.refreshVoiceWallet();
+    window.dispatchEvent(new Event("voice-owner-changed"));
+    this.updateKeyButtonState?.();
+    this.syncProgress?.();
+
     const rawCredentials = credEl?.value || "";
     if (!rawCredentials.trim()) {
-      setStatus("Paste your AWS Academy credentials block first.", true);
-      credEl?.focus?.();
-      return;
+      setCredStatus("");
+      dialog?.close?.();
+      this.renderer?.domElement?.focus?.();
+      this.status?.("Key saved. Press G near a guide to receive a quest.");
+      return true;
     }
-    if (btn) btn.disabled = true;
-    setStatus("Saving AWS account...");
+
+    if (submitBtn) submitBtn.disabled = true;
+    setCredStatus("Saving AWS credentials...");
     try {
       const result = await saveAwsCredentials({
         baseUrl: this.api?.baseUrl || baseUrl,
-        apiKey,
+        apiKey: key,
         rawCredentials,
       });
+      if (credEl) credEl.value = "";
+      setCredStatus("");
+      dialog?.close?.();
+      this.renderer?.domElement?.focus?.();
       const text = typeof result === "string"
         ? result
-        : (result?.message || "AWS credentials saved.");
-      setStatus(text, false);
-      if (credEl) credEl.value = "";
+        : (result?.message || "Key and AWS credentials saved. Press G near a guide to receive a quest.");
       this.status?.(text);
+      return true;
     } catch (error) {
-      setStatus(error?.message || "Unable to save AWS account.", true);
+      setCredStatus(error?.message || "Unable to save AWS account.", true);
+      credEl?.focus?.();
+      return false;
     } finally {
-      if (btn) btn.disabled = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
@@ -3240,7 +3276,29 @@ class Game {
 
   drawMap() {
     drawMinimap(document.getElementById("map").getContext("2d"),
-      this.map, this.markers, this.player._position, this.worldEvents?.outage);
+      this.map, this.markers, this.player._position, null);
+  }
+
+  warmOfflineMapAssets() {
+    if (this._warmedOfflineAssets) return;
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator) || navigator.connection?.saveData) return;
+    if (typeof fetch !== "function") return;
+    this._warmedOfflineAssets = true;
+    setTimeout(async () => {
+      const names = new Set();
+      for (const mapId of ["mountains", "desert", "dungeon"]) {
+        const enemies = MAPS[mapId]?.enemies || [];
+        for (let i = 0; i < enemies.length; i++) {
+          names.add(monsterFor(mapId, i));
+        }
+      }
+      for (const name of names) {
+        try {
+          await fetch(`./resources/monsters/FBX/${name}.fbx`);
+          await fetch(`./resources/monsters/Textures/${name}_Texture.png`);
+        } catch {}
+      }
+    }, 4000);
   }
 
   frame() {
@@ -3275,6 +3333,8 @@ class Game {
       clearTimeout(this.loadTimeout);
       document.getElementById("loading").hidden = true;
       document.body.dataset.ready = "true";
+      this.promptForKeyIfMissing();
+      this.warmOfflineMapAssets?.();
     }
     this.restoreCheckpoint();
     const beforeX = this.player._position.x, beforeZ = this.player._position.z;
@@ -3342,10 +3402,7 @@ class Game {
       actor.GetComponent("HealthComponent").IsAlive() && actor._position.distanceTo(position) < 30)
       .sort((a, b) => a._position.distanceToSquared(position) - b._position.distanceToSquared(position))[0];
     const enemyHealth = nearbyEnemy?.GetComponent("HealthComponent");
-    const outage = this.worldEvents?.outage;
-    const eventHint = this.worldEvents?.surge > 0 ? `AZ Restored: +20% Speed & Haste (${Math.ceil(this.worldEvents.surge)}s)` :
-      this.worldEvents?.activeZone?.label ? this.worldEvents.activeZone.label :
-      outage ? `Outage Alert: ${outage.label} (${Math.ceil(outage.remaining)}s)` : "";
+    const eventHint = this.worldEvents?.activeZone?.label || "";
     const landmark = this.nearbyAwsLandmark?.(24);
     const lmSummary = landmark ? this.serviceVoiceSummary?.get?.(landmark.service) : null;
     const lmCounts = lmSummary

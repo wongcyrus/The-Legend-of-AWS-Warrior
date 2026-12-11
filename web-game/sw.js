@@ -1,0 +1,84 @@
+const CACHE_NAME = "aws-warrior-assets-v20261211-1";
+const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|css|json|woff2|mp3|ogg|wav)$/i;
+
+self.addEventListener("install", event => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", event => {
+  event.waitUntil(
+    caches.keys().then(keys =>
+      Promise.all(
+        keys
+          .filter(key => key.startsWith("aws-warrior-assets-") && key !== CACHE_NAME)
+          .map(key => caches.delete(key)),
+      ),
+    ).then(() => self.clients.claim()),
+  );
+});
+
+async function cacheFirst(request) {
+  const cached = await caches.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response && response.ok && response.type === "basic") {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(request, response.clone());
+  }
+  return response;
+}
+
+async function networkFirstWithTimeout(request, timeoutMs = 4000) {
+  const cached = await caches.match(request);
+  try {
+    const networkPromise = fetch(request).then(async response => {
+      if (response && response.ok && response.type === "basic") {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, response.clone());
+      }
+      return response;
+    });
+    if (!cached) {
+      return await networkPromise;
+    }
+    let timer;
+    const response = await Promise.race([
+      networkPromise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    return response;
+  } catch {
+    if (cached) return cached;
+    throw new Error("Network unavailable and no cached page found.");
+  }
+}
+
+self.addEventListener("fetch", event => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Live grading, credentials, marks APIs, WebSocket upgrades, and sw.js must stay network-direct.
+  if (
+    url.pathname.startsWith("/Prod/") ||
+    url.pathname === "/ws" ||
+    url.pathname.startsWith("/ws/") ||
+    url.pathname === "/sw.js"
+  ) {
+    return;
+  }
+
+  if (request.mode === "navigate" || url.pathname === "/src/constant.js" || url.pathname.endsWith(".html") || url.pathname === "/") {
+    event.respondWith(networkFirstWithTimeout(request));
+    return;
+  }
+
+  if (STATIC_EXT_RE.test(url.pathname)) {
+    event.respondWith(cacheFirst(request));
+  }
+});

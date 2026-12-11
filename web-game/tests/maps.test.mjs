@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { MAPS, isMapWalkable, isSafePosition, nearbyGate, mapScenery, isMagicWaveClear } from '../v2/maps.js';
 import { sharedResources, disposeMap, cleanupExpiredEffects } from '../v2/map-lifecycle.js';
 import { drawMinimap } from '../v2/minimap.js';
-import { WorldEvents, environmentModifier, OUTAGE_COOLDOWN } from '../v2/world-events.js';
+import { WorldEvents, environmentModifier } from '../v2/world-events.js';
 import { findMonsterSpawn } from '../v2/spawning.js';
 import { seededRandom, isWalkable, isPath, createScenery } from '../v2/layout.js';
 
@@ -336,22 +336,18 @@ test('minimap module renders village and expedition layouts, gates, visible guid
   }
 });
 
-test('region environmental modifiers and AZ outage world events grant buffs and oasis healing', () => {
+test('region environmental modifiers grant buffs and oasis healing without periodic outage alerts', () => {
   assert.equal(environmentModifier('mountains', { x: 0, z: -50 }).id, 'tailwind');
   assert.equal(environmentModifier('desert', { x: 45, z: -35 }).id, 'oasis');
   assert.equal(environmentModifier('dungeon', { x: 0, z: 0 }).id, 'overclock');
   assert.equal(environmentModifier('village', { x: 0, z: 0 }).id, null);
 
-  const events = new WorldEvents({ random: () => 0 });
-  const step1 = events.update(OUTAGE_COOLDOWN, 'desert', { x: 45, z: -35 });
-  assert.ok(step1.started);
-  assert.equal(step1.started.mapId, 'desert');
-  assert.equal(step1.heal, 48);
-  assert.equal(events.recordKill({ x: step1.started.x, z: step1.started.z }).resolved, false);
-  const resolved = events.recordKill({ x: step1.started.x + 2, z: step1.started.z });
-  assert.equal(resolved.resolved, true);
+  const events = new WorldEvents();
+  const step1 = events.update(120, 'desert', { x: 45, z: -35 });
+  assert.equal(step1.started, null);
   assert.equal(events.outage, null);
-  assert.ok(events.surge > 0);
-  assert.ok(events.speedMultiplier > 1);
-  assert.ok(events.attackSpeedMultiplier > 1);
+  assert.equal(step1.heal, 480);
+  assert.ok(events.speedMultiplier >= 1);
+  assert.ok(events.attackSpeedMultiplier >= 1);
+  assert.deepEqual(events.recordKill(), { resolved: false, progressed: false });
 });

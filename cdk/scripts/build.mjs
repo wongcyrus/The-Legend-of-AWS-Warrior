@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +31,22 @@ if (!exam) {
     recursive: true,
     filter: source => !['node_modules', 'tests', '.git'].includes(basename(source)),
   });
+  // Serve V2 directly at "/" (index.html) without redirecting to /game-v2.html,
+  // while keeping /marks and /playground legacy SPA paths working cleanly.
+  const spaRouteScript = [
+    '<script>',
+    '    (function () {',
+    "      var p = (location.pathname || '/').toLowerCase().replace(/\\/+$/, '') || '/';",
+    "      if (p === '/marks' || p.indexOf('/marks/') === 0) location.replace('/marks.html' + location.search + location.hash);",
+    "      else if (p === '/playground' || p.indexOf('/playground/') === 0 || p === '/tasks' || p.indexOf('/tasks/') === 0) location.replace('/tasks.html' + location.search + location.hash);",
+    '    })();',
+    '  </script>',
+  ].join('\n');
+  const gameV2Html = readFileSync(join(website, 'game-v2.html'), 'utf8');
+  writeFileSync(
+    join(website, 'index.html'),
+    gameV2Html.replace('<head>', `<head>\n  ${spaRouteScript}`),
+  );
 } else {
   for (const rel of [
     'index.html',
