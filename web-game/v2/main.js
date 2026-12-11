@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-pack-victory-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-banner-progress-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -894,6 +894,8 @@ class Game {
     this._initialKeyPrompted = false;
     this._gradingStartMs = 0;
     this._gradingTimer = null;
+    this._cleaningUp = false;
+    this._missionBannerTone = "";
     this._deathReturnTimer = null;
     this._npcTalkIndexes = new Map();
     this._npcDialogGuide = null;
@@ -967,7 +969,7 @@ class Game {
 
   onGraderStatus(message) {
     this.status(message);
-    if (this.api?.grading) {
+    if (this.api?.grading || this.talking || this._cleaningUp || this._missionBannerTone === "running") {
       const detailEl = document.getElementById("mission-result-detail");
       if (detailEl && message) detailEl.textContent = message;
     }
@@ -1433,7 +1435,7 @@ class Game {
         this.sound?.play?.("expiredAlert");
         const expireMsg = "Your AWS Learner Lab credentials have expired. Click Account & Keys to paste fresh credentials.";
         this.status?.(expireMsg);
-        if (!this.api?.grading) {
+        if (!this.api?.grading && !this.talking && !this._cleaningUp) {
           this.showMissionBanner?.(
             "fail",
             "AWS KEY EXPIRED",
@@ -2090,7 +2092,7 @@ class Game {
     if (bannerClose) {
       bannerClose.onclick = () => {
         this.showMissionBanner("clear");
-        if (!this.api?.grading) this.setTabTitle?.("AWS Warrior - V2");
+        if (!this.api?.grading && !this.talking && !this._cleaningUp) this.setTabTitle?.("AWS Warrior - V2");
       };
     }
     const bannerOpen = document.getElementById("mission-result-open");
@@ -2124,61 +2126,11 @@ class Game {
     window.addEventListener("focus", () => this.onReturnToTab());
     const resetTaskBtn = document.getElementById("reset-task");
     if (resetTaskBtn) {
-      resetTaskBtn.onclick = async () => {
-        const confirmed = await this.confirmPlayerAction({
-          eyebrow: "RESET TASK",
-          title: "Reset this AWS task?",
-          message: "Any temporary CloudFormation stack for this task will be deleted in the background and your next attempt will start fresh with a new stack name.",
-          confirmLabel: "Yes, Reset Task",
-          cancelLabel: "Keep Task",
-        });
-        if (!confirmed) {
-          return;
-        }
-        resetTaskBtn.disabled = true;
-        try {
-          const res = await this.api.resetQuest(this.api.quest?.name || this.failedTaskId || "");
-          this.failedTaskId = "";
-          this.activeGuideInfo = null;
-          this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
-          taskDialog.close();
-          this.showQuest();
-          this.status(res?.message || "Task reset. Press G near a guide to start fresh.");
-        } catch (error) {
-          this.status(error.message);
-        } finally {
-          resetTaskBtn.disabled = false;
-        }
-      };
+      resetTaskBtn.onclick = () => this.resetTask();
     }
     const skipTaskBtn = document.getElementById("skip-task");
     if (skipTaskBtn) {
-      skipTaskBtn.onclick = async () => {
-        const confirmed = await this.confirmPlayerAction({
-          eyebrow: "SKIP TASK",
-          title: "Skip this AWS task (0 marks)?",
-          message: "Skipping records 0 marks for this task, locks its guide until cooldown or wrap-around, and advances you to the next mission.",
-          confirmLabel: "Yes, Skip Task",
-          cancelLabel: "Keep Task",
-        });
-        if (!confirmed) {
-          return;
-        }
-        skipTaskBtn.disabled = true;
-        try {
-          const res = await this.api.skipQuest(this.api.quest?.name || this.failedTaskId || "");
-          this.failedTaskId = "";
-          this.activeGuideInfo = null;
-          this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
-          taskDialog.close();
-          this.showQuest();
-          this.status(res?.message || "Task skipped. Press G near a guide for your next mission.");
-        } catch (error) {
-          this.status(error.message);
-        } finally {
-          skipTaskBtn.disabled = false;
-        }
-      };
+      skipTaskBtn.onclick = () => this.skipTask();
     }
     taskDialog.addEventListener("close", () => this.renderer?.domElement.focus());
     document.getElementById("home-button").onclick = () => this.returnHome();
@@ -2668,6 +2620,8 @@ class Game {
   setQuestCardState(state = "explore") {
     const labels = {
       grading: "GRADING...",
+      setup: "SETTING UP...",
+      cleanup: "CLEANING UP...",
       passed: "PASSED ✓",
       failed: "NEEDS FIX ✕",
       active: "ACTIVE",
@@ -2679,7 +2633,11 @@ class Game {
     const card = document.querySelector?.(".quest-card");
     if (card?.classList) {
       card.classList.remove("state-grading", "state-passed", "state-failed", "state-active", "state-complete");
-      if (state && state !== "explore") card.classList.add(`state-${state}`);
+      if (state === "setup" || state === "cleanup") {
+        card.classList.add("state-grading");
+      } else if (state && state !== "explore") {
+        card.classList.add(`state-${state}`);
+      }
     }
   }
 
@@ -2739,7 +2697,7 @@ class Game {
       if (dialog && !dialog.open) {
         this.openLastGradeResult();
       }
-    } else if (!this.api?.grading) {
+    } else if (!this.api?.grading && !this.talking && !this._cleaningUp) {
       if (typeof document !== "undefined" && document.title !== "AWS Warrior - V2") {
         this.setTabTitle("AWS Warrior - V2");
       }
@@ -2801,14 +2759,22 @@ class Game {
       this._missionBannerTimer = null;
     }
     this._bannerAction = options.action || null;
-    banner.classList?.remove?.("is-pass", "is-fail", "is-grading");
+    banner.classList?.remove?.("is-pass", "is-fail", "is-grading", "is-running");
     if (!tone || tone === "clear" || !title) {
       this._bannerAction = null;
+      this._missionBannerTone = "";
       this.stopGradingClock?.();
       banner.hidden = true;
       return;
     }
-    banner.classList?.add?.(`is-${tone}`);
+    const isRunning = tone === "grading" || tone === "running";
+    this._missionBannerTone = isRunning ? "running" : tone;
+    if (isRunning) {
+      banner.classList?.add?.("is-grading");
+      if (tone === "running") banner.classList?.add?.("is-running");
+    } else {
+      banner.classList?.add?.(`is-${tone}`);
+    }
     const badgeEl = document.getElementById("mission-result-badge");
     const titleEl = document.getElementById("mission-result-title");
     const detailEl = document.getElementById("mission-result-detail");
@@ -2818,10 +2784,10 @@ class Game {
     if (badgeEl) badgeEl.textContent = badge;
     if (titleEl) titleEl.textContent = title;
     if (detailEl) detailEl.textContent = detail;
-    if (tone === "grading") {
+    if (isRunning) {
       this.startGradingClock?.();
       if (notifyBtn) {
-        notifyBtn.hidden = !(typeof Notification !== "undefined" && Notification.permission === "default");
+        notifyBtn.hidden = !(tone === "grading" && typeof Notification !== "undefined" && Notification.permission === "default");
       }
       if (openBtn) openBtn.hidden = true;
       if (linkEl) linkEl.hidden = true;
@@ -2829,8 +2795,12 @@ class Game {
       this.stopGradingClock?.();
       if (notifyBtn) notifyBtn.hidden = true;
       if (openBtn) {
-        openBtn.hidden = false;
-        openBtn.textContent = tone === "pass" ? "Open Result" : "Open Task & Error Log";
+        if (options.hideOpenButton) {
+          openBtn.hidden = true;
+        } else {
+          openBtn.hidden = false;
+          openBtn.textContent = options.openLabel || (tone === "pass" ? "Open Result" : "Open Task");
+        }
       }
       if (linkEl) {
         const href = options.linkHref || "";
@@ -2838,7 +2808,7 @@ class Game {
         if (linkEl.dataset) linkEl.dataset.openMarks = options.openMarksInGame ? "1" : "0";
         if (href) {
           linkEl.href = href;
-          linkEl.textContent = options.linkLabel || (tone === "pass" ? "View My Marks" : "S3 Error Log");
+          linkEl.textContent = options.linkLabel || (tone === "pass" ? "View My Marks" : "View Report");
         }
       }
     }
@@ -2846,6 +2816,7 @@ class Game {
     if (autoHideMs > 0) {
       this._missionBannerTimer = setTimeout(() => {
         banner.hidden = true;
+        this._missionBannerTone = "";
         this._missionBannerTimer = null;
       }, autoHideMs);
     }
@@ -3589,7 +3560,7 @@ class Game {
     }
     if (checkLogLink) {
       checkLogLink.hidden = !safeLogUrl;
-      checkLogLink.textContent = isPass ? "View Test Report (S3)" : "View Unit Test Error Log (S3 Report)";
+      checkLogLink.textContent = isPass ? "View Test Report" : "View Report";
       if (safeLogUrl) checkLogLink.href = safeLogUrl;
     }
     const marksLink = document.getElementById("task-marks-link");
@@ -3946,7 +3917,37 @@ class Game {
     this.talk(guide);
   }
 
+  _notifyBusyOperation(kind = "setup") {
+    const isCleanup = kind === "cleanup";
+    const busyMsg = isCleanup
+      ? "AWS cleanup is already running in the background — please wait..."
+      : "AWS setup is already running in the background — please wait...";
+    this.sound?.play?.("uiClick");
+    this.status(busyMsg);
+    const banner = typeof document !== "undefined" ? document.getElementById("mission-result-banner") : null;
+    if (!banner || banner.hidden) {
+      this.showMissionBanner?.(
+        "running",
+        isCleanup ? "CLEANING UP..." : "SETTING UP...",
+        isCleanup ? "Cleaning AWS Mission..." : "Preparing AWS Mission...",
+        busyMsg,
+        0,
+      );
+    } else {
+      const detailEl = document.getElementById("mission-result-detail");
+      if (detailEl) detailEl.textContent = busyMsg;
+    }
+  }
+
   talkToGuide() {
+    if (this.talking) {
+      this._notifyBusyOperation("setup");
+      return;
+    }
+    if (this._cleaningUp) {
+      this._notifyBusyOperation("cleanup");
+      return;
+    }
     const quest = this.api.quest;
     const guide = this.nearbyGuide();
     const landmark = !guide && !quest ? this.nearbyAwsLandmark?.(24) : null;
@@ -3973,7 +3974,14 @@ class Game {
   }
 
   async talk(guide = null) {
-    if (this.talking) return;
+    if (this.talking) {
+      this._notifyBusyOperation("setup");
+      return;
+    }
+    if (this._cleaningUp) {
+      this._notifyBusyOperation("cleanup");
+      return;
+    }
     const guideInfo = guide?.guideInfo || null;
     const currentMapId = guideInfo?.mapId || this.map?.id || "village";
     const npcId = guideInfo ? `${String(currentMapId || "village")}:${String(guideInfo.name || "Guide")}` : "warrior";
@@ -3995,13 +4003,30 @@ class Game {
     }
     this.speakingGuide = guide;
     this.talking = true;
+    this.sound?.play?.("gradingStart");
     this.status("Loading your next AWS task...");
+    this.setQuestCardState?.("setup");
+    const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
+    if (questTitleEl) questTitleEl.textContent = "Setting up AWS mission...";
+    this.setTabTitle?.("⏳ Setting up... | AWS Warrior - V2");
+    this.showMissionBanner?.(
+      "running",
+      "SETTING UP...",
+      "Preparing AWS Mission...",
+      "Waiting for AWS to set up your task resources — this may take a moment.",
+      0,
+    );
     try {
-      const response = await this.api.requestQuest(npcId);
+      const response = await this.api.requestQuest(npcId, {
+        onProgress: message => this.onGraderStatus?.(message),
+      });
       if (Array.isArray(response.visitedNpcs)) {
         this.syncVisitedNpcsFromServer?.(response.visitedNpcs, response.visitedNpcCooldowns);
       }
       if (response.npcVisited) {
+        this.showMissionBanner?.("clear");
+        this.setTabTitle?.("AWS Warrior - V2");
+        this.showQuest?.();
         if (guideInfo && this.guideRotation?.markVisited) {
           this.guideRotation.markVisited(currentMapId, guideInfo.name);
           this.refreshGuideMarkers?.();
@@ -4027,9 +4052,22 @@ class Game {
         this.failedTaskId = response.taskId || "";
         this.showQuest(false);
         this.status(response.message);
+        this.setTabTitle?.("AWS Warrior - V2");
+        const safeReportUrl = this._safeHttpUrl?.(response.reportUrl) || "";
         const heading = response.taskId
           ? `Setup failed: ${response.taskId.replace(/_/g, " ")}`
           : "Task setup failed";
+        this.showMissionBanner?.(
+          "fail",
+          "SETUP FAILED ✕",
+          heading,
+          response.message || "Task setup failed. Check AWS CloudFormation or click Reset/Skip task.",
+          0,
+          {
+            hideOpenButton: true,
+            ...(safeReportUrl ? { linkHref: safeReportUrl, linkLabel: "View Report" } : {}),
+          },
+        );
         this.showReader(heading, response.message, "setup-error");
         return;
       }
@@ -4038,6 +4076,7 @@ class Game {
         this.activeGuideInfo = { mapId: currentMapId, name: guideInfo.name };
       }
       if (response.completed) {
+        this.showMissionBanner?.("clear");
         this.celebrateAllTasksComplete?.({
           completedCount: response.completedCount,
           totalTasks: response.totalTasks,
@@ -4047,19 +4086,200 @@ class Game {
         return;
       }
       this.showQuest(false);
+      this.setTabTitle?.("AWS Warrior - V2");
       this.status(response.task
         ? "Task received. Read its instructions, then defeat a monster to check your work."
         : "Your guide has replied. You can reopen the conversation here.");
       if (response.task) {
+        const taskLabel = response.task.title
+          || (response.task.name ? response.task.name.split(".").pop().replace(/_/g, " ") : "AWS Mission");
+        this.showMissionBanner?.(
+          "pass",
+          "MISSION READY",
+          `Mission Ready: ${taskLabel}`,
+          "Complete the AWS steps in your account, then defeat a monster to check your work.",
+          5000,
+          { hideOpenButton: true },
+        );
         this.sound?.play?.("quest");
         this.showInstructions();
-      } else if (response.message) {
-        this.showConversation(response.message);
+      } else {
+        this.showMissionBanner?.("clear");
+        if (response.message) this.showConversation(response.message);
       }
     } catch (error) {
+      this.setTabTitle?.("AWS Warrior - V2");
+      this.showQuest?.();
       this.status(error.message);
+      this.showMissionBanner?.(
+        "fail",
+        "SETUP ERROR ✕",
+        "Could Not Prepare Mission",
+        error?.message || "Task setup failed. Please try again.",
+        8000,
+        { hideOpenButton: true },
+      );
     } finally {
       this.talking = false;
+      if (!this.api?.grading && !this._cleaningUp) {
+        this.stopGradingClock?.();
+      }
+    }
+  }
+
+  async resetTask() {
+    if (this._cleaningUp) {
+      this._notifyBusyOperation("cleanup");
+      return;
+    }
+    const confirmed = await this.confirmPlayerAction({
+      eyebrow: "RESET TASK",
+      title: "Reset this AWS task?",
+      message: "Any temporary CloudFormation stack for this task will be deleted in the background and your next attempt will start fresh with a new stack name.",
+      confirmLabel: "Yes, Reset Task",
+      cancelLabel: "Keep Task",
+    });
+    if (!confirmed) return;
+    const resetTaskBtn = document.getElementById("reset-task");
+    const skipTaskBtn = document.getElementById("skip-task");
+    const taskDialog = document.getElementById("task-dialog");
+    this._cleaningUp = true;
+    this.sound?.play?.("gradingStart");
+    if (resetTaskBtn) resetTaskBtn.disabled = true;
+    if (skipTaskBtn) skipTaskBtn.disabled = true;
+    if (taskDialog?.open) taskDialog.close();
+    this.setQuestCardState?.("cleanup");
+    const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
+    if (questTitleEl) questTitleEl.textContent = "Cleaning up AWS mission...";
+    this.status("Resetting mission and cleaning up AWS resources...");
+    this.setTabTitle?.("⏳ Cleaning up... | AWS Warrior - V2");
+    this.showMissionBanner?.(
+      "running",
+      "CLEANING UP...",
+      "Resetting Mission & Cleaning AWS",
+      "Waiting for AWS to clean up task resources...",
+      0,
+    );
+    try {
+      const res = await this.api.resetQuest(this.api.quest?.name || this.failedTaskId || "", {
+        onProgress: message => this.onGraderStatus?.(message),
+      });
+      this.failedTaskId = "";
+      this.activeGuideInfo = null;
+      this.lastGradeOutcome = null;
+      this.updateLastResultPill?.(null);
+      this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
+      if (taskDialog?.open) taskDialog.close();
+      this.showQuest();
+      const doneMsg = res?.message || "Task reset. Press G near a guide to start fresh.";
+      this.status(doneMsg);
+      this.setTabTitle?.("AWS Warrior - V2");
+      this.showMissionBanner?.(
+        "pass",
+        "RESET COMPLETE",
+        "Mission Reset Complete",
+        doneMsg,
+        5000,
+        { hideOpenButton: true },
+      );
+    } catch (error) {
+      const errMsg = error?.message || "Could not reset task. Please try again.";
+      this.showQuest?.();
+      this.status(errMsg);
+      this.setTabTitle?.("AWS Warrior - V2");
+      this.showMissionBanner?.(
+        "fail",
+        "RESET ERROR ✕",
+        "Could Not Reset Mission",
+        errMsg,
+        8000,
+        { hideOpenButton: true },
+      );
+    } finally {
+      this._cleaningUp = false;
+      if (resetTaskBtn) resetTaskBtn.disabled = false;
+      if (skipTaskBtn) skipTaskBtn.disabled = false;
+      if (!this.api?.grading && !this.talking) {
+        this.stopGradingClock?.();
+      }
+    }
+  }
+
+  async skipTask() {
+    if (this._cleaningUp) {
+      this._notifyBusyOperation("cleanup");
+      return;
+    }
+    const confirmed = await this.confirmPlayerAction({
+      eyebrow: "SKIP TASK",
+      title: "Skip this AWS task (0 marks)?",
+      message: "Skipping records 0 marks for this task, locks its guide until cooldown or wrap-around, and advances you to the next mission.",
+      confirmLabel: "Yes, Skip Task",
+      cancelLabel: "Keep Task",
+    });
+    if (!confirmed) return;
+    const resetTaskBtn = document.getElementById("reset-task");
+    const skipTaskBtn = document.getElementById("skip-task");
+    const taskDialog = document.getElementById("task-dialog");
+    this._cleaningUp = true;
+    this.sound?.play?.("gradingStart");
+    if (resetTaskBtn) resetTaskBtn.disabled = true;
+    if (skipTaskBtn) skipTaskBtn.disabled = true;
+    if (taskDialog?.open) taskDialog.close();
+    this.setQuestCardState?.("cleanup");
+    const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
+    if (questTitleEl) questTitleEl.textContent = "Cleaning up AWS mission...";
+    this.status("Skipping mission and cleaning up AWS resources...");
+    this.setTabTitle?.("⏳ Cleaning up... | AWS Warrior - V2");
+    this.showMissionBanner?.(
+      "running",
+      "CLEANING UP...",
+      "Skipping Mission & Cleaning AWS",
+      "Waiting for AWS to clean up task resources...",
+      0,
+    );
+    try {
+      const res = await this.api.skipQuest(this.api.quest?.name || this.failedTaskId || "", {
+        onProgress: message => this.onGraderStatus?.(message),
+      });
+      this.failedTaskId = "";
+      this.activeGuideInfo = null;
+      this.lastGradeOutcome = null;
+      this.updateLastResultPill?.(null);
+      this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
+      if (taskDialog?.open) taskDialog.close();
+      this.showQuest();
+      const doneMsg = res?.message || "Task skipped. Press G near a guide for your next mission.";
+      this.status(doneMsg);
+      this.setTabTitle?.("AWS Warrior - V2");
+      this.showMissionBanner?.(
+        "pass",
+        "MISSION SKIPPED",
+        "Mission Skipped",
+        doneMsg,
+        5000,
+        { hideOpenButton: true },
+      );
+    } catch (error) {
+      const errMsg = error?.message || "Could not skip task. Please try again.";
+      this.showQuest?.();
+      this.status(errMsg);
+      this.setTabTitle?.("AWS Warrior - V2");
+      this.showMissionBanner?.(
+        "fail",
+        "SKIP ERROR ✕",
+        "Could Not Skip Mission",
+        errMsg,
+        8000,
+        { hideOpenButton: true },
+      );
+    } finally {
+      this._cleaningUp = false;
+      if (resetTaskBtn) resetTaskBtn.disabled = false;
+      if (skipTaskBtn) skipTaskBtn.disabled = false;
+      if (!this.api?.grading && !this.talking) {
+        this.stopGradingClock?.();
+      }
     }
   }
 
@@ -4082,7 +4302,9 @@ class Game {
     this.showMissionBanner?.("grading", "GRADING", `Checking ${questLabel}...`, "Validating your AWS resources against mission tests.", 0);
     this.sound?.play?.("gradingStart");
     try {
-      const result = await this.api.gradeQuest();
+      const result = await this.api.gradeQuest({
+        onProgress: message => this.onGraderStatus?.(message),
+      });
       if (!result || account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) {
         this.showMissionBanner?.("clear");
@@ -4212,7 +4434,7 @@ class Game {
           `Validation Failed: ${questLabel}`,
           "Review the unit test error log, fix your AWS resources, and defeat another monster to retry.",
           0,
-          safeLogUrl ? { linkHref: safeLogUrl, linkLabel: "S3 Error Log" } : {},
+          safeLogUrl ? { linkHref: safeLogUrl, linkLabel: "View Report" } : {},
         );
         this.sendDesktopNotification?.(`❌ Needs Fix: ${questLabel}`, "Open AWS Warrior to view the unit test error log and retry.");
         if (typeof document !== "undefined" && document.hidden) {

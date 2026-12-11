@@ -1,4 +1,4 @@
-const CACHE_NAME = "aws-warrior-assets-v20261211-16";
+const CACHE_NAME = "aws-warrior-assets-v20261211-17";
 const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|css|json|woff2|mp3|ogg|wav)$/i;
 
 self.addEventListener("install", event => {

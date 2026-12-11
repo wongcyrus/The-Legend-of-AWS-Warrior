@@ -163,7 +163,7 @@ export class GameApi {
     return sock;
   }
 
-  async sendWsCommand(payload, { timeoutMs = 600000 } = {}) {
+  async sendWsCommand(payload, { timeoutMs = 600000, onProgress = null } = {}) {
     const key = this.keys.getItem("api_key")?.trim();
     if (!key) throw new Error("Set your API key to talk to a guide and start grading.");
     const sock = await this._ensureSocket();
@@ -208,7 +208,10 @@ export class GameApi {
         if (msg.request_id && msg.request_id !== requestId) return;
         const data = msg.data || {};
         if (data.status === "RUNNING") {
-          if (data.message && typeof this.onStatus === "function") this.onStatus(data.message);
+          if (data.message) {
+            if (typeof onProgress === "function") onProgress(data.message, data);
+            if (typeof this.onStatus === "function") this.onStatus(data.message, data);
+          }
           return;
         }
         if (data.status === "ERROR") {
@@ -247,13 +250,13 @@ export class GameApi {
     };
   }
 
-  async requestQuest(npcId = "warrior") {
+  async requestQuest(npcId = "warrior", { onProgress = null } = {}) {
     this.syncMarksReset();
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
     const requestedNpc = typeof npcId === "string" && npcId.trim() ? npcId.trim() : "warrior";
-    const data = await this.sendWsCommand({ action: "talk", npc: requestedNpc, intent: "start" }, { timeoutMs: 360000 });
+    const data = await this.sendWsCommand({ action: "talk", npc: requestedNpc, intent: "start" }, { timeoutMs: 360000, onProgress });
     if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
     if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
     const visitedNpcs = Array.isArray(data.visited_npcs) ? data.visited_npcs : null;
@@ -345,14 +348,14 @@ export class GameApi {
     };
   }
 
-  gradeQuest() {
+  gradeQuest({ onProgress = null } = {}) {
     if (this.grading) return this.grading;
     const quest = this.quest;
     if (!quest) return Promise.resolve(null);
     const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
-    const pending = this.sendWsCommand({ action: "talk", npc: quest.npc || "warrior", intent: "grade" }, { timeoutMs: 600000 }).then(data => ({
+    const pending = this.sendWsCommand({ action: "talk", npc: quest.npc || "warrior", intent: "grade" }, { timeoutMs: 600000, onProgress }).then(data => ({
       isSuccess: data.status === "COMPLETED",
       logUrl: data.report_url || "",
       message: data.message || "",
@@ -397,21 +400,21 @@ export class GameApi {
     return this.grading;
   }
 
-  async resetQuest(taskId = "") {
+  async resetQuest(taskId = "", { onProgress = null } = {}) {
     const target = taskId || this.quest?.name || "";
     const data = await this.sendWsCommand(
       { action: "reset", ...(target ? { task_id: target } : {}) },
-      { timeoutMs: 60000 },
+      { timeoutMs: 60000, onProgress },
     );
     this.storage.removeItem(this.questStorageKey);
     return data;
   }
 
-  async skipQuest(taskId = "") {
+  async skipQuest(taskId = "", { onProgress = null } = {}) {
     const target = taskId || this.quest?.name || "";
     const data = await this.sendWsCommand(
       { action: "skip", ...(target ? { task_id: target } : {}) },
-      { timeoutMs: 60000 },
+      { timeoutMs: 60000, onProgress },
     );
     this.storage.removeItem(this.questStorageKey);
     return data;

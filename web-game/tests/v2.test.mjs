@@ -1289,6 +1289,8 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
     'mission-result-badge': makeEl(),
     'mission-result-title': makeEl(),
     'mission-result-detail': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
     'mission-services': { ...makeEl(), replaceChildren() {}, childElementCount: 0 },
   };
   const document = {
@@ -1343,6 +1345,7 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
   assert.match(els['task-check-message'].textContent, /TESTS_FAILED/);
   assert.equal(els['task-check-log'].hidden, false);
   assert.equal(els['task-check-log'].href, 'https://s3.amazonaws.com/test/report.html');
+  assert.equal(els['task-check-log'].textContent, 'View Report');
   assert.equal(els['task-marks-link'].hidden, true);
   assert.equal(els['result-link'].hidden, false);
   assert.equal(els['result-link'].href, 'https://s3.amazonaws.com/test/report.html');
@@ -1351,6 +1354,12 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
   assert.equal(els['mission-result-banner'].hidden, false);
   assert.equal(els['mission-result-banner'].classList.contains('is-fail'), true);
   assert.equal(els['mission-result-badge'].textContent, 'NEEDS FIX ✕');
+  assert.equal(els['mission-result-open'].hidden, false);
+  assert.equal(els['mission-result-open'].textContent, 'Open Task');
+  assert.equal(els['mission-result-link'].hidden, false);
+  assert.equal(els['mission-result-link'].textContent, 'View Report');
+  assert.equal(els['mission-result-link'].href, 'https://s3.amazonaws.com/test/report.html');
+  assert.notEqual(els['mission-result-open'].textContent, els['mission-result-link'].textContent);
   assert.match(els['task-instructions'].innerHTML, /Create queue q-1/);
 
   // Unsafe javascript: URLs must be rejected and hidden.
@@ -1358,6 +1367,7 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
   await Game.prototype.grade.call(game);
   assert.equal(els['task-check-log'].hidden, true);
   assert.equal(els['result-link'].hidden, true);
+  assert.equal(els['mission-result-link'].hidden, true);
 });
 
 test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and PASSED card state when check succeeds', async () => {
@@ -1411,6 +1421,8 @@ test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and 
     'mission-result-badge': makeEl(),
     'mission-result-title': makeEl(),
     'mission-result-detail': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
     'mission-services': { ...makeEl(), replaceChildren() {}, childElementCount: 0 },
   };
   const document = {
@@ -1480,6 +1492,7 @@ test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and 
   assert.match(els['task-check-message'].textContent, /All grading checks passed/);
   assert.equal(els['task-check-log'].hidden, false);
   assert.equal(els['task-check-log'].href, 'https://s3.amazonaws.com/test/pass-report.html');
+  assert.equal(els['task-check-log'].textContent, 'View Test Report');
   assert.equal(els['task-marks-link'].hidden, false);
   assert.equal(els['reset-task'].hidden, true);
   assert.equal(els['skip-task'].hidden, true);
@@ -1489,6 +1502,11 @@ test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and 
   assert.equal(els['mission-result-banner'].hidden, false);
   assert.equal(els['mission-result-banner'].classList.contains('is-pass'), true);
   assert.equal(els['mission-result-badge'].textContent, 'PASSED ✓');
+  assert.equal(els['mission-result-open'].hidden, false);
+  assert.equal(els['mission-result-open'].textContent, 'Open Result');
+  assert.equal(els['mission-result-link'].hidden, false);
+  assert.equal(els['mission-result-link'].textContent, 'View My Marks');
+  assert.notEqual(els['mission-result-open'].textContent, els['mission-result-link'].textContent);
   assert.match(els['mission-result-title'].textContent, /104 secretsmanager beginner/);
 });
 
@@ -1773,12 +1791,18 @@ test('mission pass grants HP/Power/XP/MP rewards, persists banner, updates tab t
       quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' },
       grading: null,
       activeWsUrl: 'wss://example.com/ws',
-      gradeQuest: async () => ({
-        isSuccess: true,
-        logUrl: 'https://s3.amazonaws.com/bucket/pass.html',
-        message: 'Task completed!',
-        mpRewarded: 20,
-      }),
+      gradeQuest: async ({ onProgress } = {}) => {
+        onProgress?.('Running pytest validation...');
+        assert.equal(els['mission-result-detail'].textContent, 'Running pytest validation...');
+        onProgress?.('Validation passed! Cleaning up CloudFormation stack...');
+        assert.equal(els['mission-result-detail'].textContent, 'Validation passed! Cleaning up CloudFormation stack...');
+        return {
+          isSuccess: true,
+          logUrl: 'https://s3.amazonaws.com/bucket/pass.html',
+          message: 'Task completed!',
+          mpRewarded: 20,
+        };
+      },
     },
     progress: {
       version: 1,
@@ -1800,6 +1824,7 @@ test('mission pass grants HP/Power/XP/MP rewards, persists banner, updates tab t
     showQuest() {},
     refreshVoiceWallet() { walletRefreshed++; },
     status: Game.prototype.status,
+    onGraderStatus: Game.prototype.onGraderStatus,
     _safeHttpUrl: Game.prototype._safeHttpUrl,
     setQuestCardState: Game.prototype.setQuestCardState,
     setTabTitle: Game.prototype.setTabTitle,
@@ -1830,4 +1855,372 @@ test('mission pass grants HP/Power/XP/MP rewards, persists banner, updates tab t
   document.hidden = false;
   Game.prototype.onReturnToTab.call(game);
   assert.equal(document.title, 'AWS Warrior - V2');
+});
+
+test('Game.prototype.talk shows running setup banner with live elapsed timer, streams WS progress, and clears/transitions on all outcomes', async () => {
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      textContent: '',
+      innerHTML: '',
+      href: '',
+      dataset: {},
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) classes.delete(name);
+            else classes.add(name);
+          } else if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
+  const els = {
+    'status': makeEl(),
+    'quest-card': makeEl(),
+    'quest-state': makeEl(),
+    'quest-title': makeEl(),
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-result-timer': makeEl(),
+    'mission-result-notify': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
+  };
+  const document = {
+    title: 'AWS Warrior - V2',
+    getElementById: id => els[id] || null,
+    querySelector: sel => (sel === '.quest-card' ? els['quest-card'] : null),
+  };
+  const scheduledTimeouts = [];
+  let activeIntervals = 0;
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ api_key: 'k1' }),
+    document,
+    URL,
+    setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
+    clearTimeout: () => {},
+    setInterval: () => { activeIntervals++; return activeIntervals; },
+    clearInterval: () => { activeIntervals = Math.max(0, activeIntervals - 1); },
+  });
+
+  let nextHandler = null;
+  let requestCalls = 0;
+  let instructionsOpened = 0;
+  let readerCalls = [];
+  let celebrated = 0;
+  let conversationCalls = [];
+  const sounds = [];
+  const game = {
+    map: { id: 'village' },
+    api: {
+      quest: null,
+      requestQuest: async (_npcId, opts) => {
+        requestCalls++;
+        return nextHandler(opts);
+      },
+    },
+    sound: { play(name) { sounds.push(name); } },
+    showQuest() {},
+    showInstructions() { instructionsOpened++; },
+    showReader(...args) { readerCalls.push(args); },
+    showConversation(msg) { conversationCalls.push(msg); },
+    celebrateAllTasksComplete() { celebrated++; },
+    status: Game.prototype.status,
+    onGraderStatus: Game.prototype.onGraderStatus,
+    _notifyBusyOperation: Game.prototype._notifyBusyOperation,
+    setQuestCardState: Game.prototype.setQuestCardState,
+    setTabTitle: Game.prototype.setTabTitle,
+    startGradingClock: Game.prototype.startGradingClock,
+    stopGradingClock: Game.prototype.stopGradingClock,
+    showMissionBanner: Game.prototype.showMissionBanner,
+    _safeHttpUrl: Game.prototype._safeHttpUrl,
+  };
+
+  // 1. Setup success with live RUNNING progress update, sound, Quest Card state, and repeat talk() feedback
+  nextHandler = async ({ onProgress }) => {
+    assert.equal(sounds.at(-1), 'gradingStart');
+    assert.equal(els['quest-state'].textContent, 'SETTING UP...');
+    assert.equal(els['quest-title'].textContent, 'Setting up AWS mission...');
+    assert.equal(els['quest-card'].classList.contains('state-grading'), true);
+    assert.equal(els['mission-result-banner'].hidden, false);
+    assert.equal(els['mission-result-banner'].classList.contains('is-grading'), true);
+    assert.equal(els['mission-result-badge'].textContent, 'SETTING UP...');
+    assert.equal(els['mission-result-title'].textContent, 'Preparing AWS Mission...');
+    assert.equal(els['mission-result-timer'].hidden, false);
+    assert.equal(activeIntervals, 1);
+
+    // Repeat talk() while setup is in progress (even after banner was dismissed) gives visible + audio feedback
+    const callsBeforeRepeat = requestCalls;
+    Game.prototype.showMissionBanner.call(game, 'clear');
+    assert.equal(els['mission-result-banner'].hidden, true);
+    await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
+    assert.equal(requestCalls, callsBeforeRepeat);
+    assert.equal(sounds.at(-1), 'uiClick');
+    assert.equal(els['mission-result-banner'].hidden, false);
+    assert.equal(els['mission-result-badge'].textContent, 'SETTING UP...');
+    assert.match(els['mission-result-detail'].textContent, /already running/i);
+    assert.match(els['status'].textContent, /already running/i);
+
+    onProgress('CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+    assert.equal(els['mission-result-detail'].textContent, 'CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+    assert.equal(els['status'].textContent, 'CloudFormation CREATE_IN_PROGRESS: LabStack (2/5 resources)');
+
+    return {
+      task: { name: '001_sqs_queue_basic', title: 'SQS Basics', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' },
+    };
+  };
+  await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
+  assert.equal(instructionsOpened, 1);
+  assert.equal(els['mission-result-badge'].textContent, 'MISSION READY');
+  assert.equal(els['mission-result-banner'].classList.contains('is-pass'), true);
+  assert.equal(els['mission-result-open'].hidden, true);
+  assert.equal(els['mission-result-timer'].hidden, true);
+  assert.equal(activeIntervals, 0);
+  assert.equal(scheduledTimeouts.at(-1).ms, 5000);
+
+  // 2. Setup failed with report URL
+  nextHandler = async () => ({
+    failed: true,
+    taskId: '002_s3_lab',
+    message: 'CloudFormation stack ROLLBACK_COMPLETE',
+    reportUrl: 'https://s3.amazonaws.com/bucket/setup-fail.html',
+  });
+  await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
+  assert.equal(els['mission-result-badge'].textContent, 'SETUP FAILED ✕');
+  assert.equal(els['mission-result-banner'].classList.contains('is-fail'), true);
+  assert.equal(els['mission-result-open'].hidden, true);
+  assert.equal(els['mission-result-link'].hidden, false);
+  assert.equal(els['mission-result-link'].textContent, 'View Report');
+  assert.equal(els['mission-result-link'].href, 'https://s3.amazonaws.com/bucket/setup-fail.html');
+  assert.equal(activeIntervals, 0);
+  assert.equal(readerCalls.length, 1);
+
+  // 3. Setup exception -> SETUP ERROR
+  nextHandler = async () => { throw new Error('WebSocket disconnected'); };
+  await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
+  assert.equal(els['mission-result-badge'].textContent, 'SETUP ERROR ✕');
+  assert.equal(els['mission-result-banner'].classList.contains('is-fail'), true);
+  assert.match(els['mission-result-detail'].textContent, /WebSocket disconnected/);
+  assert.equal(activeIntervals, 0);
+
+  // 4. npcVisited -> clears banner and stops timer
+  nextHandler = async () => ({ npcVisited: true, message: 'Already completed with this guide.' });
+  await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
+  assert.equal(els['mission-result-banner'].hidden, true);
+  assert.equal(activeIntervals, 0);
+  assert.equal(conversationCalls.length, 1);
+
+  // 5. completed -> clears running banner and invokes celebrateAllTasksComplete
+  nextHandler = async () => ({ completed: true, message: 'All tasks done!' });
+  await Game.prototype.talk.call(game, { guideInfo: { mapId: 'village', name: 'Elder' } });
+  assert.equal(celebrated, 1);
+  assert.equal(activeIntervals, 0);
+});
+
+test('Game.prototype.resetTask and skipTask show cleanup progress banner, stream WS updates, and finish cleanly', async () => {
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      hidden: true,
+      disabled: false,
+      textContent: '',
+      href: '',
+      dataset: {},
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        contains(name) { return classes.has(name); },
+      },
+    };
+  };
+  const taskDialog = { open: true, close() { this.open = false; } };
+  const els = {
+    'status': makeEl(),
+    'quest-card': makeEl(),
+    'quest-state': makeEl(),
+    'quest-title': makeEl(),
+    'reset-task': makeEl(),
+    'skip-task': makeEl(),
+    'task-dialog': taskDialog,
+    'mission-result-banner': makeEl(),
+    'mission-result-badge': makeEl(),
+    'mission-result-title': makeEl(),
+    'mission-result-detail': makeEl(),
+    'mission-result-timer': makeEl(),
+    'mission-result-notify': makeEl(),
+    'mission-result-open': makeEl(),
+    'mission-result-link': makeEl(),
+  };
+  const document = {
+    title: 'AWS Warrior - V2',
+    getElementById: id => els[id] || null,
+    querySelector: sel => (sel === '.quest-card' ? els['quest-card'] : null),
+  };
+  const timeouts = [];
+  let activeIntervals = 0;
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ api_key: 'k1' }),
+    document,
+    URL,
+    setTimeout: (_fn, ms) => { timeouts.push(ms); return timeouts.length; },
+    clearTimeout: () => {},
+    setInterval: () => { activeIntervals++; return activeIntervals; },
+    clearInterval: () => { activeIntervals = Math.max(0, activeIntervals - 1); },
+  });
+
+  let resetHandler = null;
+  let skipHandler = null;
+  const sounds = [];
+  const game = {
+    api: {
+      quest: { name: '003_vpc_lab' },
+      resetQuest: async (_id, opts) => resetHandler(opts),
+      skipQuest: async (_id, opts) => skipHandler(opts),
+    },
+    sound: { play(name) { sounds.push(name); } },
+    confirmPlayerAction: async () => true,
+    showQuest() {},
+    updateLastResultPill() {},
+    status: Game.prototype.status,
+    onGraderStatus: Game.prototype.onGraderStatus,
+    _notifyBusyOperation: Game.prototype._notifyBusyOperation,
+    setQuestCardState: Game.prototype.setQuestCardState,
+    setTabTitle: Game.prototype.setTabTitle,
+    startGradingClock: Game.prototype.startGradingClock,
+    stopGradingClock: Game.prototype.stopGradingClock,
+    showMissionBanner: Game.prototype.showMissionBanner,
+  };
+
+  // 1. resetTask streams cleanup updates, sets Quest Card CLEANING UP..., and closes modal immediately
+  resetHandler = async ({ onProgress }) => {
+    assert.equal(taskDialog.open, false);
+    assert.equal(sounds.at(-1), 'gradingStart');
+    assert.equal(els['quest-state'].textContent, 'CLEANING UP...');
+    assert.equal(els['quest-title'].textContent, 'Cleaning up AWS mission...');
+    assert.equal(els['quest-card'].classList.contains('state-grading'), true);
+    assert.equal(els['mission-result-banner'].hidden, false);
+    assert.equal(els['mission-result-banner'].classList.contains('is-grading'), true);
+    assert.equal(els['mission-result-badge'].textContent, 'CLEANING UP...');
+    assert.equal(els['mission-result-title'].textContent, 'Resetting Mission & Cleaning AWS');
+    assert.equal(els['mission-result-timer'].hidden, false);
+    assert.equal(activeIntervals, 1);
+
+    onProgress('Deleting CloudFormation stack LabStack-003...');
+    assert.equal(els['mission-result-detail'].textContent, 'Deleting CloudFormation stack LabStack-003...');
+    return { message: 'Task reset and AWS cleanup initiated.' };
+  };
+  await Game.prototype.resetTask.call(game);
+  assert.equal(els['mission-result-badge'].textContent, 'RESET COMPLETE');
+  assert.equal(els['mission-result-banner'].classList.contains('is-pass'), true);
+  assert.equal(els['mission-result-open'].hidden, true);
+  assert.equal(els['mission-result-timer'].hidden, true);
+  assert.equal(activeIntervals, 0);
+  assert.equal(timeouts.at(-1), 5000);
+  assert.equal(els['reset-task'].disabled, false);
+
+  // 2. skipTask streams cleanup updates and shows MISSION SKIPPED
+  taskDialog.open = true;
+  skipHandler = async ({ onProgress }) => {
+    assert.equal(taskDialog.open, false);
+    assert.equal(els['mission-result-badge'].textContent, 'CLEANING UP...');
+    assert.equal(els['mission-result-title'].textContent, 'Skipping Mission & Cleaning AWS');
+    onProgress('Cleaning up stack before skipping...');
+    assert.equal(els['mission-result-detail'].textContent, 'Cleaning up stack before skipping...');
+    return { message: 'Task skipped.' };
+  };
+  await Game.prototype.skipTask.call(game);
+  assert.equal(els['mission-result-badge'].textContent, 'MISSION SKIPPED');
+  assert.equal(els['mission-result-banner'].classList.contains('is-pass'), true);
+  assert.equal(activeIntervals, 0);
+  assert.equal(timeouts.at(-1), 5000);
+
+  // 3. skipTask error shows SKIP ERROR banner and stops timer
+  skipHandler = async () => { throw new Error('Cleanup timed out'); };
+  await Game.prototype.skipTask.call(game);
+  assert.equal(els['mission-result-badge'].textContent, 'SKIP ERROR ✕');
+  assert.equal(els['mission-result-banner'].classList.contains('is-fail'), true);
+  assert.match(els['mission-result-detail'].textContent, /Cleanup timed out/);
+  assert.equal(activeIntervals, 0);
+});
+
+test('GameApi forwards RUNNING WS frames to onProgress during setup, grade, reset, and skip', async () => {
+  const keys = storage({ api_key: 'k-progress' });
+  const session = storage();
+  const sentFrames = [];
+  class MockSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = {};
+      queueMicrotask(() => this.emit('open', {}));
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    removeEventListener(ev, fn) { this.listeners[ev] = (this.listeners[ev] || []).filter(f => f !== fn); }
+    emit(ev, payload) { for (const fn of [...(this.listeners[ev] || [])]) fn(payload); }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      sentFrames.push(frame);
+      queueMicrotask(() => {
+        if (frame.action === 'talk' && frame.intent === 'start') {
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'RUNNING', message: 'CFN CREATE_IN_PROGRESS' } }) });
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'STARTED', task_id: '001_demo', task_description: 'Do task' } }) });
+        } else if (frame.action === 'talk' && frame.intent === 'grade') {
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'RUNNING', message: 'Running pytest checks...' } }) });
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'RUNNING', message: 'Cleaning up lab stack...' } }) });
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'COMPLETED', message: 'Passed!' } }) });
+        } else if (frame.action === 'reset') {
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'RUNNING', message: 'Deleting stack...' } }) });
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'RESET', message: 'Reset done' } }) });
+        } else if (frame.action === 'skip') {
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'RUNNING', message: 'Cleaning before skip...' } }) });
+          this.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', message: 'Skipped' } }) });
+        }
+      });
+    }
+  }
+
+  const statuses = [];
+  const api = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
+    keys,
+    storage: session,
+    onStatus: msg => statuses.push(msg),
+    WebSocketCtor: MockSocket,
+  });
+
+  const setupProgress = [];
+  await api.requestQuest('village:Elder', { onProgress: msg => setupProgress.push(msg) });
+  assert.deepEqual(setupProgress, ['CFN CREATE_IN_PROGRESS']);
+
+  const gradeProgress = [];
+  await api.gradeQuest({ onProgress: msg => gradeProgress.push(msg) });
+  assert.deepEqual(gradeProgress, ['Running pytest checks...', 'Cleaning up lab stack...']);
+
+  const resetProgress = [];
+  await api.resetQuest('001_demo', { onProgress: msg => resetProgress.push(msg) });
+  assert.deepEqual(resetProgress, ['Deleting stack...']);
+
+  const skipProgress = [];
+  await api.skipQuest('001_demo', { onProgress: msg => skipProgress.push(msg) });
+  assert.deepEqual(skipProgress, ['Cleaning before skip...']);
+
+  assert.deepEqual(statuses, [
+    'CFN CREATE_IN_PROGRESS',
+    'Running pytest checks...',
+    'Cleaning up lab stack...',
+    'Deleting stack...',
+    'Cleaning before skip...',
+  ]);
 });
