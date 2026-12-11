@@ -48,6 +48,9 @@ Conference Wi-Fi and university lecture halls are notorious for dropping externa
   - **Amber (`~15m left`)**: Friendly heads-up before an upcoming lab run.
   - **Red (`AWS KEY EXPIRED` Banner)**: Immediate alert telling the student to paste fresh Learner Lab keys before spending 10 minutes troubleshooting a phantom permissions bug.
 
+![Account & Keys modal over Cloudlands Village showing Lab Pack selection, masked API key, and live 4-hour Learner Lab countdown pill](../images/part5_screen_01_account_keys.jpg)
+*One-stop Account & Keys onboarding over the live 3D village: select a Lab Pack, paste 4-hour Learner Lab credentials, and monitor remaining session time via the emerald top-bar countdown pill.*
+
 ---
 
 ### Stage 2: 13 Walkable NPC Guides Across Four Realms (Anti-Camping Meets RPG Lore)
@@ -68,6 +71,9 @@ Every guide follows two clear visual and interaction rules:
 1. **Golden Marker = Mission-First (`G`)**: Approach any guide glowing with a **golden beacon** (also marked as golden dots on your minimap) and press **`G`** (or click the guide / click **`G Get task`**). The game immediately starts and opens your AWS mission—no slow chat cutscene blocks you when you are ready to build!
 2. **Emerald Marker = Cooldown + Non-Blocking RPG Dialogue Bar (`#rpg-dialogue`)**: Once you complete or skip a guide's mission, that exact `<mapId>:<guideName>` guide turns **emerald green** and enters a **DynamoDB-backed 30-minute cooldown** (which also automatically unlocks early once you complete all **13 guides** across the four realms—a 13-guide wrap-around that syncs across reloads and devices). Talking to an emerald guide—or any guide after you master the entire pack—opens a sleek, non-blocking **bottom-center RPG dialogue bar (`#rpg-dialogue`)** packed with `$0` offline-ready AWS architecture/exam tips and clues to hidden chests and Super Bosses (press `G` or click to cycle tips; press `Esc` or walk >26 units away to dismiss). Even while jogging past guides, **ambient 3D speech bubbles (`#npc-bubbles`)** call out regional hints overhead!
 
+![3D exploration in Cloudlands Village with golden NPC guide, floating ambient speech bubble, nearby AWS service plaques, full combat HUD, and minimap](../images/part5_screen_02_npc_exploration.jpg)
+*Exploring Cloudlands Village in the real-time Three.js world: a roaming Village guide calls out a mission prompt overhead beside AWS service plaques, the 15-weapon/Cloud Arts HUD, and the regional minimap.*
+
 ---
 
 ### Stage 3: Zero-Confusion Async Setup & Cleanup Banners (Plus Strict NPC Busy Lockout)
@@ -76,7 +82,14 @@ Spinning up real CloudFormation stacks for `modify` and `debug` labs takes 15–
 
 - **Instant Audio + Live Elapsed-vs-Expected Wait Banners (`SETTING UP...` / `CLEANING UP...` / `GRADING...`)**: The moment you trigger setup, reset/skip cleanup, or monster-kill grading, the game plays the `gradingStart` cue and displays a live top-center banner showing **elapsed time against each mission's live-measured expected duration** (for example `12s / ~35s`, transitioning smoothly to `42s (est. ~35s)` on overtime, or falling back to a clean stopwatch when unmeasured) while streaming real-time CloudFormation resource events over WebSocket.
 - **Strict NPC Busy Lockout (`G Get task` Visually Disabled) — Without Blocking Voice Signs**: While any AWS operation (`setup`, `cleanup`, or `grading`) is active, the bottom action bar disables **`G Get task`** and changes its label to **`Setting up...`**, **`Cleaning up...`**, or **`Grading...`**, while all NPC interactions stay strictly locked in the client—paired cleanly with DynamoDB `WebSocketExecutionGuardTable` execution leases on the backend. Even if you close the top banner to keep fighting while waiting, the elapsed timer keeps ticking cleanly, and clicking an NPC simply re-surfaces the live progress banner instead of firing duplicate WebSocket requests or resetting the clock. Meanwhile, if you walk up to any **AWS Service Sign** while an AWS lab mission or background setup/cleanup/grading is running, pressing **`G`** (or clicking the `#explore-hint` HUD prompt) prioritizes the closer AWS sign and launches **Voice Practice** immediately—so you can earn extra MP right while waiting for CloudFormation!
+
+![Live SETTING UP top banner streaming CloudFormation progress with elapsed-vs-expected timer, disabled G Setting up lockout, and Quest Card wait-time pill](../images/part5_screen_03_live_setup_banner.jpg)
+*Live asynchronous CloudFormation setup inside the 3D world: elapsed-vs-expected timer (`12s / ~34s`), streaming stack events, disabled `G Setting up...` lockout on the action bar, and per-phase timing estimates on the Quest Card.*
+
 - **Readable Mission Briefs with Wait-Time Summaries & One-Click Copy Chips**: Once setup finishes, the **AWS Task Instructions** modal opens with compact **`Est. wait: Setup · Check · Cleanup`** timing summaries (also surfaced on the Quest Card so you know upfront whether a mission takes `1s` or `72s` to spin up), highlighted **Copy** chips on every randomized AWS resource name (queue names, Lambda functions, DynamoDB tables, bucket names) so students never lose marks to a typo, and task-only font-size controls (`A−`, `100%`, `A+`, `Default`) for projectors and small laptop screens.
+
+![AWS Task Instructions dialog for Debug Lambda Writer to Amazon DynamoDB showing Est. wait summary, font-size controls, one-click Copy chips, and separated Reset/Skip controls](../images/part5_screen_04_task_brief_dialog.jpg)
+*The AWS Task Instructions dialog for `003_lambda_dynamodb_debug`: per-phase `Est. wait` summary, `A− / 100% / A+ / Default` readability controls, highlighted one-click Copy chips for randomized AWS names, and physically separated Reset/Skip controls.*
 
 ---
 
@@ -119,6 +132,9 @@ The payoff of the quest loop hits immediately when the WebSocket grading respons
 - **Saved Marks & Report**: Your mark and a clickable **View Report** link to the passed HTML `pytest` report are saved immediately, while the backend automatically cleans up temporary task resources.
 - **Lab Pack Mastery Celebration 🏆**: The instant you pass the **final mission** in your active Lab Pack, you don't need to jog back to an NPC to discover you finished—the game erupts with a **3D golden particle burst**, floating **`LAB PACK MASTERED! 🏆`** text, a triumphant `missionPass` fanfare, a green **`PACK COMPLETE 🏆`** top banner, and an **`ALL MISSIONS COMPLETE 🏆`** summary modal with one-click **View My Marks**!
 
+![3D monster combat victory with emerald level-up burst, floating reward text, live PASSED banner, updated HP/Power/XP HUD, and PASSED Quest Card](../images/part5_screen_05_combat_and_rewards.jpg)
+*Slaying a monster triggers live `pytest` grading in your AWS account—passing immediately erupts in an emerald particle burst with `+20 Max HP`, `+5 Power`, `+100 XP`, `+20 MP`, and a full heal reflected across the HUD and banner.*
+
 #### When Something Needs Fixing (`NEEDS FIX ✕`)
 - **Distinct `Open Task` & `View Report` Actions**: No vague "Details" button guessing game. Failure banners and quest dialogs clearly separate **`Open Task`** (reopen mission instructions) from **`View Report`** (inspect the exact failing `pytest` assertions).
 - **Interactive `pytest-html` v4.2.0 Reports Right Inside the Game (`#report-dialog`)**: Clicking **View Report** opens the full expandable `pytest-html` S3 report inside a cross-origin sandboxed in-game modal—no tab clutter, no copy-pasting URLs, and full interactive stack traces so students immediately see *which* AWS property failed (e.g., `assert 10 == 60`). Fix the setting in AWS, slay another monster, and retry as many times as needed!
@@ -133,6 +149,9 @@ Clicking **`My Marks`** in the top navigation bar opens a single, zero-double-sc
 1. **AWS Labs Tab**: Scoped cleanly to your active Lab Pack, listing every passed mission with an always-working **View Report** link (freshly re-signed on demand by the Python backend so links never throw expired-token 403 errors later in the semester!). Even better: if you failed a mission earlier and then fixed it and passed, **resolved-failure suppression** automatically hides the stale `"Last failed check"` alert so your dashboard reflects your true current status.
 2. **Voice Scores Tab**: Tracks your trilingual (**English `en-US`**, **Cantonese `zh-HK`**, **Mandarin `zh-CN`**) AWS service Read-Aloud (`5/10/15 MP`) and Oral Q&A (`10/20/30 MP`) scores with instant local search and status filters—giving students a second way to charge up their MP bar while practicing cloud interview explanations.
 3. **Typed `RESET` Safety Guard**: Resetting all marks requires explicitly typing **`RESET`** inside `#confirm-dialog`—preventing accidental semester-progress wipes with a single misclick.
+
+![Zero-tab My Marks modal over the 3D world showing AWS Labs and Voice Scores tabs, Lab Pack scope, passed missions, and View Report buttons](../images/part5_screen_06_marks_and_report.jpg)
+*Zero-tab progress tracking in `My Marks`: inspect passed AWS Labs scoped to your active Lab Pack, open freshly signed `pytest-html` reports in-game via **View Report**, or switch to **Voice Scores** without leaving the 3D world.*
 
 ---
 
