@@ -21,7 +21,7 @@ Now imagine flipping that loop upside down:
 - Then you return to the 3D world, draw a Claymore (or weave a multi-art **Anime × AWS Cloud Art**), and **defeat a monster to submit your work for live Python (`pytest`) grading**.
 - Pass the check, and you don't just get a checkmark in DynamoDB: you immediately earn **`+20 MP`** (fueling bigger Cloud Arts!), **`+20 Max HP`**, **`+5 Power`**, **`+100 XP`**, a full heal, a newly repaired village building, and an unlock toward glowing emerald, gold, and crystal weapon finishes.
 
-[![The Legend of AWS Warrior V2 — Gameplay & Demo](https://img.youtube.com/vi/-BF7dOc9sNs/maxresdefault.jpg)](https://www.youtube.com/watch?v=-BF7dOc9sNs)
+[![THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://img.youtube.com/vi/WotO9UelefM/maxresdefault.jpg)](https://youtu.be/WotO9UelefM)
 
 *(Watch the 3D RPG combat, realms, and Cloud Arts in action above—then let's walk step-by-step through a complete hands-on AWS mission from login to Lab Pack Victory!)*
 
@@ -171,6 +171,6 @@ After running AWS Warrior V2 with real higher-diploma cloud engineering students
 | --- | --- |
 | **Main Repository (3D RPG, Python 3.14 Grader & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
 | **Complete Player Handbook (Controls, 19 Cloud Arts & 16-Monster Bestiary)** | [`PLAYER_GUIDE.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/PLAYER_GUIDE.md) |
-| **V2 Gameplay & Demo Video (YouTube)** | [Watch on YouTube](https://www.youtube.com/watch?v=-BF7dOc9sNs) |
+| **Hands-On AWS Lab & Auto-Grading Demo (YouTube)** | [Watch on YouTube](https://youtu.be/WotO9UelefM) |
 | **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
 | **Python 3.14 Stateful Grader Technical Docs** | [`src/StatefulGrader/README.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/README.md) |

@@ -10,6 +10,7 @@
 
 ## Gameplay Showcase & Key Guides
 
+- **Hands-On AWS Lab & Auto-Grading Demo (YouTube)**: [THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://youtu.be/WotO9UelefM)
 - **Cloud Arts Showcase Video**: [All 19 Cloud Arts & Ultimates Showcase (`MP4`)](docs/videos/THE%20LEGEND%20OF%20AWS%20Warrior%20-%20All%2019%20Cloud%20Arts%20%26%20Ultimates%20Showcase.mp4) &middot; [Individual Cloud Art Videos (`docs/videos/`)](docs/videos/)
 - **Documentation**: [Player Guide (`PLAYER_GUIDE.md`)](PLAYER_GUIDE.md) &middot; [Stateful Python Grader (`src/StatefulGrader/README.md`)](src/StatefulGrader/README.md) &middot; [Question Generator Architecture (`docs/QUESTION_GENERATOR_AGENT.md`)](docs/QUESTION_GENERATOR_AGENT.md) &middot; [Voice Backend Operations (`src/VoicePractice/OPERATIONS.md`)](src/VoicePractice/OPERATIONS.md) &middot; [Central Config (`CONFIG.md`)](CONFIG.md)
 
