@@ -6,9 +6,11 @@ import logging
 import os
 import time
 from typing import Any, Dict, List, Optional
+import uuid
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 from common.aws_credentials import MissingAwsAccountError, StudentAwsCredentials
@@ -188,16 +190,77 @@ class VoiceWalletRewardRepository:
         pk = f"PLAYER#{self.owner_id(email)}"
         marker_sk = f"AWS_TASK_REWARD#{game}#{task_id}"
         now_iso = datetime.now(timezone.utc).isoformat()
+        marker_item = {
+            "PK": pk,
+            "SK": marker_sk,
+            "game": game,
+            "task_id": task_id,
+            "reward": int(amount),
+            "awardedAt": now_iso,
+        }
+
+        # Prefer atomic DynamoDB TransactWriteItems so marker + WALLET never diverge on crash/conflict.
+        ddb_client = getattr(getattr(self.table, "meta", None), "client", None)
+        if ddb_client is not None and hasattr(ddb_client, "transact_write_items"):
+            serializer = TypeSerializer()
+
+            def _ser(item_dict: Dict[str, Any]) -> Dict[str, Any]:
+                return {k: serializer.serialize(v) for k, v in item_dict.items()}
+
+            for _ in range(5):
+                resp = self.table.get_item(Key={"PK": pk, "SK": "WALLET"})
+                before = _to_plain_python(resp.get("Item") or {})
+                balance = int(before.get("balance", 0))
+                earned = int(before.get("earned", 0))
+                spent = int(before.get("spent", 0))
+                revision = int(before.get("revision", 0))
+                credited = min(int(amount), max(0, self.MAX_BALANCE - balance))
+                updated_item = {
+                    **before,
+                    "PK": pk,
+                    "SK": "WALLET",
+                    "balance": balance + credited,
+                    "max": self.MAX_BALANCE,
+                    "earned": earned + credited,
+                    "spent": spent,
+                    "revision": revision + 1,
+                }
+                wallet_put: Dict[str, Any] = {
+                    "TableName": self.table_name,
+                    "Item": _ser(updated_item),
+                }
+                if before:
+                    wallet_put["ConditionExpression"] = "revision = :prev"
+                    wallet_put["ExpressionAttributeValues"] = {":prev": serializer.serialize(revision)}
+                else:
+                    wallet_put["ConditionExpression"] = "attribute_not_exists(PK)"
+                try:
+                    ddb_client.transact_write_items(
+                        TransactItems=[
+                            {
+                                "Put": {
+                                    "TableName": self.table_name,
+                                    "Item": _ser(marker_item),
+                                    "ConditionExpression": "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+                                }
+                            },
+                            {"Put": wallet_put},
+                        ]
+                    )
+                    return credited
+                except ClientError as exc:
+                    if exc.response.get("Error", {}).get("Code") != "TransactionCanceledException":
+                        raise
+                    reasons = exc.response.get("CancellationReasons") or []
+                    if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+                        return 0
+                    continue
+            return 0
+
+        # Fallback for unit-test table fakes without meta.client: roll back marker if WALLET write fails.
         try:
             self.table.put_item(
-                Item={
-                    "PK": pk,
-                    "SK": marker_sk,
-                    "game": game,
-                    "task_id": task_id,
-                    "reward": int(amount),
-                    "awardedAt": now_iso,
-                },
+                Item=marker_item,
                 ConditionExpression="attribute_not_exists(PK) AND attribute_not_exists(SK)",
             )
         except ClientError as exc:
@@ -205,8 +268,7 @@ class VoiceWalletRewardRepository:
                 return 0
             raise
 
-        # Update WALLET item with optimistic concurrency retry (matching VoicePractice/economy.mjs schema)
-        for _ in range(3):
+        for _ in range(5):
             resp = self.table.get_item(Key={"PK": pk, "SK": "WALLET"})
             before = _to_plain_python(resp.get("Item") or {})
             balance = int(before.get("balance", 0))
@@ -240,7 +302,15 @@ class VoiceWalletRewardRepository:
             except ClientError as exc:
                 if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                     continue
+                try:
+                    self.table.delete_item(Key={"PK": pk, "SK": marker_sk})
+                except Exception:
+                    pass
                 raise
+        try:
+            self.table.delete_item(Key={"PK": pk, "SK": marker_sk})
+        except Exception:
+            pass
         return 0
 
 
@@ -304,10 +374,19 @@ class TaskStateRepository:
         self.table.delete_item(Key={"email": email, "gameTask": f"{game}#{task_id}"})
 
     def list_by_game(self, email: str, game: str) -> List[TaskState]:
-        resp = self.table.query(
-            KeyConditionExpression=Key("email").eq(email) & Key("gameTask").begins_with(f"{game}#")
-        )
-        return [TaskState.from_dict(_to_plain_python(item)) for item in resp.get("Items", [])]
+        states: List[TaskState] = []
+        kwargs: Dict[str, Any] = {
+            "KeyConditionExpression": Key("email").eq(email) & Key("gameTask").begins_with(f"{game}#")
+        }
+        while True:
+            resp = self.table.query(**kwargs)
+            for item in resp.get("Items", []):
+                states.append(TaskState.from_dict(_to_plain_python(item)))
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
+        return states
 
     @staticmethod
     def hint_used_sk(game: str, task_id: str) -> str:
@@ -321,17 +400,64 @@ class TaskStateRepository:
         unlocked_at: Optional[str] = None,
     ) -> str:
         ts = unlocked_at or datetime.now(timezone.utc).isoformat()
-        self.table.put_item(
-            Item={
-                "email": email,
-                "gameTask": self.hint_used_sk(game, task_id),
-                "record_type": "HINT_USED",
-                "game": game,
-                "task_id": task_id,
-                "unlocked_at": ts,
-            }
-        )
-        return ts
+        try:
+            self.table.put_item(
+                Item={
+                    "email": email,
+                    "gameTask": self.hint_used_sk(game, task_id),
+                    "record_type": "HINT_USED",
+                    "game": game,
+                    "task_id": task_id,
+                    "unlocked_at": ts,
+                },
+                ConditionExpression="attribute_not_exists(gameTask)",
+            )
+            return ts
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return self.get_hint_used_at(email, game, task_id) or ts
+            raise
+
+    def set_detailed_instruction_unlocked(
+        self,
+        email: str,
+        game: str,
+        task_id: str,
+        unlocked_at: str,
+    ) -> bool:
+        """Atomically flip detailed_instruction_unlocked on an IN_PROGRESS TaskState without clobbering phases."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if hasattr(self.table, "update_item"):
+            try:
+                self.table.update_item(
+                    Key={"email": email, "gameTask": f"{game}#{task_id}"},
+                    UpdateExpression=(
+                        "SET detailed_instruction_unlocked = :true, "
+                        "detailed_instruction_unlocked_at = if_not_exists(detailed_instruction_unlocked_at, :ts), "
+                        "updated_at = :now"
+                    ),
+                    ConditionExpression="attribute_exists(email) AND #st = :in_progress",
+                    ExpressionAttributeNames={"#st": "status"},
+                    ExpressionAttributeValues={
+                        ":true": True,
+                        ":ts": unlocked_at,
+                        ":now": now_iso,
+                        ":in_progress": "in_progress",
+                    },
+                )
+                return True
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return False
+                raise
+        existing = self.get(email, game, task_id)
+        if not existing or existing.status.value != "in_progress":
+            return False
+        existing.detailed_instruction_unlocked = True
+        if not existing.detailed_instruction_unlocked_at:
+            existing.detailed_instruction_unlocked_at = unlocked_at
+        self.save(existing)
+        return True
 
     def get_hint_used_at(self, email: str, game: str, task_id: str) -> Optional[str]:
         resp = self.table.get_item(
@@ -341,6 +467,34 @@ class TaskStateRepository:
         if not item:
             return None
         return str(item.get("unlocked_at") or "") or datetime.now(timezone.utc).isoformat()
+
+    def list_hint_used(self, email: str, game: Optional[str] = None) -> List[Dict[str, Any]]:
+        prefix = f"HINT_USED#{game}#" if game else "HINT_USED#"
+        records: List[Dict[str, Any]] = []
+        kwargs: Dict[str, Any] = {
+            "KeyConditionExpression": Key("email").eq(email) & Key("gameTask").begins_with(prefix)
+        }
+        while True:
+            resp = self.table.query(**kwargs)
+            for item in resp.get("Items", []):
+                records.append(_to_plain_python(item))
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
+        return records
+
+    def delete_hint_used(self, email: str, game: str, task_id: str) -> bool:
+        """Instructor-only removal of a sticky HINT_USED# record and matching TaskState flag."""
+        sk = self.hint_used_sk(game, task_id)
+        existed = bool((self.table.get_item(Key={"email": email, "gameTask": sk}) or {}).get("Item"))
+        self.table.delete_item(Key={"email": email, "gameTask": sk})
+        state = self.get(email, game, task_id)
+        if state and state.detailed_instruction_unlocked:
+            state.detailed_instruction_unlocked = False
+            state.detailed_instruction_unlocked_at = None
+            self.save(state)
+        return existed
 
 
 class GameSourceRepository:
@@ -466,9 +620,11 @@ class ExecutionGuardRepository:
         ttl_seconds: int,
         task_id: str = "",
         force_stale_seconds: Optional[int] = None,
+        lease_id: str = "",
     ) -> bool:
         now = int(time.time())
         expires_at = now + max(int(ttl_seconds), 1)
+        resolved_lease = str(lease_id or uuid.uuid4())
         expr_values: Dict[str, Any] = {":now": now}
         condition = "attribute_not_exists(scope_key) OR expires_at < :now"
         if force_stale_seconds is not None and force_stale_seconds >= 0:
@@ -483,6 +639,7 @@ class ExecutionGuardRepository:
                     "channel": channel,
                     "action": action,
                     "task_id": task_id,
+                    "lease_id": resolved_lease,
                     "status": "IN_PROGRESS",
                     "started_at": datetime.now(timezone.utc).isoformat(),
                     "started_epoch": now,
@@ -498,11 +655,69 @@ class ExecutionGuardRepository:
             logger.error("Execution guard acquire error for %s: %s", scope_key, exc, exc_info=True)
             return False
 
-    def release(self, scope_key: str) -> None:
+    def renew(
+        self,
+        scope_key: str,
+        *,
+        ttl_seconds: int,
+        lease_id: str = "",
+    ) -> bool:
+        """Extend expires_at for an active lease without stealing another holder's lock."""
+        if not scope_key:
+            return False
+        expires_at = int(time.time()) + max(int(ttl_seconds), 1)
+        try:
+            if hasattr(self.table, "update_item"):
+                kwargs: Dict[str, Any] = {
+                    "Key": {"scope_key": scope_key},
+                    "UpdateExpression": "SET expires_at = :exp",
+                    "ExpressionAttributeValues": {":exp": expires_at},
+                }
+                if lease_id:
+                    kwargs["ConditionExpression"] = "lease_id = :lid"
+                    kwargs["ExpressionAttributeValues"][":lid"] = lease_id
+                else:
+                    kwargs["ConditionExpression"] = "attribute_exists(scope_key)"
+                self.table.update_item(**kwargs)
+                return True
+            existing = self.get_active(scope_key)
+            if not existing:
+                return False
+            if lease_id and existing.get("lease_id") != lease_id:
+                return False
+            existing["expires_at"] = expires_at
+            self.table.put_item(Item=existing)
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            logger.warning("Failed to renew execution guard %s: %s", scope_key, exc)
+            return False
+        except Exception as exc:
+            logger.warning("Failed to renew execution guard %s: %s", scope_key, exc)
+            return False
+
+    def release(self, scope_key: str, *, lease_id: str = "") -> None:
         if not scope_key:
             return
         try:
-            self.table.delete_item(Key={"scope_key": scope_key})
+            if lease_id:
+                self.table.delete_item(
+                    Key={"scope_key": scope_key},
+                    ConditionExpression="lease_id = :lid",
+                    ExpressionAttributeValues={":lid": lease_id},
+                )
+            else:
+                self.table.delete_item(Key={"scope_key": scope_key})
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                logger.info(
+                    "Skipped releasing execution guard %s because lease_id=%s is no longer owner",
+                    scope_key,
+                    lease_id,
+                )
+                return
+            logger.warning("Failed to release execution guard %s: %s", scope_key, exc)
         except Exception as exc:
             logger.warning("Failed to release execution guard %s: %s", scope_key, exc)
 
@@ -561,8 +776,15 @@ class GraderConfigRepository:
     def list_by_kind(self, kind: str) -> List[Dict[str, Any]]:
         if not self.table_name:
             return []
-        resp = self.table.query(KeyConditionExpression=Key("kind").eq(kind))
-        items = [_to_plain_python(i) for i in resp.get("Items", [])]
+        items: List[Dict[str, Any]] = []
+        kwargs: Dict[str, Any] = {"KeyConditionExpression": Key("kind").eq(kind)}
+        while True:
+            resp = self.table.query(**kwargs)
+            items.extend(_to_plain_python(i) for i in resp.get("Items", []))
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
         return sorted(items, key=lambda i: (int(i.get("order", 100)), str(i.get("id", ""))))
 
     def list_backends(self) -> List[Dict[str, Any]]:

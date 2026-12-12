@@ -1,5 +1,6 @@
-const CACHE_NAME = "aws-warrior-assets-v20261212-1";
+const CACHE_NAME = "aws-warrior-assets-v20261212-2";
 const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|css|json|woff2|mp3|ogg|wav)$/i;
+const CODE_ASSET_RE = /\.(?:js|css)$/i;
 
 self.addEventListener("install", event => {
   event.waitUntil(self.skipWaiting());
@@ -20,7 +21,9 @@ self.addEventListener("activate", event => {
 async function cacheFirst(request) {
   const cached = await caches.match(request);
   if (cached) return cached;
-  const response = await fetch(request);
+  const pathname = new URL(request.url).pathname;
+  const fetchInit = CODE_ASSET_RE.test(pathname) ? { cache: "reload" } : undefined;
+  const response = await fetch(request, fetchInit);
   if (response && response.ok && response.type === "basic") {
     const cache = await caches.open(CACHE_NAME);
     await cache.put(request, response.clone());
@@ -41,15 +44,20 @@ async function networkFirstWithTimeout(request, timeoutMs = 4000) {
     if (!cached) {
       return await networkPromise;
     }
+    // Prevent unhandled rejection if networkPromise fails after the timeout wins the race.
+    networkPromise.catch(() => {});
     let timer;
-    const response = await Promise.race([
-      networkPromise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
-      }),
-    ]);
-    clearTimeout(timer);
-    return response;
+    try {
+      const response = await Promise.race([
+        networkPromise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+        }),
+      ]);
+      return response;
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     if (cached) return cached;
     throw new Error("Network unavailable and no cached page found.");

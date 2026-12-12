@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 import boto3
-from jinja2 import Environment
+from jinja2 import Environment, Undefined
 
 try:
     from aws_durable_execution_sdk_python import DurableContext, durable_execution, durable_step
@@ -65,6 +65,8 @@ from common.database.repositories import AwsAccountRepository, ExecutionGuardRep
 from common.fault_injection import active_fault_context, maybe_inject_fault
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
+from common.pytest_runner import validate_identifier
+from common.s3 import refresh_report_url
 from common.services.task_service import KNOWN_GUIDE_NPC_SET, TaskService, stateful_test_key
 from common.state_machine.task_state_machine import TaskStateMachine
 from common.status import TestResult
@@ -93,11 +95,24 @@ def _default_send_ws(endpoint: str, connection_id: str, payload: Dict[str, Any])
         logger.info("WebSocket push skipped/gone for %s: %s", connection_id, exc)
 
 
-def _render_text(template_str: Optional[str], session_data: Dict[str, Any]) -> str:
+class _PreservePlaceholderUndefined(Undefined):
+    """Keep {{var}} visible instead of collapsing to empty string before session variables exist."""
+
+    def __str__(self) -> str:
+        return f"{{{{{self._undefined_name}}}}}"
+
+
+def _render_text(
+    template_str: Optional[str],
+    session_data: Dict[str, Any],
+    *,
+    preserve_missing: bool = False,
+) -> str:
     if not template_str:
         return ""
     try:
-        return Environment().from_string(template_str).render(**session_data)
+        env = Environment(undefined=_PreservePlaceholderUndefined) if preserve_missing else Environment()
+        return env.from_string(template_str).render(**session_data)
     except Exception:
         return template_str
 
@@ -157,10 +172,19 @@ def _instruction_fields(
     )
     full_marks = int(manifest.marks or manifest.total_possible_points or 20)
     current_max_marks = manifest.effective_marks(detailed_instruction_unlocked=unlocked)
-    rendered_prompt = _render_text(manifest.default_prompt_template, session_data)
+    preserve_missing = not bool(session_data)
+    rendered_prompt = _render_text(
+        manifest.default_prompt_template,
+        session_data,
+        preserve_missing=preserve_missing,
+    )
     if has_detailed:
         challenge_text = rendered_prompt
-        detailed_text = _render_text(manifest.description, session_data) if unlocked else ""
+        detailed_text = (
+            _render_text(manifest.description, session_data, preserve_missing=preserve_missing)
+            if unlocked
+            else ""
+        )
     else:
         challenge_text = ""
         detailed_text = ""
@@ -185,10 +209,16 @@ def _base_payload(
     report_url: str = "",
     expected_seconds: Optional[int] = None,
     phase_override: Optional[str] = None,
+    sticky_unlocked: bool = False,
 ) -> Dict[str, Any]:
     effective_phase = phase_override if phase_override is not None else state.current_phase_id
     phase = manifest.get_phase(effective_phase) if effective_phase else None
-    instr = _instruction_fields(manifest, state, state.session_data)
+    instr = _instruction_fields(
+        manifest,
+        state,
+        state.session_data,
+        sticky_unlocked=sticky_unlocked,
+    )
     payload: Dict[str, Any] = {
         "status": status,
         "game": state.game,
@@ -436,6 +466,7 @@ def _try_begin_async_cfn_setup(
         "wait": {
             "task_id": task_id,
             "stack_name": cfn_start["stack_name"],
+            "reset_count": int(state.reset_count or 0),
             "mode": cfn_state,
             "run_ready_after": run_ready_after,
             "started_epoch": int(time.time()),
@@ -452,8 +483,11 @@ def poll_async_cfn_setup(
     connection_id: str,
     request_id: str,
     wait_info: Dict[str, Any],
+    execution_guard_key: str = "",
+    execution_lease_id: str = "",
     task_service: Optional[TaskService] = None,
     account_repo: Optional[AwsAccountRepository] = None,
+    guard_repo: Optional[ExecutionGuardRepository] = None,
     verify_creds_fn: Optional[Callable[[StudentAwsCredentials], StudentAwsCredentials]] = None,
     send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
@@ -462,6 +496,13 @@ def poll_async_cfn_setup(
     accts = account_repo or AwsAccountRepository()
     verifier = verify_creds_fn or verify_student_aws_credentials
     ws_push = send_ws or _default_send_ws
+
+    def _renew_guard() -> None:
+        if not execution_guard_key:
+            return
+        repo = guard_repo or ExecutionGuardRepository()
+        if hasattr(repo, "renew"):
+            repo.renew(execution_guard_key, ttl_seconds=600, lease_id=execution_lease_id)
 
     def push(data: Dict[str, Any]) -> None:
         ws_push(
@@ -482,6 +523,7 @@ def poll_async_cfn_setup(
 
     task_id = str(wait_info["task_id"])
     stack_name = str(wait_info["stack_name"])
+    expected_reset_count = wait_info.get("reset_count")
     mode = str(wait_info.get("mode") or "CREATE_IN_PROGRESS")
     run_ready_after = bool(wait_info.get("run_ready_after", True))
     started_epoch = int(wait_info.get("started_epoch") or time.time())
@@ -489,9 +531,22 @@ def poll_async_cfn_setup(
 
     state = svc.task_repo.get(email, game, task_id)
     manifest = svc.load_manifest(game, task_id)
-    if not state or state.status != TaskStatus.IN_PROGRESS or state.current_phase_id != "setup":
+    current_stack = str((state.session_data or {}).get("stack_name") or "") if state else ""
+    reset_mismatch = (
+        expected_reset_count is not None
+        and state is not None
+        and int(state.reset_count or 0) != int(expected_reset_count)
+    )
+    if (
+        not state
+        or state.status != TaskStatus.IN_PROGRESS
+        or state.current_phase_id != "setup"
+        or (current_stack and current_stack != stack_name)
+        or reset_mismatch
+    ):
         return {
             "done": True,
+            "stale": True,
             "payload": _attach_progress_summary(
                 {"status": "OK", "task_id": task_id, "message": "Task state changed while waiting on CloudFormation."},
                 svc,
@@ -499,6 +554,9 @@ def poll_async_cfn_setup(
                 game,
             ),
         }
+
+    svc.reconcile_hint_used(email=email, game=game, task_id=task_id, state=state)
+    _renew_guard()
 
     poll = poll_setup_stack_once(creds, stack_name, cfn_client=svc.cfn_client)
     status = poll["status"]
@@ -647,6 +705,13 @@ def execute_game_command_with_control(
     def done(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"done": True, "payload": payload}
 
+    try:
+        game = validate_identifier(game, "game")
+        if task_id:
+            task_id = validate_identifier(task_id, "task_id")
+    except ValueError as err:
+        return done({"status": "ERROR", "message": str(err)})
+
     if action == "status":
         progress = svc.get_game_progress(email, game)
         cooldowns = progress.visited_npc_cooldowns()
@@ -697,11 +762,15 @@ def execute_game_command_with_control(
                     "visited_npc_cooldowns": cooldowns,
                 }
             )
+        sticky_unlocked = svc.reconcile_hint_used(
+            email=email, game=game, task_id=current_id, state=state
+        )
         payload = _base_payload(
             state,
             manifest,
             status="IN_PROGRESS" if state.status == TaskStatus.IN_PROGRESS else state.status.value.upper(),
             message=manifest.default_prompt_template,
+            sticky_unlocked=sticky_unlocked,
         )
         return done(_attach_progress_summary(payload, svc, email, game))
 
@@ -710,6 +779,8 @@ def execute_game_command_with_control(
         target_task = task_id or progress.current_task
         if not target_task:
             return done({"status": "ERROR", "message": "No active AWS task to unlock."})
+        if target_task not in progress.task_ids:
+            return done({"status": "ERROR", "message": f"Unknown task '{target_task}' in lab pack '{game}'."})
         try:
             state, manifest = svc.unlock_detailed_instruction(
                 email=email, game=game, task_id=target_task
@@ -725,6 +796,7 @@ def execute_game_command_with_control(
                 if manifest.has_detailed_instruction
                 else "This task already shows its full instructions at 100% marks."
             ),
+            sticky_unlocked=bool(manifest.has_detailed_instruction),
         )
         return done(_attach_progress_summary(payload, svc, email, game))
 
@@ -791,6 +863,8 @@ def execute_game_command_with_control(
     if action == "reset":
         progress = svc.get_game_progress(email, game)
         target_task = task_id or progress.current_task
+        if task_id and target_task not in progress.task_ids:
+            return done({"status": "ERROR", "message": f"Unknown task '{target_task}' in lab pack '{game}'."})
         target_manifest = _safe_load_manifest(svc, game, target_task)
         note = ""
         if target_task:
@@ -833,6 +907,8 @@ def execute_game_command_with_control(
         target_task = task_id or progress.current_task
         if not target_task:
             return done({"status": "COMPLETED", "message": "All tasks are already completed."})
+        if task_id and target_task not in progress.task_ids:
+            return done({"status": "ERROR", "message": f"Unknown task '{target_task}' in lab pack '{game}'."})
         target_manifest = _safe_load_manifest(svc, game, target_task)
         push(
             {
@@ -865,17 +941,54 @@ def execute_game_command_with_control(
     assert creds is not None
 
     if action == "accessible-start":
+        if task_id not in svc.list_tasks(game):
+            return done({"status": "ERROR", "message": f"Unknown task '{task_id}' in lab pack '{game}'."})
         existing = svc.task_repo.get(email, game, task_id)
+        if existing and existing.status == TaskStatus.COMPLETED and not existing.skipped:
+            manifest = svc.load_manifest(game, task_id)
+            sticky_unlocked = svc.reconcile_hint_used(
+                email=email, game=game, task_id=task_id, state=existing
+            )
+            payload = _base_payload(
+                existing,
+                manifest,
+                status="COMPLETED",
+                message="You have already completed this task.",
+                sticky_unlocked=sticky_unlocked,
+            )
+            return done(_attach_progress_summary(payload, svc, email, game))
         if existing and existing.skipped:
             svc.reset_task(email=email, game=game, task_id=task_id, creds=None)
         state, manifest = svc.start_task(
             email=email, game=game, task_id=task_id, npc="accessible-exercise", creds=creds
         )
-        payload = _base_payload(state, manifest, status="STARTED", message=manifest.default_prompt_template)
+        sticky_unlocked = svc.reconcile_hint_used(email=email, game=game, task_id=task_id, state=state)
+        payload = _base_payload(
+            state,
+            manifest,
+            status="STARTED",
+            message=manifest.default_prompt_template,
+            sticky_unlocked=sticky_unlocked,
+        )
         return done(_attach_progress_summary(payload, svc, email, game))
 
     if action == "accessible-run":
+        if task_id not in svc.list_tasks(game):
+            return done({"status": "ERROR", "message": f"Unknown task '{task_id}' in lab pack '{game}'."})
         state = svc.task_repo.get(email, game, task_id)
+        if state and state.status == TaskStatus.COMPLETED and not state.skipped:
+            manifest = svc.load_manifest(game, task_id)
+            sticky_unlocked = svc.reconcile_hint_used(
+                email=email, game=game, task_id=task_id, state=state
+            )
+            payload = _base_payload(
+                state,
+                manifest,
+                status="COMPLETED",
+                message="You have already completed this task.",
+                sticky_unlocked=sticky_unlocked,
+            )
+            return done(_attach_progress_summary(payload, svc, email, game))
         if state and state.skipped:
             # Re-trying a previously skipped task starts cleanly with a rotated stack suffix.
             svc.reset_task(email=email, game=game, task_id=task_id, creds=None)
@@ -886,6 +999,7 @@ def execute_game_command_with_control(
             )
         else:
             manifest = svc.load_manifest(game, task_id)
+            svc.reconcile_hint_used(email=email, game=game, task_id=task_id, state=state)
         _advance_answer_phase(svc, state, manifest)
         if not state.current_phase_id:
             completion = svc.complete_task(
@@ -1041,6 +1155,7 @@ def execute_game_command_with_control(
             )
         else:
             manifest = svc.load_manifest(game, current_task)
+            svc.reconcile_hint_used(email=email, game=game, task_id=current_task, state=state)
 
         _advance_answer_phase(svc, state, manifest)
 
@@ -1123,8 +1238,13 @@ def execute_game_command_with_control(
             last_fail_report = ""
             for cand in (phase_state, check_state):
                 if cand and cand.status == PhaseStatus.FAILED and cand.report_url:
-                    last_fail_report = cand.report_url
+                    last_fail_report = refresh_report_url(
+                        cand.report_url, s3_client=svc.s3_client
+                    )
                     break
+            sticky_unlocked = svc.reconcile_hint_used(
+                email=email, game=game, task_id=current_task, state=state
+            )
             return done(
                 _attach_progress_summary(
                     _base_payload(
@@ -1133,6 +1253,7 @@ def execute_game_command_with_control(
                         status="OK",
                         message=manifest.default_prompt_template,
                         report_url=last_fail_report,
+                        sticky_unlocked=sticky_unlocked,
                     ),
                     svc,
                     email,
@@ -1294,7 +1415,18 @@ def poll_cfn_setup_step(
         connection_id=str(event.get("connection_id", "")),
         request_id=str(event.get("request_id", "")),
         wait_info=wait_info,
+        execution_guard_key=str(event.get("execution_guard_key", "")),
+        execution_lease_id=str(event.get("execution_lease_id", "")),
     )
+
+
+def _release_guard(guard_repo: Any, scope_key: str, lease_id: str) -> None:
+    if not scope_key:
+        return
+    try:
+        guard_repo.release(scope_key, lease_id=lease_id)
+    except TypeError:
+        guard_repo.release(scope_key)
 
 
 @durable_execution
@@ -1304,8 +1436,11 @@ def lambda_handler(event: Dict[str, Any], context: DurableContext) -> Dict[str, 
     action = str(event.get("action", "error"))
     request_id = str(event.get("request_id", ""))
     execution_guard_key = str(event.get("execution_guard_key", ""))
+    execution_lease_id = str(event.get("execution_lease_id", ""))
 
     if not connection_id or not endpoint:
+        if execution_guard_key:
+            _release_guard(ExecutionGuardRepository(), execution_guard_key, execution_lease_id)
         return {
             "statusCode": 400,
             "body": json.dumps({"status": "ERROR", "message": "Missing websocket connection details"}),
@@ -1313,6 +1448,7 @@ def lambda_handler(event: Dict[str, Any], context: DurableContext) -> Dict[str, 
 
     guard_repo = ExecutionGuardRepository()
     suspended = False
+    stale = False
     payload: Dict[str, Any]
     with active_fault_context(event.get("inject_fault")):
         try:
@@ -1326,6 +1462,7 @@ def lambda_handler(event: Dict[str, Any], context: DurableContext) -> Dict[str, 
                 step_result = context.step(poll_cfn_setup_step(event, wait_info))
 
             if step_result.get("done"):
+                stale = bool(step_result.get("stale"))
                 payload = step_result["payload"]
             else:
                 wait_info = step_result.get("wait") or {}
@@ -1348,16 +1485,17 @@ def lambda_handler(event: Dict[str, Any], context: DurableContext) -> Dict[str, 
             payload = {"status": "ERROR", "message": str(exc)}
         finally:
             if execution_guard_key and not suspended:
-                guard_repo.release(execution_guard_key)
+                _release_guard(guard_repo, execution_guard_key, execution_lease_id)
 
-        _default_send_ws(
-            endpoint,
-            connection_id,
-            {
-                "type": "game_status",
-                "source_action": action,
-                "request_id": request_id,
-                "data": payload,
-            },
-        )
+        if not stale:
+            _default_send_ws(
+                endpoint,
+                connection_id,
+                {
+                    "type": "game_status",
+                    "source_action": action,
+                    "request_id": request_id,
+                    "data": payload,
+                },
+            )
     return {"statusCode": 200, "body": json.dumps({"status": "OK"}, cls=DecimalEncoder)}

@@ -857,14 +857,20 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       },
       "Policies": [
         {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
           "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "ApiKeyLookupTable",
+                  "Arn"
+                ]
+              }
+            },
             {
               "Effect": "Allow",
               "Action": [
@@ -874,16 +880,16 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
                 },
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys/*"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys/*"
                 },
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/usageplans/*/keys"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/usageplans/${APIUsagePlan}/keys"
                 },
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/usageplans/*/keys/*"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/usageplans/${APIUsagePlan}/keys/*"
                 }
               ]
             }
@@ -900,6 +906,16 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
             "Path": "/keygen",
             "Method": "get"
           }
+        },
+        "ApiEventPost": {
+          "Type": "Api",
+          "Properties": {
+            "RestApiId": {
+              "Ref": "KeyGenApiGatewayApi"
+            },
+            "Path": "/keygen",
+            "Method": "post"
+          }
         }
       }
     }
@@ -911,14 +927,20 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       "Handler": "platform_api.app.keytest_handler",
       "Policies": [
         {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
           "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "ApiKeyLookupTable",
+                  "Arn"
+                ]
+              }
+            },
             {
               "Effect": "Allow",
               "Action": [
@@ -926,7 +948,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
                 }
               ]
             }
@@ -937,9 +959,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
         "Variables": {
           "API_KEY_LOOKUP_TABLE": {
             "Ref": "ApiKeyLookupTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
           }
         }
       },
@@ -964,21 +983,39 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       "Handler": "platform_api.app.aws_account_handler",
       "Policies": [
         {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "AwsAccountTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
           "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem",
+                "dynamodb:Query"
+              ],
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "AwsAccountTable",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${AwsAccountTable.Arn}/index/AwsAccountNumberIndex"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "ApiKeyLookupTable",
+                  "Arn"
+                ]
+              }
+            },
             {
               "Effect": "Allow",
               "Action": [
@@ -986,7 +1023,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
                 }
               ]
             }
@@ -1000,9 +1037,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
           },
           "API_KEY_LOOKUP_TABLE": {
             "Ref": "ApiKeyLookupTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
           }
         }
       },
@@ -1012,6 +1046,19 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
           "Properties": {
             "Path": "/awsaccount",
             "Method": "GET",
+            "RestApiId": {
+              "Ref": "ApiGatewayApi"
+            },
+            "Auth": {
+              "ApiKeyRequired": true
+            }
+          }
+        },
+        "ApiEventPost": {
+          "Type": "Api",
+          "Properties": {
+            "Path": "/awsaccount",
+            "Method": "POST",
             "RestApiId": {
               "Ref": "ApiGatewayApi"
             },
@@ -1043,28 +1090,32 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       "Handler": "platform_api.app.get_passed_test_handler",
       "Policies": [
         {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "PassedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "AwsAccountTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
           "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:Query"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "PassedTestTable",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "ApiKeyLookupTable",
+                  "Arn"
+                ]
+              }
+            },
             {
               "Effect": "Allow",
               "Action": [
@@ -1072,7 +1123,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
                 }
               ]
             }
@@ -1084,14 +1135,8 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
           "PASSED_TEST_TABLE": {
             "Ref": "PassedTestTable"
           },
-          "AWS_ACCOUNT_TABLE": {
-            "Ref": "AwsAccountTable"
-          },
           "API_KEY_LOOKUP_TABLE": {
             "Ref": "ApiKeyLookupTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
           }
         }
       },
@@ -1132,28 +1177,32 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       "Handler": "platform_api.app.get_last_failed_test_handler",
       "Policies": [
         {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "FailedTestTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "AwsAccountTable"
-            }
-          }
-        },
-        {
-          "DynamoDBCrudPolicy": {
-            "TableName": {
-              "Ref": "ApiKeyLookupTable"
-            }
-          }
-        },
-        {
           "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:Query"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "FailedTestTable",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "ApiKeyLookupTable",
+                  "Arn"
+                ]
+              }
+            },
             {
               "Effect": "Allow",
               "Action": [
@@ -1161,7 +1210,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:aws:apigateway:${AWS::Region}::/apikeys"
+                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
                 }
               ]
             }
@@ -1173,14 +1222,8 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
           "FAILED_TEST_TABLE": {
             "Ref": "FailedTestTable"
           },
-          "AWS_ACCOUNT_TABLE": {
-            "Ref": "AwsAccountTable"
-          },
           "API_KEY_LOOKUP_TABLE": {
             "Ref": "ApiKeyLookupTable"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
           }
         }
       },

@@ -9,7 +9,7 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261211-marks-report-1";
+} from "./account-api.js?v=20261212-review-fixes-1";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");

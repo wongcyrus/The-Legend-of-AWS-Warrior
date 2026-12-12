@@ -43,7 +43,7 @@ def _query(event: Dict[str, Any], name: str) -> str:
 def _verify_admin_secret(event: Dict[str, Any], expected_secret: str) -> bool:
     if not expected_secret:
         return False
-    supplied = _header(event, "x-admin-secret") or _query(event, "hash")
+    supplied = _header(event, "x-admin-secret") or _header(event, "x-secret-hash") or _query(event, "hash")
     if not supplied:
         return False
     return hmac.compare_digest(supplied, expected_secret)

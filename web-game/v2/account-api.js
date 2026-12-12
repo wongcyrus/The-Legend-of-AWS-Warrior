@@ -79,6 +79,25 @@ export async function fetchAwsAccountStatus({
   }
 }
 
+export function clearAllQuestStorage(session = globalThis.sessionStorage) {
+  if (!session) return;
+  try {
+    session.removeItem?.("aws-warrior:v2:quest");
+    if (typeof session.length === "number" && typeof session.key === "function") {
+      const toRemove = [];
+      for (let i = 0; i < session.length; i++) {
+        const k = session.key(i);
+        if (typeof k === "string" && k.startsWith("aws-warrior:v2:quest:")) {
+          toRemove.push(k);
+        }
+      }
+      for (const k of toRemove) session.removeItem?.(k);
+    }
+  } catch {
+    // Ignore storage access errors in restricted browsing contexts.
+  }
+}
+
 export async function saveAwsCredentials({
   baseUrl,
   apiKey,
@@ -91,12 +110,18 @@ export async function saveAwsCredentials({
   }
   const extracted = extractAWSCredentials(rawCredentials);
   const url = new URL("awsaccount", baseUrl);
-  url.searchParams.set("aws_access_key", extracted.aws_access_key_id);
-  url.searchParams.set("aws_secret_access_key", extracted.aws_secret_access_key);
-  url.searchParams.set("aws_session_token", extracted.aws_session_token);
 
   const response = await fetcher(url, {
-    headers: { "x-api-key": key },
+    method: "POST",
+    headers: {
+      "x-api-key": key,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      aws_access_key: extracted.aws_access_key_id,
+      aws_secret_access_key: extracted.aws_secret_access_key,
+      aws_session_token: extracted.aws_session_token,
+    }),
     cache: "no-store",
   });
   if (!response.ok) {
@@ -206,19 +231,7 @@ export async function resetStudentMarks({
   }
 
   storage?.removeItem?.("filter");
-  if (session) {
-    session.removeItem?.("aws-warrior:v2:quest");
-    if (typeof session.length === "number" && typeof session.key === "function") {
-      const toRemove = [];
-      for (let i = 0; i < session.length; i++) {
-        const k = session.key(i);
-        if (typeof k === "string" && k.startsWith("aws-warrior:v2:quest:")) {
-          toRemove.push(k);
-        }
-      }
-      for (const k of toRemove) session.removeItem?.(k);
-    }
-  }
+  clearAllQuestStorage(session);
 
   const stamp = Date.now().toString();
   storage?.setItem?.(MARKS_RESET_KEY, owner ? JSON.stringify({ owner, stamp }) : stamp);

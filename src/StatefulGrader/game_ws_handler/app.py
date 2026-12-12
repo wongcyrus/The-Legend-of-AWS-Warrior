@@ -3,6 +3,7 @@ import json
 import os
 import time
 from typing import Any, Callable, Dict, Optional
+import uuid
 
 import boto3
 
@@ -14,6 +15,7 @@ from common.database.repositories import (
 )
 from common.durable_invoker import invoke_async_command
 from common.fault_injection import resolve_fault
+from common.pytest_runner import validate_identifier
 
 ACTION_COOLDOWN_SECONDS = {
     "talk": 2,
@@ -99,6 +101,23 @@ def _push_inline_error(
         pass
 
 
+def _acquire_guard(guards: Any, scope_key: str, acquire_kwargs: Dict[str, Any]) -> bool:
+    try:
+        return bool(guards.acquire(scope_key, **acquire_kwargs))
+    except TypeError:
+        fallback = {k: v for k, v in acquire_kwargs.items() if k != "lease_id"}
+        return bool(guards.acquire(scope_key, **fallback))
+
+
+def _release_guard(guards: Any, scope_key: str, lease_id: str) -> None:
+    if not scope_key:
+        return
+    try:
+        guards.release(scope_key, lease_id=lease_id)
+    except TypeError:
+        guards.release(scope_key)
+
+
 def handle_event(
     event: Dict[str, Any],
     *,
@@ -179,6 +198,16 @@ def handle_event(
         _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
         return _error_response(400, msg)
 
+    # Strictly validate path-safe game and task_id before any filesystem or config lookup.
+    try:
+        game = validate_identifier(game, "game")
+        if task_id:
+            task_id = validate_identifier(task_id, "task_id")
+    except ValueError as err:
+        msg = str(err)
+        _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
+        return _error_response(400, msg)
+
     # Enforce independent Python backend & per-source zip toggles (always allow reset cleanup).
     cfg_repo = config_repo or GraderConfigRepository()
     if cfg_repo.is_configured and action not in {"reset", "reset-all"}:
@@ -186,7 +215,10 @@ def handle_event(
             msg = "Stateful Python grader is currently disabled."
             _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
             return _error_response(403, msg)
-        allowed, reason, _ = cfg_repo.evaluate_source_access(game, email=email)
+        require_registered = bool(cfg_repo.list_sources()) if hasattr(cfg_repo, "list_sources") else False
+        allowed, reason, _ = cfg_repo.evaluate_source_access(
+            game, email=email, require_registered=require_registered
+        )
         if not allowed:
             _push_inline_error(ws_sender, endpoint, connection_id, action, reason)
             return _error_response(403, reason)
@@ -208,21 +240,24 @@ def handle_event(
     guards = guard_repo or ExecutionGuardRepository()
     guard_ttl = ACTION_GUARD_TTL_SECONDS.get(action)
     execution_guard_key = ""
+    execution_lease_id = ""
     if guard_ttl:
         execution_guard_key = f"game#{email}#{game}#mutation"
+        execution_lease_id = str(uuid.uuid4())
         force_stale = RECOVERY_STALE_LOCK_SECONDS if action in {"reset", "reset-all", "skip"} else None
         acquire_kwargs: Dict[str, Any] = {
             "email": email,
             "channel": "game_ws",
             "action": action,
             "ttl_seconds": guard_ttl,
+            "lease_id": execution_lease_id,
         }
         if task_id:
             acquire_kwargs["task_id"] = task_id
         if force_stale is not None:
             acquire_kwargs["force_stale_seconds"] = force_stale
 
-        if not guards.acquire(execution_guard_key, **acquire_kwargs):
+        if not _acquire_guard(guards, execution_guard_key, acquire_kwargs):
             active = guards.get_active(execution_guard_key) if hasattr(guards, "get_active") else None
             detail = ""
             if active:
@@ -252,6 +287,7 @@ def handle_event(
         "task_id": task_id,
         "request_id": request_id,
         "execution_guard_key": execution_guard_key,
+        "execution_lease_id": execution_lease_id,
     }
     if intent:
         payload["intent"] = intent
@@ -263,7 +299,7 @@ def handle_event(
         invoke_id = async_invoke(fn_arn, payload)
     except Exception as exc:
         if execution_guard_key:
-            guards.release(execution_guard_key)
+            _release_guard(guards, execution_guard_key, execution_lease_id)
         _push_inline_error(ws_sender, endpoint, connection_id, action, str(exc))
         return _error_response(500, str(exc))
 

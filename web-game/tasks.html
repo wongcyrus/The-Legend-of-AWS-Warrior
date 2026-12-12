@@ -7,7 +7,7 @@
   <title>AWS Warrior - Tasks Runner</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-portal-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261212-review-fixes-1">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
 </head>
 <body class="voice-mobile-page voice-marks-page">
@@ -69,6 +69,14 @@
         </div>
         <p id="tasks-detail-id" style="font-size: 12px; color: #9be8d8; margin: 4px 0 8px;"></p>
         <div id="tasks-detail-badges" class="portal-badges"></div>
+        <div id="tasks-marks-bar" class="task-marks-bar" hidden>
+          <span id="tasks-marks-badge" class="task-marks-badge"></span>
+          <div id="tasks-guide-tabs" class="task-guide-tabs" role="tablist" aria-label="Task instructions view" hidden>
+            <button id="tasks-tab-challenge" type="button" role="tab" aria-selected="true">Challenge</button>
+            <button id="tasks-tab-detailed" type="button" role="tab" aria-selected="false">Detailed Guide</button>
+          </div>
+          <button id="tasks-unlock-guide-btn" type="button" class="unlock-guide-btn" hidden>Unlock Detailed Guide (-50% Marks)</button>
+        </div>
         <div id="tasks-instruction" class="task-instructions is-markdown" tabindex="0" role="region" aria-label="Task instructions"></div>
 
         <div class="portal-actions tasks-detail-actions">
@@ -89,6 +97,6 @@
       <a id="tasks-result-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Test Log (S3)</a>
     </section>
   </main>
-  <script type="module" src="./v2/tasks-page.js?v=20261211-in-game-portal-1"></script>
+  <script type="module" src="./v2/tasks-page.js?v=20261212-review-fixes-1"></script>
 </body>
 </html>

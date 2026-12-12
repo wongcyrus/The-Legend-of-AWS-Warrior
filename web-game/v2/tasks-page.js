@@ -1,11 +1,11 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { GameApi } from "./api.js?v=20261211-in-game-portal-1";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261211-in-game-portal-1";
+import { GameApi } from "./api.js?v=20261212-review-fixes-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-review-fixes-1";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
   safeHttpUrl,
-} from "./account-api.js?v=20261211-in-game-portal-1";
+} from "./account-api.js?v=20261212-review-fixes-1";
 
 export function initTasksPage() {
   const playLink = document.getElementById("tasks-play-link");
@@ -33,6 +33,12 @@ export function initTasksPage() {
   const detailTitle = document.getElementById("tasks-detail-title");
   const detailId = document.getElementById("tasks-detail-id");
   const detailBadges = document.getElementById("tasks-detail-badges");
+  const marksBar = document.getElementById("tasks-marks-bar");
+  const marksBadge = document.getElementById("tasks-marks-badge");
+  const guideTabs = document.getElementById("tasks-guide-tabs");
+  const tabChallengeBtn = document.getElementById("tasks-tab-challenge");
+  const tabDetailedBtn = document.getElementById("tasks-tab-detailed");
+  const unlockGuideBtn = document.getElementById("tasks-unlock-guide-btn");
   const instructionEl = document.getElementById("tasks-instruction");
   const runBtn = document.getElementById("tasks-run-btn");
   const resetBtn = document.getElementById("tasks-reset-btn");
@@ -82,11 +88,12 @@ export function initTasksPage() {
 
   let tasks = [];
   let selectedTaskName = "";
+  let selectedGuideTab = "challenge";
   let busy = false;
 
   const setBusy = nextBusy => {
     busy = nextBusy;
-    for (const btn of [runBtn, resetBtn, skipBtn]) {
+    for (const btn of [runBtn, resetBtn, skipBtn, unlockGuideBtn]) {
       if (btn) btn.disabled = busy;
     }
   };
@@ -103,6 +110,49 @@ export function initTasksPage() {
     detailBox.hidden = false;
     if (detailTitle) detailTitle.textContent = task.title || task.name;
     if (detailId) detailId.textContent = `ID: ${task.name}`;
+    const fullMarks = Number(task.full_marks ?? task.marks) || 0;
+    const hasDetailed = Boolean(task.has_detailed_instruction);
+    const unlocked = Boolean(hasDetailed && task.detailed_instruction_unlocked);
+    const maxMarks = Number(task.current_max_marks) || (
+      unlocked && fullMarks > 0 ? Math.max(1, Math.floor(fullMarks / 2)) : fullMarks
+    );
+    const canDetailed = Boolean(unlocked && task.detailed_instruction_text);
+    const activeTab = canDetailed && selectedGuideTab === "detailed" ? "detailed" : "challenge";
+    selectedGuideTab = activeTab;
+
+    if (marksBar) {
+      const showBar = hasDetailed || fullMarks > 0;
+      marksBar.hidden = !showBar;
+      if (showBar) {
+        if (marksBadge) {
+          if (hasDetailed && unlocked) {
+            marksBadge.textContent = fullMarks > 0
+              ? `Detailed Guide Unlocked · 50% Max Marks (${maxMarks} / ${fullMarks} pts)`
+              : "Detailed Guide Unlocked · 50% Max Marks";
+          } else if (hasDetailed) {
+            marksBadge.textContent = fullMarks > 0
+              ? `Challenge Mode · 100% Marks (${fullMarks} pts)`
+              : "Challenge Mode · 100% Marks";
+          } else {
+            marksBadge.textContent = `Full Marks (${fullMarks} pts)`;
+          }
+          marksBadge.classList?.toggle?.("is-guide-unlocked", unlocked);
+          marksBadge.classList?.toggle?.("is-challenge", !unlocked);
+        }
+        if (unlockGuideBtn) {
+          const canUnlock = hasDetailed && !unlocked && task.status === "in_progress";
+          unlockGuideBtn.hidden = !canUnlock;
+          unlockGuideBtn.disabled = busy;
+          unlockGuideBtn.textContent = "Unlock Detailed Guide (-50% Marks)";
+        }
+        if (guideTabs) guideTabs.hidden = !canDetailed;
+        if (canDetailed) {
+          tabChallengeBtn?.setAttribute?.("aria-selected", activeTab === "challenge" ? "true" : "false");
+          tabDetailedBtn?.setAttribute?.("aria-selected", activeTab === "detailed" ? "true" : "false");
+        }
+      }
+    }
+
     if (detailBadges) {
       detailBadges.replaceChildren();
       const pills = [
@@ -123,7 +173,10 @@ export function initTasksPage() {
       }
     }
     if (instructionEl) {
-      instructionEl.innerHTML = renderMarkdown(task.instruction || "");
+      const mdText = activeTab === "detailed"
+        ? (task.detailed_instruction_text || "")
+        : (task.challenge_text || task.instruction || "");
+      instructionEl.innerHTML = renderMarkdown(mdText);
     }
     if (runBtn) {
       runBtn.textContent = task.status === "in_progress" ? "Check / Submit Task" : "Start Task";
@@ -274,8 +327,57 @@ export function initTasksPage() {
 
   taskSelect?.addEventListener("change", () => {
     selectedTaskName = taskSelect.value;
+    selectedGuideTab = "challenge";
     if (resultEl) resultEl.hidden = true;
     renderDetail();
+  });
+
+  tabChallengeBtn?.addEventListener("click", () => {
+    selectedGuideTab = "challenge";
+    renderDetail();
+  });
+
+  tabDetailedBtn?.addEventListener("click", () => {
+    selectedGuideTab = "detailed";
+    renderDetail();
+  });
+
+  unlockGuideBtn?.addEventListener("click", async () => {
+    const task = currentTask();
+    if (!task || busy || !task.has_detailed_instruction || task.detailed_instruction_unlocked) return;
+    const fullMarks = Number(task.full_marks ?? task.marks) || 20;
+    const halfMarks = Math.max(1, Math.floor(fullMarks / 2));
+    if (typeof window.confirm === "function" && !window.confirm(
+      `Unlock Detailed Guide (-50% Marks)? This lowers maximum marks for this task from ${fullMarks} pts to ${halfMarks} pts and persists even after Reset or Skip.`,
+    )) {
+      return;
+    }
+    const taskId = task.task_id || task.name;
+    setBusy(true);
+    setStatus("Unlocking detailed guide...");
+    try {
+      const { data } = await api.unlockDetailedInstruction(taskId);
+      tasks = tasks.map(t => (
+        t.name === task.name
+          ? {
+              ...t,
+              ...(typeof data.challenge_text === "string" && data.challenge_text ? { challenge_text: data.challenge_text } : {}),
+              ...(typeof data.detailed_instruction_text === "string" ? { detailed_instruction_text: data.detailed_instruction_text } : {}),
+              has_detailed_instruction: Boolean(data.has_detailed_instruction ?? t.has_detailed_instruction),
+              detailed_instruction_unlocked: Boolean(data.detailed_instruction_unlocked),
+              ...(Number(data.full_marks) > 0 ? { full_marks: Number(data.full_marks) } : {}),
+              ...(Number(data.current_max_marks) > 0 ? { current_max_marks: Number(data.current_max_marks) } : {}),
+            }
+          : t
+      ));
+      selectedGuideTab = "detailed";
+      renderDetail();
+      setStatus(`Detailed guide unlocked (${halfMarks} / ${fullMarks} max marks).`);
+    } catch (error) {
+      setStatus(error?.message || "Could not unlock detailed guide.");
+    } finally {
+      setBusy(false);
+    }
   });
 
   runBtn?.addEventListener("click", async () => {
@@ -289,17 +391,25 @@ export function initTasksPage() {
     try {
       const data = await api.sendWsCommand({ action, task_id: taskId, game: api.game }, { timeoutMs: 600000 });
       const passed = data.status === "COMPLETED";
+      const setupFailed = action === "accessible-start" && data.status === "FAILED" && !["check", "challenge"].includes(data.current_phase);
       const pts = data.points_earned ?? data.total_points ?? 0;
       if (passed) {
         tasks = tasks.filter(t => t.name !== task.name);
         selectedTaskName = tasks[0]?.name || "";
+        selectedGuideTab = "challenge";
       } else {
         tasks = tasks.map(t => (
           t.name === task.name
             ? {
                 ...t,
                 instruction: data.task_description || t.instruction,
-                status: "in_progress",
+                ...(typeof data.challenge_text === "string" && data.challenge_text ? { challenge_text: data.challenge_text } : {}),
+                ...(typeof data.detailed_instruction_text === "string" ? { detailed_instruction_text: data.detailed_instruction_text } : {}),
+                ...(data.has_detailed_instruction != null ? { has_detailed_instruction: Boolean(data.has_detailed_instruction) } : {}),
+                ...(data.detailed_instruction_unlocked != null ? { detailed_instruction_unlocked: Boolean(data.detailed_instruction_unlocked) } : {}),
+                ...(Number(data.full_marks) > 0 ? { full_marks: Number(data.full_marks) } : {}),
+                ...(Number(data.current_max_marks) > 0 ? { current_max_marks: Number(data.current_max_marks) } : {}),
+                status: setupFailed ? "not_started" : "in_progress",
                 current_phase: data.current_phase,
               }
             : t

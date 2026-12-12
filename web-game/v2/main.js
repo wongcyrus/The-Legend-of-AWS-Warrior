@@ -15,19 +15,20 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261211-wait-estimates-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261212-review-fixes-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
   fetchAwsAccountStatus,
   formatRemainingTime,
   resetStudentMarks,
+  clearAllQuestStorage,
   filterMarksBySource,
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261211-marks-report-1";
+} from "./account-api.js?v=20261212-review-fixes-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -49,7 +50,7 @@ import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261211-ux-rewards-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-review-fixes-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -1437,6 +1438,7 @@ class Game {
 
     if (!this._awsStatusTickTimer && typeof setInterval === "function") {
       this._awsStatusTickTimer = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
         if (!localStorage.getItem("api_key")?.trim()) return;
         this.renderAwsSessionStatus?.();
         const cur = this._awsAccountStatus;
@@ -2000,6 +2002,12 @@ class Game {
             reportStatus.textContent = "";
           }
         });
+        reportFrame.addEventListener("error", () => {
+          if (reportStatus) {
+            reportStatus.hidden = false;
+            reportStatus.textContent = "Could not load this report (the link may have expired). Open My Marks to refresh.";
+          }
+        });
       }
       reportDialog.addEventListener("close", () => {
         this._activeReportUrl = "";
@@ -2216,7 +2224,12 @@ class Game {
       } else if (event.key === "api_key" || event.key === null) {
         this.refreshVoiceWallet();
         this.updateKeyButtonState?.();
-        sessionStorage.removeItem(QUEST_KEY);
+        clearAllQuestStorage(sessionStorage);
+        this.api?.closeSocket?.();
+        this.lastGradeOutcome = null;
+        this.activeGuideInfo = null;
+        this.failedTaskId = "";
+        this.updateLastResultPill?.(null);
         document.getElementById("task-dialog").close();
         this.syncProgress();
         this.showQuest();
@@ -3038,8 +3051,13 @@ class Game {
       return false;
     }
     if (key !== localStorage.getItem("api_key")) {
-      sessionStorage.removeItem(QUEST_KEY);
+      clearAllQuestStorage(sessionStorage);
+      this.api?.closeSocket?.();
       this.conversation = "";
+      this.lastGradeOutcome = null;
+      this.activeGuideInfo = null;
+      this.failedTaskId = "";
+      this.updateLastResultPill?.(null);
       const convBtn = document.getElementById("conversation-button");
       if (convBtn) convBtn.hidden = true;
       document.getElementById("task-dialog")?.close?.();
@@ -3494,6 +3512,9 @@ class Game {
         : true;
       return Promise.resolve(ok);
     }
+    if (this._activeConfirmFinish || dialog.open) {
+      return Promise.resolve(false);
+    }
     const eyebrowEl = document.getElementById("confirm-dialog-eyebrow");
     const titleEl = document.getElementById("confirm-dialog-title");
     const msgEl = document.getElementById("confirm-dialog-message");
@@ -3539,10 +3560,12 @@ class Game {
       const finish = result => {
         if (settled) return;
         settled = true;
+        if (this._activeConfirmFinish === finish) this._activeConfirmFinish = null;
         cleanup();
         if (dialog.open) dialog.close?.();
         resolve(result);
       };
+      this._activeConfirmFinish = finish;
       const onConfirm = () => {
         updateOkEnabled();
         if (okBtn?.disabled) return;
@@ -3704,31 +3727,57 @@ class Game {
   }
 
   async unlockDetailedGuide() {
+    if (this._unlockingGuide) return;
+    const busyOp = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyOp) {
+      this._notifyBusyOperation?.(busyOp);
+      return;
+    }
     const quest = this.api?.quest;
     if (!quest || !quest.hasDetailedInstruction || quest.detailedInstructionUnlocked) return;
+    const keyBefore = typeof localStorage !== "undefined" ? localStorage.getItem("api_key") : null;
+    const resetBefore = typeof localStorage !== "undefined" ? localStorage.getItem(MARKS_RESET_KEY) : null;
     const fullMarks = Number(quest.fullMarks) || 20;
     const halfMarks = Math.max(1, Math.floor(fullMarks / 2));
-    const confirmed = await this.confirmPlayerAction({
-      eyebrow: "UNLOCK DETAILED GUIDE",
-      title: "Unlock Detailed Guide (-50% Marks)?",
-      message: `Unlocking the step-by-step Detailed Guide lowers this task's maximum marks from ${fullMarks} pts to ${halfMarks} pts (50%). This 50% mark reduction persists for this task even if you click Reset task or Skip task. You still earn full in-game RPG combat rewards (+20 MP, +20 Max HP, +5 Power, +100 XP).`,
-      confirmLabel: "Unlock Guide (-50% Marks)",
-      cancelLabel: "Stay in Challenge Mode (100%)",
-    });
-    if (!confirmed) return;
-
-    const unlockBtn = document.getElementById("unlock-guide-btn");
-    if (unlockBtn) {
-      unlockBtn.disabled = true;
-      unlockBtn.textContent = "Unlocking...";
-    }
+    this._unlockingGuide = true;
+    const unlockBtn = typeof document !== "undefined" ? document.getElementById("unlock-guide-btn") : null;
     try {
+      const confirmed = await this.confirmPlayerAction({
+        eyebrow: "UNLOCK DETAILED GUIDE",
+        title: "Unlock Detailed Guide (-50% Marks)?",
+        message: `Unlocking the step-by-step Detailed Guide lowers this task's maximum marks from ${fullMarks} pts to ${halfMarks} pts (50%). This 50% mark reduction persists for this task even if you click Reset task or Skip task. You still earn full in-game RPG combat rewards (+20 MP, +20 Max HP, +5 Power, +100 XP).`,
+        confirmLabel: "Unlock Guide (-50% Marks)",
+        cancelLabel: "Stay in Challenge Mode (100%)",
+      });
+      if (!confirmed) return;
+
+      const busyAfter = this._activeAwsOperation?.()
+        || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+      if (busyAfter) {
+        this._notifyBusyOperation?.(busyAfter);
+        return;
+      }
+      if (this.api?.quest?.name !== quest.name) return;
+
+      if (unlockBtn) {
+        unlockBtn.disabled = true;
+        unlockBtn.textContent = "Unlocking...";
+      }
       await this.api.unlockDetailedInstruction(quest.name);
+      const keyAfter = typeof localStorage !== "undefined" ? localStorage.getItem("api_key") : null;
+      const resetAfter = typeof localStorage !== "undefined" ? localStorage.getItem(MARKS_RESET_KEY) : null;
+      if (keyAfter !== keyBefore || resetAfter !== resetBefore || this.api?.quest?.name !== quest.name) {
+        return;
+      }
       this._taskGuideTaskId = quest.name;
       this._taskGuideTab = "detailed";
       this.sound?.play?.("uiClick");
       this.showQuest?.();
-      this.showInstructions({ preferredTab: "detailed" });
+      const taskDialog = typeof document !== "undefined" ? document.getElementById("task-dialog") : null;
+      if (!taskDialog || taskDialog.open) {
+        this.showInstructions({ preferredTab: "detailed" });
+      }
       this.status?.(`Detailed guide unlocked (${halfMarks} / ${fullMarks} max marks). Full RPG rewards still apply.`);
     } catch (error) {
       if (unlockBtn) {
@@ -3736,6 +3785,8 @@ class Game {
         unlockBtn.textContent = "Unlock Detailed Guide (-50% Marks)";
       }
       this.status?.(error?.message || "Could not unlock detailed guide. Please try again.");
+    } finally {
+      this._unlockingGuide = false;
     }
   }
 
@@ -3915,6 +3966,11 @@ class Game {
         const [mapId, ...rest] = status.npc.split(":");
         const name = rest.join(":");
         if (mapId && name) this.activeGuideInfo = { mapId, name };
+      }
+      const openTaskDialog = typeof document !== "undefined" ? document.getElementById("task-dialog") : null;
+      if (openTaskDialog?.open && openTaskDialog.dataset?.kind === "task" && this.api?.quest) {
+        this.updateTaskMarksBar?.("task", this.api.quest);
+        this.setTaskGuideTab?.(this._taskGuideTab || "challenge");
       }
     } catch {}
   }
@@ -4456,6 +4512,12 @@ class Game {
       cancelLabel: "Keep Task",
     });
     if (!confirmed) return;
+    const busyAfter = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyAfter) {
+      this._notifyBusyOperation?.(busyAfter);
+      return;
+    }
     const resetTaskBtn = document.getElementById("reset-task");
     const skipTaskBtn = document.getElementById("skip-task");
     const taskDialog = document.getElementById("task-dialog");
@@ -4540,6 +4602,12 @@ class Game {
       cancelLabel: "Keep Task",
     });
     if (!confirmed) return;
+    const busyAfter = this._activeAwsOperation?.()
+      || (this.talking ? "setup" : this._cleaningUp ? "cleanup" : (this.api?.grading || this._gradingActive) ? "grading" : "");
+    if (busyAfter) {
+      this._notifyBusyOperation?.(busyAfter);
+      return;
+    }
     const resetTaskBtn = document.getElementById("reset-task");
     const skipTaskBtn = document.getElementById("skip-task");
     const taskDialog = document.getElementById("task-dialog");
@@ -4617,7 +4685,7 @@ class Game {
       this.status("Press G near a guide to get an AWS task, complete its instructions, then defeat a monster to grade it.");
       return;
     }
-    if (this.api.grading || this._gradingActive) return;
+    if (this.api.grading || this._gradingActive || this.talking || this._cleaningUp || this._activeAwsOperation?.()) return;
     const account = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
     const version = this.progress.version;
     const questLabel = quest.name ? quest.name.split(".").pop().replace(/_/g, " ") : "AWS Mission";
@@ -4794,7 +4862,12 @@ class Game {
       }
     } catch (error) {
       if (account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
-          version !== this.progress.version || this.progressChanging) return;
+          version !== this.progress.version || this.progressChanging) {
+        this.showMissionBanner?.("clear");
+        this.setTabTitle?.("AWS Warrior - V2");
+        this.stopGradingClock?.();
+        return;
+      }
       this.showMissionBanner?.("clear");
       this.setTabTitle?.("AWS Warrior - V2");
       this.setQuestCardState?.(this.api.quest ? "active" : "explore");
@@ -4802,6 +4875,9 @@ class Game {
     } finally {
       this._gradingActive = false;
       this.updateBusyControls?.();
+      if (!this.talking && !this._cleaningUp && !this.api?.grading) {
+        this.stopGradingClock?.();
+      }
     }
   }
 

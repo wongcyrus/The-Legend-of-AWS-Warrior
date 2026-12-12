@@ -13,8 +13,10 @@ from urllib.parse import unquote, urlparse
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
+from common.s3 import refresh_report_url as _shared_refresh_report_url
 from platform_api.aes_crypto import encrypt_string
 
 logger = logging.getLogger(__name__)
@@ -191,8 +193,17 @@ def handle_keygen(
     plan_id = usage_plan_id if usage_plan_id is not None else os.getenv("UsagePlanId", "")
     table_name = lookup_table_name if lookup_table_name is not None else os.getenv("API_KEY_LOOKUP_TABLE", "")
 
-    email = _query(event, "email").strip()
-    supplied_hash = _query(event, "hash")
+    json_body = _parse_json_body(event) if _method(event) == "POST" else None
+    email = (
+        str((json_body or {}).get("email") or "").strip()
+        or _query(event, "email").strip()
+    )
+    supplied_hash = (
+        _header(event, "x-secret-hash").strip()
+        or _header(event, "x-admin-secret").strip()
+        or str((json_body or {}).get("hash") or "").strip()
+        or _query(event, "hash")
+    )
 
     if not expected_secret or not supplied_hash or not hmac.compare_digest(supplied_hash, expected_secret):
         return _json_response(401, "Invalid hash")
@@ -422,6 +433,118 @@ def _handle_aws_account_status(
     )
 
 
+_CRED_QUERY_KEYS = (
+    "aws_access_key",
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+)
+
+
+def _parse_json_body(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    raw_body = event.get("body")
+    if isinstance(raw_body, dict):
+        return raw_body
+    if not raw_body or not isinstance(raw_body, str):
+        return None
+    if event.get("isBase64Encoded"):
+        import base64
+
+        try:
+            raw_body = base64.b64decode(raw_body).decode("utf-8")
+        except Exception:
+            return None
+    try:
+        parsed = json.loads(raw_body)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _put_aws_account_conditional(
+    table: Any,
+    *,
+    table_name: str,
+    item: Dict[str, Any],
+    is_update: bool,
+) -> bool:
+    """Persist AwsAccountTable item with conditional write / atomic account-lock to prevent sharing races."""
+    account_number = str(item["AwsAccountNumber"])
+    email = str(item["User"])
+    ddb_client = getattr(getattr(table, "meta", None), "client", None)
+
+    if is_update:
+        try:
+            table.put_item(
+                Item=item,
+                ConditionExpression="AwsAccountNumber = :acct",
+                ExpressionAttributeValues={":acct": account_number},
+            )
+            return True
+        except TypeError:
+            # Test fakes accepting only Item=...
+            table.put_item(Item=item)
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+
+    lock_item = {
+        "User": f"ACCOUNT#{account_number}",
+        "OwnerEmail": email,
+        "Time": item["Time"],
+    }
+    if ddb_client is not None and hasattr(ddb_client, "transact_write_items"):
+        serializer = TypeSerializer()
+
+        def _ser(d: Dict[str, Any]) -> Dict[str, Any]:
+            return {k: serializer.serialize(v) for k, v in d.items()}
+
+        try:
+            ddb_client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": table_name,
+                            "Item": _ser(lock_item),
+                            "ConditionExpression": "attribute_not_exists(#u) OR OwnerEmail = :email",
+                            "ExpressionAttributeNames": {"#u": "User"},
+                            "ExpressionAttributeValues": {":email": serializer.serialize(email)},
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": table_name,
+                            "Item": _ser(item),
+                            "ConditionExpression": "attribute_not_exists(#u)",
+                            "ExpressionAttributeNames": {"#u": "User"},
+                        }
+                    },
+                ]
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                return False
+            raise
+
+    try:
+        table.put_item(
+            Item=item,
+            ConditionExpression="attribute_not_exists(#u)",
+            ExpressionAttributeNames={"#u": "User"},
+        )
+        return True
+    except TypeError:
+        table.put_item(Item=item)
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
 def handle_aws_account(
     event: Dict[str, Any],
     *,
@@ -431,32 +554,53 @@ def handle_aws_account(
     aws_account_table_name: Optional[str] = None,
     lookup_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """GET /awsaccount -> verify student STS credentials, bind AwsAccountTable, or report status."""
-    api_key = _header(event, "x-api-key")
-    if not api_key:
+    """GET /awsaccount?action=status | POST /awsaccount -> inspect status or bind AwsAccountTable via JSON body."""
+    method = _method(event)
+    if method == "OPTIONS":
         return _json_response(200, "Options request")
 
-    if _query(event, "action").strip().lower() == "status":
-        return _handle_aws_account_status(
-            api_key=api_key,
-            dynamodb=dynamodb,
-            apigw_client=apigw_client,
-            get_account_number=get_account_number,
-            aws_account_table_name=aws_account_table_name,
-            lookup_table_name=lookup_table_name,
+    qs = event.get("queryStringParameters") or {}
+    if method == "GET" and any(str(qs.get(k) or "").strip() for k in _CRED_QUERY_KEYS):
+        return _json_response(
+            400,
+            "AWS credentials must be submitted via POST with a JSON body, not in URL query parameters.",
         )
 
-    access_key = _query(event, "aws_access_key")
-    secret_key = _query(event, "aws_secret_access_key")
-    session_token = _query(event, "aws_session_token")
-    if not access_key or not secret_key or not session_token:
-        return _json_response(200, "Invalid request")
+    api_key = _header(event, "x-api-key")
+    if not api_key:
+        return _json_response(401, "Invalid API key")
 
-    sts_fn = get_account_number or _default_get_aws_account_number
-    try:
-        account_number = sts_fn(access_key, secret_key, session_token)
-    except ClientError:
-        return _json_response(200, "The AWS credentials are expired")
+    if method == "GET":
+        if _query(event, "action").strip().lower() == "status":
+            return _handle_aws_account_status(
+                api_key=api_key,
+                dynamodb=dynamodb,
+                apigw_client=apigw_client,
+                get_account_number=get_account_number,
+                aws_account_table_name=aws_account_table_name,
+                lookup_table_name=lookup_table_name,
+            )
+        return _json_response(
+            400,
+            "Use GET /awsaccount?action=status to check status or POST /awsaccount with a JSON body to save credentials.",
+        )
+
+    if method != "POST":
+        return _json_response(
+            405,
+            "Use GET (?action=status) or POST to manage AWS credentials.",
+            extra_headers={"Allow": "GET, POST, OPTIONS"},
+        )
+
+    body = _parse_json_body(event)
+    if body is None:
+        return _json_response(400, "Invalid JSON body")
+
+    access_key = str(body.get("aws_access_key") or body.get("aws_access_key_id") or "").strip()
+    secret_key = str(body.get("aws_secret_access_key") or "").strip()
+    session_token = str(body.get("aws_session_token") or "").strip()
+    if not access_key or not secret_key or not session_token:
+        return _json_response(400, "Invalid request")
 
     email = _resolve_email_from_api_key(
         api_key,
@@ -466,6 +610,12 @@ def handle_aws_account(
     )
     if not email:
         return _json_response(401, "Invalid API key")
+
+    sts_fn = get_account_number or _default_get_aws_account_number
+    try:
+        account_number = sts_fn(access_key, secret_key, session_token)
+    except ClientError:
+        return _json_response(200, "The AWS credentials are expired")
 
     if not _is_valid_email(email):
         status_text = "invalid api key"
@@ -480,38 +630,36 @@ def handle_aws_account(
             IndexName="AwsAccountNumberIndex",
             KeyConditionExpression=Key("AwsAccountNumber").eq(account_number),
         )
-        gsi_count = len(gsi_resp.get("Items") or [])
+        gsi_items = gsi_resp.get("Items") or []
+        other_owner_in_gsi = any(str(it.get("User") or "") != email for it in gsi_items)
+        lock_item = (table.get_item(Key={"User": f"ACCOUNT#{account_number}"}) or {}).get("Item")
+        other_owner_in_lock = bool(lock_item and str(lock_item.get("OwnerEmail") or "") != email)
+
+        new_item = {
+            "User": email,
+            "AwsAccountNumber": account_number,
+            "AccessKeyId": access_key,
+            "SecretAccessKey": secret_key,
+            "SessionToken": session_token,
+            "Time": now_stamp,
+        }
 
         if user_item and "AwsAccountNumber" in user_item:
             existing_acct = str(user_item.get("AwsAccountNumber") or "")
             if existing_acct == account_number:
-                table.put_item(
-                    Item={
-                        "User": email,
-                        "AwsAccountNumber": account_number,
-                        "AccessKeyId": access_key,
-                        "SecretAccessKey": secret_key,
-                        "SessionToken": session_token,
-                        "Time": now_stamp,
-                    }
+                ok = _put_aws_account_conditional(
+                    table, table_name=table_name, item=new_item, is_update=True
                 )
-                status_text = "updated your key"
+                status_text = "updated your key" if ok else "not allowed change aws account"
             else:
                 status_text = "not allowed change aws account"
-        elif gsi_count != 0:
+        elif other_owner_in_gsi or other_owner_in_lock:
             status_text = "not allowed to share aws account"
         elif not user_item:
-            table.put_item(
-                Item={
-                    "User": email,
-                    "AwsAccountNumber": account_number,
-                    "AccessKeyId": access_key,
-                    "SecretAccessKey": secret_key,
-                    "SessionToken": session_token,
-                    "Time": now_stamp,
-                }
+            ok = _put_aws_account_conditional(
+                table, table_name=table_name, item=new_item, is_update=False
             )
-            status_text = "newly registered"
+            status_text = "newly registered" if ok else "not allowed to share aws account"
         else:
             status_text = "not registered"
 
@@ -526,39 +674,12 @@ def _refresh_report_url(
     expires_in_seconds: int = 3600,
 ) -> str:
     """Re-sign TestResultBucket URLs on demand so report links stay valid past Lambda STS expiry."""
-    raw = str(raw_url or "").strip()
-    if not raw:
-        return ""
-    target_bucket = (bucket_name if bucket_name is not None else os.getenv("TEST_RESULT_BUCKET", "")).strip()
-    if not target_bucket:
-        return raw
-
-    key = ""
-    parsed = urlparse(raw)
-    if parsed.scheme == "s3" and parsed.netloc == target_bucket:
-        key = unquote(parsed.path.lstrip("/"))
-    elif parsed.scheme == "https" and parsed.netloc:
-        host = parsed.netloc.lower()
-        path = parsed.path.lstrip("/")
-        if host.startswith(f"{target_bucket.lower()}.s3") and host.endswith(".amazonaws.com"):
-            key = unquote(path)
-        elif host.startswith("s3") and host.endswith(".amazonaws.com") and path.startswith(f"{target_bucket}/"):
-            key = unquote(path[len(target_bucket) + 1 :])
-
-    if not key:
-        return raw
-    try:
-        client = s3_client or boto3.client("s3")
-        return str(
-            client.generate_presigned_url(
-                "get_object",
-                Params={"Bucket": target_bucket, "Key": key},
-                ExpiresIn=expires_in_seconds,
-            )
-        )
-    except Exception as exc:
-        logger.warning("Failed to re-sign report URL for key %s: %s", key, exc)
-        return raw
+    return _shared_refresh_report_url(
+        raw_url,
+        s3_client=s3_client,
+        bucket_name=bucket_name,
+        expires_in_seconds=expires_in_seconds,
+    )
 
 
 def handle_get_passed_test(
@@ -616,8 +737,16 @@ def handle_get_passed_test(
                     s3_client=s3_client,
                     bucket_name=report_bucket_name,
                 ),
-                "jsonResultUrl": str(item.get("JsonResultUrl") or ""),
-                "xmlResultUrl": str(item.get("XmlResultUrl") or ""),
+                "jsonResultUrl": _refresh_report_url(
+                    item.get("JsonResultUrl"),
+                    s3_client=s3_client,
+                    bucket_name=report_bucket_name,
+                ),
+                "xmlResultUrl": _refresh_report_url(
+                    item.get("XmlResultUrl"),
+                    s3_client=s3_client,
+                    bucket_name=report_bucket_name,
+                ),
             }
         )
     records.sort(key=lambda r: r["test"])
@@ -669,8 +798,16 @@ def handle_get_last_failed_test(
             s3_client=s3_client,
             bucket_name=report_bucket_name,
         ),
-        "jsonResultUrl": str(first.get("JsonResultUrl") or ""),
-        "xmlResultUrl": str(first.get("XmlResultUrl") or ""),
+        "jsonResultUrl": _refresh_report_url(
+            first.get("JsonResultUrl"),
+            s3_client=s3_client,
+            bucket_name=report_bucket_name,
+        ),
+        "xmlResultUrl": _refresh_report_url(
+            first.get("XmlResultUrl"),
+            s3_client=s3_client,
+            bucket_name=report_bucket_name,
+        ),
     }
     return _json_response(200, record)
 
@@ -700,6 +837,95 @@ def _delete_user_records(
         kwargs["ExclusiveStartKey"] = last_key
 
 
+def _reset_task_state_preserving_hints_and_reset_count(
+    ddb: Any,
+    table_name: str,
+    *,
+    email: str,
+) -> None:
+    """Reset student TaskState rows without deleting permanent HINT_USED#* records or losing reset_count."""
+    table = ddb.Table(table_name)
+    all_items: List[Dict[str, Any]] = []
+    kwargs: Dict[str, Any] = {
+        "KeyConditionExpression": Key("email").eq(email),
+        "ConsistentRead": True,
+        "Limit": 100,
+    }
+    while True:
+        page = table.query(**kwargs)
+        all_items.extend(page.get("Items") or [])
+        last_key = page.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        kwargs["ExclusiveStartKey"] = last_key
+
+    hint_timestamps: Dict[str, str] = {}
+    for item in all_items:
+        sk = str(item.get("gameTask") or "")
+        if sk.startswith("HINT_USED#"):
+            # Map "game#task_id" -> unlocked_at timestamp.
+            game_task = sk[len("HINT_USED#") :]
+            hint_timestamps[game_task] = str(
+                item.get("unlocked_at") or datetime.now(timezone.utc).isoformat()
+            )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for item in all_items:
+        sk = str(item.get("gameTask") or "")
+        if not sk or sk.startswith("HINT_USED#"):
+            continue
+        if "#" in sk:
+            game_part, task_part = sk.split("#", 1)
+        else:
+            game_part = str(item.get("game") or "")
+            task_part = str(item.get("task_id") or "")
+        game = str(item.get("game") or game_part)
+        task_id = str(item.get("task_id") or task_part)
+        prev_reset = _to_int(item.get("reset_count"), 0)
+        hint_ts = hint_timestamps.get(sk) or (
+            str(item.get("detailed_instruction_unlocked_at") or "")
+            if item.get("detailed_instruction_unlocked")
+            else ""
+        )
+        was_unlocked = bool(hint_ts or item.get("detailed_instruction_unlocked"))
+        # Backfill permanent HINT_USED# tombstone if task had unlocked flag without tombstone.
+        if was_unlocked and sk not in hint_timestamps and game and task_id:
+            ts = hint_ts or now_iso
+            table.put_item(
+                Item={
+                    "email": email,
+                    "gameTask": f"HINT_USED#{game}#{task_id}",
+                    "record_type": "HINT_USED",
+                    "game": game,
+                    "task_id": task_id,
+                    "unlocked_at": ts,
+                }
+            )
+            hint_ts = ts
+        table.put_item(
+            Item={
+                "email": email,
+                "gameTask": sk,
+                "game": game,
+                "task_id": task_id,
+                "npc": "warrior",
+                "mode": str(item.get("mode") or "exercise"),
+                "status": "not_started",
+                "current_phase_id": None,
+                "phase_states": {},
+                "session_data": {},
+                "total_points": 0,
+                "skipped": False,
+                "reset_count": prev_reset + 1,
+                "detailed_instruction_unlocked": was_unlocked,
+                "detailed_instruction_unlocked_at": hint_ts or None,
+                "created_at": str(item.get("created_at") or now_iso),
+                "updated_at": now_iso,
+                "completed_at": None,
+            }
+        )
+
+
 def handle_reset_marks(
     event: Dict[str, Any],
     *,
@@ -710,7 +936,7 @@ def handle_reset_marks(
     task_state_table_name: Optional[str] = None,
     lookup_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """POST /resetmarks -> clear PassedTestTable, FailedTestTable, and TaskStateTable for student."""
+    """POST /resetmarks -> clear PassedTestTable & FailedTestTable; reset TaskState preserving HINT_USED# & reset_count."""
     method = _method(event)
     if method == "OPTIONS":
         return _json_response(200, "Options request")
@@ -745,7 +971,7 @@ def handle_reset_marks(
         _delete_user_records(ddb, passed_tbl, partition_key="User", sort_key="Test", email=email)
         _delete_user_records(ddb, failed_tbl, partition_key="User", sort_key="TestTime", email=email)
         if task_tbl:
-            _delete_user_records(ddb, task_tbl, partition_key="email", sort_key="gameTask", email=email)
+            _reset_task_state_preserving_hints_and_reset_count(ddb, task_tbl, email=email)
 
         return _json_response(200, {"isSuccess": True})
     except Exception as exc:

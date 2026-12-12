@@ -1,0 +1,428 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from '../v2/api.js';
+import {
+  clearAllQuestStorage,
+  saveAwsCredentials,
+  SOURCE_STORAGE_KEY,
+} from '../v2/account-api.js';
+import { renderMarkdown } from '../v2/markdown.js';
+
+function memStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    get length() { return map.size; },
+    key: i => Array.from(map.keys())[i] ?? null,
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+    clear: () => map.clear(),
+  };
+}
+
+function makeEl(id = '', extra = {}) {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  return {
+    id,
+    hidden: false,
+    disabled: false,
+    open: false,
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    scrollTop: 0,
+    dataset: {},
+    children,
+    options: [],
+    classList: {
+      add: (...cs) => cs.forEach(c => classes.add(c)),
+      remove: (...cs) => cs.forEach(c => classes.delete(c)),
+      toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+      contains: c => classes.has(c),
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: k => attrs.get(k) ?? null,
+    removeAttribute: k => attrs.delete(k),
+    appendChild: c => { children.push(c); return c; },
+    append: (...cs) => children.push(...cs),
+    replaceChildren: (...cs) => { children.length = 0; children.push(...cs); },
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) return;
+      listeners.set(ev, listeners.get(ev).filter(f => f !== fn));
+    },
+    emit: (ev, payload = {}) => {
+      for (const fn of [...(listeners.get(ev) || [])]) fn(payload);
+    },
+    listenerCount: ev => (listeners.get(ev) || []).length,
+    showModal() { this.open = true; },
+    close() { this.open = false; this.emit('close'); },
+    focus() {},
+    ...extra,
+  };
+}
+
+function loadGameClass(sandboxOverrides = {}) {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  return runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    QUEST_KEY,
+    MARKS_RESET_KEY,
+    SOURCE_STORAGE_KEY,
+    clearAllQuestStorage,
+    renderMarkdown,
+    URL,
+    Event: class {},
+    window: { dispatchEvent() {} },
+    ...sandboxOverrides,
+  });
+}
+
+test('#153-1: saveAwsCredentials sends POST JSON body without query params', async () => {
+  let captured = null;
+  const res = await saveAwsCredentials({
+    baseUrl: 'https://example.invalid/Prod/',
+    apiKey: 'secret-student-key',
+    rawCredentials: '[default]\naws_access_key_id=AKIAEXAMPLE\naws_secret_access_key=SECRETEXAMPLE\naws_session_token=TOKENEXAMPLE',
+    fetcher: async (url, init) => {
+      captured = { url: String(url), init };
+      return { ok: true, status: 200, json: async () => ({ message: 'ok' }) };
+    },
+  });
+  assert.deepEqual(res, { message: 'ok' });
+  const u = new URL(captured.url);
+  assert.equal(u.pathname, '/Prod/awsaccount');
+  assert.equal(u.search, '');
+  assert.equal(captured.init.method, 'POST');
+  assert.equal(captured.init.headers['Content-Type'], 'application/json');
+  assert.equal(captured.init.headers['x-api-key'], 'secret-student-key');
+  assert.deepEqual(JSON.parse(captured.init.body), {
+    aws_access_key: 'AKIAEXAMPLE',
+    aws_secret_access_key: 'SECRETEXAMPLE',
+    aws_session_token: 'TOKENEXAMPLE',
+  });
+});
+
+test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
+  const tag = '20261212-review-fixes-1';
+  const filesAndExpected = [
+    ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
+    ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
+    ['../tasks.html', [`v2/style.css?v=${tag}`, `v2/tasks-page.js?v=${tag}`]],
+    ['../v2/main.js', [`./api.js?v=${tag}`, `./account-api.js?v=${tag}`, `./markdown.js?v=${tag}`]],
+    ['../v2/marks-page.js', [`./account-api.js?v=${tag}`]],
+    ['../v2/tasks-page.js', [`./api.js?v=${tag}`, `./markdown.js?v=${tag}`, `./account-api.js?v=${tag}`]],
+  ];
+  for (const [rel, needles] of filesAndExpected) {
+    const content = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    for (const needle of needles) {
+      assert.ok(content.includes(needle), `${rel} missing updated cache-busting import ${needle}`);
+    }
+  }
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /aws-warrior-assets-v20261212-2/);
+  assert.match(sw, /cache:\s*"reload"/);
+});
+
+test('#153-3: switching API key in submitKeyDialog clears per-pack quest storage and closes WS socket', async () => {
+  const local = memStorage({ api_key: 'student-a-key', [SOURCE_STORAGE_KEY]: 'game01' });
+  const sess = memStorage({
+    [QUEST_KEY]: '{"name":"legacy"}',
+    [`${QUEST_KEY}:python:game01`]: '{"name":"101_cw","lastLogUrl":"https://s3.example/a.html"}',
+    [`${QUEST_KEY}:python:sample`]: '{"name":"001_sqs"}',
+  });
+  const els = new Map([
+    ['key-dialog', makeEl('key-dialog', { open: true })],
+    ['api-key', makeEl('api-key', { value: 'student-b-key' })],
+    ['aws-credentials', makeEl('aws-credentials', { value: '' })],
+    ['aws-credentials-status', makeEl('aws-credentials-status')],
+    ['save-key-submit', makeEl('save-key-submit')],
+    ['grader-mode-picker', makeEl('grader-mode-picker', { hidden: false })],
+    ['grader-source', makeEl('grader-source', { value: '', options: [{ value: 'game01' }] })],
+    ['conversation-button', makeEl('conversation-button')],
+    ['task-dialog', makeEl('task-dialog', { open: true })],
+  ]);
+  const doc = { getElementById: id => els.get(id) || null };
+  const Game = loadGameClass({ localStorage: local, sessionStorage: sess, document: doc });
+  let closedSocket = false;
+  const game = Object.create(Game.prototype);
+  game.api = {
+    baseUrl: 'https://example.invalid/Prod/',
+    closeSocket() { closedSocket = true; },
+  };
+  game.lastGradeOutcome = { isSuccess: false };
+  game.activeGuideInfo = { mapId: 'village', name: 'Elder' };
+  game.failedTaskId = '101_cw';
+  game.refreshVoiceWallet = () => {};
+  game.updateKeyButtonState = () => {};
+  game.syncProgress = () => {};
+  game.showQuest = () => {};
+  game.status = () => {};
+  game.checkAwsCredentialStatus = () => {};
+  game.updateLastResultPill = () => {};
+
+  await game.submitKeyDialog({ preventDefault() {} });
+  assert.equal(sess.getItem(QUEST_KEY), null);
+  assert.equal(sess.getItem(`${QUEST_KEY}:python:game01`), null);
+  assert.equal(sess.getItem(`${QUEST_KEY}:python:sample`), null);
+  assert.equal(closedSocket, true);
+  assert.equal(game.lastGradeOutcome, null);
+  assert.equal(game.activeGuideInfo, null);
+  assert.equal(game.failedTaskId, '');
+});
+
+test('#153-4: GameApi deduplicates _ensureSocket, cleans timeout socket, and isolates concurrent WS commands', async () => {
+  let created = [];
+  class FakeWs {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.closed = false;
+      this.sent = [];
+      this.listeners = { open: [], message: [], error: [], close: [] };
+      created.push(this);
+    }
+    addEventListener(ev, fn) { this.listeners[ev].push(fn); }
+    removeEventListener(ev, fn) { this.listeners[ev] = this.listeners[ev].filter(f => f !== fn); }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() { this.closed = true; }
+    emit(ev, payload = {}) { for (const fn of [...this.listeners[ev]]) fn(payload); }
+  }
+  const keys = memStorage({ api_key: 'test-key-123' });
+  const api = new GameApi({
+    baseUrl: 'https://example.invalid/Prod/',
+    wsUrl: 'wss://example.invalid/ws',
+    game: 'game01',
+    storage: memStorage(),
+    keys,
+    WebSocketCtor: FakeWs,
+  });
+
+  // 1. Concurrent _ensureSocket calls share 1 socket
+  const c1 = api._ensureSocket(5000);
+  const c2 = api._ensureSocket(5000);
+  assert.equal(created.length, 1);
+  created[0].readyState = 1;
+  created[0].emit('open');
+  const [s1, s2] = await Promise.all([c1, c2]);
+  assert.equal(s1, s2);
+
+  // 2. Concurrent sendWsCommand: ERROR for req2 must NOT reject req1; request_id-less frames ignored while >1 pending
+  const p1 = api.sendWsCommand({ action: 'talk', intent: 'grade' }, { timeoutMs: 5000 });
+  const p2 = api.sendWsCommand({ action: 'unlock_instruction' }, { timeoutMs: 5000 });
+  await Promise.resolve();
+  const [f1, f2] = s1.sent;
+  // Uncorrelated ERROR frame with >1 pending must be ignored
+  s1.emit('message', { data: JSON.stringify({ status: 'ERROR', message: 'ambiguous' }) });
+  // Targeted ERROR for p2 rejects ONLY p2
+  s1.emit('message', { data: JSON.stringify({ status: 'ERROR', request_id: f2.requestId, message: 'unlock denied' }) });
+  await assert.rejects(p2, /unlock denied/);
+  // p1 still resolves cleanly on its own request_id
+  s1.emit('message', { data: JSON.stringify({ type: 'game_status', request_id: f1.requestId, data: { status: 'COMPLETED' } }) });
+  assert.deepEqual(await p1, { status: 'COMPLETED' });
+
+  // 3. Timed-out _ensureSocket closes & cleans up and never clobbers a replacement socket
+  api.closeSocket();
+  created = [];
+  await assert.rejects(api._ensureSocket(20), /timed out/);
+  const timedOutSock = created[0];
+  assert.equal(timedOutSock.closed, true);
+  assert.equal(timedOutSock.listeners.close.length, 0);
+  assert.equal(api.socket, null);
+  const c3 = api._ensureSocket(5000);
+  const freshSock = created[1];
+  freshSock.readyState = 1;
+  freshSock.emit('open');
+  assert.equal(await c3, freshSock);
+  timedOutSock.emit('close');
+  assert.equal(api.socket, freshSock);
+});
+
+test('#153-5: grade() blocked during cleanup/setup; unlockDetailedGuide() & resetTask()/skipTask() enforce busy & stale guards', async () => {
+  const local = memStorage({ api_key: 'k1' });
+  const doc = { getElementById: () => null };
+  const Game = loadGameClass({ localStorage: local, document: doc });
+
+  // A. grade() blocked while _cleaningUp or talking
+  let gradeCalls = 0;
+  const g = Object.create(Game.prototype);
+  g.api = {
+    quest: { name: '101_cw', filter: 'stateful:game01:101_cw' },
+    grading: null,
+    gradeQuest: async () => { gradeCalls++; return { isSuccess: true }; },
+  };
+  g.progress = { version: 1 };
+  g.status = () => {};
+  g._cleaningUp = true;
+  await g.grade({});
+  assert.equal(gradeCalls, 0);
+  g._cleaningUp = false;
+  g.talking = true;
+  await g.grade({});
+  assert.equal(gradeCalls, 0);
+
+  // B. unlockDetailedGuide() blocks when busy, blocks re-entry, and aborts if quest changed mid-flight
+  const quest = { name: '101_cw', hasDetailedInstruction: true, detailedInstructionUnlocked: false, fullMarks: 20 };
+  let unlockCalls = 0;
+  let showInstructionsCalls = 0;
+  let resolveConfirm;
+  const g2 = Object.create(Game.prototype);
+  g2.api = {
+    quest,
+    unlockDetailedInstruction: async () => {
+      unlockCalls++;
+      // Simulate quest completing/changing before unlock resolves
+      g2.api.quest = null;
+      return { quest: null };
+    },
+  };
+  g2.status = () => {};
+  g2.showQuest = () => {};
+  g2.showInstructions = () => { showInstructionsCalls++; };
+  g2._notifyBusyOperation = () => {};
+  g2._gradingActive = true;
+  await g2.unlockDetailedGuide();
+  assert.equal(unlockCalls, 0);
+
+  g2._gradingActive = false;
+  g2.confirmPlayerAction = () => new Promise(r => { resolveConfirm = r; });
+  const u1 = g2.unlockDetailedGuide();
+  const u2 = g2.unlockDetailedGuide(); // re-entrant click ignored
+  resolveConfirm(true);
+  await Promise.all([u1, u2]);
+  assert.equal(unlockCalls, 1);
+  assert.equal(showInstructionsCalls, 0); // aborted because quest became null
+
+  // C. resetTask() re-checks busy state after confirm
+  let resetCalls = 0;
+  const g3 = Object.create(Game.prototype);
+  g3.api = {
+    quest: { name: '101_cw' },
+    resetQuest: async () => { resetCalls++; return {}; },
+  };
+  g3._notifyBusyOperation = () => {};
+  g3.confirmPlayerAction = async () => {
+    g3._gradingActive = true; // grading started while confirm dialog was open
+    return true;
+  };
+  await g3.resetTask();
+  assert.equal(resetCalls, 0);
+});
+
+test('#153-6: tasks.html and tasks-page.js expose Challenge/Guide unlock UI and keep failed setup as not_started', () => {
+  const html = readFileSync(new URL('../tasks.html', import.meta.url), 'utf8');
+  assert.match(html, /id="tasks-marks-bar"/);
+  assert.match(html, /id="tasks-unlock-guide-btn"/);
+  assert.match(html, /id="tasks-tab-challenge"/);
+  assert.match(html, /id="tasks-tab-detailed"/);
+
+  const src = readFileSync(new URL('../v2/tasks-page.js', import.meta.url), 'utf8');
+  assert.match(src, /unlockDetailedInstruction/);
+  assert.match(src, /setupFailed\s*\?\s*"not_started"\s*:\s*"in_progress"/);
+});
+
+test('#153-7: grade() clears banner, tab title, and grading timer when account changes mid-grade and rejects', async () => {
+  const local = memStorage({ api_key: 'acct-a' });
+  const doc = { title: '⏳ Checking... | AWS Warrior - V2', getElementById: () => null };
+  const Game = loadGameClass({ localStorage: local, document: doc });
+  let bannerCleared = false;
+  let clockStopped = false;
+  const g = Object.create(Game.prototype);
+  g.api = {
+    quest: { name: '101_cw', filter: 'stateful:game01:101_cw' },
+    grading: null,
+    gradeQuest: async () => {
+      local.setItem('api_key', 'acct-b');
+      throw new Error('Your marks were reset');
+    },
+  };
+  g.progress = { version: 1 };
+  g.status = () => {};
+  g.setQuestCardState = () => {};
+  g.showMissionBanner = tone => { if (tone === 'clear') bannerCleared = true; };
+  g.stopGradingClock = () => { clockStopped = true; };
+  g.updateBusyControls = () => {};
+
+  await g.grade({});
+  assert.equal(bannerCleared, true);
+  assert.equal(clockStopped, true);
+  assert.equal(doc.title, 'AWS Warrior - V2');
+});
+
+test('#153-8: re-entrant confirmPlayerAction returns false without clobbering open dialog or double-resolving', async () => {
+  const dialog = makeEl('confirm-dialog');
+  const okBtn = makeEl('confirm-dialog-ok');
+  const cancelBtn = makeEl('confirm-dialog-cancel');
+  const titleEl = makeEl('confirm-dialog-title');
+  const els = new Map([
+    ['confirm-dialog', dialog],
+    ['confirm-dialog-ok', okBtn],
+    ['confirm-dialog-cancel', cancelBtn],
+    ['confirm-dialog-title', titleEl],
+    ['confirm-dialog-eyebrow', makeEl('confirm-dialog-eyebrow')],
+    ['confirm-dialog-message', makeEl('confirm-dialog-message')],
+    ['confirm-dialog-guard', makeEl('confirm-dialog-guard')],
+    ['confirm-dialog-input-label', makeEl('confirm-dialog-input-label')],
+    ['confirm-dialog-input', makeEl('confirm-dialog-input')],
+  ]);
+  const doc = { getElementById: id => els.get(id) || null };
+  const Game = loadGameClass({ document: doc });
+  const g = Object.create(Game.prototype);
+
+  const p1 = g.confirmPlayerAction({ title: 'First Prompt' });
+  assert.equal(dialog.open, true);
+  assert.equal(okBtn.listenerCount('click'), 1);
+
+  const p2 = g.confirmPlayerAction({ title: 'Second Clobber Attempt' });
+  assert.equal(await p2, false);
+  assert.equal(titleEl.textContent, 'First Prompt');
+  assert.equal(okBtn.listenerCount('click'), 1);
+
+  okBtn.emit('click');
+  assert.equal(await p1, true);
+  assert.equal(okBtn.listenerCount('click'), 0);
+});
+
+test('#153-9: renderMarkdown preserves underscores/asterisks in URLs and blocks backtick href breakout', () => {
+  const uHtml = renderMarkdown('[docs](https://example.com/a/__init__/b)');
+  assert.equal(
+    uHtml,
+    '<p><a href="https://example.com/a/__init__/b" target="_blank" rel="noopener noreferrer">docs</a></p>',
+  );
+
+  const bHtml = renderMarkdown('[click](https://example.com/`abcd`/onmouseover=alert(1))');
+  assert.doesNotMatch(bHtml, /<a\b/);
+  assert.doesNotMatch(bHtml, /onmouseover=/);
+});
+
+test('#153-10: sw.js catches post-timeout network rejection and syncServerGuideStatus refreshes open task-dialog', async () => {
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /networkPromise\.catch\(\(\)\s*=>\s*\{\}\)/);
+
+  const local = memStorage({ api_key: 'k1' });
+  const openDialog = makeEl('task-dialog', { open: true, dataset: { kind: 'task' } });
+  const doc = { getElementById: id => (id === 'task-dialog' ? openDialog : null) };
+  const Game = loadGameClass({ localStorage: local, document: doc });
+  let marksBarCalls = 0;
+  let guideTabCalls = 0;
+  const g = Object.create(Game.prototype);
+  g.api = {
+    quest: { name: '101_cw', detailedInstructionUnlocked: true },
+    fetchStatus: async () => ({ status: 'IN_PROGRESS', taskId: '101_cw', visitedNpcs: [] }),
+  };
+  g.showQuest = () => {};
+  g.updateTaskMarksBar = () => { marksBarCalls++; };
+  g.setTaskGuideTab = () => { guideTabCalls++; };
+
+  await g.syncServerGuideStatus();
+  assert.equal(marksBarCalls, 1);
+  assert.equal(guideTabCalls, 1);
+});

@@ -1,4 +1,5 @@
 """High-level orchestration for starting, running, completing, and resetting stateful tasks."""
+import ast
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
@@ -18,7 +19,7 @@ from common.database.repositories import (
 )
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
-from common.pytest_runner import get_tasks, get_test_base_path, get_tests
+from common.pytest_runner import get_tasks, get_test_base_path, get_tests, validate_identifier
 from common.services.test_runner import TestRunner
 from common.session import generate_session
 from common.state_machine.task_state_machine import TaskStateMachine
@@ -180,8 +181,54 @@ class TaskService:
         )
 
     def get_task_dir(self, game: str, task_id: str) -> Path:
-        get_tests(game, game_source_repo=self.game_source_repo, s3_client=self.s3_client)
-        return Path(get_test_base_path(game)) / game / task_id
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        get_tests(safe_game, game_source_repo=self.game_source_repo, s3_client=self.s3_client)
+        game_root = (Path(get_test_base_path(safe_game)) / safe_game).resolve()
+        task_dir = (game_root / safe_task_id).resolve()
+        if task_dir.parent != game_root:
+            raise ValueError(f"Task directory escapes game root: {task_id!r}")
+        return task_dir
+
+    @staticmethod
+    def _cleanup_has_custom_boto3(task_dir: Path) -> bool:
+        """Return True if test_06_cleanup.py imports/uses boto3 (needs pre/post cleanup beyond bare DeleteStack)."""
+        cleanup_path = task_dir / "test_06_cleanup.py"
+        if not cleanup_path.is_file():
+            return False
+        try:
+            source = cleanup_path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(cleanup_path))
+        except Exception:
+            return False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(a.name == "boto3" or a.name.startswith("boto3.") for a in node.names):
+                    return True
+            elif isinstance(node, ast.ImportFrom):
+                if node.module and (node.module == "boto3" or node.module.startswith("boto3.")):
+                    return True
+        return False
+
+    def reconcile_hint_used(
+        self,
+        *,
+        email: str,
+        game: str,
+        task_id: str,
+        state: Optional[TaskState] = None,
+    ) -> bool:
+        """Authoritatively reconcile HINT_USED# tombstone with TaskState (single source of truth)."""
+        sticky_ts = (
+            self.task_repo.get_hint_used_at(email, game, task_id)
+            if hasattr(self.task_repo, "get_hint_used_at")
+            else None
+        )
+        used = bool(sticky_ts or (state is not None and state.detailed_instruction_unlocked))
+        if used and state is not None and not state.detailed_instruction_unlocked:
+            state.detailed_instruction_unlocked = True
+            state.detailed_instruction_unlocked_at = sticky_ts or state.detailed_instruction_unlocked_at
+        return used
 
     def has_cfn_templates(self, game: str, task_id: str) -> bool:
         try:
@@ -223,13 +270,17 @@ class TaskService:
         creds: StudentAwsCredentials,
         mode: str = "exercise",
     ) -> tuple[TaskState, TaskManifest]:
-        manifest = self.load_manifest(game, task_id)
-        existing = self.task_repo.get(email, game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        manifest = self.load_manifest(safe_game, safe_task_id)
+        existing = self.task_repo.get(email, safe_game, safe_task_id)
         sticky_unlocked_at = (
-            self.task_repo.get_hint_used_at(email, game, task_id)
+            self.task_repo.get_hint_used_at(email, safe_game, safe_task_id)
             if hasattr(self.task_repo, "get_hint_used_at")
             else None
         )
+        if existing and existing.status == TaskStatus.COMPLETED and not existing.skipped:
+            return existing, manifest
         if existing and existing.status == TaskStatus.IN_PROGRESS:
             if sticky_unlocked_at and not existing.detailed_instruction_unlocked:
                 existing.detailed_instruction_unlocked = True
@@ -247,8 +298,8 @@ class TaskService:
         )
         session_data = generate_session(
             email,
-            game,
-            task_id,
+            safe_game,
+            safe_task_id,
             account_id=creds.account_id,
             region=creds.region,
             lab_role_arn=creds.lab_role_arn,
@@ -256,8 +307,8 @@ class TaskService:
         )
         state = TaskState(
             email=email,
-            game=game,
-            task_id=task_id,
+            game=safe_game,
+            task_id=safe_task_id,
             npc=npc,
             mode=mode,
             status=TaskStatus.NOT_STARTED,
@@ -281,21 +332,33 @@ class TaskService:
         task_id: str,
     ) -> tuple[TaskState, TaskManifest]:
         """Server-authoritatively unlock detailed instruction.md (50% max marks, sticky across reset/skip)."""
-        manifest = self.load_manifest(game, task_id)
-        state = self.task_repo.get(email, game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        manifest = self.load_manifest(safe_game, safe_task_id)
+        state = self.task_repo.get(email, safe_game, safe_task_id)
         if not state or state.status == TaskStatus.NOT_STARTED:
             raise ValueError("Start the AWS task first before unlocking the detailed guide.")
+        if state.status == TaskStatus.COMPLETED:
+            if state.skipped:
+                raise ValueError("Re-start this skipped task before unlocking the detailed guide.")
+            raise ValueError("This task is already completed.")
+        if state.status != TaskStatus.IN_PROGRESS:
+            raise ValueError("Start the AWS task first before unlocking the detailed guide.")
+
         if manifest.has_detailed_instruction:
             existing_ts = state.detailed_instruction_unlocked_at
             if not existing_ts and hasattr(self.task_repo, "get_hint_used_at"):
-                existing_ts = self.task_repo.get_hint_used_at(email, game, task_id)
+                existing_ts = self.task_repo.get_hint_used_at(email, safe_game, safe_task_id)
             ts = existing_ts or datetime.now(timezone.utc).isoformat()
             if hasattr(self.task_repo, "mark_hint_used"):
-                self.task_repo.mark_hint_used(email, game, task_id, unlocked_at=ts)
+                ts = self.task_repo.mark_hint_used(email, safe_game, safe_task_id, unlocked_at=ts)
             if not state.detailed_instruction_unlocked or not state.detailed_instruction_unlocked_at:
                 state.detailed_instruction_unlocked = True
                 state.detailed_instruction_unlocked_at = ts
-                self.task_repo.save(state)
+                if hasattr(self.task_repo, "set_detailed_instruction_unlocked"):
+                    self.task_repo.set_detailed_instruction_unlocked(email, safe_game, safe_task_id, ts)
+                else:
+                    self.task_repo.save(state)
         return state, manifest
 
     def record_phase_outcome(
@@ -309,10 +372,13 @@ class TaskService:
         report_url: str = "",
     ) -> Dict[str, Any]:
         """Apply an already-executed phase result (e.g. durable async CFN setup) to TaskState."""
-        manifest = self.load_manifest(game, task_id)
-        state = self.task_repo.get(email, game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        manifest = self.load_manifest(safe_game, safe_task_id)
+        state = self.task_repo.get(email, safe_game, safe_task_id)
         if not state:
-            raise ValueError(f"Task state not found for {game}/{task_id}")
+            raise ValueError(f"Task state not found for {safe_game}/{safe_task_id}")
+        self.reconcile_hint_used(email=email, game=safe_game, task_id=safe_task_id, state=state)
         sm = TaskStateMachine(manifest, state)
         passed, message = sm.execute_phase(phase_id, result_code, report_url)
         self.task_repo.save(state)
@@ -320,7 +386,7 @@ class TaskService:
             try:
                 self.failed_repo.record_failure(
                     email=email,
-                    test_name=stateful_test_key(game, task_id),
+                    test_name=stateful_test_key(safe_game, safe_task_id),
                     log_url=report_url,
                 )
             except Exception as exc:
@@ -343,12 +409,16 @@ class TaskService:
         task_id: str,
         creds: StudentAwsCredentials,
     ) -> Dict[str, Any]:
-        manifest = self.load_manifest(game, task_id)
-        state = self.task_repo.get(email, game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        manifest = self.load_manifest(safe_game, safe_task_id)
+        state = self.task_repo.get(email, safe_game, safe_task_id)
         if not state:
-            raise ValueError(f"Task state not found for {game}/{task_id}")
+            raise ValueError(f"Task state not found for {safe_game}/{safe_task_id}")
         if not state.current_phase_id:
-            raise ValueError(f"Task {game}/{task_id} has no pending phase")
+            raise ValueError(f"Task {safe_game}/{safe_task_id} has no pending phase")
+
+        self.reconcile_hint_used(email=email, game=safe_game, task_id=safe_task_id, state=state)
 
         phase_id = state.current_phase_id
         phase = manifest.get_phase(phase_id)
@@ -362,13 +432,16 @@ class TaskService:
 
         result_code, report_url = self.test_runner.run_phase(
             email=email,
-            game=game,
-            task_id=task_id,
+            game=safe_game,
+            task_id=safe_task_id,
             phase_id=phase_id,
             session_data=state.session_data,
             creds=creds,
             timeout_seconds=phase.timeout_seconds,
         )
+
+        # Re-read HINT_USED# after pytest finishes so a concurrent unlock_instruction is never lost.
+        self.reconcile_hint_used(email=email, game=safe_game, task_id=safe_task_id, state=state)
 
         passed, message = sm.execute_phase(phase_id, result_code, report_url)
         self.task_repo.save(state)
@@ -377,7 +450,7 @@ class TaskService:
             try:
                 self.failed_repo.record_failure(
                     email=email,
-                    test_name=stateful_test_key(game, task_id),
+                    test_name=stateful_test_key(safe_game, safe_task_id),
                     log_url=report_url,
                 )
             except Exception as exc:
@@ -403,7 +476,7 @@ class TaskService:
         manifest: Optional[TaskManifest],
         creds: StudentAwsCredentials,
     ) -> Tuple[bool, str]:
-        """Fire async CFN DeleteStack for modify/debug setup stacks, or run task test_06_cleanup.py for create tasks."""
+        """Run test_06_cleanup.py when create-mode or custom boto3 teardown exists; else async CFN delete."""
         stack_names = [
             str(state.session_data.get(k) or "").strip()
             for k in ("answer_stack_name", "stack_name")
@@ -411,8 +484,17 @@ class TaskService:
         ]
         setup_has_resources = self.has_setup_cfn_resources(game, task_id, state.session_data)
         cleanup_phase = manifest.get_phase("cleanup") if manifest else None
-        use_async_cfn = bool(stack_names) and (
-            setup_has_resources or (not cleanup_phase and self.has_cfn_templates(game, task_id))
+        has_custom_boto3 = False
+        if cleanup_phase:
+            try:
+                has_custom_boto3 = self._cleanup_has_custom_boto3(self.get_task_dir(game, task_id))
+            except Exception:
+                has_custom_boto3 = False
+
+        use_async_cfn = (
+            bool(stack_names)
+            and not has_custom_boto3
+            and (setup_has_resources or (not cleanup_phase and self.has_cfn_templates(game, task_id)))
         )
         phase_state = state.get_or_create_phase_state("cleanup")
 
@@ -444,18 +526,32 @@ class TaskService:
                 phase_id="cleanup",
                 session_data=state.session_data,
                 creds=creds,
-                timeout_seconds=min(cleanup_phase.timeout_seconds, 90),
+                timeout_seconds=min(cleanup_phase.timeout_seconds, 180),
             )
         except Exception as exc:
             logger.warning("Cleanup runner raised for %s/%s: %s", game, task_id, exc)
+            fallback_note = ""
+            if stack_names:
+                try:
+                    fb = fire_delete_stacks_async(creds, stack_names, cfn_client=self.cfn_client)
+                    fallback_note = f" {fb.get('note', '')}".rstrip()
+                except Exception:
+                    pass
             phase_state.mark_failed("CLEANUP_ERROR", "", count_attempts=False)
-            return False, f"Cleanup encountered an error ({exc})."
+            return False, f"Cleanup encountered an error ({exc}).{fallback_note}"
 
         if result_code in (TestResult.OK, TestResult.NO_TESTS_COLLECTED):
             phase_state.mark_passed("", 0)
             return True, ""
+        fallback_note = ""
+        if stack_names:
+            try:
+                fb = fire_delete_stacks_async(creds, stack_names, cfn_client=self.cfn_client)
+                fallback_note = f" {fb.get('note', '')}".rstrip()
+            except Exception:
+                pass
         phase_state.mark_failed(result_code.name, "", count_attempts=False)
-        return False, f"Cleanup finished with {result_code.name}."
+        return False, f"Cleanup finished with {result_code.name}.{fallback_note}"
 
     def complete_task(
         self,
@@ -483,15 +579,26 @@ class TaskService:
             logger.warning("Non-fatal cleanup failure during complete_task(%s/%s): %s", game, task_id, exc)
             cleanup_note = f"Cleanup skipped due to error: {exc}."
 
+        # Reconcile HINT_USED# before finalizing marks so concurrent unlocks always halve marks.
+        self.reconcile_hint_used(email=email, game=game, task_id=task_id, state=state)
+        full_marks = int(manifest.marks or manifest.total_possible_points or 20)
+        hint_used = bool(state.detailed_instruction_unlocked and manifest.has_detailed_instruction)
+        max_allowed_marks = manifest.effective_marks(detailed_instruction_unlocked=hint_used)
+        if state.total_points and state.total_points > max_allowed_marks:
+            state.total_points = max_allowed_marks
+            chk = state.get_phase_state("check")
+            if chk and chk.points_earned > max_allowed_marks:
+                chk.points_earned = max_allowed_marks
+
         sm = TaskStateMachine(manifest, state)
         ok, err = sm.complete_task()
         if not ok:
             raise ValueError(err or "Cannot complete task")
         self.task_repo.save(state)
 
-        full_marks = int(manifest.marks or manifest.total_possible_points or 20)
-        hint_used = bool(state.detailed_instruction_unlocked and manifest.has_detailed_instruction)
-        marks = int(state.total_points or manifest.effective_marks(detailed_instruction_unlocked=hint_used))
+        marks = int(state.total_points or max_allowed_marks)
+        if hint_used and marks > max_allowed_marks:
+            marks = max_allowed_marks
         try:
             self.passed_repo.record_pass_once(
                 email=email,
@@ -534,39 +641,41 @@ class TaskService:
         task_id: str,
         creds: Optional[StudentAwsCredentials] = None,
     ) -> Tuple[TaskState, str]:
-        state = self.task_repo.get(email, game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        state = self.task_repo.get(email, safe_game, safe_task_id)
         cleanup_note = ""
         if state and creds is not None and state.status == TaskStatus.IN_PROGRESS:
             try:
                 manifest = None
                 try:
-                    manifest = self.load_manifest(game, task_id)
+                    manifest = self.load_manifest(safe_game, safe_task_id)
                 except Exception as exc:
-                    logger.warning("Could not load manifest during skip for %s/%s: %s", game, task_id, exc)
+                    logger.warning("Could not load manifest during skip for %s/%s: %s", safe_game, safe_task_id, exc)
                 _, cleanup_note = self.run_cleanup(
                     email=email,
-                    game=game,
-                    task_id=task_id,
+                    game=safe_game,
+                    task_id=safe_task_id,
                     state=state,
                     manifest=manifest,
                     creds=creds,
                 )
             except Exception as exc:
-                logger.warning("Cleanup during skip failed for %s/%s: %s", game, task_id, exc)
+                logger.warning("Cleanup during skip failed for %s/%s: %s", safe_game, safe_task_id, exc)
                 cleanup_note = f"Cleanup could not be triggered ({exc})."
 
         if not state:
             state = TaskState(
                 email=email,
-                game=game,
-                task_id=task_id,
+                game=safe_game,
+                task_id=safe_task_id,
                 npc="warrior",
                 status=TaskStatus.IN_PROGRESS,
                 current_phase_id=None,
             )
         if state.detailed_instruction_unlocked and hasattr(self.task_repo, "mark_hint_used"):
             self.task_repo.mark_hint_used(
-                email, game, task_id, unlocked_at=state.detailed_instruction_unlocked_at
+                email, safe_game, safe_task_id, unlocked_at=state.detailed_instruction_unlocked_at
             )
         state.skipped = True
         state.current_phase_id = None
@@ -582,7 +691,9 @@ class TaskService:
         task_id: str,
         creds: Optional[StudentAwsCredentials] = None,
     ) -> Tuple[bool, str]:
-        state = self.task_repo.get(email, game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        state = self.task_repo.get(email, safe_game, safe_task_id)
         if not state:
             return False, ""
         cleanup_note = ""
@@ -590,38 +701,38 @@ class TaskService:
             try:
                 manifest = None
                 try:
-                    manifest = self.load_manifest(game, task_id)
+                    manifest = self.load_manifest(safe_game, safe_task_id)
                 except Exception as exc:
-                    logger.warning("Could not load manifest during reset for %s/%s: %s", game, task_id, exc)
+                    logger.warning("Could not load manifest during reset for %s/%s: %s", safe_game, safe_task_id, exc)
                 _, cleanup_note = self.run_cleanup(
                     email=email,
-                    game=game,
-                    task_id=task_id,
+                    game=safe_game,
+                    task_id=safe_task_id,
                     state=state,
                     manifest=manifest,
                     creds=creds,
                 )
             except Exception as exc:
-                logger.warning("Cleanup during reset failed for %s/%s: %s", game, task_id, exc)
+                logger.warning("Cleanup during reset failed for %s/%s: %s", safe_game, safe_task_id, exc)
                 cleanup_note = f"Cleanup could not be triggered ({exc})."
 
         # Preserve incremented reset_count so immediate retry rotates stack suffix (-r2, -r3)
         # and never collides with a background DELETE_IN_PROGRESS / DELETE_FAILED stack.
         # Also keep detailed_instruction_unlocked sticky across reset so resetting cannot restore 100% marks.
         sticky_unlocked_at = (
-            self.task_repo.get_hint_used_at(email, game, task_id)
+            self.task_repo.get_hint_used_at(email, safe_game, safe_task_id)
             if hasattr(self.task_repo, "get_hint_used_at")
             else None
         )
         was_unlocked = bool(state.detailed_instruction_unlocked or sticky_unlocked_at)
         unlocked_at = state.detailed_instruction_unlocked_at or sticky_unlocked_at
         if was_unlocked and hasattr(self.task_repo, "mark_hint_used"):
-            unlocked_at = self.task_repo.mark_hint_used(email, game, task_id, unlocked_at=unlocked_at)
+            unlocked_at = self.task_repo.mark_hint_used(email, safe_game, safe_task_id, unlocked_at=unlocked_at)
         next_reset = int(state.reset_count or 0) + 1
         fresh_stub = TaskState(
             email=email,
-            game=game,
-            task_id=task_id,
+            game=safe_game,
+            task_id=safe_task_id,
             npc="warrior",
             mode=state.mode,
             status=TaskStatus.NOT_STARTED,

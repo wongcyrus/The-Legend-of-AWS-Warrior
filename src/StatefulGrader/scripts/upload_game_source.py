@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
+import tempfile
 from typing import Iterable
 import zipfile
 
@@ -46,13 +48,36 @@ _REQUIRED_TIMING_KEYS = (
     "cleanup_seconds_estimate",
 )
 
+_GAME_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_DETERMINISTIC_ZIP_DATETIME = (2020, 1, 1, 0, 0, 0)
+_DETERMINISTIC_FILE_ATTR = 0o644 << 16
+
+
+def _validate_game_id(game: str) -> str:
+    if not isinstance(game, str) or not _GAME_ID_RE.fullmatch(game):
+        raise ValueError(f"Invalid game identifier {game!r}; must match ^[A-Za-z0-9_-]+$")
+    return game
+
 
 def _is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _is_ignored_task_dir(name: str) -> bool:
+    return name.startswith(".") or name.startswith("__") or name == "99_test_template"
+
+
+def _write_deterministic_zip_entry(zf: zipfile.ZipFile, file_path: Path, arcname: str) -> None:
+    info = zipfile.ZipInfo(filename=arcname, date_time=_DETERMINISTIC_ZIP_DATETIME)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3
+    info.external_attr = _DETERMINISTIC_FILE_ATTR
+    zf.writestr(info, file_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+
+
 def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[str]:
-    """Validate every task directory under tests/<game>/ has non-empty challenge.md and valid metadata.json."""
+    """Validate every task directory under tests/<game>/ has required files and valid metadata.json."""
+    _validate_game_id(game)
     tests_root = source_repo / "tests" / game
     if not tests_root.exists():
         raise FileNotFoundError(f"Missing tests/{game} directory in {source_repo}")
@@ -60,7 +85,7 @@ def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[s
     task_dirs = [
         p
         for p in sorted(tests_root.iterdir(), key=lambda item: item.name)
-        if p.is_dir() and not p.name.startswith(("_", ".")) and p.name != "99_test_template"
+        if p.is_dir() and not _is_ignored_task_dir(p.name)
     ]
     if not task_dirs:
         raise ValueError(f"No task directories found under {tests_root}")
@@ -79,6 +104,23 @@ def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[s
                     task_errors.append("challenge.md must be non-empty")
             except OSError as exc:
                 task_errors.append(f"unreadable challenge.md ({exc})")
+
+        instruction_path = task_dir / "instruction.md"
+        if instruction_path.is_file():
+            try:
+                if not instruction_path.read_text(encoding="utf-8").strip():
+                    task_errors.append("instruction.md must be non-empty")
+            except OSError as exc:
+                task_errors.append(f"unreadable instruction.md ({exc})")
+
+        session_path = task_dir / "session.json"
+        if session_path.is_file():
+            try:
+                session_data = json.loads(session_path.read_text(encoding="utf-8"))
+                if not isinstance(session_data, dict):
+                    task_errors.append("session.json must be a JSON object")
+            except (json.JSONDecodeError, OSError) as exc:
+                task_errors.append(f"invalid session.json ({exc})")
 
         meta_path = task_dir / "metadata.json"
         if not meta_path.is_file():
@@ -129,8 +171,11 @@ def build_game_source_zip(
     game: str = "game01",
     require_metadata: bool = True,
 ) -> Path:
-    """Create a clean archive containing conftest.py, helper/, and tests/<game>/."""
-    if not (source_repo / "conftest.py").exists():
+    """Create a clean, deterministic archive containing conftest.py, helper/, and tests/<game>/."""
+    _validate_game_id(game)
+    resolved_repo = source_repo.resolve()
+    conftest_path = source_repo / "conftest.py"
+    if not conftest_path.exists():
         raise FileNotFoundError(f"Missing conftest.py in {source_repo}")
     tests_root = source_repo / "tests" / game
     if not tests_root.exists():
@@ -139,34 +184,42 @@ def build_game_source_zip(
         validate_pack_metadata(source_repo, game=game)
 
     include_roots: Iterable[Path] = [
-        source_repo / "conftest.py",
+        conftest_path,
         source_repo / "helper",
-        source_repo / "tests" / game,
+        tests_root,
     ]
-    for opt in ("pytest.ini", "requirements.txt", "tests/game01/task_ideas_memory.json"):
-        p = source_repo / opt
-        if p.exists():
-            pass
 
     output_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root_item in include_roots:
             if not root_item.exists():
                 continue
+            if root_item.is_symlink():
+                raise ValueError(f"Refusing to package symlink path: {root_item}")
             if root_item.is_file():
-                zf.write(root_item, root_item.relative_to(source_repo).as_posix())
+                resolved_file = root_item.resolve()
+                if not resolved_file.is_relative_to(resolved_repo):
+                    raise ValueError(f"Refusing to package file outside source_repo: {root_item}")
+                _write_deterministic_zip_entry(
+                    zf, root_item, root_item.relative_to(source_repo).as_posix()
+                )
                 continue
             for file_path in sorted(root_item.rglob("*")):
-                if not file_path.is_file():
-                    continue
                 rel = file_path.relative_to(source_repo)
                 if any(part in _EXCLUDED_DIR_NAMES for part in rel.parts):
+                    continue
+                if file_path.is_symlink():
+                    raise ValueError(f"Refusing to package symlink inside rule pack: {rel.as_posix()}")
+                if not file_path.is_file():
                     continue
                 if rel.name in _EXCLUDED_FILE_NAMES or rel.suffix in {".pyc", ".pyo", ".log"}:
                     continue
                 if rel.name == "task_ideas_memory.json" or rel.name.startswith("task_ideas_memory.bak"):
                     continue
-                zf.write(file_path, rel.as_posix())
+                resolved_file = file_path.resolve()
+                if not resolved_file.is_relative_to(resolved_repo):
+                    raise ValueError(f"Refusing to package file outside source_repo: {rel.as_posix()}")
+                _write_deterministic_zip_entry(zf, file_path, rel.as_posix())
     return output_zip
 
 
@@ -189,12 +242,13 @@ def upload_and_register(
     s3_client=None,
     dynamodb_resource=None,
 ) -> str:
+    _validate_game_id(game)
     archive_key = key or f"sources/{game}.zip"
-    tmp_zip = Path("/tmp") / f"{game}_upload.zip"
-    build_game_source_zip(source_repo, tmp_zip, game=game, require_metadata=require_metadata)
-
     s3 = s3_client or boto3.client("s3")
-    s3.upload_file(str(tmp_zip), bucket, archive_key)
+    with tempfile.TemporaryDirectory(prefix="aws_warrior_upload_") as tmp_dir:
+        tmp_zip = Path(tmp_dir) / f"{game}_upload.zip"
+        build_game_source_zip(source_repo, tmp_zip, game=game, require_metadata=require_metadata)
+        s3.upload_file(str(tmp_zip), bucket, archive_key)
     s3_uri = f"s3://{bucket}/{archive_key}"
 
     repo = GameSourceRepository(table_name=table_name, dynamodb=dynamodb_resource)

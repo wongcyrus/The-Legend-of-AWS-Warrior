@@ -275,7 +275,13 @@ def test_command_handler_actions_and_durable_poll_edge_cases(tmp_path: Path, mon
     st.status = TaskStatus.IN_PROGRESS
     svc.task_repo.save(st)
 
-    wait_info = {"task_id": "010_demo", "stack_name": "aws-game-s1", "mode": "CREATE_IN_PROGRESS", "started_epoch": 0}
+    wait_info = {
+        "task_id": "010_demo",
+        "stack_name": st.session_data["stack_name"],
+        "reset_count": st.reset_count,
+        "mode": "CREATE_IN_PROGRESS",
+        "started_epoch": 0,
+    }
     monkeypatch.setattr(cmd_app, "poll_setup_stack_once", lambda *_a, **_k: {"status": "THROTTLED", "event_summary": "throttled", "failure_summary": ""})
     p_throt = cmd_app.poll_async_cfn_setup(
         action="talk", email="std@example.com", game="g1", endpoint="e", connection_id="c", request_id="r",

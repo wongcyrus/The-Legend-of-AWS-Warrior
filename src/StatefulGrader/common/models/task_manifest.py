@@ -82,21 +82,35 @@ class TaskManifest:
 
     @classmethod
     def load(cls, game: str, task_id: str, *, game_source_repo: Any = None) -> "TaskManifest":
-        from common.pytest_runner import get_test_base_path, get_tests
+        from pathlib import Path
+        from common.pytest_runner import get_test_base_path, get_tests, validate_identifier
 
-        get_tests(game, game_source_repo=game_source_repo)
-        task_dir = os.path.join(get_test_base_path(game), game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        get_tests(safe_game, game_source_repo=game_source_repo)
+        game_root = (Path(get_test_base_path(safe_game)) / safe_game).resolve()
+        task_dir_path = (game_root / safe_task_id).resolve()
+        if task_dir_path.parent != game_root:
+            raise ValueError(f"Task directory escapes game root: {task_id!r}")
+        task_dir = str(task_dir_path)
         manifest_path = os.path.join(task_dir, "manifest.json")
         if os.path.exists(manifest_path):
             with open(manifest_path, "r", encoding="utf-8") as fh:
                 return cls.from_dict(json.load(fh))
-        return cls._auto_generate(game, task_id)
+        return cls._auto_generate(safe_game, safe_task_id)
 
     @classmethod
     def _auto_generate(cls, game: str, task_id: str) -> "TaskManifest":
-        from common.pytest_runner import get_test_base_path
+        from pathlib import Path
+        from common.pytest_runner import get_test_base_path, validate_identifier
 
-        task_dir = os.path.join(get_test_base_path(game), game, task_id)
+        safe_game = validate_identifier(game, "game")
+        safe_task_id = validate_identifier(task_id, "task_id")
+        game_root = (Path(get_test_base_path(safe_game)) / safe_game).resolve()
+        task_dir_path = (game_root / safe_task_id).resolve()
+        if task_dir_path.parent != game_root:
+            raise ValueError(f"Task directory escapes game root: {task_id!r}")
+        task_dir = str(task_dir_path)
         instruction_path = os.path.join(task_dir, "instruction.md")
         if not os.path.exists(instruction_path):
             raise FileNotFoundError(

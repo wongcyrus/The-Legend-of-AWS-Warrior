@@ -197,14 +197,30 @@ def test_keytest_and_aws_account_registration_rules():
     assert kt_ok["statusCode"] == 200
     assert json.loads(kt_ok["body"]) == {"valid": True, "email": "alice@example.com"}
 
-    # Expired STS credentials
+    # Credential-carrying GET is rejected with 400 (must use POST JSON body)
+    r_get_creds = handle_aws_account(
+        {
+            "httpMethod": "GET",
+            "headers": {"x-api-key": "k-alice"},
+            "queryStringParameters": {"aws_access_key": "AK", "aws_secret_access_key": "SK", "aws_session_token": "ST"},
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        get_account_number=lambda *_: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_get_creds["statusCode"] == 400
+
+    # Expired STS credentials (via POST JSON body)
     def _expired(_ak, _sk, _st):
         raise ClientError({"Error": {"Code": "ExpiredToken", "Message": "expired"}}, "GetCallerIdentity")
 
     r_exp = handle_aws_account(
         {
-            "headers": {"x-api-key": "k-alice"},
-            "queryStringParameters": {"aws_access_key": "AK", "aws_secret_access_key": "SK", "aws_session_token": "ST"},
+            "httpMethod": "POST",
+            "headers": {"x-api-key": "k-alice", "content-type": "application/json"},
+            "body": json.dumps({"aws_access_key": "AK", "aws_secret_access_key": "SK", "aws_session_token": "ST"}),
         },
         dynamodb=ddb,
         apigw_client=apigw,
@@ -218,8 +234,9 @@ def test_keytest_and_aws_account_registration_rules():
     # Newly registered
     r_new = handle_aws_account(
         {
-            "headers": {"x-api-key": "k-alice"},
-            "queryStringParameters": {"aws_access_key": "AK1", "aws_secret_access_key": "SK1", "aws_session_token": "ST1"},
+            "httpMethod": "POST",
+            "headers": {"x-api-key": "k-alice", "content-type": "application/json"},
+            "body": json.dumps({"aws_access_key": "AK1", "aws_secret_access_key": "SK1", "aws_session_token": "ST1"}),
         },
         dynamodb=ddb,
         apigw_client=apigw,
@@ -232,8 +249,9 @@ def test_keytest_and_aws_account_registration_rules():
     # Same account updates credentials
     r_upd = handle_aws_account(
         {
-            "headers": {"x-api-key": "k-alice"},
-            "queryStringParameters": {"aws_access_key": "AK2", "aws_secret_access_key": "SK2", "aws_session_token": "ST2"},
+            "httpMethod": "POST",
+            "headers": {"x-api-key": "k-alice", "content-type": "application/json"},
+            "body": json.dumps({"aws_access_key": "AK2", "aws_secret_access_key": "SK2", "aws_session_token": "ST2"}),
         },
         dynamodb=ddb,
         apigw_client=apigw,
@@ -246,8 +264,9 @@ def test_keytest_and_aws_account_registration_rules():
     # Different account for same user blocked
     r_chg = handle_aws_account(
         {
-            "headers": {"x-api-key": "k-alice"},
-            "queryStringParameters": {"aws_access_key": "AK3", "aws_secret_access_key": "SK3", "aws_session_token": "ST3"},
+            "httpMethod": "POST",
+            "headers": {"x-api-key": "k-alice", "content-type": "application/json"},
+            "body": json.dumps({"aws_access_key": "AK3", "aws_secret_access_key": "SK3", "aws_session_token": "ST3"}),
         },
         dynamodb=ddb,
         apigw_client=apigw,
@@ -260,8 +279,9 @@ def test_keytest_and_aws_account_registration_rules():
     # Sharing AWS account with another student blocked
     r_share = handle_aws_account(
         {
-            "headers": {"x-api-key": "k-bob"},
-            "queryStringParameters": {"aws_access_key": "AK4", "aws_secret_access_key": "SK4", "aws_session_token": "ST4"},
+            "httpMethod": "POST",
+            "headers": {"x-api-key": "k-bob", "content-type": "application/json"},
+            "body": json.dumps({"aws_access_key": "AK4", "aws_secret_access_key": "SK4", "aws_session_token": "ST4"}),
         },
         dynamodb=ddb,
         apigw_client=apigw,
@@ -447,7 +467,7 @@ def test_marks_and_reset_marks_full_lifecycle():
     )
     assert r_bad_method["statusCode"] == 405
 
-    # POST clears passed, failed, and task states
+    # POST clears passed & failed, and resets task states to NOT_STARTED preserving incremented reset_count
     r_reset = handle_reset_marks(
         {"httpMethod": "POST", "headers": {"x-api-key": "k-alice"}},
         dynamodb=ddb,
@@ -461,7 +481,10 @@ def test_marks_and_reset_marks_full_lifecycle():
     assert json.loads(r_reset["body"]) == {"isSuccess": True}
     assert passed.items == []
     assert failed.items == []
-    assert tasks.items == []
+    assert len(tasks.items) == 1
+    assert tasks.items[0]["status"] == "not_started"
+    assert tasks.items[0]["reset_count"] == 1
+    assert tasks.items[0]["total_points"] == 0
 
     # After reset, getthelastfailedtest returns []
     r_fail_after = handle_get_last_failed_test(
@@ -552,7 +575,7 @@ def test_marks_handlers_resign_report_urls_on_demand():
     assert len(signed_calls) == 2
 
 
-def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_clears_sticky_hints():
+def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_preserves_sticky_hints():
     lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
     passed = _MemoryTable(
         [
@@ -581,8 +604,20 @@ def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_clears_
     failed = _MemoryTable([], pk="User", sk="TestTime")
     tasks = _MemoryTable(
         [
-            {"email": "alice@example.com", "gameTask": "sample#003_lambda_debug"},
-            {"email": "alice@example.com", "gameTask": "HINT_USED#sample#003_lambda_debug"},
+            {
+                "email": "alice@example.com",
+                "gameTask": "sample#003_lambda_debug",
+                "game": "sample",
+                "task_id": "003_lambda_debug",
+                "status": "completed",
+                "reset_count": 2,
+                "detailed_instruction_unlocked": True,
+            },
+            {
+                "email": "alice@example.com",
+                "gameTask": "HINT_USED#sample#003_lambda_debug",
+                "unlocked_at": "2026-12-12T09:00:00+00:00",
+            },
         ],
         pk="email",
         sk="gameTask",
@@ -613,7 +648,7 @@ def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_clears_
     assert rows["stateful:sample:001_sqs_queue_basic"]["full_marks"] == 20
     assert rows["stateful:sample:001_sqs_queue_basic"]["hint_used"] is False
 
-    # POST /resetmarks clears both task rows and sticky HINT_USED# markers
+    # POST /resetmarks preserves permanent HINT_USED# markers and increments reset_count
     r_reset = handle_reset_marks(
         {"httpMethod": "POST", "headers": {"x-api-key": "k-alice"}},
         dynamodb=ddb,
@@ -624,4 +659,11 @@ def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_clears_
         lookup_table_name="ApiKeyLookupTable",
     )
     assert r_reset["statusCode"] == 200
-    assert tasks.items == []
+    by_sk = {it["gameTask"]: it for it in tasks.items}
+    assert "HINT_USED#sample#003_lambda_debug" in by_sk
+    assert by_sk["HINT_USED#sample#003_lambda_debug"]["unlocked_at"] == "2026-12-12T09:00:00+00:00"
+    reset_state = by_sk["sample#003_lambda_debug"]
+    assert reset_state["status"] == "not_started"
+    assert reset_state["reset_count"] == 3
+    assert reset_state["detailed_instruction_unlocked"] is True
+    assert reset_state["total_points"] == 0

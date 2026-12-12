@@ -25,6 +25,8 @@ export class GameApi {
     this.fetcher = fetcher;
     this.WebSocketCtor = WebSocketCtor;
     this.socket = null;
+    this._connectingPromise = null;
+    this._pendingWsRequests = new Set();
     this.grading = null;
     this.graderOptions = null;
     this._reqCounter = 0;
@@ -42,6 +44,14 @@ export class GameApi {
     return `${QUEST_KEY}:python:${this.game}`;
   }
 
+  closeSocket() {
+    this._connectingPromise = null;
+    if (this.socket && typeof this.socket.close === "function") {
+      try { this.socket.close(); } catch {}
+    }
+    this.socket = null;
+  }
+
   setSource({ source, wsUrl } = {}) {
     if (typeof source === "string" && source.trim()) {
       this.game = source.trim();
@@ -50,10 +60,7 @@ export class GameApi {
     if (wsUrl !== undefined) {
       this.wsUrl = wsUrl;
     }
-    if (this.socket && typeof this.socket.close === "function") {
-      try { this.socket.close(); } catch {}
-      this.socket = null;
-    }
+    this.closeSocket();
   }
 
   // Backwards-compatible alias for callers passing { source, wsUrl }.
@@ -143,24 +150,49 @@ export class GameApi {
     if (this.socket && this.socket.readyState === OPEN) {
       return this.socket;
     }
+    if (this._connectingPromise) {
+      return await this._connectingPromise;
+    }
     const sock = new Ws(url);
     this.socket = sock;
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("WebSocket connection timed out. Please retry.")), timeoutMs);
+    const connectPromise = new Promise((resolve, reject) => {
+      let settled = false;
       const cleanup = () => {
         clearTimeout(timer);
         sock.removeEventListener?.("open", onOpen);
         sock.removeEventListener?.("error", onError);
         sock.removeEventListener?.("close", onClose);
       };
-      const onOpen = () => { cleanup(); resolve(); };
-      const onError = () => { cleanup(); this.socket = null; reject(new Error("WebSocket connection failed. Please retry.")); };
-      const onClose = () => { cleanup(); this.socket = null; reject(new Error("WebSocket closed before connecting.")); };
+      const fail = err => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (this.socket === sock) this.socket = null;
+        try { sock.close?.(); } catch {}
+        reject(err);
+      };
+      const timer = setTimeout(
+        () => fail(new Error("WebSocket connection timed out. Please retry.")),
+        timeoutMs,
+      );
+      const onOpen = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(sock);
+      };
+      const onError = () => fail(new Error("WebSocket connection failed. Please retry."));
+      const onClose = () => fail(new Error("WebSocket closed before connecting."));
       sock.addEventListener("open", onOpen);
       sock.addEventListener("error", onError);
       sock.addEventListener("close", onClose);
+    }).finally(() => {
+      if (this._connectingPromise === connectPromise) {
+        this._connectingPromise = null;
+      }
     });
-    return sock;
+    this._connectingPromise = connectPromise;
+    return await connectPromise;
   }
 
   async sendWsCommand(payload, { timeoutMs = 600000, onProgress = null } = {}) {
@@ -169,28 +201,39 @@ export class GameApi {
     const sock = await this._ensureSocket();
     const requestId = `ws-${Date.now()}-${++this._reqCounter}`;
     const frame = { game: this.game, ...payload, apiKey: key, requestId };
+    this._pendingWsRequests.add(requestId);
 
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(new Error("The request timed out. Your quest is saved; please try again."));
-      }, timeoutMs);
-
+      let settled = false;
       const cleanup = () => {
         clearTimeout(timer);
+        this._pendingWsRequests.delete(requestId);
         sock.removeEventListener?.("message", onMessage);
         sock.removeEventListener?.("error", onError);
         sock.removeEventListener?.("close", onClose);
       };
-      const onError = () => {
+      const settleResolve = value => {
+        if (settled) return;
+        settled = true;
         cleanup();
-        this.socket = null;
-        reject(new Error("WebSocket communication failed. Please try again."));
+        resolve(value);
+      };
+      const settleReject = err => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const timer = setTimeout(() => {
+        settleReject(new Error("The request timed out. Your quest is saved; please try again."));
+      }, timeoutMs);
+      const onError = () => {
+        if (this.socket === sock) this.socket = null;
+        settleReject(new Error("WebSocket communication failed. Please try again."));
       };
       const onClose = () => {
-        cleanup();
-        this.socket = null;
-        reject(new Error("WebSocket connection closed while waiting for grader response."));
+        if (this.socket === sock) this.socket = null;
+        settleReject(new Error("WebSocket connection closed while waiting for grader response."));
       };
       const onMessage = event => {
         let msg;
@@ -199,37 +242,43 @@ export class GameApi {
         } catch {
           return;
         }
+        const msgReqId = typeof msg?.request_id === "string" ? msg.request_id.trim() : "";
         if (msg?.status === "ERROR" && msg?.message) {
-          cleanup();
-          reject(new Error(msg.message));
+          if (msgReqId && msgReqId !== requestId) return;
+          if (!msgReqId && this._pendingWsRequests.size > 1) return;
+          settleReject(new Error(msg.message));
           return;
         }
         if (msg?.type !== "game_status") return;
-        if (msg.request_id && msg.request_id !== requestId) return;
+        if (msgReqId && msgReqId !== requestId) return;
+        if (!msgReqId && this._pendingWsRequests.size > 1) return;
         const data = msg.data || {};
         if (data.status === "RUNNING") {
-          const msg = data.message || "";
-          if (msg || Number(data.expected_seconds) > 0) {
-            if (typeof onProgress === "function") onProgress(msg, data);
-            if (typeof this.onStatus === "function") this.onStatus(msg, data);
+          const text = data.message || "";
+          if (text || Number(data.expected_seconds) > 0) {
+            if (typeof onProgress === "function") onProgress(text, data);
+            if (typeof this.onStatus === "function") this.onStatus(text, data);
           }
           return;
         }
         if (data.status === "ERROR") {
-          cleanup();
-          reject(new Error(data.message || "The grader returned an error."));
+          settleReject(new Error(data.message || "The grader returned an error."));
           return;
         }
         if (["OK", "COMPLETED", "FAILED", "IN_PROGRESS", "NOT_STARTED", "STARTED", "TASK_LIST", "RESET", "RESET_ALL", "NPC_VISITED"].includes(data.status)) {
-          cleanup();
-          resolve(data);
+          settleResolve(data);
         }
       };
 
       sock.addEventListener("message", onMessage);
       sock.addEventListener("error", onError);
       sock.addEventListener("close", onClose);
-      sock.send(JSON.stringify(frame));
+      try {
+        sock.send(JSON.stringify(frame));
+      } catch (err) {
+        if (this.socket === sock) this.socket = null;
+        settleReject(err instanceof Error ? err : new Error("Failed to send WebSocket frame."));
+      }
     });
   }
 

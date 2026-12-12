@@ -15,7 +15,7 @@ function escapeHtml(text) {
 }
 
 function isSafeHttpUrl(url) {
-  return /^https?:\/\/[^\s<>"']+$/i.test(String(url || "").trim());
+  return /^https?:\/\/[^\s<>"'\u0000-\u001f\u007f]+$/i.test(String(url || "").trim());
 }
 
 const COPY_ICON_SVG =
@@ -76,13 +76,18 @@ function renderInline(raw) {
   });
 
   let text = escapeHtml(rawWithPlaceholders);
+  const links = [];
 
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
     const decodedUrl = url.replace(/&amp;/g, "&");
     if (!isSafeHttpUrl(decodedUrl)) {
       return label;
     }
-    return `<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    const idx =
+      links.push(
+        `<a href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      ) - 1;
+    return `\u0000LINK${idx}\u0000`;
   });
 
   text = text.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
@@ -90,6 +95,7 @@ function renderInline(raw) {
   text = text.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
   text = text.replace(/(^|[\s(>])_([^_\n]+)_(?=$|[\s).,;:<])/g, "$1<em>$2</em>");
 
+  text = text.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => links[Number(idx)] ?? "");
   return text.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] ?? "");
 }
 

@@ -1,12 +1,95 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { WARRIOR_RESOURCES } from '../lib/warrior-resources';
-import { WarriorStack, validateRulePackMetadata } from '../lib/warrior-stack';
+import { WarriorStack, validateRulePackMetadata, validateRulePackZip } from '../lib/warrior-stack';
+
+function writeStoredZip(zipPath: string, entries: Record<string, string>): void {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const [name, text] of Object.entries(entries)) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.from(text, 'utf8');
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(0, 8); // stored
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(0, 14);
+    localHeader.writeUInt32LE(dataBuf.length, 18);
+    localHeader.writeUInt32LE(dataBuf.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+    localParts.push(localHeader, nameBuf, dataBuf);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(0, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(0, 16);
+    centralHeader.writeUInt32LE(dataBuf.length, 20);
+    centralHeader.writeUInt32LE(dataBuf.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, nameBuf);
+
+    offset += localHeader.length + nameBuf.length + dataBuf.length;
+  }
+
+  const centralSize = centralParts.reduce((sum, b) => sum + b.length, 0);
+  const count = Object.keys(entries).length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(count, 8);
+  eocd.writeUInt16LE(count, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  writeFileSync(zipPath, Buffer.concat([...localParts, ...centralParts, eocd]));
+}
+
+const VALID_SAMPLE_META = {
+  title: 'SQS Queue Basic',
+  difficulty: 'beginner',
+  marks: 20,
+  estimated_minutes: 15,
+  setup_seconds_estimate: 1,
+  check_seconds_estimate: 1,
+  check_fail_seconds_estimate: 1,
+  cleanup_seconds_estimate: 66,
+};
+
+function writeValidSampleZip(zipPath: string): void {
+  writeStoredZip(zipPath, {
+    'conftest.py': '# fixture\n',
+    'tests/sample/001_sqs_basic/challenge.md': '# SQS Challenge\nCreate the SQS queue.\n',
+    'tests/sample/001_sqs_basic/instruction.md': '# SQS Guide\nStep-by-step instructions.\n',
+    'tests/sample/001_sqs_basic/session.json': JSON.stringify({ queue_name: 'q-{{random_name()}}' }),
+    'tests/sample/001_sqs_basic/metadata.json': JSON.stringify(VALID_SAMPLE_META),
+  });
+}
 
 function verifyReferences(template: Template) {
   const json = template.toJSON();
@@ -57,7 +140,11 @@ function synth(exam: boolean, voice: boolean, deploySample = true) {
       'stateful-grader', 'stateful-grader-layer', 'stateful-sample-assets',
     ]) {
       mkdirSync(join(directory, asset));
-      writeFileSync(join(directory, asset, asset === 'stateful-sample-assets' ? 'sample.zip' : 'fixture.txt'), 'test asset');
+      if (asset === 'stateful-sample-assets') {
+        writeValidSampleZip(join(directory, asset, 'sample.zip'));
+      } else {
+        writeFileSync(join(directory, asset, 'fixture.txt'), 'test asset');
+      }
     }
     writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice, deploySample }));
     const app = new App({ outdir: join(directory, 'out') });
@@ -292,7 +379,11 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
       'stateful-grader', 'stateful-grader-layer', 'stateful-sample-assets',
     ]) {
       mkdirSync(join(dir, asset));
-      writeFileSync(join(dir, asset, asset === 'stateful-sample-assets' ? 'sample.zip' : 'fixture.txt'), 'test asset');
+      if (asset === 'stateful-sample-assets') {
+        writeValidSampleZip(join(dir, asset, 'sample.zip'));
+      } else {
+        writeFileSync(join(dir, asset, 'fixture.txt'), 'test asset');
+      }
     }
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ exam: false, voice: false, deploySample: true }));
 
@@ -302,21 +393,15 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
     mkdirSync(task1, { recursive: true });
     mkdirSync(task2, { recursive: true });
     mkdirSync(join(packRoot, 'tests', 'sample', '__pycache__'), { recursive: true });
+    // Broken symlink in tests/sample must not crash directory discovery
+    symlinkSync(join(dir, 'does-not-exist'), join(packRoot, 'tests', 'sample', 'broken_link'));
 
-    const validMeta = {
-      title: 'SQS Queue Basic',
-      difficulty: 'beginner',
-      marks: 20,
-      estimated_minutes: 15,
-      setup_seconds_estimate: 1,
-      check_seconds_estimate: 1,
-      check_fail_seconds_estimate: 1,
-      cleanup_seconds_estimate: 66,
-    };
-    writeFileSync(join(task1, 'metadata.json'), JSON.stringify(validMeta));
+    writeFileSync(join(task1, 'metadata.json'), JSON.stringify(VALID_SAMPLE_META));
     writeFileSync(join(task1, 'challenge.md'), '# SQS Challenge\nCreate the SQS queue.\n');
+    writeFileSync(join(task1, 'instruction.md'), '# SQS Guide\nDetailed instructions.\n');
+    writeFileSync(join(task1, 'session.json'), JSON.stringify({ queue_name: 'q-1' }));
 
-    // 1. Missing metadata.json and challenge.md fail fast both directly and during WarriorStack synth
+    // 1. Missing required task files fail fast both directly and during WarriorStack synth
     assert.throws(
       () => validateRulePackMetadata(packRoot, 'sample'),
       /002_lambda_debug:.*missing challenge\.md.*missing metadata\.json/,
@@ -339,9 +424,23 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
     };
     writeFileSync(join(task2, 'metadata.json'), JSON.stringify(missingTiming));
     writeFileSync(join(task2, 'challenge.md'), '   \n');
+    writeFileSync(join(task2, 'instruction.md'), '# Guide\n');
+    writeFileSync(join(task2, 'session.json'), JSON.stringify({ fn_name: 'fn-1' }));
     assert.throws(
       () => validateRulePackMetadata(packRoot, 'sample'),
       /challenge\.md must be non-empty.*marks must be an even integer >= 2.*check_fail_seconds_estimate must be an integer >= 0/,
+    );
+
+    // 2b. Decimal float literals like 20.0 must be rejected just like Python strict int checks
+    writeFileSync(join(task2, 'challenge.md'), '# Lambda Debug Challenge\n');
+    writeFileSync(
+      join(task2, 'metadata.json'),
+      '{"title":"Lambda Debug","difficulty":"beginner","marks":20.0,"estimated_minutes":20,' +
+      '"setup_seconds_estimate":34,"check_seconds_estimate":2,"check_fail_seconds_estimate":2,"cleanup_seconds_estimate":19}',
+    );
+    assert.throws(
+      () => validateRulePackMetadata(packRoot, 'sample'),
+      /marks must be an even integer >= 2/,
     );
 
     // 3. Valid metadata with missing challenge.md still fails WarriorStack synth
@@ -353,8 +452,17 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
       assetRoot: dir, sampleRulePackRoot: packRoot,
     }), /002_lambda_debug: missing challenge\.md/);
 
-    // 4. Valid metadata + non-empty challenge.md on all tasks passes validation and WarriorStack synth
+    // 3b. Single-underscore task dir (which runtime get_tasks() discovers) must NOT be silently skipped
     writeFileSync(join(task2, 'challenge.md'), '# Lambda Debug Challenge\nFix the Lambda writer.\n');
+    const hiddenUnderscore = join(packRoot, 'tests', 'sample', '_sneaky_task');
+    mkdirSync(hiddenUnderscore, { recursive: true });
+    assert.throws(
+      () => validateRulePackMetadata(packRoot, 'sample'),
+      /_sneaky_task:.*missing challenge\.md/,
+    );
+    rmSync(hiddenUnderscore, { recursive: true, force: true });
+
+    // 4. Valid metadata + non-empty challenge.md/instruction.md/session.json passes validation and WarriorStack synth
     assert.deepEqual(validateRulePackMetadata(packRoot, 'sample'), ['001_sqs_basic', '002_lambda_debug']);
     const app = new App({ outdir: join(dir, 'out-ok') });
     const stack = new WarriorStack(app, 'GoodSample', {
@@ -363,7 +471,196 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
       assetRoot: dir, sampleRulePackRoot: packRoot,
     });
     assert.ok(Template.fromStack(stack));
+
+    // 5. Gate 2 runs on sample.zip even when sampleRulePackRoot is omitted (GitHub download build path)
+    const badZipPath = join(dir, 'stateful-sample-assets', 'sample.zip');
+    writeStoredZip(badZipPath, {
+      'conftest.py': '# fixture\n',
+      'tests/sample/001_bad/instruction.md': '# Guide\n',
+      'tests/sample/001_bad/session.json': '{}',
+      'tests/sample/001_bad/metadata.json': JSON.stringify(VALID_SAMPLE_META),
+    });
+    assert.throws(
+      () => validateRulePackZip(badZipPath, 'sample'),
+      /001_bad: missing challenge\.md/,
+    );
+    assert.throws(() => new WarriorStack(new App({ outdir: join(dir, 'out-bad-zip') }), 'BadSampleZip', {
+      env: { account: '111111111111', region: 'us-east-1' },
+      examMode: false, voiceEnabled: false, deploySampleRules: true,
+      assetRoot: dir,
+    }), /001_bad: missing challenge\.md/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('enforces least-privilege IAM, scoped SecretHash, POST /awsaccount, API throttling, CloudFront headers, and report expiry', () => {
+  const template = synth(false, false, true);
+  const json = template.toJSON();
+
+  // 1. SecretHash env var is ONLY on KeyGenFunction and GraderConfigFunction
+  for (const fnId of ['KeyTestFunction', 'AwsAccountFunction', 'GetPassedTestFunction', 'GetTheLastFailedTestFunction']) {
+    const vars = json.Resources[fnId].Properties.Environment?.Variables ?? {};
+    assert.equal(vars.SECRET_HASH, undefined, `${fnId} must not receive SECRET_HASH`);
+    assert.equal(vars.SecretHash, undefined, `${fnId} must not receive SecretHash`);
+  }
+  assert.ok(json.Resources.KeyGenFunction.Properties.Environment.Variables.SECRET_HASH);
+  assert.ok(json.Resources.GraderConfigFunction.Properties.Environment.Variables.SecretHash);
+
+  // 2. Read-only marks Lambdas must NOT access AwsAccountTable or have write actions on Passed/Failed tables
+  for (const fnId of ['GetPassedTestFunction', 'GetTheLastFailedTestFunction']) {
+    const vars = json.Resources[fnId].Properties.Environment?.Variables ?? {};
+    assert.equal(vars.AWS_ACCOUNT_TABLE, undefined, `${fnId} must not reference AWS_ACCOUNT_TABLE`);
+    const policyEntry = Object.entries(json.Resources).find(([id]) => id.startsWith(`${fnId}ServiceRoleDefaultPolicy`));
+    assert.ok(policyEntry, `Expected service role policy for ${fnId}`);
+    const policyText = JSON.stringify(policyEntry[1]);
+    assert.ok(!policyText.includes('AwsAccountTable'), `${fnId} IAM policy must not grant access to AwsAccountTable`);
+    assert.ok(!policyText.includes('dynamodb:Scan'), `${fnId} IAM policy must not grant dynamodb:Scan`);
+    assert.ok(!policyText.includes('dynamodb:DeleteItem'), `${fnId} IAM policy must not grant dynamodb:DeleteItem`);
+  }
+
+  // 3. Zero account-wide usageplans/* wildcards or hardcoded arn:aws:apigateway:
+  const allPoliciesText = JSON.stringify(template.findResources('AWS::IAM::Policy'));
+  assert.ok(!allPoliciesText.includes('/usageplans/*/keys'), 'IAM policies must scope usage plan keys to ${APIUsagePlan}');
+  assert.ok(!allPoliciesText.includes('arn:aws:apigateway:'), 'API Gateway ARNs must use ${AWS::Partition}');
+  assert.ok(allPoliciesText.includes('/usageplans/${APIUsagePlan}/keys'), 'KeyGenFunction must scope to ${APIUsagePlan}');
+
+  // 4. POST /awsaccount and GET /awsaccount both exist with ApiKeyRequired=true; POST /keygen exists on KeyGenApiGatewayApi
+  const methods = Object.values(template.findResources('AWS::ApiGateway::Method')) as {
+    Properties: { HttpMethod: string; ApiKeyRequired?: boolean; RestApiId: { Ref?: string }; ResourceId: { Ref?: string } };
+  }[];
+  const routePath = (resourceId?: { Ref?: string }): string => {
+    if (!resourceId?.Ref) return '';
+    const resource = json.Resources[resourceId.Ref].Properties;
+    return `${routePath(resource.ParentId)}/${resource.PathPart}`;
+  };
+  for (const httpMethod of ['GET', 'POST']) {
+    assert.ok(
+      methods.some(m =>
+        m.Properties.RestApiId?.Ref === 'ApiGatewayApi' &&
+        routePath(m.Properties.ResourceId) === '/awsaccount' &&
+        m.Properties.HttpMethod === httpMethod &&
+        m.Properties.ApiKeyRequired === true),
+      `Expected ${httpMethod} /awsaccount with ApiKeyRequired=true`,
+    );
+    assert.ok(
+      methods.some(m =>
+        m.Properties.RestApiId?.Ref === 'KeyGenApiGatewayApi' &&
+        routePath(m.Properties.ResourceId) === '/keygen' &&
+        m.Properties.HttpMethod === httpMethod),
+      `Expected ${httpMethod} /keygen on KeyGenApiGatewayApi`,
+    );
+  }
+
+  // 5. Stage throttling configured on ApiGatewayApi, KeyGenApiGatewayApi, and GameWebSocketStage
+  template.hasResourceProperties('AWS::ApiGateway::Stage', {
+    RestApiId: { Ref: 'ApiGatewayApi' },
+    StageName: 'Prod',
+    MethodSettings: [{
+      HttpMethod: '*',
+      ResourcePath: '/*',
+      ThrottlingRateLimit: 100,
+      ThrottlingBurstLimit: 200,
+    }],
+  });
+  template.hasResourceProperties('AWS::ApiGateway::Stage', {
+    RestApiId: { Ref: 'KeyGenApiGatewayApi' },
+    StageName: 'Prod',
+    MethodSettings: [{
+      HttpMethod: '*',
+      ResourcePath: '/*',
+      ThrottlingRateLimit: 5,
+      ThrottlingBurstLimit: 10,
+    }],
+  });
+  template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+    StageName: 'ws',
+    DefaultRouteSettings: {
+      ThrottlingRateLimit: 50,
+      ThrottlingBurstLimit: 100,
+    },
+  });
+
+  // 6. CloudFront attaches SecurityHeadersPolicy and TestResultBucket has lifecycle expiration
+  template.resourceCountIs('AWS::CloudFront::ResponseHeadersPolicy', 1);
+  assert.ok(
+    json.Resources.CloudFrontDistribution.Properties.DistributionConfig.DefaultCacheBehavior.ResponseHeadersPolicyId,
+    'CloudFront default behavior must attach SecurityHeadersPolicy',
+  );
+  template.hasResourceProperties('AWS::S3::Bucket', {
+    LifecycleConfiguration: {
+      Rules: [{
+        Id: 'ExpireOldReports',
+        Status: 'Enabled',
+        ExpirationInDays: 180,
+        AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 },
+      }],
+    },
+  });
+});
+
+test('upload_game_source.py rejects symlinks/invalid game ids and emits byte-reproducible zips', () => {
+  const repoRoot = resolve(__dirname, '../..');
+  const pythonBin = process.env.PYTHON_BIN || 'python3';
+  const script = `
+import hashlib, json, os, shutil, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from scripts.upload_game_source import build_game_source_zip, validate_pack_metadata
+
+with tempfile.TemporaryDirectory() as td:
+    td = Path(td)
+    repo = td / "repo"
+    task = repo / "tests" / "sample" / "001_demo"
+    task.mkdir(parents=True)
+    (repo / "conftest.py").write_text("# conftest\\n")
+    (task / "challenge.md").write_text("# Challenge\\n")
+    (task / "instruction.md").write_text("# Instruction\\n")
+    (task / "session.json").write_text('{"stack_name": "s1"}')
+    (task / "metadata.json").write_text(json.dumps({
+        "title": "Demo", "difficulty": "beginner", "estimated_minutes": 10, "marks": 20,
+        "setup_seconds_estimate": 1, "check_seconds_estimate": 1,
+        "check_fail_seconds_estimate": 1, "cleanup_seconds_estimate": 1,
+    }))
+
+    # 1. Deterministic zip bytes across different mtimes
+    z1, z2 = td / "a.zip", td / "b.zip"
+    build_game_source_zip(repo, z1, game="sample")
+    repo2 = td / "repo2"
+    shutil.copytree(repo, repo2)
+    for p in repo2.rglob("*"):
+        if p.is_file():
+            os.utime(p, (time.time() + 120, time.time() + 120))
+    build_game_source_zip(repo2, z2, game="sample")
+    assert hashlib.sha256(z1.read_bytes()).hexdigest() == hashlib.sha256(z2.read_bytes()).hexdigest(), "zip not deterministic"
+
+    # 2. Reject invalid game id traversal
+    try:
+        build_game_source_zip(repo, td / "bad.zip", game="../escape")
+        raise AssertionError("Expected traversal game id to fail")
+    except ValueError:
+        pass
+
+    # 3. Reject symlinks inside source_repo
+    secret = td / "outside.txt"
+    secret.write_text("secret")
+    os.symlink(secret, task / "leak.txt")
+    try:
+        build_game_source_zip(repo, td / "sym.zip", game="sample")
+        raise AssertionError("Expected symlink to fail")
+    except ValueError:
+        pass
+    (task / "leak.txt").unlink()
+
+    # 4. Single-underscore task dir is validated (not silently ignored)
+    bad_dir = repo / "tests" / "sample" / "_hidden"
+    bad_dir.mkdir()
+    try:
+        validate_pack_metadata(repo, game="sample")
+        raise AssertionError("Expected _hidden without metadata to fail")
+    except ValueError:
+        pass
+`;
+  execFileSync(pythonBin, ['-c', script, join(repoRoot, 'src/StatefulGrader')], { stdio: 'inherit' });
 });

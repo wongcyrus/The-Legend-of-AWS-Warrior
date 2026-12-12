@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import {
   CfnDeletionPolicy, CfnOutput, CfnParameter, CfnResource, Duration, Fn,
   RemovalPolicy, Stack, StackProps,
@@ -49,69 +50,254 @@ const REQUIRED_TIMING_KEYS = [
   'cleanup_seconds_estimate',
 ] as const;
 
+const STRICT_INT_KEYS = [
+  'estimated_minutes',
+  'marks',
+  ...REQUIRED_TIMING_KEYS,
+] as const;
+
+const GAME_ID_RE = /^[A-Za-z0-9_-]+$/;
+
+function isIgnoredTaskDir(name: string): boolean {
+  return name.startsWith('.') || name.startsWith('__') || name === '99_test_template';
+}
+
+function hasDecimalLiteralForKey(rawJson: string, key: string): boolean {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`"${escaped}"\\s*:\\s*-?\\d+(?:\\.\\d*|[eE][+-]?\\d+)`).test(rawJson);
+}
+
+function validateTaskFiles(files: {
+  challenge?: string | null;
+  instruction?: string | null;
+  session?: string | null;
+  metadata?: string | null;
+}): string[] {
+  const taskErrors: string[] = [];
+
+  if (files.challenge === undefined || files.challenge === null) {
+    taskErrors.push('missing challenge.md');
+  } else if (!files.challenge.trim()) {
+    taskErrors.push('challenge.md must be non-empty');
+  }
+
+  if (files.instruction !== undefined && files.instruction !== null && !files.instruction.trim()) {
+    taskErrors.push('instruction.md must be non-empty');
+  }
+
+  if (files.session !== undefined && files.session !== null) {
+    try {
+      const parsedSession = JSON.parse(files.session);
+      if (!parsedSession || typeof parsedSession !== 'object' || Array.isArray(parsedSession)) {
+        taskErrors.push('session.json must be a JSON object');
+      }
+    } catch (error) {
+      taskErrors.push(`invalid session.json (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+
+  if (files.metadata === undefined || files.metadata === null) {
+    taskErrors.push('missing metadata.json');
+  } else {
+    let parsed: unknown;
+    let parseFailed = false;
+    try {
+      parsed = JSON.parse(files.metadata);
+    } catch (error) {
+      parseFailed = true;
+      taskErrors.push(`invalid metadata.json (${error instanceof Error ? error.message : String(error)})`);
+    }
+    if (!parseFailed) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        taskErrors.push('metadata.json must be a JSON object');
+      } else {
+        const data = parsed as Record<string, unknown>;
+        if (typeof data.title !== 'string' || !data.title.trim()) {
+          taskErrors.push('title must be a non-empty string');
+        }
+        if (typeof data.difficulty !== 'string' || !data.difficulty.trim()) {
+          taskErrors.push('difficulty must be a non-empty string');
+        }
+        const estMin = data.estimated_minutes;
+        if (
+          typeof estMin !== 'number' ||
+          !Number.isInteger(estMin) ||
+          estMin < 1 ||
+          hasDecimalLiteralForKey(files.metadata, 'estimated_minutes')
+        ) {
+          taskErrors.push('estimated_minutes must be an integer >= 1');
+        }
+        const marks = data.marks;
+        if (
+          typeof marks !== 'number' ||
+          !Number.isInteger(marks) ||
+          marks < 2 ||
+          marks % 2 !== 0 ||
+          hasDecimalLiteralForKey(files.metadata, 'marks')
+        ) {
+          taskErrors.push('marks must be an even integer >= 2');
+        }
+        for (const key of REQUIRED_TIMING_KEYS) {
+          const value = data[key];
+          if (
+            typeof value !== 'number' ||
+            !Number.isInteger(value) ||
+            value < 0 ||
+            hasDecimalLiteralForKey(files.metadata, key)
+          ) {
+            taskErrors.push(`${key} must be an integer >= 0`);
+          }
+        }
+        void STRICT_INT_KEYS;
+      }
+    }
+  }
+
+  return taskErrors;
+}
+
+function readZipTextEntries(zipPath: string): Map<string, string> {
+  const buf = readFileSync(zipPath);
+  // Locate End of Central Directory record (signature 0x06054b50).
+  const minOffset = Math.max(0, buf.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buf.length - 22; i >= minOffset; i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error(`Invalid ZIP archive (missing EOCD): ${zipPath}`);
+  }
+  const entryCount = buf.readUInt16LE(eocdOffset + 10);
+  let cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  const entries = new Map<string, string>();
+  for (let i = 0; i < entryCount; i += 1) {
+    if (cdOffset + 46 > buf.length || buf.readUInt32LE(cdOffset) !== 0x02014b50) {
+      throw new Error(`Invalid ZIP central directory entry in ${zipPath}`);
+    }
+    const method = buf.readUInt16LE(cdOffset + 10);
+    const compressedSize = buf.readUInt32LE(cdOffset + 20);
+    const nameLen = buf.readUInt16LE(cdOffset + 28);
+    const extraLen = buf.readUInt16LE(cdOffset + 30);
+    const commentLen = buf.readUInt16LE(cdOffset + 32);
+    const localHeaderOffset = buf.readUInt32LE(cdOffset + 42);
+    const name = buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8');
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith('/')) continue;
+
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`Invalid ZIP local file header for '${name}' in ${zipPath}`);
+    }
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const raw = buf.subarray(dataStart, dataStart + compressedSize);
+    if (method === 0) {
+      entries.set(name, raw.toString('utf8'));
+    } else if (method === 8) {
+      entries.set(name, inflateRawSync(raw).toString('utf8'));
+    }
+  }
+  return entries;
+}
+
+export function validateRulePackZip(zipPath: string, game = 'sample'): string[] {
+  if (!GAME_ID_RE.test(game)) {
+    throw new Error(`Invalid game identifier '${game}'`);
+  }
+  if (!existsSync(zipPath) || !statSync(zipPath).isFile()) {
+    throw new Error(`Rule pack zip validation failed: missing archive ${zipPath}`);
+  }
+  const entries = readZipTextEntries(zipPath);
+  const prefix = `tests/${game}/`;
+  const taskFiles = new Map<string, {
+    challenge?: string; instruction?: string; session?: string; metadata?: string;
+  }>();
+
+  for (const [entryName, content] of entries.entries()) {
+    if (!entryName.startsWith(prefix)) continue;
+    const rest = entryName.slice(prefix.length);
+    const slashIdx = rest.indexOf('/');
+    if (slashIdx <= 0) continue;
+    const taskId = rest.slice(0, slashIdx);
+    if (isIgnoredTaskDir(taskId)) continue;
+    const relFile = rest.slice(slashIdx + 1);
+    if (relFile.includes('/')) continue;
+    const bucket = taskFiles.get(taskId) ?? {};
+    if (relFile === 'challenge.md') bucket.challenge = content;
+    else if (relFile === 'instruction.md') bucket.instruction = content;
+    else if (relFile === 'session.json') bucket.session = content;
+    else if (relFile === 'metadata.json') bucket.metadata = content;
+    taskFiles.set(taskId, bucket);
+  }
+
+  const taskIds = [...taskFiles.keys()].sort();
+  if (taskIds.length === 0) {
+    throw new Error(`Rule pack metadata validation failed: no task directories found under ${prefix} in ${zipPath}`);
+  }
+
+  const failures: string[] = [];
+  const validated: string[] = [];
+  for (const taskId of taskIds) {
+    const taskErrors = validateTaskFiles(taskFiles.get(taskId) ?? {});
+    if (taskErrors.length > 0) {
+      failures.push(`${taskId}: ${taskErrors.join('; ')}`);
+    } else {
+      validated.push(taskId);
+    }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(
+      `Rule pack metadata validation failed for '${game}' (${failures.length} task(s)):\n- ${failures.join('\n- ')}`,
+    );
+  }
+  return validated;
+}
+
 export function validateRulePackMetadata(packRoot: string, game = 'sample'): string[] {
+  if (!GAME_ID_RE.test(game)) {
+    throw new Error(`Invalid game identifier '${game}'`);
+  }
   const testsRoot = join(packRoot, 'tests', game);
   if (!existsSync(testsRoot) || !statSync(testsRoot).isDirectory()) {
     throw new Error(`Rule pack metadata validation failed: missing tests/${game} directory in ${packRoot}`);
   }
   const taskDirs = readdirSync(testsRoot)
-    .filter(name => !name.startsWith('_') && !name.startsWith('.') && name !== '99_test_template')
-    .filter(name => statSync(join(testsRoot, name)).isDirectory())
+    .filter(name => !isIgnoredTaskDir(name))
+    .filter(name => {
+      try {
+        return statSync(join(testsRoot, name)).isDirectory();
+      } catch {
+        return false;
+      }
+    })
     .sort();
   if (taskDirs.length === 0) {
     throw new Error(`Rule pack metadata validation failed: no task directories found under ${testsRoot}`);
   }
 
+  const readOptionalFile = (filePath: string): string | null => {
+    try {
+      if (!existsSync(filePath) || !statSync(filePath).isFile()) return null;
+      return readFileSync(filePath, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+
   const failures: string[] = [];
   const validated: string[] = [];
   for (const taskId of taskDirs) {
-    const taskErrors: string[] = [];
-    const challengePath = join(testsRoot, taskId, 'challenge.md');
-    if (!existsSync(challengePath) || !statSync(challengePath).isFile()) {
-      taskErrors.push('missing challenge.md');
-    } else if (!readFileSync(challengePath, 'utf8').trim()) {
-      taskErrors.push('challenge.md must be non-empty');
-    }
-
-    const metaPath = join(testsRoot, taskId, 'metadata.json');
-    if (!existsSync(metaPath) || !statSync(metaPath).isFile()) {
-      taskErrors.push('missing metadata.json');
-    } else {
-      let parsed: unknown;
-      let parseFailed = false;
-      try {
-        parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
-      } catch (error) {
-        parseFailed = true;
-        taskErrors.push(`invalid metadata.json (${error instanceof Error ? error.message : String(error)})`);
-      }
-      if (!parseFailed) {
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          taskErrors.push('metadata.json must be a JSON object');
-        } else {
-          const data = parsed as Record<string, unknown>;
-          if (typeof data.title !== 'string' || !data.title.trim()) {
-            taskErrors.push('title must be a non-empty string');
-          }
-          if (typeof data.difficulty !== 'string' || !data.difficulty.trim()) {
-            taskErrors.push('difficulty must be a non-empty string');
-          }
-          if (typeof data.estimated_minutes !== 'number' || !Number.isInteger(data.estimated_minutes) || data.estimated_minutes < 1) {
-            taskErrors.push('estimated_minutes must be an integer >= 1');
-          }
-          if (typeof data.marks !== 'number' || !Number.isInteger(data.marks) || data.marks < 2 || data.marks % 2 !== 0) {
-            taskErrors.push('marks must be an even integer >= 2');
-          }
-          for (const key of REQUIRED_TIMING_KEYS) {
-            const value = data[key];
-            if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-              taskErrors.push(`${key} must be an integer >= 0`);
-            }
-          }
-        }
-      }
-    }
-
+    const taskPath = join(testsRoot, taskId);
+    const taskErrors = validateTaskFiles({
+      challenge: readOptionalFile(join(taskPath, 'challenge.md')),
+      instruction: readOptionalFile(join(taskPath, 'instruction.md')),
+      session: readOptionalFile(join(taskPath, 'session.json')),
+      metadata: readOptionalFile(join(taskPath, 'metadata.json')),
+    });
     if (taskErrors.length > 0) {
       failures.push(`${taskId}: ${taskErrors.join('; ')}`);
     } else {
@@ -183,6 +369,11 @@ export class WarriorStack extends Stack {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED, enforceSSL: true,
       removalPolicy: RemovalPolicy.RETAIN,
+      lifecycleRules: [{
+        id: 'ExpireOldReports',
+        expiration: Duration.days(180),
+        abortIncompleteMultipartUploadAfter: Duration.days(7),
+      }],
     });
     logicalId(reports, 'TestResultBucket');
     const website = new s3.Bucket(this, 'WebAppS3Bucket', {
@@ -194,7 +385,12 @@ export class WarriorStack extends Stack {
     const api = new apigateway.RestApi(this, 'ApiGatewayApi', {
       restApiName: `${this.stackName}-api`,
       cloudWatchRole: false,
-      deployOptions: { stageName: 'Prod', tracingEnabled: true },
+      deployOptions: {
+        stageName: 'Prod',
+        tracingEnabled: true,
+        throttlingRateLimit: 100,
+        throttlingBurstLimit: 200,
+      },
       defaultCorsPreflightOptions: {
         allowOrigins: apigateway.Cors.ALL_ORIGINS,
         allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, 'x-api-key'],
@@ -206,7 +402,11 @@ export class WarriorStack extends Stack {
     const keyApi = new apigateway.RestApi(this, 'KeyGenApiGatewayApi', {
       restApiName: `${this.stackName}-key-api`,
       cloudWatchRole: false,
-      deployOptions: { stageName: 'Prod' },
+      deployOptions: {
+        stageName: 'Prod',
+        throttlingRateLimit: 5,
+        throttlingBurstLimit: 10,
+      },
     });
     logicalId(keyApi, 'KeyGenApiGatewayApi');
     for (const [name, type] of Object.entries({
@@ -295,6 +495,26 @@ export class WarriorStack extends Stack {
       Boolean(props.voiceEnabled),
       sampleRulePackRoot,
     );
+    const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(this, 'SecurityHeadersPolicy', {
+      comment: 'Baseline browser security headers for AWS Warrior static web assets',
+      securityHeadersBehavior: {
+        contentTypeOptions: { override: true },
+        frameOptions: {
+          frameOption: cloudfront.HeadersFrameOption.SAMEORIGIN,
+          override: true,
+        },
+        referrerPolicy: {
+          referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+          override: true,
+        },
+        strictTransportSecurity: {
+          accessControlMaxAge: Duration.days(365),
+          includeSubdomains: true,
+          override: true,
+        },
+        xssProtection: { protection: true, modeBlock: true, override: true },
+      },
+    });
     const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
       defaultRootObject: 'index.html',
       errorResponses: [400, 403, 404, 405, 500, 502, 503, 504]
@@ -302,6 +522,7 @@ export class WarriorStack extends Stack {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(website),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        responseHeadersPolicy: securityHeadersPolicy,
         functionAssociations: [{
           eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
           function: new cloudfront.Function(this, 'SpaRoutes', {
@@ -695,6 +916,7 @@ export class WarriorStack extends Stack {
       webSocketApi: wsApi,
       stageName: 'ws',
       autoDeploy: true,
+      throttle: { rateLimit: 50, burstLimit: 100 },
     });
 
     const wsManagementEndpoint = `https://${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}/ws`;
@@ -766,6 +988,8 @@ export class WarriorStack extends Stack {
     if (deploySampleRules) {
       if (sampleRulePackRoot) {
         validateRulePackMetadata(sampleRulePackRoot, 'sample');
+      } else {
+        validateRulePackZip(join(assetRoot, 'stateful-sample-assets', 'sample.zip'), 'sample');
       }
       const sampleS3Uri = `s3://${gameSourceBucket.bucketName}/sources/sample.zip`;
       const sampleUpload = new deployment.BucketDeployment(this, 'StatefulSampleRulesDeployment', {

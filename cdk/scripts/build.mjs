@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,8 +87,10 @@ if (voice) {
 const statefulDest = join(output, 'stateful-grader');
 cpSync(join(root, 'src/StatefulGrader'), statefulDest, {
   recursive: true,
-  filter: file => !['tests', '__pycache__', '.venv', '.pytest_cache'].includes(basename(file)) &&
-    !file.endsWith('.pyc'),
+  filter: file => ![
+    'tests', '__pycache__', '.venv', '.pytest_cache',
+    'scripts', 'qa_chaos_pack', 'README.md', 'requirements.txt',
+  ].includes(basename(file)) && !file.endsWith('.pyc'),
 });
 const layerPythonDir = join(output, 'stateful-grader-layer/python');
 mkdirSync(layerPythonDir, { recursive: true });
@@ -99,8 +102,16 @@ try {
     '--platform', 'manylinux2014_x86_64', '--implementation', 'cp',
     '--python-version', '3.14', '--only-binary=:all:', '--quiet',
   ]);
-} catch {
-  run(pythonBin, ['-m', 'pip', 'install', '-r', reqFile, '-t', layerPythonDir, '--quiet']);
+} catch (error) {
+  if (process.env.ALLOW_HOST_PIP_FALLBACK === '1') {
+    console.warn('Warning: manylinux2014_x86_64 cp314 wheel install failed; falling back to host pip because ALLOW_HOST_PIP_FALLBACK=1.');
+    run(pythonBin, ['-m', 'pip', 'install', '-r', reqFile, '-t', layerPythonDir, '--quiet']);
+  } else {
+    throw new Error(
+      `Failed to install manylinux2014_x86_64 cp314 binary wheels for StatefulGraderLayer. ` +
+      `Refusing silent host-platform fallback (set ALLOW_HOST_PIP_FALLBACK=1 only for local non-Linux testing): ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 if (deploySample) {
@@ -114,6 +125,10 @@ if (deploySample) {
   if (!sampleSourceRoot) {
     const repo = process.env.SAMPLE_RULES_REPO || 'wongcyrus/aws-game-rule-sample';
     const ref = process.env.SAMPLE_RULES_REF || 'main';
+    const expectedSha256 = (process.env.SAMPLE_RULES_SHA256 || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{40}$/i.test(ref)) {
+      console.warn(`Warning: SAMPLE_RULES_REF='${ref}' is not a pinned 40-char commit SHA; pass --sample-dir or pin SAMPLE_RULES_REF + SAMPLE_RULES_SHA256 for reproducible builds.`);
+    }
     const url = process.env.SAMPLE_RULES_URL || `https://github.com/${repo}/archive/${ref}.zip`;
     const headers = { 'User-Agent': 'aws-warrior-cdk-build' };
     if (process.env.GITHUB_TOKEN) {
@@ -124,16 +139,41 @@ if (deploySample) {
     if (!response.ok) {
       throw new Error(`Failed to download sample rule pack (${response.status} ${response.statusText}) from ${url}`);
     }
+    const archiveBytes = Buffer.from(await response.arrayBuffer());
+    if (expectedSha256) {
+      const actualSha256 = createHash('sha256').update(archiveBytes).digest('hex');
+      if (actualSha256 !== expectedSha256) {
+        throw new Error(`Sample rule pack SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha256}`);
+      }
+    }
     const archivePath = join(tmpSampleDir, 'github-archive.zip');
-    writeFileSync(archivePath, Buffer.from(await response.arrayBuffer()));
+    writeFileSync(archivePath, archiveBytes);
     sampleSourceRoot = join(tmpSampleDir, 'extracted');
     run(pythonBin, [
       '-c',
-      `import pathlib, sys, zipfile
-archive_path, extract_dir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+      `import os, pathlib, shutil, stat, sys, zipfile
+archive_path, extract_dir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
 extract_dir.mkdir(parents=True, exist_ok=True)
+max_bytes, total_bytes = 100 * 1024 * 1024, 0
 with zipfile.ZipFile(archive_path) as zf:
-    zf.extractall(extract_dir)
+    for member in zf.infolist():
+        name = member.filename
+        if not name or name.endswith('/'):
+            continue
+        if name.startswith('/') or '\\\\' in name or '..' in pathlib.PurePosixPath(name).parts:
+            raise SystemExit(f'Refusing unsafe zip member path: {name}')
+        mode = (member.external_attr >> 16) & 0o170000
+        if mode == stat.S_IFLNK:
+            raise SystemExit(f'Refusing symlink zip member: {name}')
+        total_bytes += member.file_size
+        if total_bytes > max_bytes:
+            raise SystemExit('Archive exceeds maximum extracted size limit')
+        target = (extract_dir / name).resolve()
+        if not str(target).startswith(str(extract_dir) + os.sep):
+            raise SystemExit(f'Refusing zip member outside extract_dir: {name}')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(member, 'r') as src, open(target, 'wb') as dst:
+            shutil.copyfileobj(src, dst)
 `,
       archivePath,
       sampleSourceRoot,

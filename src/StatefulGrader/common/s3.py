@@ -1,10 +1,14 @@
-"""S3 report upload and presigned URL helper."""
+"""S3 report upload and presigned URL refresh helpers."""
 from datetime import datetime, timezone
+import logging
 import os
 import re
 from typing import Any, Optional
+from urllib.parse import unquote, urlparse
 
 import boto3
+
+logger = logging.getLogger(__name__)
 
 
 def sanitize_email_key(email: str) -> str:
@@ -20,10 +24,10 @@ def upload_test_report(
     phase_id: str,
     bucket_name: Optional[str] = None,
     s3_client: Any = None,
-    expires_in_seconds: int = 604800,
+    expires_in_seconds: int = 3600,
 ) -> str:
     """Upload HTML pytest report to TestResultBucket and return a presigned URL."""
-    bucket = bucket_name or os.getenv("TestResultBucket", "")
+    bucket = bucket_name or os.getenv("TestResultBucket") or os.getenv("TEST_RESULT_BUCKET", "")
     if not bucket or not os.path.exists(report_path):
         return ""
 
@@ -44,3 +48,55 @@ def upload_test_report(
             ExpiresIn=expires_in_seconds,
         )
     )
+
+
+def refresh_report_url(
+    raw_url: Any,
+    *,
+    s3_client: Any = None,
+    bucket_name: Optional[str] = None,
+    expires_in_seconds: int = 3600,
+) -> str:
+    """Re-sign TestResultBucket URLs on demand so report links stay valid past Lambda STS expiry."""
+    raw = str(raw_url or "").strip()
+    if not raw:
+        return ""
+    if bucket_name is not None:
+        target_bucket = bucket_name.strip()
+    else:
+        target_bucket = (
+            os.getenv("TEST_RESULT_BUCKET") or os.getenv("TestResultBucket") or ""
+        ).strip()
+    if not target_bucket:
+        return raw
+
+    key = ""
+    parsed = urlparse(raw)
+    if parsed.scheme == "s3" and parsed.netloc == target_bucket:
+        key = unquote(parsed.path.lstrip("/"))
+    elif parsed.scheme == "https" and parsed.netloc:
+        host = parsed.netloc.lower()
+        path = parsed.path.lstrip("/")
+        if host.startswith(f"{target_bucket.lower()}.s3") and host.endswith(".amazonaws.com"):
+            key = unquote(path)
+        elif (
+            host.startswith("s3")
+            and host.endswith(".amazonaws.com")
+            and path.startswith(f"{target_bucket}/")
+        ):
+            key = unquote(path[len(target_bucket) + 1 :])
+
+    if not key:
+        return raw
+    try:
+        client = s3_client or boto3.client("s3")
+        return str(
+            client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": target_bucket, "Key": key},
+                ExpiresIn=expires_in_seconds,
+            )
+        )
+    except Exception as exc:
+        logger.warning("Failed to re-sign report URL for key %s: %s", key, exc)
+        return raw

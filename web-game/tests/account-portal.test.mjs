@@ -7,6 +7,7 @@ import {
   extractAWSCredentials,
   filterMarksBySource,
   saveAwsCredentials,
+  clearAllQuestStorage,
   fetchMarksData,
   fetchAwsAccountStatus,
   formatRemainingTime,
@@ -50,7 +51,7 @@ test('extractAWSCredentials parses AWS Academy Learner Lab INI block and rejects
   );
 });
 
-test('saveAwsCredentials calls /awsaccount with x-api-key header and query params', async () => {
+test('saveAwsCredentials POSTs JSON body to /awsaccount with x-api-key header and zero query params', async () => {
   const calls = [];
   const fetcher = async (url, init) => {
     calls.push({ url: String(url), init });
@@ -65,10 +66,15 @@ test('saveAwsCredentials calls /awsaccount with x-api-key header and query param
   assert.equal(msg, 'Saved AWS account 123456789012');
   const parsed = new URL(calls[0].url);
   assert.equal(parsed.pathname, '/Prod/awsaccount');
-  assert.equal(parsed.searchParams.get('aws_access_key'), 'AK1');
-  assert.equal(parsed.searchParams.get('aws_secret_access_key'), 'SK1');
-  assert.equal(parsed.searchParams.get('aws_session_token'), 'TK1');
+  assert.equal(parsed.search, '');
+  assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers['x-api-key'], 'key-123');
+  assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    aws_access_key: 'AK1',
+    aws_secret_access_key: 'SK1',
+    aws_session_token: 'TK1',
+  });
 });
 
 test('fetchMarksData loads passed and last failed tests and filterMarksBySource scopes by pack', async () => {
@@ -125,7 +131,10 @@ test('resetStudentMarks posts to /resetmarks, clears quest keys, and sets owner 
 
 test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, invalid credentials, and openMarksDialog', async () => {
   const local = storage();
-  const sess = storage({ 'aws-warrior:v2:quest': '{"name":"old"}' });
+  const sess = storage({
+    'aws-warrior:v2:quest': '{"name":"old"}',
+    'aws-warrior:v2:quest:python:game01': '{"name":"student-a-task","lastLogUrl":"https://s3.example/secret.html"}',
+  });
   const makeEl = (extra = {}) => ({
     hidden: false,
     disabled: false,
@@ -229,6 +238,7 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     baseUrl: 'https://example.com/Prod/',
     QUEST_KEY: 'aws-warrior:v2:quest',
     SOURCE_STORAGE_KEY: 'aws-warrior:python-source',
+    clearAllQuestStorage,
     saveAwsCredentials: async ({ apiKey, rawCredentials }) => {
       const parsed = extractAWSCredentials(rawCredentials);
       saveCalls++;

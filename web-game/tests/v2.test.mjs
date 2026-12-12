@@ -2753,20 +2753,21 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261212-challenge-guide-1/);
-  assert.match(html, /v2\/main\.js\?v=20261212-challenge-guide-1/);
+  assert.match(html, /v2\/style\.css\?v=20261212-review-fixes-1/);
+  assert.match(html, /v2\/main\.js\?v=20261212-review-fixes-1/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261212-1/);
+  assert.match(sw, /aws-warrior-assets-v20261212-2/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
   const { renderMarkdown } = await import('../v2/markdown.js');
   const {
     SOURCE_STORAGE_KEY,
+    MARKS_RESET_KEY,
     filterMarksBySource,
     resolveActiveLastFailed,
     formatTaskLabel,
@@ -2823,6 +2824,7 @@ test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My M
     document: doc,
     renderMarkdown,
     SOURCE_STORAGE_KEY,
+    MARKS_RESET_KEY,
     filterMarksBySource,
     resolveActiveLastFailed,
     formatTaskLabel,
