@@ -1066,3 +1066,121 @@ test('every two-, three-, and four-spell selection casts one fused move without 
   assert.match(main, /if \(!fullRelease && !comboFraming && charY <= 0\)/,
     'updateCamera skips obstacle box clamping when zooming out for ultimates and combos');
 });
+
+test('Ctrl+Alt+M gives visible HUD feedback, avoids top-bar focus traps, and allows free casting at 0 MP', async () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  // 1. Capture-phase window listener & top-bar control blur/canvas-refocus guarantees
+  assert.match(main, /window\.addEventListener\("keydown",\s*event\s*=>\s*this\.toggleInfinitiveMagic\(event\),\s*true\)/);
+  assert.match(main, /voiceSelect\.onchange\s*=\s*\(\)\s*=>\s*\{[\s\S]*?voiceSelect\.blur\?\.\(\);[\s\S]*?this\.renderer\?\.domElement\?\.focus\?\.\(\);/);
+  assert.match(main, /quality\.onchange\s*=\s*\(\)\s*=>\s*\{[\s\S]*?quality\.blur\?\.\(\);[\s\S]*?this\.renderer\?\.domElement\?\.focus\?\.\(\);/);
+  assert.match(main, /soundVolume\.onchange\s*=\s*\(\)\s*=>\s*\{[\s\S]*?soundVolume\.blur\?\.\(\);[\s\S]*?this\.renderer\?\.domElement\?\.focus\?\.\(\);/);
+
+  // 2. Runtime behavior: visible MP/HUD/status feedback, toggleSpell during wallet checking, and 0-MP 0-cooldown casting
+  const mpClasses = new Set();
+  const castClasses = new Set();
+  const nodes = {
+    'mp-value': { textContent: '' },
+    'mp-bar': {
+      style: {},
+      classList: {
+        toggle: (c, f) => (f ? mpClasses.add(c) : mpClasses.delete(c)),
+        contains: c => mpClasses.has(c),
+      },
+    },
+    'magic-badges': { textContent: '' },
+    'magic-selection': { textContent: '' },
+    'magic-cast': {
+      disabled: true, textContent: '', title: '',
+      classList: {
+        toggle: (c, f) => (f ? castClasses.add(c) : castClasses.delete(c)),
+        contains: c => castClasses.has(c),
+      },
+    },
+    'manual-cast-status': { textContent: '' },
+    'status': { textContent: '' },
+  };
+  const spellButtons = Object.keys(SPELLS).map(id => ({
+    dataset: { spell: id },
+    disabled: true,
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+  }));
+  const document = {
+    getElementById: id => nodes[id] || null,
+    querySelector: () => null,
+    querySelectorAll: sel => (sel === '[data-spell]' ? spellButtons : []),
+  };
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    document, SPELLS, comboArtFor,
+    THREE: { Vector3: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } applyQuaternion() { return this; } } },
+  });
+  const combat = harness();
+  const sounds = [], feedbacks = [];
+  let walletCastCalls = 0;
+  const game = Object.create(Game.prototype);
+  Object.assign(game, {
+    infinitiveMagic: false,
+    ready: true,
+    magic: combat.magic,
+    dodge: { active: false },
+    spell: 'lightning',
+    selectedSpells: ['lightning'],
+    magicLevel: 1,
+    map: {},
+    player: {
+      _position: { x: 1, y: 0, z: 2, clone() { return { x: 1, y: 0, z: 2 }; } },
+      _rotation: {},
+      GetComponent: () => ({ IsAlive: () => true, _stateMachine: { _currentState: { Name: 'idle' } } }),
+    },
+    voiceWallet: {
+      syncKey() {},
+      wallet: walletData(0),
+      checking: 1,
+      busy: false,
+      pending: null,
+      error: '',
+      cast: async () => { walletCastCalls++; return false; },
+    },
+    guard: { release() {} },
+    sound: { play: name => sounds.push(name), speakAttack() {} },
+    feedback: { show: (...args) => feedbacks.push(args) },
+    saveCheckpoint() {},
+  });
+
+  // Enable via Ctrl+Alt+M (even while voiceWallet.checking === 1)
+  let prevented = 0;
+  game.toggleInfinitiveMagic({ code: 'KeyM', ctrlKey: true, altKey: true, preventDefault() { prevented++; } });
+  assert.equal(game.infinitiveMagic, true);
+  assert.equal(prevented, 1);
+  assert.equal(nodes['mp-value'].textContent, '∞ / 100');
+  assert.equal(nodes['mp-bar'].style.width, '100%');
+  assert.equal(mpClasses.has('is-infinitive'), true);
+  assert.equal(nodes['magic-badges'].textContent, 'Infinitive Magic Mode');
+  assert.equal(nodes['magic-cast'].disabled, false);
+  assert.equal(nodes['magic-cast'].textContent, 'Cast: free (X)');
+  assert.match(nodes['status'].textContent, /Infinitive Magic Mode enabled/);
+  assert.equal(sounds.includes('uiClick'), true);
+  assert.equal(feedbacks.length, 1);
+  assert.equal(feedbacks[0][1], 'INFINITIVE MAGIC ON');
+
+  // Spell toggling works while checking > 0 in Infinitive Magic Mode
+  assert.equal(game.toggleSpell('fireball'), true);
+  assert.deepEqual(Array.from(game.selectedSpells), ['lightning', 'fireball']);
+
+  // Free casting works twice back-to-back with 0 MP and 0 cooldown
+  assert.equal(await game.castMagic(), true);
+  assert.equal(game.magic.cooldown, 0);
+  assert.equal(await game.castMagic(), true);
+  assert.equal(game.magic.cooldown, 0);
+  assert.equal(walletCastCalls, 0);
+
+  // Toggling off restores normal 0 / 100 MP HUD & disables cast button
+  game.voiceWallet.checking = 0;
+  game.toggleInfinitiveMagic({ code: 'KeyM', ctrlKey: true, altKey: true, preventDefault() { prevented++; } });
+  assert.equal(game.infinitiveMagic, false);
+  assert.equal(nodes['mp-value'].textContent, '0 / 100');
+  assert.equal(nodes['mp-bar'].style.width, '0%');
+  assert.equal(mpClasses.has('is-infinitive'), false);
+  assert.equal(nodes['magic-cast'].disabled, true);
+  assert.match(nodes['status'].textContent, /Infinitive Magic Mode disabled/);
+});

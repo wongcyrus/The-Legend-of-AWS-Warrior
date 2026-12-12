@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261212-review-fixes-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261212-inf-magic-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261212-review-fixes-1";
+} from "./account-api.js?v=20261212-inf-magic-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -50,7 +50,7 @@ import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-review-fixes-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-inf-magic-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -1100,7 +1100,10 @@ class Game {
     const summary = document.getElementById("magic-selection");
     if (summary) summary.textContent = `${ultimate ? "全域部署 · " : combo ? `${combo.label} (${combo.englishLabel}) · ` : ""}${selected.length} selected · ${cost} MP · ${
       selected.length ? Math.max(...selected.map(id => SPELLS[id].cooldown)) : 0}s cooldown`;
+    if (mpBar) mpBar.classList?.toggle("is-infinitive", this.infinitiveMagic === true);
     if (this.infinitiveMagic) {
+      if (mpValue) mpValue.textContent = `∞ / ${max}`;
+      if (mpBar) mpBar.style.width = "100%";
       document.getElementById("magic-badges").textContent = "Infinitive Magic Mode";
       const cast = document.getElementById("magic-cast");
       cast.disabled = !this.ready || busy || Boolean(pending) || !selected.length;
@@ -1133,25 +1136,41 @@ class Game {
   }
 
   magicStatus(message) {
-    document.getElementById("magic-cast").title = message;
-    document.getElementById("manual-cast-status").textContent = message;
+    const cast = document.getElementById("magic-cast");
+    if (cast) cast.title = message;
+    const manualStatus = document.getElementById("manual-cast-status");
+    if (manualStatus) manualStatus.textContent = message;
   }
 
   toggleInfinitiveMagic(event) {
-    if (event.code !== "KeyM" || !event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey ||
+    const isKeyM = event.code === "KeyM" || (!event.code && /^(m|µ)$/i.test(event.key || ""));
+    if (!isKeyM || !event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey ||
         event.repeat || event.isComposing || event.target?.closest?.("input, textarea, select, [contenteditable]") ||
         document.querySelector("dialog[open]")) return;
     event.preventDefault();
     if (!this.ready || !this.magic || this.voiceWallet.busy || this.voiceWallet.pending) {
-      this.magicStatus("Finish loading or resolve the pending MP reservation before changing magic mode.");
+      const busyMsg = "Finish loading or resolve the pending MP reservation before changing magic mode.";
+      this.magicStatus(busyMsg);
+      this.status?.(busyMsg);
       return;
     }
     this.infinitiveMagic = !this.infinitiveMagic;
     if (this.infinitiveMagic) this.magic.cooldown = 0;
     this.updateMagicUI();
-    this.magicStatus(this.infinitiveMagic
+    const message = this.infinitiveMagic
       ? "Infinitive Magic Mode enabled - free local casts, no cooldowns. Reload to reset."
-      : "Infinitive Magic Mode disabled - normal MP costs and cooldowns restored.");
+      : "Infinitive Magic Mode disabled - normal MP costs and cooldowns restored.";
+    this.magicStatus(message);
+    this.status?.(message);
+    this.sound?.play?.("uiClick");
+    if (this.feedback?.show && this.player?._position) {
+      const pos = this.player._position.clone?.();
+      if (pos) {
+        pos.y = (pos.y || 0) + 8;
+        this.feedback.show(pos, this.infinitiveMagic ? "INFINITIVE MAGIC ON" : "INFINITIVE MAGIC OFF",
+          this.infinitiveMagic ? "#ffd381" : "#9bdcff");
+      }
+    }
   }
 
   canCastMagic() {
@@ -1665,7 +1684,7 @@ class Game {
 
   toggleSpell(id) {
     if (!Object.hasOwn(SPELLS, id) || this.voiceWallet?.busy ||
-        this.voiceWallet?.checking > 0 || this.voiceWallet?.pending) return false;
+        (!this.infinitiveMagic && this.voiceWallet?.checking > 0) || this.voiceWallet?.pending) return false;
     const selected = new Set(this.selectedSpells ?? [this.spell]);
     if (selected.has(id)) selected.delete(id); else selected.add(id);
     this.selectedSpells = [...selected];
@@ -1882,6 +1901,8 @@ class Game {
       this.sound.selectVoice(voiceSelect.value);
       this.sound.unlockSpeech();
       this.sound.speakAttack(SPELLS[this.spell].label);
+      voiceSelect.blur?.();
+      this.renderer?.domElement?.focus?.();
     };
     this.sound.synthesis?.addEventListener("voiceschanged", updateVoices);
     updateVoices();
@@ -1903,10 +1924,17 @@ class Game {
       this.sound.setVolume(Number(soundVolume.value) / 100);
       unlockSound();
     };
-    soundVolume.onpointerup = () => this.renderer?.domElement.focus();
+    soundVolume.onchange = () => {
+      soundVolume.blur?.();
+      this.renderer?.domElement?.focus?.();
+    };
+    soundVolume.onpointerup = () => {
+      soundVolume.blur?.();
+      this.renderer?.domElement?.focus?.();
+    };
     document.addEventListener("pointerdown", unlockSound, { passive: true });
     document.addEventListener("keydown", unlockSound);
-    document.addEventListener("keydown", event => this.toggleInfinitiveMagic(event));
+    window.addEventListener("keydown", event => this.toggleInfinitiveMagic(event), true);
     document.addEventListener("visibilitychange", () => {
       this.sound.setPaused(document.hidden);
       if (document.hidden) this.guard.release();
@@ -2184,6 +2212,8 @@ class Game {
       this.quality = quality.value;
       localStorage.setItem("aws-warrior:v2:quality", this.quality);
       this.applyQuality();
+      quality.blur?.();
+      this.renderer?.domElement?.focus?.();
     };
     for (const [id, kind, entries] of [
       ["weapon-bar", "weapon", Object.entries(WEAPONS).map(([name, weapon]) => [name, weapon.label])],
@@ -3563,6 +3593,7 @@ class Game {
         if (this._activeConfirmFinish === finish) this._activeConfirmFinish = null;
         cleanup();
         if (dialog.open) dialog.close?.();
+        if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement?.focus?.();
         resolve(result);
       };
       this._activeConfirmFinish = finish;

@@ -128,6 +128,7 @@ nav select { padding: 4px 6px; border-radius: 4px; font-size: 11px; }
 #health-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #439b7e, #b6cf79); transition: width 0.25s ease; }
 .mp-track { margin-bottom: 6px; border-color: #9dc6ff66; }
 #mp-bar { width: 0; height: 100%; background: linear-gradient(90deg, #4b74dc, #9bdcff); transition: width 0.25s ease; }
+#mp-bar.is-infinitive { background: linear-gradient(90deg, #ffb454, #7dffd0, #9bdcff); box-shadow: 0 0 10px #ffd38199; }
 .health-track + .health-heading { margin-top: 7px; }
 .player-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 7px 0; font-size: 10.5px; color: #d8d3be; }
 .player-stats span { background: #0f2126cc; border: 1px solid #b89d672e; border-radius: 6px; padding: 4px 5px; text-align: center; white-space: nowrap; }
