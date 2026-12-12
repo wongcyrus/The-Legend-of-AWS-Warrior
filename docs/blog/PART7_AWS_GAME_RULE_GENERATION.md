@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (11 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates, walking through a **complete real 12-file mission** from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **strict task independence**, **CFN-first cleanup**, and **3-mode live verification** prove every generated mission is fair, random-order safe, and cheat-proof before it ever reaches students.
+> **Scope (12 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates, walking through a **complete real 13-file mission** (`challenge.md`, `instruction.md`, `wrong_answer.cfn.yaml`, and measured `metadata.json` with complexity `marks`) from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **instructor-directed topic steering**, **strict task independence**, **CFN-first cleanup**, and **3-mode live verification** prove every generated mission is fair, random-order safe, and cheat-proof before it ever reaches students.
 >
 > *(Note: `aws-game-rule-builder` runs **offline** to author and verify mission packs into `.zip` archives; it is not the runtime grading Lambda used during gameplay inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).)*
 
@@ -101,14 +101,16 @@ for internal CI setup, reference solutions, and cleanup — NEVER a requirement 
 
 Without seeing an actual generated mission, "stateful CloudFormation game rule" sounds abstract. Below is a **real, self-contained mission** from [`aws-game-rule-sample/tests/sample/003_lambda_dynamodb_debug/`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/003_lambda_dynamodb_debug) — a **`debug`** archetype where AWS pre-provisions a DynamoDB table and a broken Lambda writer, the student fixes the misconfigured environment variable using any AWS tool they prefer, and the grader sends a live order event before checking DynamoDB.
 
-### Directory Layout (12 Core Files + Optional `test_04_challenge.py`)
+### Directory Layout (13 Core Files + Measured `metadata.json` + Optional `test_04_challenge.py`)
 
 ```text
 003_lambda_dynamodb_debug/
 ├── __init__.py
 ├── session.json             # Per-student randomized variables & archetype metadata
-├── instruction.md           # Tool-agnostic mission brief displayed inside AWS Warrior V2
+├── challenge.md             # Mandatory high-level Challenge Mode brief (100% marks, no fix spoilers)
+├── instruction.md           # Tool-agnostic Detailed Guide (-50% marks, unlocked only on demand)
 ├── concept.md               # Educational AWS reference notes (no {{var}} leaks)
+├── metadata.json            # Complexity `marks` (20/40/60) + live 3-mode JUnit wait estimates
 ├── setup.cfn.yaml           # Broken prerequisite resources deployed on NPC talk (Turn 1)
 ├── answer.cfn.yaml          # Internal automated calibration solution (never shown to students)
 ├── wrong_answer.cfn.yaml    # Internal near-miss trap proving test_05_check.py isn't weak
@@ -138,9 +140,31 @@ When a student talks to an NPC guide in AWS Warrior V2, `StatefulGrader` renders
 
 Strict task independence rules also forbid hardcoded physical resource names in CloudFormation templates or Python tests, forbid cross-task directory references and `Fn::ImportValue` cross-stack coupling, reject bogus randomized IAM keys (`iam_role_name`, `instance_profile_name`) in favor of AWS Academy's pre-existing `LabRole`/`LabInstanceProfile`, require paginated AWS list calls (`get_paginator(...)` or token loops) so random-order runs never miss resources past page 1, and require UUID execution suffixes (`uuid.uuid4().hex`) in `test_04_challenge.py` so back-to-back invocations never collide within a 1-second execution-name window.
 
-### 3.2 `instruction.md` — Tool-Agnostic Student Briefs (`debug` & `modify`)
+### 3.2 Two-Tier Student Briefs: `challenge.md` (100% Marks) vs. `instruction.md` (-50% Detailed Guide)
 
-Notice what is **missing** from `instruction.md`: there is no mention of CloudFormation templates, `LabRoleArn` parameters, `setup.cfn.yaml`, or `pytest`. Students can solve the mission via the **AWS Console, AWS CLI, SDK (`boto3`), CDK, Terraform, or CloudFormation** because `test_05_check.py` inspects the live AWS resource state directly:
+Every task now ships **two distinct, strictly mandatory tool-agnostic briefs** (verified by `ValidationConfig.required_files`, `_validate_challenge_md()`, `review_task_fairness()`, and Gate 2 packaging checks):
+- **`challenge.md` (Shown by default — 100% Marks)**: Presents the scenario, target `{{variables}}`, constraints, and observable success criteria *without* giving away step-by-step fix spoilers (so strong students earn full complexity marks—`20`/`40`/`60` pts—by genuinely diagnosing the issue).
+- **`instruction.md` (Unlocked voluntarily — `-50%` Marks)**: Provides the full step-by-step Detailed Guide (`10`/`20`/`30` pts) while remaining 100% tool-agnostic (Console, CLI, SDK, CDK, Terraform, or CloudFormation).
+
+Here is the real `challenge.md` from public [`003_lambda_dynamodb_debug`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/003_lambda_dynamodb_debug):
+
+```markdown
+# Restore Failing Lambda-to-DynamoDB Order Writes
+
+## Scenario
+A pre-provisioned order pipeline pairs AWS Lambda function `{{function_name}}` with Amazon DynamoDB table `{{table_name}}`. When incoming order events (`{"order_id": "...", "status": "processed"}`) are sent to `{{function_name}}`, invocations fail and no records are written to `{{table_name}}`.
+
+## Target Resources & Constraints
+- **Lambda Function**: `{{function_name}}` (keep the function name, `python3.12` runtime, handler, and existing `LabRole` execution role intact)
+- **DynamoDB Table**: `{{table_name}}` (partition key `id`)
+
+## Success Criteria
+- Investigate and fix the broken configuration using any tool (AWS Management Console, AWS CLI, SDK, or IaC).
+- Invoking `{{function_name}}` with an order event completes with `statusCode: 200` and no function error.
+- The processed order item (`id` matching `order_id`, and `status == "processed"`) is persisted in DynamoDB table `{{table_name}}`.
+```
+
+And if the student unlocks the **Detailed Guide** (`instruction.md`), they see the exact guided steps—still with zero CloudFormation harness leaks or `LabRoleArn` parameters:
 
 ```markdown
 # Debug Lambda Writer to Amazon DynamoDB
@@ -326,10 +350,10 @@ def test_cleanup(json_input):
 | **2. Empty / Unfixed Proof** | `SKIP_ANSWER_TESTS=True` | `test_03` **SKIPPED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Vacuous tests that pass when the student did nothing, or non-idempotent cleanups that crash when resources were never created; captures measured `check_fail_seconds_estimate` |
 | **3. Mandatory Near-Miss Trap Proof** | `ANSWER_TEMPLATE_FILE=wrong_answer.cfn.yaml` | `test_03` **PASSED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Weak graders that only check whether a resource exists instead of checking required properties/behavior |
 
-**Mandatory Measured `metadata.json` Gate 1 (`agents/task_metadata.py`, `workflow/runner.py`, `static_tests/test_metadata_static.py`)**:
-- Immediately after all 3 live verification modes succeed, the builder automatically extracts exact per-phase durations from the 3-mode JUnit XML reports (`setup_seconds_estimate`, `check_seconds_estimate`, `check_fail_seconds_estimate`, `cleanup_seconds_estimate`), writes per-task `metadata.json` + pack `catalog.json` with `live_pytest_junit` provenance, and enforces **`validate_task_metadata_file(..., require_measured=True)`** as a hard runner gate before committing the task (backed offline by `static_tests/test_metadata_static.py` in both the public sample and private packs).
-- Those measured wait estimates flow straight into the runtime game so students see honest elapsed-vs-expected wait timers (`12s / ~35s`) during setup, grading, and cleanup instead of guessing whether a stack is stuck.
-- **Verified Live Scale Milestone (`90 / 90` Live Account B Runs)**: Across our complete 30-task private assignment pack, every task was live-verified across all 3 modes (**`90 / 90` live AWS Academy Learner Lab runs passed** with **`0` IAM/SCP/cleanup errors** and **`0` leftover `aws-game-*` stacks or resources**), alongside all 3 public sample tasks (`001`: `1s`/`1s`/`66s`, `002`: `72s`/`1s`/`66s`, `003`: `34s`/`2s`/`19s`) passing **`13 / 13`** offline static + metadata tests.
+**Mandatory `challenge.md`, Complexity `marks` & Measured `metadata.json` Gates (Gate 1 & Gate 2)**:
+- Every task must ship a non-empty `challenge.md` (`ValidationConfig.required_files` + `_validate_challenge_md()` + `review_task_fairness()`) and a `metadata.json` containing strict even integer check-only complexity `marks >= 2` (defaults: `beginner=20`, `intermediate=40`, `advanced=60`) plus 4 live-measured wait estimates extracted from 3-mode JUnit XML (`setup_seconds_estimate`, `check_seconds_estimate`, `check_fail_seconds_estimate`, `cleanup_seconds_estimate`) with `live_pytest_junit` provenance.
+- `workflow/runner.py` enforces **`validate_task_metadata_file(..., require_measured=True)`** (Gate 1) before accepting any generated task, backed offline by `static_tests/test_metadata_static.py` (**`16 / 16`** offline static tests in the public sample pack) and enforced again at upload/CDK synth time (Gate 2: `upload_game_source.py` + `validateRulePackMetadata`).
+- **Verified Live Scale Milestone (`90 / 90` Live Account B Runs)**: Across our complete 30-task private assignment pack, every task was live-verified across all 3 modes (**`90 / 90` live AWS Academy Learner Lab runs passed** with **`0` IAM/SCP/cleanup errors** and **`0` leftover `aws-game-*` stacks or resources**), alongside all 3 public sample tasks (`001`: `20` pts / `1s`/`1s`/`66s`, `002`: `20` pts / `72s`/`1s`/`66s`, `003`: `20` pts / `34s`/`2s`/`19s`) passing **`16 / 16`** offline static + metadata + challenge tests.
 
 ---
 
@@ -345,8 +369,9 @@ We solved this by adding **`"answer_mode": "update_setup"`** (`_update_stack()` 
 | **`modify`** | [`002_sqs_fix_visibility_timeout`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/002_sqs_fix_visibility_timeout) | Pre-creates SQS queue with `VisibilityTimeout: 10` | `"update_setup"` (`_update_stack` sets `60`; `wrong_answer` sets `30`) | `test_02_ready.py` confirms queue exists → student updates timeout to `60` → `test_05_check.py` verifies `VisibilityTimeout == 60` |
 | **`debug`** | [`003_lambda_dynamodb_debug`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/003_lambda_dynamodb_debug) | Pre-creates DynamoDB + Lambda with `TABLE_NAME=wrong-table-name` | `"update_setup"` (`_update_stack` fixes `TABLE_NAME`) | `test_02_ready.py` waits for both → student fixes `TABLE_NAME` → `test_04_challenge.py` invokes Lambda → `test_05_check.py` reads DynamoDB (`ConsistentRead=True`) |
 
-Inside `aws-game-rule-builder`, three guardrails keep generated packs balanced and safe for student classrooms:
-- **Hard Archetype Balancing (`workflow/idea_generator.py`)**: `_compute_archetype_coverage()` tracks `task_type` (`create`, `modify`, `debug`) across `task_ideas_memory.json` and rejects any over-represented archetype whenever `max - min >= 2`, forcing the Idea Agent to rotate across all three types as well as all 18 AWS Academy curriculum services.
+Inside `aws-game-rule-builder`, four guardrails keep generated packs syllabus-aligned, balanced, and safe for student classrooms:
+- **Instructor-Directed Topic Steering (`--direction`, `--direction-file`, `--services`, `--task-type`)**: Instructors can steer autonomous generation toward a specific week's syllabus (for example `--direction "AWS VPC networking labs: public/private subnets, route tables, and stateless Network ACL (NACL) rules" --services vpc,subnet,nacl,route-table --task-type debug`, or the matching `AWS_RULE_*` `.env` variables). When active, `generate_task_idea()` injects a mandatory `INSTRUCTOR DIRECTION` block, suppresses the automatic underrepresented-service nudge, and runs a **fail-closed deterministic `check_direction_alignment()` on-topic gate** (with AWS networking/service synonym support such as `nacl` ↔ `network acl`, `sg` ↔ `security group`, `route-table` ↔ `route table`) that rejects and retries off-topic proposals *before* spending downstream Coder budget.
+- **Hard Archetype Balancing (`workflow/idea_generator.py`)**: `_compute_archetype_coverage()` tracks `task_type` (`create`, `modify`, `debug`) across `task_ideas_memory.json` and rejects any over-represented archetype whenever `max - min >= 2`, forcing the Idea Agent to rotate across all three types as well as all 18 AWS Academy curriculum services (when no explicit `--task-type` override is set).
 - **3-Tier Semantic Deduplication (`agents/task_dedup.py`)**: Rejects duplicate or paraphrased mission ideas using normalized title matching, token Jaccard overlap (`>= 0.65`), and Bedrock `amazon.titan-embed-text-v2:0` 512-dim cosine similarity (`>= 0.70`, cached atomically in `task_embeddings.json`).
 - **Encoded AWS Academy Learner Lab Guardrails (`agents/academy_policy.py`)**: Statically enforces `VocLabPolicy1`, `VocLabPolicy2`, and `VocLabPolicy3` (regions restricted to `us-east-1` / `us-west-2`; zero IAM role/policy creation—must use pre-provisioned `LabRole` / `LabInstanceProfile`; blocks CodeBuild, S3 Object Lock, EC2 spot/cluster/oversized instances, EBS `>100 GB` or PIOPS, ASG `>4`, and oversized RDS classes).
 

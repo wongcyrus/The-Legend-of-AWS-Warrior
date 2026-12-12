@@ -2,6 +2,16 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-12] — Two-Tier Challenge Mode (100%) vs. Detailed Guide (-50%), Check-Only Complexity Marks & Mandatory `challenge.md` Gate 2
+
+### Added & Hardened
+- **Check-Only Complexity Marks & Two-Tier Challenge Mode vs. Detailed Guide (`d5884f8f8`)**:
+  - Switched stateful grading to **check-only complexity scoring** (`setup`/`ready`/`answer`/`challenge`/`cleanup = 0`, `check = manifest.marks` — strict even integer `>= 2`; defaults: `beginner=20`, `intermediate=40`, `advanced=60`, halving to `10/20/30` when Detailed Guide is unlocked while preserving full RPG `+20 MP`/`+100 XP` combat rewards).
+  - Enforced **zero early leakage** (`talk`/`status` never transmit `instruction.md` until explicitly unlocked), added fast WebSocket `action: "unlock_instruction"` (bypassing `WebSocketExecutionGuardTable` so students can unlock anytime), persisted sticky `HINT_USED#<game>#<task_id>` records in DynamoDB (surviving single-task `Reset task` / `Skip` and cleared only by `POST /Prod/resetmarks`), and recorded `Marks`, `FullMarks`, and `HintUsed` in `PassedTestTable` (`GET /Prod/getpassedtest` exposes `mark`, `full_marks`, `hint_used`).
+  - Updated V2 UI (`web-game/game-v2.html`, `v2/main.js`, `v2/api.js`, `v2/marks-page.js`, `sw.js` `aws-warrior-assets-v20261212-1`) so `#task-dialog` shows **`Challenge Mode · 100% Marks (20 pts)`** by default, a confirm-guarded **`Unlock Detailed Guide (-50% Marks)`** button warning the 50% cap persists across Reset/Skip, **`Challenge | Detailed Guide`** tabs once unlocked, and **`10 / 20` + `Guide (-50%)`** badges in `#marks-dialog`.
+- **Mandatory Non-Empty `challenge.md` Gate 2 (`c2b3b505c`)**:
+  - Updated `validate_pack_metadata()` (`src/StatefulGrader/scripts/upload_game_source.py`) and `validateRulePackMetadata()` (`cdk/lib/warrior-stack.ts`) to require a non-empty `challenge.md` alongside valid `metadata.json` (`marks` even int `>= 2` + all 4 timing estimates) on every task (with `qa_chaos_pack` updated and runtime `TaskManifest` fallback preserved for legacy zips). Verified **54 StatefulGrader Python / 314 web-game Node / 9 CDK tests** passing.
+
 ## [2026-12-11] — Python-Native Platform Migration, Offline Self-Hosted Game, Zero-New-Tab UX & Live AWS Session Alerts
 
 ### Added
