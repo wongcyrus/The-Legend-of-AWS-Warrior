@@ -9,7 +9,7 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261212-inf-magic-1";
+} from "./account-api.js?v=20261212-g-proximity-1";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");

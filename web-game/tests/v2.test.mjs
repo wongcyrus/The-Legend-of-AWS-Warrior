@@ -98,11 +98,17 @@ test('talking without a key opens a clear reminder instead of contacting the NPC
   game.api.quest = task;
   game.nearbyGuide = () => null;
   Game.prototype.talkToGuide.call(game);
+  assert.equal(reminders, 3);
+  assert.equal(instructions, 0);
+  assert.match(status, /Mission details/);
+  game.nearbyGuide = () => guide;
+  Game.prototype.talkToGuide.call(game);
   assert.equal(reminders, 4);
   assert.equal(instructions, 0);
   game.api.quest = null;
+  game.nearbyGuide = () => null;
   Game.prototype.talkToGuide.call(game);
-  assert.match(status, /Move closer/);
+  assert.match(status, /Walk closer/);
   assert.equal(reminders, 4);
   keys.setItem('api_key', 'example-key');
   game.nearbyGuide = () => guide;
@@ -2359,6 +2365,7 @@ test('talkToGuide opens nearby AWS service voice dialog with G even when a quest
 
   let currentGuide = null;
   let currentLandmark = null;
+  let lastStatus = '';
   const game = {
     player: { _position: { x: 0, y: 0, z: 0 } },
     api: { quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' }, grading: null },
@@ -2369,7 +2376,7 @@ test('talkToGuide opens nearby AWS service voice dialog with G even when a quest
     nearbyAwsLandmark: () => currentLandmark,
     showService: svc => shownServices.push(svc),
     showInstructions: () => { instructionsOpened++; },
-    status: () => {},
+    status: msg => { lastStatus = msg; },
     _activeAwsOperation: Game.prototype._activeAwsOperation,
     _notifyBusyOperation: () => { busyNotified++; },
     talkToGuide: Game.prototype.talkToGuide,
@@ -2390,25 +2397,31 @@ test('talkToGuide opens nearby AWS service voice dialog with G even when a quest
   assert.equal(busyNotified, 0);
   game.talking = false;
 
-  // 3. Both sign (dist 4) and guide (dist 18) within 24 units -> closer sign wins
-  currentGuide = makeGuide(18, 0);
+  // 3. Both sign (dist 4) and guide (dist 10) within range -> closer sign wins
+  currentGuide = makeGuide(10, 0);
   currentLandmark = { service: 'dynamodb', x: 4, z: 0 };
   game.talkToGuide();
   assert.deepEqual(shownServices, ['s3', 'lambda', 'dynamodb']);
   assert.equal(guideBroadcasts, 0);
 
-  // 4. Guide (dist 4) closer than sign (dist 18) with no quest -> guide wins
+  // 4. Guide (dist 4) closer than sign (dist 14) with no quest -> guide wins
   game.api.quest = null;
   currentGuide = makeGuide(4, 0);
-  currentLandmark = { service: 'dynamodb', x: 18, z: 0 };
+  currentLandmark = { service: 'dynamodb', x: 14, z: 0 };
   game.talkToGuide();
   assert.equal(guideBroadcasts, 1);
   assert.equal(shownServices.length, 3);
 
-  // 5. No sign nearby + active quest -> pressing G still opens quest instructions
+  // 5. No sign and no guide nearby + active quest -> pressing G does NOT open instructions; hints Mission details
   game.api.quest = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' };
   currentGuide = null;
   currentLandmark = null;
+  game.talkToGuide();
+  assert.equal(instructionsOpened, 0);
+  assert.equal(lastStatus, 'Walk closer to an NPC guide to talk, or click Mission details on the right to view your active task.');
+
+  // 6. Standing near guide + active quest -> pressing G opens quest instructions
+  currentGuide = makeGuide(8, 0);
   game.talkToGuide();
   assert.equal(instructionsOpened, 1);
 });
@@ -2753,14 +2766,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261212-inf-magic-1/);
-  assert.match(html, /v2\/main\.js\?v=20261212-inf-magic-1/);
+  assert.match(html, /v2\/style\.css\?v=20261212-g-proximity-1/);
+  assert.match(html, /v2\/main\.js\?v=20261212-g-proximity-1/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261212-3/);
+  assert.match(sw, /aws-warrior-assets-v20261212-4/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
@@ -2921,4 +2934,101 @@ test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My M
   const fullMarkCell = rows[1].children[1];
   assert.equal(fullMarkCell.textContent, '20');
   assert.equal(fullMarkCell.children.length, 0);
+});
+
+test('G interaction enforces strict 12u guide and 16u AWS landmark proximity even when a quest is active', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(main, /const landmark = this\.nearbyAwsLandmark\?\.\(16\);/,
+    '#explore-hint landmark prompt stays synced to the 16-unit G radius');
+
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ api_key: 'k1' }),
+    document: { getElementById: () => null },
+    AWS_LANDMARKS: {
+      forest: [
+        { service: 's3', x: 15, z: 0, label: 'Amazon S3' },
+        { service: 'lambda', x: 18, z: 0, label: 'AWS Lambda' },
+      ],
+    },
+    BUILDINGS: [],
+    BUILDING_SERVICES: [],
+    AWS_SERVICES: { s3: { label: 'Amazon S3' }, lambda: { label: 'AWS Lambda' } },
+  });
+
+  const vec = (x, z) => ({
+    x, y: 0, z,
+    distanceTo(other) { return Math.hypot(this.x - other.x, this.z - other.z); },
+  });
+  let guideBroadcasts = 0;
+  let instructionsOpened = 0;
+  const shownServices = [];
+  let lastStatus = '';
+
+  const guide = {
+    _position: vec(18, 0),
+    GetComponent: name => (name === 'QuestComponent' ? {} : null),
+    Broadcast: () => { guideBroadcasts++; },
+  };
+  const game = Object.create(Game.prototype);
+  Object.assign(game, {
+    player: { _position: vec(0, 0) },
+    map: { id: 'forest' },
+    manager: { Filter: fn => [guide].filter(fn) },
+    api: { quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic' }, grading: null },
+    renderer: { domElement: { focus() {} } },
+    showInstructions: () => { instructionsOpened++; },
+    showService: svc => shownServices.push(svc),
+    status: msg => { lastStatus = msg; },
+  });
+
+  // 1. Guide at 18u is outside 12u radius; landmark at 18u is outside 16u radius; landmark at 15u is inside 16u
+  assert.equal(game.nearbyGuide(), null, 'guide at 18u must be out of 12u range');
+  assert.equal(game.nearbyAwsLandmark()?.service, 's3', 'default landmark radius includes 15u');
+
+  // Move player far from all landmarks too -> pressing G with active quest does NOT open task-dialog
+  game.player._position = vec(-50, 0);
+  assert.equal(game.nearbyAwsLandmark(), null);
+  game.talkToGuide();
+  assert.equal(instructionsOpened, 0);
+  assert.equal(guideBroadcasts, 0);
+  assert.equal(lastStatus, 'Walk closer to an NPC guide to talk, or click Mission details on the right to view your active task.');
+
+  // Same with no quest -> shows walk-closer hint
+  game.api.quest = null;
+  game.talkToGuide();
+  assert.equal(lastStatus, 'Walk closer to a character with a golden marker or an AWS sign, then press G.');
+
+  // 2. Guide at 18u vs 12u boundary vs 11u
+  game.player._position = vec(0, 0);
+  game.map = { id: 'empty' };
+  guide._position = vec(18, 0);
+  assert.equal(game.nearbyGuide(), null);
+  game.talkToGuide();
+  assert.equal(guideBroadcasts, 0);
+
+  guide._position = vec(12, 0);
+  assert.equal(game.nearbyGuide(), null, 'guide at exact 12u is outside strict < 12 radius');
+
+  guide._position = vec(11, 0);
+  assert.equal(game.nearbyGuide(), guide, 'guide within 12u is detected');
+  game.talkToGuide();
+  assert.equal(guideBroadcasts, 1);
+
+  // Active quest + guide within 12u -> opens instructions cleanly
+  game.api.quest = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic' };
+  game.talkToGuide();
+  assert.equal(instructionsOpened, 1);
+
+  // 3. Active quest + AWS sign at 15u (within 16u) and closer than guide (at 18u or 11u)
+  game.map = { id: 'forest' };
+  guide._position = vec(11, 0);
+  game.player._position = vec(12, 0); // dist to s3(15,0) = 3u, dist to guide(11,0) = 1u -> guide wins
+  game.talkToGuide();
+  assert.equal(instructionsOpened, 2);
+  assert.deepEqual(shownServices, []);
+
+  game.player._position = vec(14, 0); // dist to s3(15,0) = 1u < dist to guide(11,0) = 3u -> AWS sign wins!
+  game.talkToGuide();
+  assert.deepEqual(shownServices, ['s3']);
+  assert.equal(instructionsOpened, 2);
 });

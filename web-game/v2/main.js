@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261212-inf-magic-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261212-g-proximity-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261212-inf-magic-1";
+} from "./account-api.js?v=20261212-g-proximity-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -50,7 +50,7 @@ import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-inf-magic-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-g-proximity-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -3934,10 +3934,10 @@ class Game {
     const guide = this.manager.Filter(e => e.GetComponent("QuestComponent"))
       .sort((a, b) => a._position.distanceTo(this.player._position) -
         b._position.distanceTo(this.player._position))[0];
-    return guide && guide._position.distanceTo(this.player._position) < 24 ? guide : null;
+    return guide && guide._position.distanceTo(this.player._position) < 12 ? guide : null;
   }
 
-  nearbyAwsLandmark(range = 24) {
+  nearbyAwsLandmark(range = 16) {
     if (!this.player || !this.map) return null;
     const pos = this.player._position;
     const landmarks = AWS_LANDMARKS[this.map.id] || [];
@@ -4335,7 +4335,7 @@ class Game {
 
   talkToGuide() {
     const guide = this.nearbyGuide?.() || null;
-    const landmark = this.nearbyAwsLandmark?.(24) || null;
+    const landmark = this.nearbyAwsLandmark?.(16) || null;
     const pos = this.player?._position;
     const guideDist = guide?._position && pos
       ? Math.hypot(pos.x - guide._position.x, pos.z - guide._position.z)
@@ -4354,8 +4354,10 @@ class Game {
       return;
     }
     const quest = this.api.quest;
-    if (!quest && !guide) {
-      this.status("Move closer to a character with a golden marker or an AWS sign, then press G.");
+    if (!guide) {
+      this.status(quest
+        ? "Walk closer to an NPC guide to talk, or click Mission details on the right to view your active task."
+        : "Walk closer to a character with a golden marker or an AWS sign, then press G.");
       return;
     }
     if (!localStorage.getItem("api_key")?.trim()) {
@@ -5229,7 +5231,7 @@ class Game {
     const enemyHealth = nearbyEnemy?.GetComponent("HealthComponent");
     const eventHint = this.worldEvents?.activeZone?.label || "";
     const nearbyGuideActor = this.nearbyGuide?.() || null;
-    const landmark = this.nearbyAwsLandmark?.(24);
+    const landmark = this.nearbyAwsLandmark?.(16);
     const guideDist = nearbyGuideActor?._position
       ? Math.hypot(position.x - nearbyGuideActor._position.x, position.z - nearbyGuideActor._position.z)
       : Infinity;
@@ -5269,7 +5271,7 @@ class Game {
         guide?.Active !== false &&
         (!this.manager?._entities || this.manager._entities.includes(guide))
       );
-      const tooFar = !guideActive || guide._position.distanceTo(position) > 26;
+      const tooFar = !guideActive || guide._position.distanceTo(position) > 16;
       if (tooFar || this.traveling || !this.player.GetComponent("HealthComponent").IsAlive() ||
           document.querySelector?.("dialog[open]")) {
         this.closeNpcDialogue?.(false);
