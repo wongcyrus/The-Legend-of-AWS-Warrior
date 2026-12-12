@@ -120,14 +120,19 @@ class PassedTestRepository:
         test_name: str,
         marks: int,
         log_url: str = "",
+        full_marks: Optional[int] = None,
+        hint_used: bool = False,
     ) -> None:
         now_stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        resolved_full_marks = int(full_marks) if full_marks is not None else int(marks)
         try:
             self.table.put_item(
                 Item={
                     "User": email,
                     "Test": test_name,
                     "Marks": int(marks),
+                    "FullMarks": resolved_full_marks,
+                    "HintUsed": bool(hint_used),
                     "Time": now_stamp,
                     "LogUrl": log_url,
                     "JsonResultUrl": log_url,
@@ -303,6 +308,39 @@ class TaskStateRepository:
             KeyConditionExpression=Key("email").eq(email) & Key("gameTask").begins_with(f"{game}#")
         )
         return [TaskState.from_dict(_to_plain_python(item)) for item in resp.get("Items", [])]
+
+    @staticmethod
+    def hint_used_sk(game: str, task_id: str) -> str:
+        return f"HINT_USED#{game}#{task_id}"
+
+    def mark_hint_used(
+        self,
+        email: str,
+        game: str,
+        task_id: str,
+        unlocked_at: Optional[str] = None,
+    ) -> str:
+        ts = unlocked_at or datetime.now(timezone.utc).isoformat()
+        self.table.put_item(
+            Item={
+                "email": email,
+                "gameTask": self.hint_used_sk(game, task_id),
+                "record_type": "HINT_USED",
+                "game": game,
+                "task_id": task_id,
+                "unlocked_at": ts,
+            }
+        )
+        return ts
+
+    def get_hint_used_at(self, email: str, game: str, task_id: str) -> Optional[str]:
+        resp = self.table.get_item(
+            Key={"email": email, "gameTask": self.hint_used_sk(game, task_id)}
+        )
+        item = resp.get("Item")
+        if not item:
+            return None
+        return str(item.get("unlocked_at") or "") or datetime.now(timezone.utc).isoformat()
 
 
 class GameSourceRepository:

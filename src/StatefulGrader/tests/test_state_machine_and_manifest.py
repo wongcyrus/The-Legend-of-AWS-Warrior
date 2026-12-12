@@ -33,7 +33,11 @@ def test_task_manifest_autogenerate_and_aws_timeouts(tmp_path: Path, monkeypatch
     assert by_id["cleanup"].auto_run is True
     assert by_id["cleanup"].required is False
     assert by_id["check"].timeout_seconds == 120
-    assert manifest.total_possible_points == 25
+    assert by_id["ready"].points == 0
+    assert by_id["check"].points == 20
+    assert manifest.marks == 20
+    assert manifest.has_detailed_instruction is False
+    assert manifest.total_possible_points == 20
 
 
 def test_task_state_machine_enforces_prerequisites_and_filters_secrets():
@@ -95,6 +99,45 @@ def test_task_state_machine_enforces_prerequisites_and_filters_secrets():
     assert sm.complete_task() == (True, None)
     assert state.status == TaskStatus.COMPLETED
     assert state.total_points == 20
+
+
+def test_task_manifest_challenge_md_and_difficulty_marks(tmp_path: Path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    task_dir = tmp_path / "game01" / "tests" / "game01" / "201_adv_vpc"
+    task_dir.mkdir(parents=True)
+    (task_dir / "challenge.md").write_text("# Challenge\nBuild {{vpc_cidr}}.\n", encoding="utf-8")
+    (task_dir / "instruction.md").write_text("# Detailed Guide\nStep 1: click Console.\n", encoding="utf-8")
+    (task_dir / "metadata.json").write_text(
+        json.dumps({"title": "Advanced VPC", "difficulty": "advanced", "marks": 60}),
+        encoding="utf-8",
+    )
+    for fname in ("test_01_setup.py", "test_02_ready.py", "test_04_challenge.py", "test_05_check.py"):
+        (task_dir / fname).write_text("def test_ok(): pass\n", encoding="utf-8")
+
+    manifest = TaskManifest.load("game01", "201_adv_vpc", game_source_repo=_EmptySourceRepo())
+    by_id = {p.id: p for p in manifest.phases}
+    assert by_id["setup"].points == 0
+    assert by_id["ready"].points == 0
+    assert by_id["challenge"].points == 0
+    assert by_id["check"].points == 60
+    assert manifest.marks == 60
+    assert manifest.has_detailed_instruction is True
+    assert manifest.default_prompt_template.startswith("# Challenge")
+    assert manifest.effective_marks(detailed_instruction_unlocked=False) == 60
+    assert manifest.effective_marks(detailed_instruction_unlocked=True) == 30
+
+    # Difficulty fallback when marks absent (intermediate -> 40)
+    inter_dir = tmp_path / "game01" / "tests" / "game01" / "202_inter_sqs"
+    inter_dir.mkdir(parents=True)
+    (inter_dir / "instruction.md").write_text("Create queue.\n", encoding="utf-8")
+    (inter_dir / "metadata.json").write_text(json.dumps({"difficulty": "intermediate"}), encoding="utf-8")
+    (inter_dir / "test_05_check.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+    m_inter = TaskManifest.load("game01", "202_inter_sqs", game_source_repo=_EmptySourceRepo())
+    assert m_inter.marks == 40
+    assert m_inter.has_detailed_instruction is False
+    assert m_inter.effective_marks(detailed_instruction_unlocked=True) == 40
 
 
 def test_task_manifest_loads_metadata_json_with_provenance(tmp_path: Path, monkeypatch):

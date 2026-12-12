@@ -599,21 +599,27 @@ def handle_get_passed_test(
             break
         kwargs["ExclusiveStartKey"] = last_key
 
-    records = [
-        {
-            "test": str(item.get("Test") or ""),
-            "mark": _to_int(item.get("Marks"), 0),
-            "time": _format_record_time(str(item.get("Time") or "")),
-            "logUrl": _refresh_report_url(
-                item.get("LogUrl"),
-                s3_client=s3_client,
-                bucket_name=report_bucket_name,
-            ),
-            "jsonResultUrl": str(item.get("JsonResultUrl") or ""),
-            "xmlResultUrl": str(item.get("XmlResultUrl") or ""),
-        }
-        for item in items
-    ]
+    records = []
+    for item in items:
+        mark_val = _to_int(item.get("Marks"), 0)
+        raw_full = item.get("FullMarks")
+        full_marks_val = _to_int(raw_full, mark_val) if raw_full is not None else mark_val
+        records.append(
+            {
+                "test": str(item.get("Test") or ""),
+                "mark": mark_val,
+                "full_marks": full_marks_val,
+                "hint_used": bool(item.get("HintUsed", False)),
+                "time": _format_record_time(str(item.get("Time") or "")),
+                "logUrl": _refresh_report_url(
+                    item.get("LogUrl"),
+                    s3_client=s3_client,
+                    bucket_name=report_bucket_name,
+                ),
+                "jsonResultUrl": str(item.get("JsonResultUrl") or ""),
+                "xmlResultUrl": str(item.get("XmlResultUrl") or ""),
+            }
+        )
     records.sort(key=lambda r: r["test"])
     return _json_response(200, records)
 

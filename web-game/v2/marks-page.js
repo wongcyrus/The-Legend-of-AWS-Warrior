@@ -80,7 +80,21 @@ export function initMarksPage() {
         thTask.scope = "row";
         thTask.textContent = String(item?.test || "");
         const tdMark = document.createElement("td");
-        tdMark.textContent = String(item?.mark ?? 0);
+        const earned = Number(item?.mark ?? 0);
+        const fullMarks = Number(item?.full_marks ?? item?.fullMarks ?? 0);
+        const hintUsed = Boolean(item?.hint_used ?? item?.hintUsed);
+        if (hintUsed) {
+          const denom = fullMarks > 0 ? fullMarks : earned * 2;
+          tdMark.textContent = `${earned} / ${denom} `;
+          const badge = document.createElement("span");
+          badge.className = "marks-guide-badge";
+          badge.textContent = "Guide (-50%)";
+          tdMark.appendChild(badge);
+        } else if (fullMarks > 0 && fullMarks !== earned) {
+          tdMark.textContent = `${earned} / ${fullMarks}`;
+        } else {
+          tdMark.textContent = String(earned);
+        }
         const tdTime = document.createElement("td");
         tdTime.textContent = String(item?.time || "");
         const tdReport = document.createElement("td");

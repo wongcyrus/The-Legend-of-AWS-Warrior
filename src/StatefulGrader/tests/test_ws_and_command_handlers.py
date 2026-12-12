@@ -98,6 +98,7 @@ def test_ws_handler_auth_throttle_guard_and_async_queue():
 class _MemoryTaskRepo:
     def __init__(self):
         self.items: Dict[tuple[str, str], TaskState] = {}
+        self.hints: Dict[tuple[str, str], str] = {}
 
     def get(self, email, game, task_id):
         return self.items.get((email, f"{game}#{task_id}"))
@@ -110,6 +111,14 @@ class _MemoryTaskRepo:
 
     def list_by_game(self, email, game):
         return [v for (e, sk), v in self.items.items() if e == email and sk.startswith(f"{game}#")]
+
+    def mark_hint_used(self, email, game, task_id, unlocked_at=None):
+        ts = unlocked_at or "2026-12-12T00:00:00+00:00"
+        self.hints[(email, f"{game}#{task_id}")] = ts
+        return ts
+
+    def get_hint_used_at(self, email, game, task_id):
+        return self.hints.get((email, f"{game}#{task_id}"))
 
 
 class _MemoryPassedRepo:
@@ -387,9 +396,9 @@ def test_challenge_and_check_fail_rewinds_to_challenge_and_reruns_on_retry(tmp_p
     assert fail_try["report_url"] == "https://s3/fail-check.html"
     assert runner.calls == ["setup", "ready", "challenge", "check"]
 
-    # Points for challenge must be rewound until both challenge and check pass cleanly (leaving only ready=5).
+    # Check-only scoring: ready and challenge award 0 points until check passes cleanly.
     mid_state = task_repo.get("alice@example.com", "game01", "003_lambda_dynamodb_debug")
-    assert mid_state.total_points == 5
+    assert mid_state.total_points == 0
 
     resumed = execute_game_command(
         action="talk", intent="start", email="alice@example.com", game="game01", npc="warrior",
@@ -400,14 +409,14 @@ def test_challenge_and_check_fail_rewinds_to_challenge_and_reruns_on_retry(tmp_p
     assert resumed["current_phase"] == "challenge"
     assert resumed["report_url"] == "https://s3/fail-check.html"
 
-    # Retrying after fix must re-execute challenge then check without double-counting points.
+    # Retrying after fix must re-execute challenge then check and award check-only marks (20).
     pass_try = execute_game_command(
         action="talk", intent="grade", email="alice@example.com", game="game01", npc="warrior",
         endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
         verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
     )
     assert pass_try["status"] == "COMPLETED"
-    assert pass_try["points_earned"] == 40  # ready(5) + challenge(15) + check(20)
+    assert pass_try["points_earned"] == 20  # check-only marks (ready=0, challenge=0, check=20)
     assert runner.calls == ["setup", "ready", "challenge", "check", "challenge", "check", "cleanup"]
 
 
@@ -727,3 +736,131 @@ def test_final_task_completion_returns_all_completed_and_total_tasks(tmp_path: P
     assert st["status"] == "COMPLETED"
     assert st["total_tasks"] == 2
     assert st["all_completed"] is True
+
+
+def test_challenge_vs_detailed_guide_zero_leakage_sticky_reset_and_half_marks(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STATEFUL_TMP_ROOT", str(tmp_path))
+    task_dir = tmp_path / "sample" / "tests" / "sample" / "003_lambda_debug"
+    task_dir.mkdir(parents=True)
+    (task_dir / "session.json").write_text(json.dumps({"fn_name": "writer-{{random_suffix}}"}), encoding="utf-8")
+    (task_dir / "challenge.md").write_text("# Challenge\nFix Lambda `{{fn_name}}`.\n", encoding="utf-8")
+    (task_dir / "instruction.md").write_text(
+        "# Detailed Guide\nSECRET_STEP_BY_STEP: open Console and fix `TABLE_NAME` on `{{fn_name}}`.\n",
+        encoding="utf-8",
+    )
+    (task_dir / "metadata.json").write_text(
+        json.dumps({"title": "Lambda Debug", "difficulty": "intermediate", "marks": 40}),
+        encoding="utf-8",
+    )
+    for fname in ("test_01_setup.py", "test_05_check.py", "test_06_cleanup.py"):
+        (task_dir / fname).write_text("def test_ok(): pass\n", encoding="utf-8")
+
+    # 1. WS ingress accepts unlock_instruction WITHOUT taking an execution guard lease
+    guard = _MemoryGuardRepo(allow=False)  # Would block if guard were required!
+    invoked: List[Any] = []
+    ws_res = handle_event(
+        {
+            "requestContext": {
+                "routeKey": "$default",
+                "connectionId": "conn-u",
+                "domainName": "ws.example.com",
+                "stage": "ws",
+            },
+            "body": json.dumps({"action": "unlock_instruction", "apiKey": "k-valid", "game": "sample"}),
+        },
+        api_key_repo=_MemoryKeyRepo({"k-valid": "alice@example.com"}),
+        throttle_repo=_MemoryThrottleRepo(True),
+        guard_repo=guard,
+        invoker=lambda arn, payload: (invoked.append((arn, payload)), "req-u")[1],
+        send_ws=lambda *_: None,
+        command_function_arn="arn:aws:lambda:us-east-1:111111111111:function:cmd:live",
+    )
+    assert ws_res["statusCode"] == 200
+    assert guard.acquired == []
+    assert invoked[0][1]["action"] == "unlock_instruction"
+
+    # 2. Talk Turn 1 returns ONLY challenge.md (zero leakage of instruction.md)
+    class AlwaysOkRunner:
+        def run_phase(self, **_kwargs):
+            return (TestResult.OK, "https://s3/pass.html")
+
+    task_repo = _MemoryTaskRepo()
+    passed_repo = _MemoryPassedRepo()
+    wallet_repo = _MemoryWalletRepo()
+    svc = TaskService(
+        task_repo=task_repo,
+        game_source_repo=_MemoryGameSourceRepo(),
+        passed_repo=passed_repo,
+        failed_repo=_MemoryFailedRepo(),
+        wallet_repo=wallet_repo,
+        test_runner=AlwaysOkRunner(),
+    )
+    accts = _MemoryAccountRepo(StudentAwsCredentials("alice@example.com", "123456789012", "AK", "SK", "TOK", "us-east-1"))
+
+    turn1 = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="sample", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert turn1["status"] == "OK"
+    assert turn1["has_detailed_instruction"] is True
+    assert turn1["detailed_instruction_unlocked"] is False
+    assert turn1["full_marks"] == 40
+    assert turn1["current_max_marks"] == 40
+    assert "Fix Lambda `writer-" in turn1["instruction"]
+    assert turn1["challenge_text"] == turn1["instruction"]
+    assert turn1["detailed_instruction_text"] == ""
+    assert "SECRET_STEP_BY_STEP" not in json.dumps(turn1)
+
+    # Status while locked must also never leak instruction.md
+    st_locked = execute_game_command(
+        action="status", email="alice@example.com", game="sample", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert st_locked["detailed_instruction_unlocked"] is False
+    assert st_locked["detailed_instruction_text"] == ""
+    assert "SECRET_STEP_BY_STEP" not in json.dumps(st_locked)
+
+    # 3. Unlock Detailed Guide -> returns rendered instruction.md and halves max marks (40 -> 20)
+    unlocked = execute_game_command(
+        action="unlock_instruction", email="alice@example.com", game="sample", npc="warrior",
+        task_id="003_lambda_debug", endpoint="https://ws", connection_id="c1",
+        task_service=svc, account_repo=accts, verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert unlocked["status"] == "OK"
+    assert unlocked["detailed_instruction_unlocked"] is True
+    assert unlocked["full_marks"] == 40
+    assert unlocked["current_max_marks"] == 20
+    assert "SECRET_STEP_BY_STEP" in unlocked["detailed_instruction_text"]
+    assert "Fix Lambda `writer-" in unlocked["challenge_text"]
+
+    # 4. Single-task reset CANNOT restore 100% marks (sticky anti-cheat!)
+    execute_game_command(
+        action="reset", email="alice@example.com", game="sample", npc="warrior",
+        task_id="003_lambda_debug", endpoint="https://ws", connection_id="c1",
+        task_service=svc, account_repo=accts, verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    restarted = execute_game_command(
+        action="talk", intent="start", email="alice@example.com", game="sample", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert restarted["detailed_instruction_unlocked"] is True
+    assert restarted["current_max_marks"] == 20
+    assert "SECRET_STEP_BY_STEP" in restarted["detailed_instruction_text"]
+
+    # 5. Passing check awards 50% marks (20/40) + HintUsed=True, while keeping full +20 MP RPG reward!
+    passed = execute_game_command(
+        action="talk", intent="grade", email="alice@example.com", game="sample", npc="warrior",
+        endpoint="https://ws", connection_id="c1", task_service=svc, account_repo=accts,
+        verify_creds_fn=lambda c: c, send_ws=lambda *_: None,
+    )
+    assert passed["status"] == "COMPLETED"
+    assert passed["points_earned"] == 20
+    assert passed["full_marks"] == 40
+    assert passed["hint_used"] is True
+    assert passed["mp_rewarded"] == 20
+    assert passed_repo.passes[-1]["marks"] == 20
+    assert passed_repo.passes[-1]["full_marks"] == 40
+    assert passed_repo.passes[-1]["hint_used"] is True

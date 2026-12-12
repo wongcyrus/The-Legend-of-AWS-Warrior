@@ -195,6 +195,23 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .task-font-readout { min-width: 44px; text-align: center; font-size: 12px; font-weight: 700; color: #ffd381; font-variant-numeric: tabular-nums; }
 .task-wait-summary { flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: #ffe2a3; background: rgba(255, 211, 129, 0.1); border: 1px solid rgba(255, 211, 129, 0.28); border-radius: 6px; padding: 6px 11px; line-height: 1.4; }
 .task-wait-summary[hidden] { display: none !important; }
+.task-marks-bar { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.task-marks-bar[hidden] { display: none !important; }
+.task-marks-badge { display: inline-flex; align-items: center; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.01em; }
+.task-marks-badge.is-challenge { color: #c7f8da; background: rgba(26, 98, 68, 0.48); border: 1px solid rgba(108, 227, 154, 0.55); }
+.task-marks-badge.is-guide-unlocked { color: #ffe4b5; background: rgba(114, 70, 20, 0.55); border: 1px solid rgba(255, 198, 96, 0.62); }
+.task-guide-tabs { display: inline-flex; align-items: center; gap: 4px; background: rgba(9, 26, 30, 0.7); border: 1px solid rgba(116, 147, 139, 0.5); border-radius: 7px; padding: 3px; }
+.task-guide-tabs[hidden] { display: none !important; }
+.task-guide-tabs [role="tab"] { border: 0; border-radius: 5px; background: transparent; color: #b9d2c4; font-size: 12.5px; font-weight: 700; padding: 5px 12px; cursor: pointer; }
+.task-guide-tabs [role="tab"]:hover { color: #fff6e0; background: rgba(255, 255, 255, 0.06); }
+.task-guide-tabs [role="tab"][aria-selected="true"] { color: #102025; background: #ffd381; }
+.unlock-guide-btn { border: 1px solid rgba(255, 196, 92, 0.65); background: rgba(106, 62, 16, 0.55); color: #ffe6b8; border-radius: 6px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.unlock-guide-btn:hover:not(:disabled) { background: rgba(146, 86, 22, 0.75); border-color: #ffd381; color: #fff8e6; }
+.unlock-guide-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.unlock-guide-btn[hidden] { display: none !important; }
+.marks-guide-badge { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #ffe2a8; background: rgba(132, 80, 22, 0.52); border: 1px solid rgba(255, 196, 92, 0.45); vertical-align: middle; }
+.meta-pill.is-marks { color: #c7f8da; border-color: rgba(108, 227, 154, 0.45); background: rgba(26, 98, 68, 0.35); }
+.meta-pill.is-marks-guide { color: #ffe2a8; border-color: rgba(255, 196, 92, 0.5); background: rgba(132, 80, 22, 0.38); }
 .task-check-banner { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 10px 14px; border-radius: 6px; border: 1px solid #e08a4c; background: rgba(68, 30, 22, 0.72); }
 .task-check-banner[hidden] { display: none !important; }
 .task-check-banner p { margin: 0; font-size: 13px; line-height: 1.5; color: #ffe5c4; flex: 1 1 260px; }

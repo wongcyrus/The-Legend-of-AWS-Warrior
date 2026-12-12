@@ -18,6 +18,7 @@ from common.fault_injection import resolve_fault
 ACTION_COOLDOWN_SECONDS = {
     "talk": 2,
     "status": 2,
+    "unlock_instruction": 1,
     "reset": 4,
     "reset-all": 8,
     "skip": 4,
@@ -41,6 +42,7 @@ RECOVERY_STALE_LOCK_SECONDS = 0
 SUPPORTED_ACTIONS = {
     "talk",
     "status",
+    "unlock_instruction",
     "reset",
     "reset-all",
     "skip",

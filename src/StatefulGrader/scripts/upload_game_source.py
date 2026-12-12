@@ -91,6 +91,9 @@ def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[s
         est_min = data.get("estimated_minutes")
         if not _is_strict_int(est_min) or est_min < 1:
             task_errors.append("estimated_minutes must be an integer >= 1")
+        marks = data.get("marks")
+        if not _is_strict_int(marks) or marks < 2 or marks % 2 != 0:
+            task_errors.append("marks must be an even integer >= 2")
         for key in _REQUIRED_TIMING_KEYS:
             val = data.get(key)
             if not _is_strict_int(val) or val < 0:

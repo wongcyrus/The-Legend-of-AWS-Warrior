@@ -4,6 +4,7 @@
   "category": "QA Chaos",
   "task_type": "create",
   "difficulty": "beginner",
+  "marks": 20,
   "estimated_minutes": 5,
   "setup_seconds_estimate": 45,
   "check_seconds_estimate": 5,

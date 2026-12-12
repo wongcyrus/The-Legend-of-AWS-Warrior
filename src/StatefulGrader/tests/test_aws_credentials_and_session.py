@@ -156,6 +156,7 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
             {
                 "title": "VPC",
                 "difficulty": "beginner",
+                "marks": 20,
                 "estimated_minutes": 15,
                 "setup_seconds_estimate": 1,
                 "check_seconds_estimate": 3,
@@ -203,6 +204,7 @@ def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
     valid_meta = {
         "title": "Good Task",
         "difficulty": "beginner",
+        "marks": 20,
         "estimated_minutes": 10,
         "setup_seconds_estimate": 1,
         "check_seconds_estimate": 4,
@@ -222,10 +224,11 @@ def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
     build_game_source_zip(repo, bypass_zip, game="game01", require_metadata=False)
     assert bypass_zip.exists()
 
-    # Negative or missing timing fields fail with explicit errors
+    # Negative, odd marks, or missing timing fields fail with explicit errors
     bad_meta = {
         "title": "Bad Timing Task",
         "difficulty": "beginner",
+        "marks": 15,
         "estimated_minutes": 10,
         "setup_seconds_estimate": -1,
         "check_seconds_estimate": True,
@@ -236,9 +239,15 @@ def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
         validate_pack_metadata(repo, game="game01")
     err_text = str(exc_info.value)
     assert "102_missing_meta" in err_text
+    assert "marks must be an even integer >= 2" in err_text
     assert "setup_seconds_estimate" in err_text
     assert "check_seconds_estimate" in err_text
     assert "check_fail_seconds_estimate" in err_text
+
+    # Missing or <2 marks also rejected
+    (t2 / "metadata.json").write_text(json.dumps({**valid_meta, "marks": 0}), encoding="utf-8")
+    with pytest.raises(ValueError, match="marks must be an even integer >= 2"):
+        validate_pack_metadata(repo, game="game01")
 
     # Fixing t2 metadata allows validation and packaging to succeed
     (t2 / "metadata.json").write_text(json.dumps({**valid_meta, "title": "Fixed Task"}), encoding="utf-8")

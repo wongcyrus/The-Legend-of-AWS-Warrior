@@ -2109,6 +2109,12 @@ class Game {
     if (fontInc) fontInc.onclick = () => this.setTaskFontSize((this.taskFontSize || 16) + 2);
     if (fontReset) fontReset.onclick = () => this.setTaskFontSize(16);
     this.setTaskFontSize(this.taskFontSize || 16);
+    const unlockGuideBtn = document.getElementById("unlock-guide-btn");
+    if (unlockGuideBtn) unlockGuideBtn.onclick = () => this.unlockDetailedGuide();
+    const tabChallengeBtn = document.getElementById("task-tab-challenge");
+    const tabDetailedBtn = document.getElementById("task-tab-detailed");
+    if (tabChallengeBtn) tabChallengeBtn.onclick = () => this.setTaskGuideTab("challenge");
+    if (tabDetailedBtn) tabDetailedBtn.onclick = () => this.setTaskGuideTab("detailed");
     const bannerClose = document.getElementById("mission-result-close");
     if (bannerClose) {
       bannerClose.onclick = () => {
@@ -2950,10 +2956,22 @@ class Game {
         if (setupEst > 0) waitParts.push(`Setup ${this.formatWaitEstimate?.(setupEst, { allowInstant: true }) || `~${setupEst}s`}`);
         if (checkEst > 0) waitParts.push(`Check ${this.formatWaitEstimate?.(checkEst) || `~${checkEst}s`}`);
         if (cleanupEst > 0) waitParts.push(`Cleanup ${this.formatWaitEstimate?.(cleanupEst) || `~${cleanupEst}s`}`);
+        const fullMarks = Number(quest.fullMarks) || 0;
+        const maxMarks = Number(quest.currentMaxMarks) || (
+          quest.hasDetailedInstruction && quest.detailedInstructionUnlocked && fullMarks > 0
+            ? Math.max(1, Math.floor(fullMarks / 2))
+            : fullMarks
+        );
+        const marksPill = fullMarks > 0
+          ? (quest.hasDetailedInstruction && quest.detailedInstructionUnlocked
+            ? { text: `${maxMarks}/${fullMarks} pts (Guide)`, cls: "meta-pill is-marks-guide" }
+            : { text: `${fullMarks} pts`, cls: "meta-pill is-marks" })
+          : null;
         const pills = [
           quest.category ? { text: quest.category, cls: "meta-pill is-cat" } : null,
           quest.taskType ? { text: String(quest.taskType).toUpperCase(), cls: "meta-pill is-type" } : null,
           quest.difficulty ? { text: String(quest.difficulty), cls: "meta-pill" } : null,
+          marksPill,
           quest.estimatedMinutes ? { text: `~${quest.estimatedMinutes}m`, cls: "meta-pill" } : null,
           waitParts.length ? { text: waitParts.join(" · "), cls: "meta-pill is-wait" } : null,
         ].filter(Boolean);
@@ -3421,7 +3439,21 @@ class Game {
         tdTask.textContent = displayTask;
         const tdMark = document.createElement("td");
         tdMark.setAttribute?.("data-label", "Marks");
-        tdMark.textContent = String(item?.mark ?? 0);
+        const earned = Number(item?.mark ?? 0);
+        const fullMarks = Number(item?.full_marks ?? item?.fullMarks ?? 0);
+        const hintUsed = Boolean(item?.hint_used ?? item?.hintUsed);
+        if (hintUsed) {
+          const denom = fullMarks > 0 ? fullMarks : earned * 2;
+          tdMark.textContent = `${earned} / ${denom} `;
+          const badge = document.createElement("span");
+          badge.className = "marks-guide-badge";
+          badge.textContent = "Guide (-50%)";
+          tdMark.appendChild(badge);
+        } else if (fullMarks > 0 && fullMarks !== earned) {
+          tdMark.textContent = `${earned} / ${fullMarks}`;
+        } else {
+          tdMark.textContent = String(earned);
+        }
         const tdTime = document.createElement("td");
         tdTime.setAttribute?.("data-label", "Time");
         tdTime.textContent = String(item?.time || "");
@@ -3594,15 +3626,142 @@ class Game {
     }
   }
 
+  setTaskGuideTab(tab = "challenge") {
+    const quest = this.api?.quest;
+    if (!quest) return;
+    const canDetailed = Boolean(
+      quest.hasDetailedInstruction && quest.detailedInstructionUnlocked && quest.detailedInstructionText,
+    );
+    const activeTab = canDetailed && tab === "detailed" ? "detailed" : "challenge";
+    this._taskGuideTab = activeTab;
+    this._taskGuideTaskId = quest.name;
+    const tabChallenge = document.getElementById("task-tab-challenge");
+    const tabDetailed = document.getElementById("task-tab-detailed");
+    tabChallenge?.setAttribute?.("aria-selected", activeTab === "challenge" ? "true" : "false");
+    tabDetailed?.setAttribute?.("aria-selected", activeTab === "detailed" ? "true" : "false");
+    const content = document.getElementById("task-instructions");
+    if (content) {
+      const nextText = activeTab === "detailed"
+        ? quest.detailedInstructionText
+        : (quest.challengeText || quest.instruction || "");
+      if (content.dataset.rawText !== nextText) {
+        content.dataset.rawText = nextText;
+        content.innerHTML = renderMarkdown(nextText);
+        content.classList.add("is-markdown");
+        content.scrollTop = 0;
+      }
+    }
+  }
+
+  updateTaskMarksBar(kind, quest = null) {
+    const bar = document.getElementById("task-marks-bar");
+    if (!bar) return;
+    const badge = document.getElementById("task-marks-badge");
+    const tabs = document.getElementById("task-guide-tabs");
+    const unlockBtn = document.getElementById("unlock-guide-btn");
+    const tabChallenge = document.getElementById("task-tab-challenge");
+    const tabDetailed = document.getElementById("task-tab-detailed");
+    const fullMarks = Number(quest?.fullMarks) || 0;
+    const hasDetailed = Boolean(quest?.hasDetailedInstruction);
+    const unlocked = Boolean(hasDetailed && quest?.detailedInstructionUnlocked);
+    const maxMarks = Number(quest?.currentMaxMarks) || (
+      unlocked && fullMarks > 0 ? Math.max(1, Math.floor(fullMarks / 2)) : fullMarks
+    );
+    const showBar = kind === "task" && Boolean(quest) && (hasDetailed || fullMarks > 0);
+    bar.hidden = !showBar;
+    if (!showBar) return;
+
+    if (badge) {
+      if (hasDetailed && unlocked) {
+        badge.textContent = fullMarks > 0
+          ? `Detailed Guide Unlocked · 50% Max Marks (${maxMarks} / ${fullMarks} pts)`
+          : "Detailed Guide Unlocked · 50% Max Marks";
+      } else if (hasDetailed) {
+        badge.textContent = fullMarks > 0
+          ? `Challenge Mode · 100% Marks (${fullMarks} pts)`
+          : "Challenge Mode · 100% Marks";
+      } else {
+        badge.textContent = `Full Marks (${fullMarks} pts)`;
+      }
+      badge.classList?.toggle?.("is-guide-unlocked", unlocked);
+      badge.classList?.toggle?.("is-challenge", !unlocked);
+    }
+
+    const canUnlock = hasDetailed && !unlocked && Boolean(this.api?.activeWsUrl);
+    if (unlockBtn) {
+      unlockBtn.hidden = !canUnlock;
+      unlockBtn.disabled = false;
+      unlockBtn.textContent = "Unlock Detailed Guide (-50% Marks)";
+    }
+
+    const showTabs = hasDetailed && unlocked && Boolean(quest?.detailedInstructionText);
+    if (tabs) tabs.hidden = !showTabs;
+    if (showTabs) {
+      const activeTab = this._taskGuideTab === "detailed" ? "detailed" : "challenge";
+      tabChallenge?.setAttribute?.("aria-selected", activeTab === "challenge" ? "true" : "false");
+      tabDetailed?.setAttribute?.("aria-selected", activeTab === "detailed" ? "true" : "false");
+    }
+  }
+
+  async unlockDetailedGuide() {
+    const quest = this.api?.quest;
+    if (!quest || !quest.hasDetailedInstruction || quest.detailedInstructionUnlocked) return;
+    const fullMarks = Number(quest.fullMarks) || 20;
+    const halfMarks = Math.max(1, Math.floor(fullMarks / 2));
+    const confirmed = await this.confirmPlayerAction({
+      eyebrow: "UNLOCK DETAILED GUIDE",
+      title: "Unlock Detailed Guide (-50% Marks)?",
+      message: `Unlocking the step-by-step Detailed Guide lowers this task's maximum marks from ${fullMarks} pts to ${halfMarks} pts (50%). This 50% mark reduction persists for this task even if you click Reset task or Skip task. You still earn full in-game RPG combat rewards (+20 MP, +20 Max HP, +5 Power, +100 XP).`,
+      confirmLabel: "Unlock Guide (-50% Marks)",
+      cancelLabel: "Stay in Challenge Mode (100%)",
+    });
+    if (!confirmed) return;
+
+    const unlockBtn = document.getElementById("unlock-guide-btn");
+    if (unlockBtn) {
+      unlockBtn.disabled = true;
+      unlockBtn.textContent = "Unlocking...";
+    }
+    try {
+      await this.api.unlockDetailedInstruction(quest.name);
+      this._taskGuideTaskId = quest.name;
+      this._taskGuideTab = "detailed";
+      this.sound?.play?.("uiClick");
+      this.showQuest?.();
+      this.showInstructions({ preferredTab: "detailed" });
+      this.status?.(`Detailed guide unlocked (${halfMarks} / ${fullMarks} max marks). Full RPG rewards still apply.`);
+    } catch (error) {
+      if (unlockBtn) {
+        unlockBtn.disabled = false;
+        unlockBtn.textContent = "Unlock Detailed Guide (-50% Marks)";
+      }
+      this.status?.(error?.message || "Could not unlock detailed guide. Please try again.");
+    }
+  }
+
   showInstructions(options = {}) {
     this.guard.release();
     const quest = this.api.quest;
     if (!quest) return;
+    if (this._taskGuideTaskId !== quest.name) {
+      this._taskGuideTaskId = quest.name;
+      this._taskGuideTab = "challenge";
+    }
+    if (options.preferredTab === "detailed" || options.preferredTab === "challenge") {
+      this._taskGuideTab = options.preferredTab;
+    }
+    const canDetailed = Boolean(
+      quest.hasDetailedInstruction && quest.detailedInstructionUnlocked && quest.detailedInstructionText,
+    );
+    if (!canDetailed) this._taskGuideTab = "challenge";
+    const activeText = canDetailed && this._taskGuideTab === "detailed"
+      ? quest.detailedInstructionText
+      : (quest.challengeText || quest.instruction);
     const logUrl = options.logUrl ?? quest.lastLogUrl ?? "";
     const checkMessage = options.checkMessage ?? quest.lastCheckMessage ?? "";
     const checkFailed = Boolean(options.checkFailed || logUrl || checkMessage);
     const displayTitle = quest.title || quest.name.split(".").pop().replace(/_/g, " ");
-    this.showReader(displayTitle, quest.instruction, "task", {
+    this.showReader(displayTitle, activeText, "task", {
       checkFailed,
       checkMessage,
       logUrl,
@@ -3668,6 +3827,7 @@ class Game {
               ? "TASK SETUP FAILED"
               : "NPC CONVERSATION";
     document.getElementById("task-title").textContent = title;
+    this.updateTaskMarksBar?.(kind, kind === "task" ? this.api?.quest : null);
     const waitSummaryEl = document.getElementById("task-wait-summary");
     if (waitSummaryEl) {
       const waitSummary = kind === "task" ? (this.formatQuestWaitSummary?.(this.api?.quest) || "") : "";
@@ -4515,7 +4675,17 @@ class Game {
         this.refreshVoiceWallet?.();
         this.saveCheckpoint();
         const mpGain = Number(result.mpRewarded) || 0;
-        const rewardParts = ["Full HP restored", "+20 Max HP", "+5 Power", "+100 XP"];
+        const ptsEarned = Number(result.pointsEarned) || 0;
+        const ptsFull = Number(result.fullMarks) || 0;
+        const rewardParts = [];
+        if (ptsEarned > 0) {
+          rewardParts.push(
+            result.hintUsed && ptsFull > 0
+              ? `+${ptsEarned}/${ptsFull} Marks (Guide)`
+              : `+${ptsEarned} Marks`,
+          );
+        }
+        rewardParts.push("Full HP restored", "+20 Max HP", "+5 Power", "+100 XP");
         if (mpGain > 0) rewardParts.push(`+${mpGain} MP`);
         rewardSummary = `Rewards: ${rewardParts.join(" · ")}`;
         if (this.player?._position && this.feedback?.show) {

@@ -1368,7 +1368,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
             _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
         )
         assert t3_pass["status"] == "COMPLETED"
-        assert int(t3_pass["points_earned"]) == 40
+        assert int(t3_pass["points_earned"]) == 20
         assert ddb.Table(passed_table_name).get_item(
             Key={"User": owner_email, "Test": f"stateful:{_GAME}:003_lambda_dynamodb_debug"}
         ).get("Item") is not None

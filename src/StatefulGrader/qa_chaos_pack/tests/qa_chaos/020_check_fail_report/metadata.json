@@ -4,6 +4,7 @@
   "category": "QA Chaos",
   "task_type": "modify",
   "difficulty": "beginner",
+  "marks": 20,
   "estimated_minutes": 5,
   "setup_seconds_estimate": 15,
   "check_seconds_estimate": 5,

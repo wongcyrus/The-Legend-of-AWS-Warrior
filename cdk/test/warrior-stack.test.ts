@@ -306,6 +306,7 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
     const validMeta = {
       title: 'SQS Queue Basic',
       difficulty: 'beginner',
+      marks: 20,
       estimated_minutes: 15,
       setup_seconds_estimate: 1,
       check_seconds_estimate: 1,
@@ -325,10 +326,11 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
       assetRoot: dir, sampleRulePackRoot: packRoot,
     }), /002_lambda_debug: missing metadata\.json/);
 
-    // 2. Missing timing key fails fast
+    // 2. Missing timing key or invalid/odd marks fails fast
     const missingTiming = {
       title: 'Lambda Debug',
       difficulty: 'beginner',
+      marks: 15,
       estimated_minutes: 20,
       setup_seconds_estimate: 34,
       check_seconds_estimate: 2,
@@ -337,11 +339,11 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
     writeFileSync(join(task2, 'metadata.json'), JSON.stringify(missingTiming));
     assert.throws(
       () => validateRulePackMetadata(packRoot, 'sample'),
-      /check_fail_seconds_estimate must be an integer >= 0/,
+      /marks must be an even integer >= 2.*check_fail_seconds_estimate must be an integer >= 0/,
     );
 
     // 3. Valid metadata on all tasks passes validation and WarriorStack synth
-    writeFileSync(join(task2, 'metadata.json'), JSON.stringify({ ...missingTiming, check_fail_seconds_estimate: 2 }));
+    writeFileSync(join(task2, 'metadata.json'), JSON.stringify({ ...missingTiming, marks: 20, check_fail_seconds_estimate: 2 }));
     assert.deepEqual(validateRulePackMetadata(packRoot, 'sample'), ['001_sqs_basic', '002_lambda_debug']);
     const app = new App({ outdir: join(dir, 'out-ok') });
     const stack = new WarriorStack(app, 'GoodSample', {

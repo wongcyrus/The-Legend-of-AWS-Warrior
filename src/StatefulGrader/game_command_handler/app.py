@@ -143,6 +143,39 @@ def _safe_load_manifest(svc: TaskService, game: str, task_id: Optional[str]) -> 
         return None
 
 
+def _instruction_fields(
+    manifest: TaskManifest,
+    state: Optional[TaskState],
+    session_data: Dict[str, Any],
+    *,
+    sticky_unlocked: bool = False,
+) -> Dict[str, Any]:
+    """Build zero-early-leakage Challenge vs Detailed Guide instruction & marks fields."""
+    has_detailed = bool(manifest.has_detailed_instruction and manifest.challenge_template)
+    unlocked = bool(
+        has_detailed and (sticky_unlocked or (state is not None and state.detailed_instruction_unlocked))
+    )
+    full_marks = int(manifest.marks or manifest.total_possible_points or 20)
+    current_max_marks = manifest.effective_marks(detailed_instruction_unlocked=unlocked)
+    rendered_prompt = _render_text(manifest.default_prompt_template, session_data)
+    if has_detailed:
+        challenge_text = rendered_prompt
+        detailed_text = _render_text(manifest.description, session_data) if unlocked else ""
+    else:
+        challenge_text = ""
+        detailed_text = ""
+    return {
+        "instruction": rendered_prompt,
+        "task_description": rendered_prompt,
+        "challenge_text": challenge_text,
+        "detailed_instruction_text": detailed_text,
+        "has_detailed_instruction": has_detailed,
+        "detailed_instruction_unlocked": unlocked,
+        "full_marks": full_marks,
+        "current_max_marks": current_max_marks,
+    }
+
+
 def _base_payload(
     state: TaskState,
     manifest: TaskManifest,
@@ -155,7 +188,7 @@ def _base_payload(
 ) -> Dict[str, Any]:
     effective_phase = phase_override if phase_override is not None else state.current_phase_id
     phase = manifest.get_phase(effective_phase) if effective_phase else None
-    desc = manifest.description or message
+    instr = _instruction_fields(manifest, state, state.session_data)
     payload: Dict[str, Any] = {
         "status": status,
         "game": state.game,
@@ -179,7 +212,7 @@ def _base_payload(
         "current_phase": effective_phase,
         "phase_name": phase.name if phase else (effective_phase.title() if effective_phase else ""),
         "message": _render_text(message, state.session_data),
-        "task_description": _render_text(desc, state.session_data),
+        **instr,
         "progress": state.calculate_progress(manifest),
         "total_points": state.total_points,
         "next_game_phrase": _phase_hint(effective_phase),
@@ -319,11 +352,13 @@ def _finalize_setup_and_ready(
             msg = f"{msg} {completion['cleanup_note']}"
         payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
         payload["points_earned"] = completion["points_earned"]
+        payload["full_marks"] = completion["full_marks"]
+        payload["hint_used"] = completion["hint_used"]
         payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
         return _attach_progress_summary(payload, svc, email, game)
 
     return _attach_progress_summary(
-        _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
+        _base_payload(state, manifest, status="OK", message=manifest.default_prompt_template, report_url=last_report),
         svc,
         email,
         game,
@@ -633,12 +668,25 @@ def execute_game_command_with_control(
         manifest = svc.load_manifest(game, current_id)
         state = progress.states_by_task.get(current_id)
         if not state or state.status == TaskStatus.NOT_STARTED:
+            sticky_unlocked = bool(
+                (state and state.detailed_instruction_unlocked)
+                or (
+                    hasattr(svc.task_repo, "get_hint_used_at")
+                    and svc.task_repo.get_hint_used_at(email, game, current_id)
+                )
+            )
+            has_detailed = bool(manifest.has_detailed_instruction and manifest.challenge_template)
+            unlocked = has_detailed and sticky_unlocked
             return done(
                 {
                     "status": "NOT_STARTED",
                     "game": game,
                     "task_id": current_id,
                     **_phase_estimate_fields(manifest),
+                    "has_detailed_instruction": has_detailed,
+                    "detailed_instruction_unlocked": unlocked,
+                    "full_marks": int(manifest.marks or manifest.total_possible_points or 20),
+                    "current_max_marks": manifest.effective_marks(detailed_instruction_unlocked=unlocked),
                     "message": "Talk to your guide to start the next AWS task.",
                     "total_score": progress.total_score,
                     "completed_tasks": progress.completed_tasks,
@@ -653,7 +701,30 @@ def execute_game_command_with_control(
             state,
             manifest,
             status="IN_PROGRESS" if state.status == TaskStatus.IN_PROGRESS else state.status.value.upper(),
-            message=manifest.description,
+            message=manifest.default_prompt_template,
+        )
+        return done(_attach_progress_summary(payload, svc, email, game))
+
+    if action == "unlock_instruction":
+        progress = svc.get_game_progress(email, game)
+        target_task = task_id or progress.current_task
+        if not target_task:
+            return done({"status": "ERROR", "message": "No active AWS task to unlock."})
+        try:
+            state, manifest = svc.unlock_detailed_instruction(
+                email=email, game=game, task_id=target_task
+            )
+        except ValueError as err:
+            return done({"status": "ERROR", "message": str(err)})
+        payload = _base_payload(
+            state,
+            manifest,
+            status="OK",
+            message=(
+                "Detailed guide unlocked. Maximum marks for this task are now 50%."
+                if manifest.has_detailed_instruction
+                else "This task already shows its full instructions at 100% marks."
+            ),
         )
         return done(_attach_progress_summary(payload, svc, email, game))
 
@@ -667,6 +738,14 @@ def execute_game_command_with_control(
             manifest = svc.load_manifest(game, tid)
             st = progress.states_by_task.get(tid)
             session_vars = st.session_data if st else {}
+            sticky_unlocked = bool(
+                (st and st.detailed_instruction_unlocked)
+                or (
+                    hasattr(svc.task_repo, "get_hint_used_at")
+                    and svc.task_repo.get_hint_used_at(email, game, tid)
+                )
+            )
+            instr = _instruction_fields(manifest, st, session_vars, sticky_unlocked=sticky_unlocked)
             items.append(
                 {
                     "task_id": tid,
@@ -681,14 +760,14 @@ def execute_game_command_with_control(
                     "skills": list(manifest.skills),
                     "tags": list(manifest.tags),
                     "filter": stateful_test_key(game, tid),
-                    "instruction": _render_text(manifest.description, session_vars),
+                    **instr,
                     "status": (
                         "skipped"
                         if (st and st.skipped)
                         else (st.status.value if st else TaskStatus.NOT_STARTED.value)
                     ),
                     "current_phase": st.current_phase_id if st else None,
-                    "reward": manifest.total_possible_points,
+                    "reward": instr["current_max_marks"],
                 }
             )
         return done(
@@ -792,7 +871,7 @@ def execute_game_command_with_control(
         state, manifest = svc.start_task(
             email=email, game=game, task_id=task_id, npc="accessible-exercise", creds=creds
         )
-        payload = _base_payload(state, manifest, status="STARTED", message=manifest.description)
+        payload = _base_payload(state, manifest, status="STARTED", message=manifest.default_prompt_template)
         return done(_attach_progress_summary(payload, svc, email, game))
 
     if action == "accessible-run":
@@ -817,6 +896,8 @@ def execute_game_command_with_control(
                 msg = f"{msg} {completion['cleanup_note']}"
             payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
             payload["points_earned"] = completion["points_earned"]
+            payload["full_marks"] = completion["full_marks"]
+            payload["hint_used"] = completion["hint_used"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             payload = _attach_progress_summary(payload, svc, email, game)
             if payload.get("all_completed"):
@@ -889,6 +970,8 @@ def execute_game_command_with_control(
                 report_url=res["report_url"],
             )
             payload["points_earned"] = completion["points_earned"]
+            payload["full_marks"] = completion["full_marks"]
+            payload["hint_used"] = completion["hint_used"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             payload = _attach_progress_summary(payload, svc, email, game)
             if payload.get("all_completed"):
@@ -898,7 +981,7 @@ def execute_game_command_with_control(
                 payload["message"] = base_done
             return done(payload)
 
-        payload = _base_payload(state, manifest, status="OK", message=manifest.description, report_url=res["report_url"])
+        payload = _base_payload(state, manifest, status="OK", message=manifest.default_prompt_template, report_url=res["report_url"])
         return done(_attach_progress_summary(payload, svc, email, game))
 
     if action == "talk":
@@ -1019,12 +1102,14 @@ def execute_game_command_with_control(
                     msg = f"{msg} {completion['cleanup_note']}"
                 payload = _base_payload(state, manifest, status="COMPLETED", message=msg)
                 payload["points_earned"] = completion["points_earned"]
+                payload["full_marks"] = completion["full_marks"]
+                payload["hint_used"] = completion["hint_used"]
                 payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
                 return done(_attach_progress_summary(payload, svc, email, game))
 
             return done(
                 _attach_progress_summary(
-                    _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
+                    _base_payload(state, manifest, status="OK", message=manifest.default_prompt_template, report_url=last_report),
                     svc,
                     email,
                     game,
@@ -1046,7 +1131,7 @@ def execute_game_command_with_control(
                         state,
                         manifest,
                         status="OK",
-                        message=manifest.description,
+                        message=manifest.default_prompt_template,
                         report_url=last_fail_report,
                     ),
                     svc,
@@ -1117,6 +1202,8 @@ def execute_game_command_with_control(
                 report_url=last_report,
             )
             payload["points_earned"] = completion["points_earned"]
+            payload["full_marks"] = completion["full_marks"]
+            payload["hint_used"] = completion["hint_used"]
             payload["mp_rewarded"] = int(completion.get("mp_rewarded") or 0)
             payload = _attach_progress_summary(payload, svc, email, game)
             if payload.get("all_completed"):
@@ -1128,7 +1215,7 @@ def execute_game_command_with_control(
 
         return done(
             _attach_progress_summary(
-                _base_payload(state, manifest, status="OK", message=manifest.description, report_url=last_report),
+                _base_payload(state, manifest, status="OK", message=manifest.default_prompt_template, report_url=last_report),
                 svc,
                 email,
                 game,

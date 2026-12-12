@@ -225,10 +225,26 @@ class TaskService:
     ) -> tuple[TaskState, TaskManifest]:
         manifest = self.load_manifest(game, task_id)
         existing = self.task_repo.get(email, game, task_id)
+        sticky_unlocked_at = (
+            self.task_repo.get_hint_used_at(email, game, task_id)
+            if hasattr(self.task_repo, "get_hint_used_at")
+            else None
+        )
         if existing and existing.status == TaskStatus.IN_PROGRESS:
+            if sticky_unlocked_at and not existing.detailed_instruction_unlocked:
+                existing.detailed_instruction_unlocked = True
+                existing.detailed_instruction_unlocked_at = sticky_unlocked_at
+                self.task_repo.save(existing)
             return existing, manifest
 
         reset_count = existing.reset_count if existing else 0
+        was_unlocked = bool(
+            (existing and existing.detailed_instruction_unlocked) or sticky_unlocked_at
+        )
+        unlocked_at = (
+            (existing.detailed_instruction_unlocked_at if existing else None)
+            or sticky_unlocked_at
+        )
         session_data = generate_session(
             email,
             game,
@@ -248,11 +264,38 @@ class TaskService:
             current_phase_id=None,
             session_data=session_data,
             reset_count=reset_count,
+            detailed_instruction_unlocked=was_unlocked,
+            detailed_instruction_unlocked_at=unlocked_at,
         )
         ok, err = TaskStateMachine(manifest, state).start_task()
         if not ok:
             raise ValueError(err or "Unable to start task")
         self.task_repo.save(state)
+        return state, manifest
+
+    def unlock_detailed_instruction(
+        self,
+        *,
+        email: str,
+        game: str,
+        task_id: str,
+    ) -> tuple[TaskState, TaskManifest]:
+        """Server-authoritatively unlock detailed instruction.md (50% max marks, sticky across reset/skip)."""
+        manifest = self.load_manifest(game, task_id)
+        state = self.task_repo.get(email, game, task_id)
+        if not state or state.status == TaskStatus.NOT_STARTED:
+            raise ValueError("Start the AWS task first before unlocking the detailed guide.")
+        if manifest.has_detailed_instruction:
+            existing_ts = state.detailed_instruction_unlocked_at
+            if not existing_ts and hasattr(self.task_repo, "get_hint_used_at"):
+                existing_ts = self.task_repo.get_hint_used_at(email, game, task_id)
+            ts = existing_ts or datetime.now(timezone.utc).isoformat()
+            if hasattr(self.task_repo, "mark_hint_used"):
+                self.task_repo.mark_hint_used(email, game, task_id, unlocked_at=ts)
+            if not state.detailed_instruction_unlocked or not state.detailed_instruction_unlocked_at:
+                state.detailed_instruction_unlocked = True
+                state.detailed_instruction_unlocked_at = ts
+                self.task_repo.save(state)
         return state, manifest
 
     def record_phase_outcome(
@@ -446,13 +489,17 @@ class TaskService:
             raise ValueError(err or "Cannot complete task")
         self.task_repo.save(state)
 
-        marks = int(state.total_points or manifest.total_possible_points or 25)
+        full_marks = int(manifest.marks or manifest.total_possible_points or 20)
+        hint_used = bool(state.detailed_instruction_unlocked and manifest.has_detailed_instruction)
+        marks = int(state.total_points or manifest.effective_marks(detailed_instruction_unlocked=hint_used))
         try:
             self.passed_repo.record_pass_once(
                 email=email,
                 test_name=stateful_test_key(game, task_id),
                 marks=marks,
                 log_url=report_url,
+                full_marks=full_marks,
+                hint_used=hint_used,
             )
         except Exception as exc:
             logger.warning("Failed to record pass in PassedTestTable: %s", exc)
@@ -474,6 +521,8 @@ class TaskService:
             "cleanup_ok": cleanup_ok,
             "cleanup_note": cleanup_note,
             "points_earned": marks,
+            "full_marks": full_marks,
+            "hint_used": hint_used,
             "mp_rewarded": mp_rewarded,
         }
 
@@ -515,6 +564,10 @@ class TaskService:
                 status=TaskStatus.IN_PROGRESS,
                 current_phase_id=None,
             )
+        if state.detailed_instruction_unlocked and hasattr(self.task_repo, "mark_hint_used"):
+            self.task_repo.mark_hint_used(
+                email, game, task_id, unlocked_at=state.detailed_instruction_unlocked_at
+            )
         state.skipped = True
         state.current_phase_id = None
         state.mark_completed()
@@ -554,6 +607,16 @@ class TaskService:
 
         # Preserve incremented reset_count so immediate retry rotates stack suffix (-r2, -r3)
         # and never collides with a background DELETE_IN_PROGRESS / DELETE_FAILED stack.
+        # Also keep detailed_instruction_unlocked sticky across reset so resetting cannot restore 100% marks.
+        sticky_unlocked_at = (
+            self.task_repo.get_hint_used_at(email, game, task_id)
+            if hasattr(self.task_repo, "get_hint_used_at")
+            else None
+        )
+        was_unlocked = bool(state.detailed_instruction_unlocked or sticky_unlocked_at)
+        unlocked_at = state.detailed_instruction_unlocked_at or sticky_unlocked_at
+        if was_unlocked and hasattr(self.task_repo, "mark_hint_used"):
+            unlocked_at = self.task_repo.mark_hint_used(email, game, task_id, unlocked_at=unlocked_at)
         next_reset = int(state.reset_count or 0) + 1
         fresh_stub = TaskState(
             email=email,
@@ -564,6 +627,8 @@ class TaskService:
             status=TaskStatus.NOT_STARTED,
             current_phase_id=None,
             reset_count=next_reset,
+            detailed_instruction_unlocked=was_unlocked,
+            detailed_instruction_unlocked_at=unlocked_at,
         )
         self.task_repo.save(fresh_stub)
         return True, cleanup_note

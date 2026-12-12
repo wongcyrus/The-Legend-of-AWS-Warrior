@@ -92,6 +92,9 @@ export function validateRulePackMetadata(packRoot: string, game = 'sample'): str
     if (typeof data.estimated_minutes !== 'number' || !Number.isInteger(data.estimated_minutes) || data.estimated_minutes < 1) {
       taskErrors.push('estimated_minutes must be an integer >= 1');
     }
+    if (typeof data.marks !== 'number' || !Number.isInteger(data.marks) || data.marks < 2 || data.marks % 2 !== 0) {
+      taskErrors.push('marks must be an even integer >= 2');
+    }
     for (const key of REQUIRED_TIMING_KEYS) {
       const value = data[key];
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {

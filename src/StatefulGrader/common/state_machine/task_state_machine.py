@@ -76,7 +76,17 @@ class TaskStateMachine:
 
         if test_result in (TestResult.OK, TestResult.NO_TESTS_COLLECTED):
             if test_result == TestResult.OK:
-                points = 0 if (self.state.mode == "exam" and phase.id != "check") else phase.points
+                if phase.id == "check":
+                    if hasattr(self.manifest, "effective_marks"):
+                        points = self.manifest.effective_marks(
+                            detailed_instruction_unlocked=bool(
+                                getattr(self.state, "detailed_instruction_unlocked", False)
+                            )
+                        )
+                    else:
+                        points = phase.points
+                else:
+                    points = 0
                 phase_state.mark_passed(report_url, points)
                 self.state.total_points += points
             else:

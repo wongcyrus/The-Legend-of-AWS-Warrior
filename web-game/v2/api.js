@@ -243,15 +243,24 @@ export class GameApi {
       cleanupSecondsEstimate: Math.max(0, Number(data.cleanup_seconds_estimate) || 0),
     };
     const existingQuest = this.quest;
+    const hasGuideFields = data.full_marks != null || data.has_detailed_instruction != null || data.detailed_instruction_unlocked != null;
     if (existingQuest && data.task_id && existingQuest.name === data.task_id &&
         (estimates.setupSecondsEstimate || estimates.checkSecondsEstimate ||
-         estimates.checkFailSecondsEstimate || estimates.cleanupSecondsEstimate)) {
+         estimates.checkFailSecondsEstimate || estimates.cleanupSecondsEstimate || hasGuideFields)) {
       const updated = {
         ...existingQuest,
         ...(estimates.setupSecondsEstimate ? { setupSecondsEstimate: estimates.setupSecondsEstimate } : {}),
         ...(estimates.checkSecondsEstimate ? { checkSecondsEstimate: estimates.checkSecondsEstimate } : {}),
         ...(estimates.checkFailSecondsEstimate ? { checkFailSecondsEstimate: estimates.checkFailSecondsEstimate } : {}),
         ...(estimates.cleanupSecondsEstimate ? { cleanupSecondsEstimate: estimates.cleanupSecondsEstimate } : {}),
+        ...(typeof data.challenge_text === "string" && data.challenge_text ? { challengeText: data.challenge_text } : {}),
+        ...(typeof data.detailed_instruction_text === "string" && data.detailed_instruction_text
+          ? { detailedInstructionText: data.detailed_instruction_text }
+          : {}),
+        ...(data.has_detailed_instruction != null ? { hasDetailedInstruction: Boolean(data.has_detailed_instruction) } : {}),
+        ...(data.detailed_instruction_unlocked != null ? { detailedInstructionUnlocked: Boolean(data.detailed_instruction_unlocked) } : {}),
+        ...(Number(data.full_marks) > 0 ? { fullMarks: Number(data.full_marks) } : {}),
+        ...(Number(data.current_max_marks) > 0 ? { currentMaxMarks: Number(data.current_max_marks) } : {}),
       };
       try { this.storage.setItem(this.questStorageKey, JSON.stringify(updated)); } catch {}
     }
@@ -260,6 +269,10 @@ export class GameApi {
       taskId: data.task_id || "",
       npc: typeof data.npc === "string" ? data.npc : "",
       ...estimates,
+      hasDetailedInstruction: Boolean(data.has_detailed_instruction),
+      detailedInstructionUnlocked: Boolean(data.detailed_instruction_unlocked),
+      fullMarks: Number(data.full_marks) || 0,
+      currentMaxMarks: Number(data.current_max_marks) || 0,
       allCompleted: Boolean(data.all_completed || data.status === "COMPLETED"),
       totalTasks: Number(data.total_tasks) || 0,
       completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
@@ -311,6 +324,14 @@ export class GameApi {
       ...(Number(data.check_seconds_estimate) > 0 ? { checkSecondsEstimate: Number(data.check_seconds_estimate) } : {}),
       ...(Number(data.check_fail_seconds_estimate) > 0 ? { checkFailSecondsEstimate: Number(data.check_fail_seconds_estimate) } : {}),
       ...(Number(data.cleanup_seconds_estimate) > 0 ? { cleanupSecondsEstimate: Number(data.cleanup_seconds_estimate) } : {}),
+      ...(typeof data.challenge_text === "string" && data.challenge_text ? { challengeText: data.challenge_text } : {}),
+      ...(typeof data.detailed_instruction_text === "string" && data.detailed_instruction_text
+        ? { detailedInstructionText: data.detailed_instruction_text }
+        : {}),
+      ...(data.has_detailed_instruction != null ? { hasDetailedInstruction: Boolean(data.has_detailed_instruction) } : {}),
+      ...(data.detailed_instruction_unlocked != null ? { detailedInstructionUnlocked: Boolean(data.detailed_instruction_unlocked) } : {}),
+      ...(Number(data.full_marks) > 0 ? { fullMarks: Number(data.full_marks) } : {}),
+      ...(Number(data.current_max_marks) > 0 ? { currentMaxMarks: Number(data.current_max_marks) } : {}),
       ...(Array.isArray(data.services) && data.services.length ? { services: data.services } : {}),
       ...(Array.isArray(data.skills) && data.skills.length ? { skills: data.skills } : {}),
     };
@@ -385,6 +406,8 @@ export class GameApi {
       message: data.message || "",
       mpRewarded: Number(data.mp_rewarded) || 0,
       pointsEarned: Number(data.points_earned) || 0,
+      fullMarks: Number(data.full_marks) || 0,
+      hintUsed: Boolean(data.hint_used),
       allCompleted: Boolean(data.all_completed),
       totalTasks: Number(data.total_tasks) || 0,
       completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
@@ -422,6 +445,32 @@ export class GameApi {
       })
       .finally(() => { this.grading = null; });
     return this.grading;
+  }
+
+  async unlockDetailedInstruction(taskId = "") {
+    this.syncMarksReset();
+    const target = taskId || this.quest?.name || "";
+    const data = await this.sendWsCommand(
+      { action: "unlock_instruction", ...(target ? { task_id: target } : {}) },
+      { timeoutMs: 30000 },
+    );
+    const existing = this.quest;
+    if (existing && (!target || existing.name === target)) {
+      const updated = {
+        ...existing,
+        ...(typeof data.challenge_text === "string" && data.challenge_text ? { challengeText: data.challenge_text } : {}),
+        ...(typeof data.detailed_instruction_text === "string"
+          ? { detailedInstructionText: data.detailed_instruction_text }
+          : {}),
+        hasDetailedInstruction: Boolean(data.has_detailed_instruction ?? existing.hasDetailedInstruction),
+        detailedInstructionUnlocked: Boolean(data.detailed_instruction_unlocked),
+        ...(Number(data.full_marks) > 0 ? { fullMarks: Number(data.full_marks) } : {}),
+        ...(Number(data.current_max_marks) > 0 ? { currentMaxMarks: Number(data.current_max_marks) } : {}),
+      };
+      try { this.storage.setItem(this.questStorageKey, JSON.stringify(updated)); } catch {}
+      return { quest: updated, data };
+    }
+    return { quest: existing, data };
   }
 
   async resetQuest(taskId = "", { onProgress = null } = {}) {

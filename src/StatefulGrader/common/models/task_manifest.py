@@ -15,12 +15,24 @@ DEFAULT_PHASE_TIMEOUTS = {
     "cleanup": 300,
 }
 
+DEFAULT_MARKS_BY_DIFFICULTY = {
+    "beginner": 20,
+    "intermediate": 40,
+    "advanced": 60,
+}
+
 
 def _safe_nonneg_int(value: Any) -> int:
     try:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _resolve_marks(raw_marks: Any, difficulty: str) -> int:
+    if isinstance(raw_marks, int) and not isinstance(raw_marks, bool) and raw_marks >= 2 and raw_marks % 2 == 0:
+        return raw_marks
+    return DEFAULT_MARKS_BY_DIFFICULTY.get(str(difficulty or "beginner").lower(), 20)
 
 
 def _load_catalog_task_entry(task_dir: str, task_id: str) -> Dict[str, Any]:
@@ -64,6 +76,9 @@ class TaskManifest:
     check_fail_seconds_estimate: int = 0
     cleanup_seconds_estimate: int = 0
     provenance: Dict[str, Any] = field(default_factory=dict)
+    marks: int = 20
+    challenge_template: str = ""
+    has_detailed_instruction: bool = False
 
     @classmethod
     def load(cls, game: str, task_id: str, *, game_source_repo: Any = None) -> "TaskManifest":
@@ -95,12 +110,39 @@ class TaskManifest:
         override_timeout = os.getenv("DEFAULT_PHASE_TIMEOUT_SECONDS")
         default_max_attempts = int(os.getenv("DEFAULT_PHASE_MAX_ATTEMPTS", "3"))
 
+        meta: Dict[str, Any] = {}
+        meta_path = os.path.join(task_dir, "metadata.json")
+        if os.path.exists(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mfh:
+                    loaded = json.load(mfh)
+                    if isinstance(loaded, dict):
+                        meta = loaded
+            except (json.JSONDecodeError, OSError):
+                meta = {}
+        catalog_entry = _load_catalog_task_entry(task_dir, task_id)
+        if catalog_entry:
+            merged = dict(catalog_entry)
+            merged.update(meta)
+            meta = merged
+
+        difficulty = str(meta.get("difficulty") or "beginner").lower()
+        marks = _resolve_marks(meta.get("marks"), difficulty)
+
+        challenge_path = os.path.join(task_dir, "challenge.md")
+        challenge_template = ""
+        if os.path.exists(challenge_path):
+            with open(challenge_path, "r", encoding="utf-8") as cfh:
+                challenge_template = cfh.read().strip()
+        has_detailed_instruction = bool(challenge_template)
+        default_prompt = challenge_template if has_detailed_instruction else task_instruction
+
         phase_mapping = {
             "test_01_setup.py": ("setup", "Setup", "Deploy prerequisite AWS resources", 0),
-            "test_02_ready.py": ("ready", "Ready", "Verify prerequisite AWS resources", 5),
-            "test_03_answer.py": ("answer", "Answer", task_instruction, 0),
-            "test_04_challenge.py": ("challenge", "Challenge", task_instruction, 15),
-            "test_05_check.py": ("check", "Check", task_instruction, 20),
+            "test_02_ready.py": ("ready", "Ready", "Verify prerequisite AWS resources", 0),
+            "test_03_answer.py": ("answer", "Answer", default_prompt, 0),
+            "test_04_challenge.py": ("challenge", "Challenge", default_prompt, 0),
+            "test_05_check.py": ("check", "Check", default_prompt, marks),
             "test_06_cleanup.py": ("cleanup", "Cleanup", "Clean up CloudFormation stacks", 0),
         }
 
@@ -131,27 +173,11 @@ class TaskManifest:
         if not phases:
             raise FileNotFoundError(f"No test files found in {task_dir}")
 
-        meta: Dict[str, Any] = {}
-        meta_path = os.path.join(task_dir, "metadata.json")
-        if os.path.exists(meta_path):
-            try:
-                with open(meta_path, "r", encoding="utf-8") as mfh:
-                    loaded = json.load(mfh)
-                    if isinstance(loaded, dict):
-                        meta = loaded
-            except (json.JSONDecodeError, OSError):
-                meta = {}
-        catalog_entry = _load_catalog_task_entry(task_dir, task_id)
-        if catalog_entry:
-            merged = dict(catalog_entry)
-            merged.update(meta)
-            meta = merged
-
         return cls(
             task_id=task_id,
             title=str(meta.get("title") or task_id.replace("_", " ").title()),
             description=task_instruction,
-            difficulty=str(meta.get("difficulty") or "beginner").lower(),
+            difficulty=difficulty,
             estimated_minutes=int(meta.get("estimated_minutes") or 15),
             phases=phases,
             prerequisites=list(meta.get("prerequisites") or []),
@@ -166,17 +192,32 @@ class TaskManifest:
             check_fail_seconds_estimate=_safe_nonneg_int(meta.get("check_fail_seconds_estimate")),
             cleanup_seconds_estimate=_safe_nonneg_int(meta.get("cleanup_seconds_estimate")),
             provenance=dict(meta.get("provenance") or {}),
+            marks=marks,
+            challenge_template=challenge_template,
+            has_detailed_instruction=has_detailed_instruction,
         )
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "TaskManifest":
+        difficulty = str(data.get("difficulty", "beginner")).lower()
+        phases = [PhaseConfig.from_dict(p) for p in data["phases"]]
+        check_phase = next((p for p in phases if p.id == "check"), None)
+        raw_marks = data.get("marks")
+        if raw_marks is None and check_phase and check_phase.points >= 2 and check_phase.points % 2 == 0:
+            resolved_marks = check_phase.points
+        else:
+            resolved_marks = _resolve_marks(raw_marks, difficulty)
+        challenge_template = str(data.get("challenge_template") or "").strip()
+        has_detailed_instruction = bool(
+            data.get("has_detailed_instruction") if "has_detailed_instruction" in data else challenge_template
+        )
         return cls(
             task_id=data["task_id"],
             title=data["title"],
             description=data["description"],
-            difficulty=data.get("difficulty", "beginner"),
+            difficulty=difficulty,
             estimated_minutes=int(data.get("estimated_minutes", 15)),
-            phases=[PhaseConfig.from_dict(p) for p in data["phases"]],
+            phases=phases,
             prerequisites=data.get("prerequisites", []),
             tags=data.get("tags", []),
             hints=data.get("hints", []),
@@ -189,6 +230,9 @@ class TaskManifest:
             check_fail_seconds_estimate=_safe_nonneg_int(data.get("check_fail_seconds_estimate")),
             cleanup_seconds_estimate=_safe_nonneg_int(data.get("cleanup_seconds_estimate")),
             provenance=dict(data.get("provenance") or {}),
+            marks=resolved_marks,
+            challenge_template=challenge_template,
+            has_detailed_instruction=has_detailed_instruction,
         )
 
     def expected_seconds_for_phase(self, phase_id: Optional[str]) -> int:
@@ -217,6 +261,19 @@ class TaskManifest:
             if phase.required and not phase.auto_run:
                 return phase
         return self.phases[0]
+
+    @property
+    def default_prompt_template(self) -> str:
+        """Return challenge.md template when present, otherwise instruction.md."""
+        if self.has_detailed_instruction and self.challenge_template:
+            return self.challenge_template
+        return self.description
+
+    def effective_marks(self, *, detailed_instruction_unlocked: bool = False) -> int:
+        full = int(self.marks or self.total_possible_points or _resolve_marks(None, self.difficulty))
+        if detailed_instruction_unlocked and self.has_detailed_instruction:
+            return max(1, full // 2)
+        return full
 
     @property
     def total_possible_points(self) -> int:

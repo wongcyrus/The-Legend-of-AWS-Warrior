@@ -2644,3 +2644,279 @@ test('per-phase wait-time estimates render in live banner timer, Task Modal, Que
   assert.equal(api.quest.checkSecondsEstimate, 5);
   assert.equal(api.quest.cleanupSecondsEstimate, 20);
 });
+
+test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction action, and marks UI', async () => {
+  const { GameApi } = await import('../v2/api.js');
+  const keys = storage({ api_key: 'demo-key' });
+  const session = storage();
+  const sentActions = [];
+
+  class GuideMockSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = {};
+      queueMicrotask(() => this.emit('open', {}));
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    removeEventListener(ev, fn) { this.listeners[ev] = (this.listeners[ev] || []).filter(f => f !== fn); }
+    emit(ev, payload) { for (const fn of [...(this.listeners[ev] || [])]) fn(payload); }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      sentActions.push(frame.action);
+      queueMicrotask(() => {
+        if (frame.action === 'talk' && frame.intent === 'start') {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: frame.requestId,
+              data: {
+                status: 'OK',
+                task_id: '003_lambda_dynamodb_debug',
+                title: 'Debug Lambda Writer',
+                task_description: '# Challenge\nFix `aws-game-writer-123`.',
+                challenge_text: '# Challenge\nFix `aws-game-writer-123`.',
+                detailed_instruction_text: '',
+                has_detailed_instruction: true,
+                detailed_instruction_unlocked: false,
+                full_marks: 20,
+                current_max_marks: 20,
+              },
+            }),
+          });
+        } else if (frame.action === 'unlock_instruction') {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: frame.requestId,
+              data: {
+                status: 'OK',
+                task_id: '003_lambda_dynamodb_debug',
+                challenge_text: '# Challenge\nFix `aws-game-writer-123`.',
+                detailed_instruction_text: '# Detailed Guide\nStep 1: open Lambda `aws-game-writer-123`.',
+                has_detailed_instruction: true,
+                detailed_instruction_unlocked: true,
+                full_marks: 20,
+                current_max_marks: 10,
+              },
+            }),
+          });
+        } else if (frame.action === 'talk' && frame.intent === 'grade') {
+          this.emit('message', {
+            data: JSON.stringify({
+              type: 'game_status',
+              request_id: frame.requestId,
+              data: {
+                status: 'COMPLETED',
+                task_id: '003_lambda_dynamodb_debug',
+                points_earned: 10,
+                full_marks: 20,
+                hint_used: true,
+                mp_rewarded: 20,
+              },
+            }),
+          });
+        }
+      });
+    }
+  }
+
+  const api = new GameApi({
+    baseUrl: 'https://example.com/Prod/',
+    wsUrl: 'wss://example.com/ws',
+    game: 'sample',
+    keys,
+    storage: session,
+    WebSocketCtor: GuideMockSocket,
+  });
+
+  const started = await api.requestQuest('village:Elder');
+  assert.equal(started.task.hasDetailedInstruction, true);
+  assert.equal(started.task.detailedInstructionUnlocked, false);
+  assert.equal(started.task.fullMarks, 20);
+  assert.equal(started.task.currentMaxMarks, 20);
+  assert.equal(started.task.detailedInstructionText, undefined);
+
+  const unlocked = await api.unlockDetailedInstruction();
+  assert.ok(sentActions.includes('unlock_instruction'));
+  assert.equal(unlocked.quest.detailedInstructionUnlocked, true);
+  assert.equal(unlocked.quest.currentMaxMarks, 10);
+  assert.match(unlocked.quest.detailedInstructionText, /Step 1: open Lambda/);
+  assert.equal(api.quest.currentMaxMarks, 10);
+
+  const graded = await api.gradeQuest();
+  assert.equal(graded.isSuccess, true);
+  assert.equal(graded.pointsEarned, 10);
+  assert.equal(graded.fullMarks, 20);
+  assert.equal(graded.hintUsed, true);
+  assert.equal(graded.mpRewarded, 20);
+
+  // Verify HTML & SW cache bump + task-dialog guide controls
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(html, /v2\/style\.css\?v=20261212-challenge-guide-1/);
+  assert.match(html, /v2\/main\.js\?v=20261212-challenge-guide-1/);
+  assert.match(html, /id="task-marks-bar"/);
+  assert.match(html, /id="unlock-guide-btn"/);
+  assert.match(html, /id="task-tab-challenge"/);
+  assert.match(html, /id="task-tab-detailed"/);
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /aws-warrior-assets-v20261212-1/);
+});
+
+test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
+  const { renderMarkdown } = await import('../v2/markdown.js');
+  const {
+    SOURCE_STORAGE_KEY,
+    filterMarksBySource,
+    resolveActiveLastFailed,
+    formatTaskLabel,
+    safeHttpUrl,
+  } = await import('../v2/account-api.js');
+  const makeEl = (id = '') => {
+    const classes = new Set();
+    const attrs = new Map();
+    const children = [];
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      innerHTML: '',
+      scrollTop: 0,
+      dataset: {},
+      children,
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: c => classes.has(c),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => attrs.get(k) ?? null,
+      appendChild: child => { children.push(child); return child; },
+      append: (...cs) => children.push(...cs),
+      replaceChildren: (...cs) => { children.length = 0; children.push(...cs); },
+    };
+  };
+  const els = new Map([
+    ['task-marks-bar', makeEl('task-marks-bar')],
+    ['task-marks-badge', makeEl('task-marks-badge')],
+    ['task-guide-tabs', makeEl('task-guide-tabs')],
+    ['task-tab-challenge', makeEl('task-tab-challenge')],
+    ['task-tab-detailed', makeEl('task-tab-detailed')],
+    ['unlock-guide-btn', makeEl('unlock-guide-btn')],
+    ['task-instructions', makeEl('task-instructions')],
+    ['marks-summary', makeEl('marks-summary')],
+    ['marks-last-failed', makeEl('marks-last-failed')],
+    ['marks-empty', makeEl('marks-empty')],
+    ['marks-table-wrap', makeEl('marks-table-wrap')],
+    ['marks-passed-body', makeEl('marks-passed-body')],
+  ]);
+  const store = storage({ 'aws-warrior:python-source': 'sample' });
+  const doc = {
+    getElementById: id => els.get(id) || null,
+    createElement: tag => makeEl(tag),
+  };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: store,
+    document: doc,
+    renderMarkdown,
+    SOURCE_STORAGE_KEY,
+    filterMarksBySource,
+    resolveActiveLastFailed,
+    formatTaskLabel,
+    _accountSafeHttpUrl: safeHttpUrl,
+    URL,
+  });
+
+  const quest = {
+    name: '003_lambda_dynamodb_debug',
+    filter: 'stateful:sample:003_lambda_dynamodb_debug',
+    instruction: '# Challenge\nFix `aws-game-writer-123`.',
+    challengeText: '# Challenge\nFix `aws-game-writer-123`.',
+    detailedInstructionText: '',
+    hasDetailedInstruction: true,
+    detailedInstructionUnlocked: false,
+    fullMarks: 20,
+    currentMaxMarks: 20,
+  };
+  let confirmPayload = null;
+  let confirmAnswer = false;
+  let unlockedCalls = 0;
+  const game = Object.create(Game.prototype);
+  game.api = {
+    game: 'sample',
+    activeWsUrl: 'wss://example.com/ws',
+    get quest() { return quest; },
+    unlockDetailedInstruction: async () => {
+      unlockedCalls += 1;
+      quest.detailedInstructionUnlocked = true;
+      quest.currentMaxMarks = 10;
+      quest.detailedInstructionText = '# Detailed Guide\nStep 1: open `aws-game-writer-123`.';
+      return { quest };
+    },
+  };
+  game.confirmPlayerAction = async opts => {
+    confirmPayload = opts;
+    return confirmAnswer;
+  };
+  game.showQuest = () => {};
+  game.showInstructions = () => {
+    game.updateTaskMarksBar('task', quest);
+    game.setTaskGuideTab(game._taskGuideTab || 'challenge');
+  };
+  game.status = () => {};
+
+  // 1. Locked Challenge Mode shows 100% badge + Unlock button, tabs hidden
+  game.updateTaskMarksBar('task', quest);
+  assert.equal(els.get('task-marks-bar').hidden, false);
+  assert.equal(els.get('task-marks-badge').textContent, 'Challenge Mode · 100% Marks (20 pts)');
+  assert.equal(els.get('unlock-guide-btn').hidden, false);
+  assert.equal(els.get('task-guide-tabs').hidden, true);
+
+  // 2. Cancelling confirm dialog keeps Challenge Mode locked
+  confirmAnswer = false;
+  await game.unlockDetailedGuide();
+  assert.equal(unlockedCalls, 0);
+  assert.match(confirmPayload.message, /Reset task/i);
+  assert.match(confirmPayload.message, /10 pts/);
+
+  // 3. Confirming unlock switches to Detailed Guide tab & 50% badge with Copy chips on both tabs
+  confirmAnswer = true;
+  await game.unlockDetailedGuide();
+  assert.equal(unlockedCalls, 1);
+  assert.equal(els.get('task-marks-badge').textContent, 'Detailed Guide Unlocked · 50% Max Marks (10 / 20 pts)');
+  assert.equal(els.get('unlock-guide-btn').hidden, true);
+  assert.equal(els.get('task-guide-tabs').hidden, false);
+  assert.equal(els.get('task-tab-detailed').getAttribute('aria-selected'), 'true');
+  assert.match(els.get('task-instructions').innerHTML, /Step 1: open/);
+  assert.match(els.get('task-instructions').innerHTML, /md-copy-btn/);
+
+  // Switching back to Challenge tab renders challenge markdown with Copy chips
+  game.setTaskGuideTab('challenge');
+  assert.equal(els.get('task-tab-challenge').getAttribute('aria-selected'), 'true');
+  assert.match(els.get('task-instructions').innerHTML, /Fix/);
+  assert.match(els.get('task-instructions').innerHTML, /md-copy-btn/);
+
+  // 4. My Marks renders 10 / 20 + Guide (-50%) badge when hint_used is true
+  game._marksState = {
+    activeSourceId: 'sample',
+    sources: [{ id: 'sample', label: 'AWS Sample Pack' }],
+    lastFailed: null,
+    passed: [
+      { test: 'stateful:sample:003_lambda_dynamodb_debug', mark: 10, full_marks: 20, hint_used: true, time: '2026-12-12 09:40:00', logUrl: '' },
+      { test: 'stateful:sample:001_sqs_queue_basic', mark: 20, full_marks: 20, hint_used: false, time: '2026-12-12 09:20:00', logUrl: '' },
+    ],
+  };
+  game.renderInGameMarks();
+  const rows = els.get('marks-passed-body').children;
+  assert.equal(rows.length, 2);
+  const guideMarkCell = rows[0].children[1];
+  assert.match(guideMarkCell.textContent, /10 \/ 20/);
+  assert.equal(guideMarkCell.children[0].className, 'marks-guide-badge');
+  assert.equal(guideMarkCell.children[0].textContent, 'Guide (-50%)');
+  const fullMarkCell = rows[1].children[1];
+  assert.equal(fullMarkCell.textContent, '20');
+  assert.equal(fullMarkCell.children.length, 0);
+});

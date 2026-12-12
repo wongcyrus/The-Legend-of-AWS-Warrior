@@ -550,3 +550,78 @@ def test_marks_handlers_resign_report_urls_on_demand():
         "https://resigned.example/my-reports-bucket/stateful/sample/alice/report_fail.html?exp=3600"
     )
     assert len(signed_calls) == 2
+
+
+def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_clears_sticky_hints():
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
+    passed = _MemoryTable(
+        [
+            {
+                "User": "alice@example.com",
+                "Test": "stateful:sample:003_lambda_debug",
+                "Marks": Decimal("10"),
+                "FullMarks": Decimal("20"),
+                "HintUsed": True,
+                "Time": "20261212093000",
+                "LogUrl": "https://example.edu/report.html",
+            },
+            {
+                "User": "alice@example.com",
+                "Test": "stateful:sample:001_sqs_queue_basic",
+                "Marks": Decimal("20"),
+                "FullMarks": Decimal("20"),
+                "HintUsed": False,
+                "Time": "20261212091500",
+                "LogUrl": "https://example.edu/report1.html",
+            },
+        ],
+        pk="User",
+        sk="Test",
+    )
+    failed = _MemoryTable([], pk="User", sk="TestTime")
+    tasks = _MemoryTable(
+        [
+            {"email": "alice@example.com", "gameTask": "sample#003_lambda_debug"},
+            {"email": "alice@example.com", "gameTask": "HINT_USED#sample#003_lambda_debug"},
+        ],
+        pk="email",
+        sk="gameTask",
+    )
+    ddb = _MemoryDynamo(
+        {
+            "ApiKeyLookupTable": lookup,
+            "PassedTestTable": passed,
+            "FailedTestTable": failed,
+            "TaskStateTable": tasks,
+        }
+    )
+    apigw = _FakeApiGw()
+
+    r_pass = handle_get_passed_test(
+        {"headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        passed_table_name="PassedTestTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_pass["statusCode"] == 200
+    rows = {r["test"]: r for r in json.loads(r_pass["body"])}
+    assert rows["stateful:sample:003_lambda_debug"]["mark"] == 10
+    assert rows["stateful:sample:003_lambda_debug"]["full_marks"] == 20
+    assert rows["stateful:sample:003_lambda_debug"]["hint_used"] is True
+    assert rows["stateful:sample:001_sqs_queue_basic"]["mark"] == 20
+    assert rows["stateful:sample:001_sqs_queue_basic"]["full_marks"] == 20
+    assert rows["stateful:sample:001_sqs_queue_basic"]["hint_used"] is False
+
+    # POST /resetmarks clears both task rows and sticky HINT_USED# markers
+    r_reset = handle_reset_marks(
+        {"httpMethod": "POST", "headers": {"x-api-key": "k-alice"}},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        passed_table_name="PassedTestTable",
+        failed_table_name="FailedTestTable",
+        task_state_table_name="TaskStateTable",
+        lookup_table_name="ApiKeyLookupTable",
+    )
+    assert r_reset["statusCode"] == 200
+    assert tasks.items == []
