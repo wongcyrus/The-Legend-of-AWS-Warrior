@@ -1405,3 +1405,407 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
 
     _wait_stacks_clear(created_stacks)
+
+
+def _delete_ddb_partition(ddb: Any, table_name: str, pk_name: str, pk_val: str, sk_name: str) -> None:
+    if not table_name:
+        return
+    table = ddb.Table(table_name)
+    kwargs: Dict[str, Any] = {
+        "KeyConditionExpression": boto3.dynamodb.conditions.Key(pk_name).eq(pk_val)
+    }
+    while True:
+        resp = table.query(**kwargs)
+        for item in resp.get("Items") or []:
+            if sk_name in item:
+                table.delete_item(Key={pk_name: pk_val, sk_name: item[sk_name]})
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        kwargs["ExclusiveStartKey"] = last_key
+
+
+def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
+    """Live E2E verification of the -50% guide penalty lifecycle, POST /awsaccount, reset, resetmarks, and clear_hint_used."""
+    import hashlib
+    import uuid
+    from botocore.exceptions import ClientError
+    from scripts import clear_hint_used
+
+    if not _SECRET_HASH:
+        pytest.skip("STATEFUL_SECRET_HASH is required to mint an ephemeral test student API key.")
+
+    outputs = _get_stack_outputs(_STACK_NAME, _REGION)
+    acct_b = _load_account_b_config()
+    region_b = acct_b.get("Region") or "us-east-1"
+
+    website_url = outputs["WebsiteUrl"].rstrip("/")
+    cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
+    keygen_url = outputs["KeygenApiEndpoint"]
+    task_state_table_name = outputs["TaskStateTableName"]
+    passed_table_name = outputs["PassedTestTable"]
+    failed_table_name = outputs["FailedTestTable"]
+    lookup_table_name = outputs["ApiKeyLookupTable"]
+    usage_plan_id = outputs.get("UsagePlanId", "")
+    voice_table_name = outputs.get("VoicePracticeTableName", "")
+
+    cfn_a = boto3.client("cloudformation", region_name=_REGION)
+    apigw_a = boto3.client("apigateway", region_name=_REGION)
+    ddb_a = boto3.resource("dynamodb", region_name=_REGION)
+
+    aws_acct_table_name = cfn_a.describe_stack_resource(
+        StackName=_STACK_NAME, LogicalResourceId="AwsAccountTable"
+    )["StackResourceDetail"]["PhysicalResourceId"]
+
+    sess_b = boto3.Session(
+        aws_access_key_id=acct_b["AccessKeyId"],
+        aws_secret_access_key=acct_b["SecretAccessKey"],
+        aws_session_token=acct_b["SessionToken"],
+        region_name=region_b,
+    )
+    acct_b_id = str(sess_b.client("sts", region_name=region_b).get_caller_identity()["Account"])
+    sqs_b = sess_b.client("sqs", region_name=region_b)
+
+    ephemeral_email = f"hint-e2e-{int(time.time())}-{uuid.uuid4().hex[:6]}@example.com"
+    game = "sample"
+    task_id = "001_sqs_queue_basic"
+    hint_sk = f"HINT_USED#{game}#{task_id}"
+    expected_test_key = f"stateful:{game}:{task_id}"
+
+    # Temporarily stash any pre-existing Dev AwsAccountTable binding for Account B so we can
+    # test POST /Prod/awsaccount cleanly with our ephemeral user and restore it verbatim in finally.
+    aws_acct_tbl = ddb_a.Table(aws_acct_table_name)
+    stashed_acct_items: List[Dict[str, Any]] = []
+    api_key = ""
+    created_queue_name = ""
+    created_queue_url = ""
+    pre_existing_stacks = set(_list_account_b_game_stacks(acct_b))
+
+    try:
+        existing_gsi = aws_acct_tbl.query(
+            IndexName="AwsAccountNumberIndex",
+            KeyConditionExpression=boto3.dynamodb.conditions.Key("AwsAccountNumber").eq(acct_b_id),
+        ).get("Items", [])
+        existing_lock = aws_acct_tbl.get_item(Key={"User": f"ACCOUNT#{acct_b_id}"}).get("Item")
+        for it in existing_gsi:
+            if it.get("User") and it["User"] != ephemeral_email:
+                stashed_acct_items.append(dict(it))
+                aws_acct_tbl.delete_item(Key={"User": it["User"]})
+        if existing_lock and existing_lock.get("OwnerEmail") != ephemeral_email:
+            stashed_acct_items.append(dict(existing_lock))
+            aws_acct_tbl.delete_item(Key={"User": f"ACCOUNT#{acct_b_id}"})
+        if stashed_acct_items:
+            time.sleep(2)  # allow GSI delete propagation
+
+        # 1. Provision ephemeral API key via POST /keygen with x-secret-hash header
+        kg = requests.post(
+            keygen_url,
+            headers={"x-secret-hash": _SECRET_HASH, "Content-Type": "application/json"},
+            json={"email": ephemeral_email},
+            timeout=30,
+        )
+        assert kg.status_code == 200, f"POST /keygen failed: {kg.status_code}"
+        api_key = kg.text.strip().strip('"')
+        assert api_key, "Empty API key returned from POST /keygen"
+        _wait_for_api_key_ready(website_url, api_key)
+
+        # Wait for API Gateway Usage Plan propagation on ApiKeyRequired=true /Prod/awsaccount
+        status_resp = None
+        consecutive_ok = 0
+        for _ in range(30):
+            status_resp = requests.get(
+                f"{website_url}/Prod/awsaccount",
+                params={"action": "status"},
+                headers={"x-api-key": api_key},
+                timeout=30,
+            )
+            if status_resp.status_code == 200:
+                consecutive_ok += 1
+                if consecutive_ok >= 3:
+                    break
+                time.sleep(2)
+                continue
+            consecutive_ok = 0
+            time.sleep(3)
+        assert status_resp is not None and status_resp.status_code == 200, (
+            f"GET /Prod/awsaccount?action=status failed after usage plan wait: "
+            f"{status_resp.status_code if status_resp else None} {status_resp.text if status_resp else ''}"
+        )
+
+        # Verify credential-carrying GET /Prod/awsaccount is rejected with HTTP 400 (retry on 403 POP lag)
+        bad_get = None
+        for _ in range(10):
+            bad_get = requests.get(
+                f"{website_url}/Prod/awsaccount",
+                params={
+                    "aws_access_key": "AKIAEXAMPLE",
+                    "aws_secret_access_key": "secret-example",
+                    "aws_session_token": "token-example",
+                },
+                headers={"x-api-key": api_key},
+                timeout=30,
+            )
+            if bad_get.status_code != 403:
+                break
+            time.sleep(3)
+        assert bad_get is not None and bad_get.status_code == 400, (
+            f"Expected 400 for credential-carrying GET /Prod/awsaccount, got "
+            f"{bad_get.status_code if bad_get else None}: {bad_get.text if bad_get else ''}"
+        )
+
+        # Register Account B credentials via POST /Prod/awsaccount with JSON body
+        acct_resp = None
+        for _ in range(15):
+            acct_resp = requests.post(
+                f"{website_url}/Prod/awsaccount",
+                headers={"x-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "aws_access_key": acct_b["AccessKeyId"],
+                    "aws_secret_access_key": acct_b["SecretAccessKey"],
+                    "aws_session_token": acct_b["SessionToken"],
+                },
+                timeout=30,
+            )
+            if acct_resp.status_code == 200:
+                break
+            time.sleep(3)
+        assert acct_resp is not None and acct_resp.status_code == 200, (
+            f"POST /Prod/awsaccount failed: {acct_resp.status_code if acct_resp else None} "
+            f"{acct_resp.text if acct_resp else ''}"
+        )
+        acct_body_lower = acct_resp.text.lower()
+        assert "expired" not in acct_body_lower, f"Account B credentials expired: {acct_resp.text}"
+        assert "not allowed" not in acct_body_lower, f"Account B binding blocked: {acct_resp.text}"
+
+        # 2. Start sample/001_sqs_queue_basic over live WS -> assert zero early leakage
+        turn1, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "intent": "start", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=180,
+            )
+        )
+        assert turn1["status"] == "OK", f"Turn 1 failed: {turn1}"
+        assert turn1["task_id"] == task_id
+        assert turn1["current_phase"] == "check"
+        assert turn1["has_detailed_instruction"] is True
+        assert turn1["detailed_instruction_unlocked"] is False
+        assert int(turn1["full_marks"]) == 20
+        assert int(turn1["current_max_marks"]) == 20
+        assert turn1["detailed_instruction_text"] == ""
+        assert str(turn1.get("challenge_text") or "").strip() != ""
+
+        # 3. Unlock detailed guide via live WS -> assert unlocked, 50% marks, and HINT_USED# persisted
+        time.sleep(2)
+        unlocked, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "unlock_instruction", "apiKey": api_key, "game": game, "task_id": task_id},
+                timeout_seconds=60,
+            )
+        )
+        assert unlocked["status"] == "OK", f"unlock_instruction failed: {unlocked}"
+        assert unlocked["detailed_instruction_unlocked"] is True
+        assert str(unlocked.get("detailed_instruction_text") or "").strip() != ""
+        assert int(unlocked["full_marks"]) == 20
+        assert int(unlocked["current_max_marks"]) == 10
+
+        task_tbl = ddb_a.Table(task_state_table_name)
+        hint_item = task_tbl.get_item(Key={"email": ephemeral_email, "gameTask": hint_sk}).get("Item")
+        assert hint_item is not None, f"Missing {hint_sk} in {task_state_table_name}"
+
+        # 4. Anti-cheat Reset #1: WS reset + restart must keep detailed_instruction_unlocked=True & max 10
+        time.sleep(2)
+        rst1, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "reset", "apiKey": api_key, "game": game, "task_id": task_id},
+                timeout_seconds=120,
+            )
+        )
+        assert rst1["status"] == "RESET", f"WS reset failed: {rst1}"
+
+        time.sleep(3)
+        after_rst1, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "intent": "start", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=180,
+            )
+        )
+        assert after_rst1["status"] == "OK" and after_rst1["task_id"] == task_id
+        assert after_rst1["detailed_instruction_unlocked"] is True
+        assert int(after_rst1["current_max_marks"]) == 10
+        assert str(after_rst1.get("detailed_instruction_text") or "").strip() != ""
+
+        # 5. Anti-cheat Reset #2: POST /Prod/resetmarks must preserve HINT_USED# & 50% cap
+        rm = requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        assert rm.status_code == 200 and rm.json().get("isSuccess") is True, f"resetmarks failed: {rm.status_code} {rm.text}"
+        hint_after_rm = task_tbl.get_item(Key={"email": ephemeral_email, "gameTask": hint_sk}).get("Item")
+        assert hint_after_rm is not None, f"POST /Prod/resetmarks deleted {hint_sk}!"
+
+        time.sleep(3)
+        after_rm, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "intent": "start", "apiKey": api_key, "game": game, "npc": "warrior"},
+                timeout_seconds=180,
+            )
+        )
+        assert after_rm["status"] == "OK" and after_rm["task_id"] == task_id
+        assert after_rm["current_phase"] == "check"
+        assert after_rm["detailed_instruction_unlocked"] is True
+        assert int(after_rm["current_max_marks"]) == 10
+        assert str(after_rm.get("detailed_instruction_text") or "").strip() != ""
+
+        # 6. Live 50% Grading: create required SQS queue in Account B, run accessible-run (check + cleanup)
+        state_item = task_tbl.get_item(
+            Key={"email": ephemeral_email, "gameTask": f"{game}#{task_id}"}
+        ).get("Item")
+        assert state_item is not None and state_item.get("session_data", {}).get("queue_name")
+        created_queue_name = str(state_item["session_data"]["queue_name"])
+        created_queue_url = sqs_b.create_queue(QueueName=created_queue_name)["QueueUrl"]
+
+        time.sleep(4)
+        graded, _ = asyncio.run(
+            _ws_command(
+                cf_ws_url,
+                {"action": "accessible-run", "apiKey": api_key, "game": game, "task_id": task_id},
+                timeout_seconds=240,
+            )
+        )
+        assert graded["status"] == "COMPLETED", f"Expected COMPLETED from accessible-run, got: {graded}"
+        assert int(graded["points_earned"]) == 10
+        assert int(graded["full_marks"]) == 20
+        assert graded["hint_used"] is True
+
+        # Verify GET /Prod/getpassedtest reports mark=10, full_marks=20, hint_used=True
+        marks_resp = requests.get(
+            f"{website_url}/Prod/getpassedtest",
+            headers={"x-api-key": api_key},
+            timeout=30,
+        )
+        assert marks_resp.status_code == 200, f"/Prod/getpassedtest failed: {marks_resp.status_code} {marks_resp.text}"
+        matched = [r for r in marks_resp.json() if r.get("test") == expected_test_key]
+        assert matched, f"Missing {expected_test_key} in /Prod/getpassedtest: {marks_resp.json()}"
+        assert int(matched[0]["mark"]) == 10
+        assert int(matched[0]["full_marks"]) == 20
+        assert matched[0]["hint_used"] is True
+
+        # Confirm test_06_cleanup.py deleted the SQS queue in Account B
+        queue_gone = False
+        for _ in range(12):
+            try:
+                sqs_b.get_queue_url(QueueName=created_queue_name)
+                time.sleep(3)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "AWS.SimpleQueueService.NonExistentQueue":
+                    queue_gone = True
+                    break
+                raise
+        assert queue_gone, f"SQS queue '{created_queue_name}' was not cleaned up by test_06_cleanup.py"
+        created_queue_url = ""
+
+        # 7a. Exercise instructor clear_hint_used CLI helper and verify HINT_USED# is removed
+        cleared = clear_hint_used.clear_hints(
+            table_name=task_state_table_name,
+            email=ephemeral_email,
+            game=game,
+            task_id=task_id,
+            dynamodb=ddb_a,
+        )
+        assert len(cleared) == 1
+        assert task_tbl.get_item(Key={"email": ephemeral_email, "gameTask": hint_sk}).get("Item") is None
+    finally:
+        # 7b. Full teardown: SQS queue, clear_hint_used fallback, API key, all DDB tables, restore stashed Dev row
+        if created_queue_url:
+            try:
+                sqs_b.delete_queue(QueueUrl=created_queue_url)
+            except Exception:
+                pass
+        elif created_queue_name:
+            try:
+                q_url = sqs_b.get_queue_url(QueueName=created_queue_name)["QueueUrl"]
+                sqs_b.delete_queue(QueueUrl=q_url)
+            except Exception:
+                pass
+
+        try:
+            clear_hint_used.clear_hints(
+                table_name=task_state_table_name,
+                email=ephemeral_email,
+                clear_all=True,
+                dynamodb=ddb_a,
+            )
+        except Exception:
+            pass
+
+        # Remove ephemeral API key from API Gateway and ApiKeyLookupTable
+        try:
+            matched_keys = [
+                k
+                for k in apigw_a.get_api_keys(nameQuery=ephemeral_email, includeValues=True).get("items", [])
+                if k.get("name") == ephemeral_email
+            ]
+            for k in matched_keys:
+                if usage_plan_id:
+                    try:
+                        apigw_a.get_usage_plan_key(usagePlanId=usage_plan_id, keyId=k["id"])
+                    except Exception:
+                        continue
+                val = k.get("value")
+                if val:
+                    try:
+                        ddb_a.Table(lookup_table_name).delete_item(Key={"ApiKey": val})
+                    except Exception:
+                        pass
+                try:
+                    apigw_a.delete_api_key(apiKey=k["id"])
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        if api_key:
+            try:
+                ddb_a.Table(lookup_table_name).delete_item(Key={"ApiKey": api_key})
+            except Exception:
+                pass
+
+        # Clean PassedTestTable, FailedTestTable, TaskStateTable, VoicePracticeTable
+        for tbl_name, pk_n, pk_v, sk_n in (
+            (passed_table_name, "User", ephemeral_email, "Test"),
+            (failed_table_name, "User", ephemeral_email, "TestTime"),
+            (task_state_table_name, "email", ephemeral_email, "gameTask"),
+        ):
+            try:
+                _delete_ddb_partition(ddb_a, tbl_name, pk_n, pk_v, sk_n)
+            except Exception:
+                pass
+
+        if voice_table_name:
+            try:
+                owner_hash = hashlib.sha256(ephemeral_email.encode("utf-8")).hexdigest()
+                _delete_ddb_partition(ddb_a, voice_table_name, "PK", f"PLAYER#{owner_hash}", "SK")
+            except Exception:
+                pass
+
+        # Clean ephemeral user & ACCOUNT# lock from AwsAccountTable, then restore any stashed pre-existing item
+        try:
+            aws_acct_tbl.delete_item(Key={"User": ephemeral_email})
+        except Exception:
+            pass
+        try:
+            lock_now = aws_acct_tbl.get_item(Key={"User": f"ACCOUNT#{acct_b_id}"}).get("Item")
+            if lock_now and lock_now.get("OwnerEmail") == ephemeral_email:
+                aws_acct_tbl.delete_item(Key={"User": f"ACCOUNT#{acct_b_id}"})
+        except Exception:
+            pass
+        for stashed in stashed_acct_items:
+            try:
+                aws_acct_tbl.put_item(Item=stashed)
+            except Exception:
+                pass
+
+    # Confirm 0 newly-created leftover stacks in Account B
+    leftover_stacks = sorted(set(_list_account_b_game_stacks(acct_b)) - pre_existing_stacks)
+    assert leftover_stacks == [], f"Leftover Account B stacks after hint-penalty E2E: {leftover_stacks}"

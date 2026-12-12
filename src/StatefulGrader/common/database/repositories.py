@@ -10,7 +10,6 @@ import uuid
 
 import boto3
 from boto3.dynamodb.conditions import Key
-from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 from common.aws_credentials import MissingAwsAccountError, StudentAwsCredentials
@@ -200,13 +199,10 @@ class VoiceWalletRewardRepository:
         }
 
         # Prefer atomic DynamoDB TransactWriteItems so marker + WALLET never diverge on crash/conflict.
+        # Note: boto3.resource("dynamodb").Table.meta.client attaches TransformationInjector,
+        # so TransactItems must receive plain Python values (NOT TypeSerializer-wrapped dicts).
         ddb_client = getattr(getattr(self.table, "meta", None), "client", None)
         if ddb_client is not None and hasattr(ddb_client, "transact_write_items"):
-            serializer = TypeSerializer()
-
-            def _ser(item_dict: Dict[str, Any]) -> Dict[str, Any]:
-                return {k: serializer.serialize(v) for k, v in item_dict.items()}
-
             for _ in range(5):
                 resp = self.table.get_item(Key={"PK": pk, "SK": "WALLET"})
                 before = _to_plain_python(resp.get("Item") or {})
@@ -227,11 +223,11 @@ class VoiceWalletRewardRepository:
                 }
                 wallet_put: Dict[str, Any] = {
                     "TableName": self.table_name,
-                    "Item": _ser(updated_item),
+                    "Item": updated_item,
                 }
                 if before:
                     wallet_put["ConditionExpression"] = "revision = :prev"
-                    wallet_put["ExpressionAttributeValues"] = {":prev": serializer.serialize(revision)}
+                    wallet_put["ExpressionAttributeValues"] = {":prev": revision}
                 else:
                     wallet_put["ConditionExpression"] = "attribute_not_exists(PK)"
                 try:
@@ -240,7 +236,7 @@ class VoiceWalletRewardRepository:
                             {
                                 "Put": {
                                     "TableName": self.table_name,
-                                    "Item": _ser(marker_item),
+                                    "Item": marker_item,
                                     "ConditionExpression": "attribute_not_exists(PK) AND attribute_not_exists(SK)",
                                 }
                             },

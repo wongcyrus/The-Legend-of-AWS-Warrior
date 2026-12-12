@@ -743,24 +743,18 @@ def test_aws_account_post_json_and_conditional_uniqueness_lock():
         def transact_write_items(self, TransactItems: List[Dict[str, Any]]):
             lock_put = TransactItems[0]["Put"]["Item"]
             user_put = TransactItems[1]["Put"]["Item"]
-            lock_key = lock_put["User"]["S"]
-            owner = lock_put["OwnerEmail"]["S"]
+            # Assert plain Python values (boto3 resource table.meta.client auto-serializes)
+            assert isinstance(lock_put["User"], str)
+            assert isinstance(user_put["User"], str)
+            lock_key = lock_put["User"]
+            owner = lock_put["OwnerEmail"]
             if lock_key in lock_owners and lock_owners[lock_key] != owner:
                 raise ClientError(
                     {"Error": {"Code": "TransactionCanceledException", "Message": "ConditionalCheckFailed"}},
                     "TransactWriteItems",
                 )
             lock_owners[lock_key] = owner
-            accounts.put_item(
-                Item={
-                    "User": user_put["User"]["S"],
-                    "AwsAccountNumber": user_put["AwsAccountNumber"]["S"],
-                    "AccessKeyId": user_put["AccessKeyId"]["S"],
-                    "SecretAccessKey": user_put["SecretAccessKey"]["S"],
-                    "SessionToken": user_put["SessionToken"]["S"],
-                    "Time": user_put["Time"]["S"],
-                }
-            )
+            accounts.put_item(Item=dict(user_put))
             return {}
 
     class _Meta:

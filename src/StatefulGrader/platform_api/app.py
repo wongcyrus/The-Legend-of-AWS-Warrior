@@ -13,7 +13,6 @@ from urllib.parse import unquote, urlparse
 
 import boto3
 from boto3.dynamodb.conditions import Key
-from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 from common.s3 import refresh_report_url as _shared_refresh_report_url
@@ -496,27 +495,24 @@ def _put_aws_account_conditional(
         "Time": item["Time"],
     }
     if ddb_client is not None and hasattr(ddb_client, "transact_write_items"):
-        serializer = TypeSerializer()
-
-        def _ser(d: Dict[str, Any]) -> Dict[str, Any]:
-            return {k: serializer.serialize(v) for k, v in d.items()}
-
+        # Note: boto3.resource("dynamodb").Table.meta.client attaches TransformationInjector,
+        # so TransactItems must receive plain Python values (NOT TypeSerializer-wrapped dicts).
         try:
             ddb_client.transact_write_items(
                 TransactItems=[
                     {
                         "Put": {
                             "TableName": table_name,
-                            "Item": _ser(lock_item),
+                            "Item": lock_item,
                             "ConditionExpression": "attribute_not_exists(#u) OR OwnerEmail = :email",
                             "ExpressionAttributeNames": {"#u": "User"},
-                            "ExpressionAttributeValues": {":email": serializer.serialize(email)},
+                            "ExpressionAttributeValues": {":email": email},
                         }
                     },
                     {
                         "Put": {
                             "TableName": table_name,
-                            "Item": _ser(item),
+                            "Item": item,
                             "ConditionExpression": "attribute_not_exists(#u)",
                             "ExpressionAttributeNames": {"#u": "User"},
                         }
