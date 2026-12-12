@@ -52,7 +52,7 @@ def _is_strict_int(value: object) -> bool:
 
 
 def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[str]:
-    """Validate that every task directory under tests/<game>/ has valid metadata.json with all 4 timing estimates."""
+    """Validate every task directory under tests/<game>/ has non-empty challenge.md and valid metadata.json."""
     tests_root = source_repo / "tests" / game
     if not tests_root.exists():
         raise FileNotFoundError(f"Missing tests/{game} directory in {source_repo}")
@@ -68,36 +68,46 @@ def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[s
     failures: list[str] = []
     validated: list[str] = []
     for task_dir in task_dirs:
+        task_errors: list[str] = []
+
+        challenge_path = task_dir / "challenge.md"
+        if not challenge_path.is_file():
+            task_errors.append("missing challenge.md")
+        else:
+            try:
+                if not challenge_path.read_text(encoding="utf-8").strip():
+                    task_errors.append("challenge.md must be non-empty")
+            except OSError as exc:
+                task_errors.append(f"unreadable challenge.md ({exc})")
+
         meta_path = task_dir / "metadata.json"
         if not meta_path.is_file():
-            failures.append(f"{task_dir.name}: missing metadata.json")
-            continue
-        try:
-            data = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
-            failures.append(f"{task_dir.name}: invalid metadata.json ({exc})")
-            continue
-        if not isinstance(data, dict):
-            failures.append(f"{task_dir.name}: metadata.json must be a JSON object")
-            continue
-
-        task_errors: list[str] = []
-        title = data.get("title")
-        if not isinstance(title, str) or not title.strip():
-            task_errors.append("title must be a non-empty string")
-        difficulty = data.get("difficulty")
-        if not isinstance(difficulty, str) or not difficulty.strip():
-            task_errors.append("difficulty must be a non-empty string")
-        est_min = data.get("estimated_minutes")
-        if not _is_strict_int(est_min) or est_min < 1:
-            task_errors.append("estimated_minutes must be an integer >= 1")
-        marks = data.get("marks")
-        if not _is_strict_int(marks) or marks < 2 or marks % 2 != 0:
-            task_errors.append("marks must be an even integer >= 2")
-        for key in _REQUIRED_TIMING_KEYS:
-            val = data.get(key)
-            if not _is_strict_int(val) or val < 0:
-                task_errors.append(f"{key} must be an integer >= 0")
+            task_errors.append("missing metadata.json")
+        else:
+            data = None
+            try:
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError) as exc:
+                task_errors.append(f"invalid metadata.json ({exc})")
+            if data is not None and not isinstance(data, dict):
+                task_errors.append("metadata.json must be a JSON object")
+            elif isinstance(data, dict):
+                title = data.get("title")
+                if not isinstance(title, str) or not title.strip():
+                    task_errors.append("title must be a non-empty string")
+                difficulty = data.get("difficulty")
+                if not isinstance(difficulty, str) or not difficulty.strip():
+                    task_errors.append("difficulty must be a non-empty string")
+                est_min = data.get("estimated_minutes")
+                if not _is_strict_int(est_min) or est_min < 1:
+                    task_errors.append("estimated_minutes must be an integer >= 1")
+                marks = data.get("marks")
+                if not _is_strict_int(marks) or marks < 2 or marks % 2 != 0:
+                    task_errors.append("marks must be an even integer >= 2")
+                for key in _REQUIRED_TIMING_KEYS:
+                    val = data.get(key)
+                    if not _is_strict_int(val) or val < 0:
+                        task_errors.append(f"{key} must be an integer >= 0")
 
         if task_errors:
             failures.append(f"{task_dir.name}: {'; '.join(task_errors)}")

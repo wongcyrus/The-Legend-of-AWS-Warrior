@@ -314,19 +314,20 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
       cleanup_seconds_estimate: 66,
     };
     writeFileSync(join(task1, 'metadata.json'), JSON.stringify(validMeta));
+    writeFileSync(join(task1, 'challenge.md'), '# SQS Challenge\nCreate the SQS queue.\n');
 
-    // 1. Missing metadata.json fails fast both directly and during WarriorStack synth
+    // 1. Missing metadata.json and challenge.md fail fast both directly and during WarriorStack synth
     assert.throws(
       () => validateRulePackMetadata(packRoot, 'sample'),
-      /002_lambda_debug: missing metadata\.json/,
+      /002_lambda_debug:.*missing challenge\.md.*missing metadata\.json/,
     );
     assert.throws(() => new WarriorStack(new App({ outdir: join(dir, 'out-bad-1') }), 'BadSample1', {
       env: { account: '111111111111', region: 'us-east-1' },
       examMode: false, voiceEnabled: false, deploySampleRules: true,
       assetRoot: dir, sampleRulePackRoot: packRoot,
-    }), /002_lambda_debug: missing metadata\.json/);
+    }), /002_lambda_debug:.*missing challenge\.md.*missing metadata\.json/);
 
-    // 2. Missing timing key or invalid/odd marks fails fast
+    // 2. Missing timing key, empty challenge.md, or invalid/odd marks fails fast
     const missingTiming = {
       title: 'Lambda Debug',
       difficulty: 'beginner',
@@ -337,13 +338,23 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
       cleanup_seconds_estimate: 19,
     };
     writeFileSync(join(task2, 'metadata.json'), JSON.stringify(missingTiming));
+    writeFileSync(join(task2, 'challenge.md'), '   \n');
     assert.throws(
       () => validateRulePackMetadata(packRoot, 'sample'),
-      /marks must be an even integer >= 2.*check_fail_seconds_estimate must be an integer >= 0/,
+      /challenge\.md must be non-empty.*marks must be an even integer >= 2.*check_fail_seconds_estimate must be an integer >= 0/,
     );
 
-    // 3. Valid metadata on all tasks passes validation and WarriorStack synth
+    // 3. Valid metadata with missing challenge.md still fails WarriorStack synth
     writeFileSync(join(task2, 'metadata.json'), JSON.stringify({ ...missingTiming, marks: 20, check_fail_seconds_estimate: 2 }));
+    rmSync(join(task2, 'challenge.md'));
+    assert.throws(() => new WarriorStack(new App({ outdir: join(dir, 'out-bad-2') }), 'BadSample2', {
+      env: { account: '111111111111', region: 'us-east-1' },
+      examMode: false, voiceEnabled: false, deploySampleRules: true,
+      assetRoot: dir, sampleRulePackRoot: packRoot,
+    }), /002_lambda_debug: missing challenge\.md/);
+
+    // 4. Valid metadata + non-empty challenge.md on all tasks passes validation and WarriorStack synth
+    writeFileSync(join(task2, 'challenge.md'), '# Lambda Debug Challenge\nFix the Lambda writer.\n');
     assert.deepEqual(validateRulePackMetadata(packRoot, 'sample'), ['001_sqs_basic', '002_lambda_debug']);
     const app = new App({ outdir: join(dir, 'out-ok') });
     const stack = new WarriorStack(app, 'GoodSample', {

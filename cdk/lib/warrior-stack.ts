@@ -65,42 +65,53 @@ export function validateRulePackMetadata(packRoot: string, game = 'sample'): str
   const failures: string[] = [];
   const validated: string[] = [];
   for (const taskId of taskDirs) {
+    const taskErrors: string[] = [];
+    const challengePath = join(testsRoot, taskId, 'challenge.md');
+    if (!existsSync(challengePath) || !statSync(challengePath).isFile()) {
+      taskErrors.push('missing challenge.md');
+    } else if (!readFileSync(challengePath, 'utf8').trim()) {
+      taskErrors.push('challenge.md must be non-empty');
+    }
+
     const metaPath = join(testsRoot, taskId, 'metadata.json');
     if (!existsSync(metaPath) || !statSync(metaPath).isFile()) {
-      failures.push(`${taskId}: missing metadata.json`);
-      continue;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
-    } catch (error) {
-      failures.push(`${taskId}: invalid metadata.json (${error instanceof Error ? error.message : String(error)})`);
-      continue;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      failures.push(`${taskId}: metadata.json must be a JSON object`);
-      continue;
-    }
-    const data = parsed as Record<string, unknown>;
-    const taskErrors: string[] = [];
-    if (typeof data.title !== 'string' || !data.title.trim()) {
-      taskErrors.push('title must be a non-empty string');
-    }
-    if (typeof data.difficulty !== 'string' || !data.difficulty.trim()) {
-      taskErrors.push('difficulty must be a non-empty string');
-    }
-    if (typeof data.estimated_minutes !== 'number' || !Number.isInteger(data.estimated_minutes) || data.estimated_minutes < 1) {
-      taskErrors.push('estimated_minutes must be an integer >= 1');
-    }
-    if (typeof data.marks !== 'number' || !Number.isInteger(data.marks) || data.marks < 2 || data.marks % 2 !== 0) {
-      taskErrors.push('marks must be an even integer >= 2');
-    }
-    for (const key of REQUIRED_TIMING_KEYS) {
-      const value = data[key];
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        taskErrors.push(`${key} must be an integer >= 0`);
+      taskErrors.push('missing metadata.json');
+    } else {
+      let parsed: unknown;
+      let parseFailed = false;
+      try {
+        parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
+      } catch (error) {
+        parseFailed = true;
+        taskErrors.push(`invalid metadata.json (${error instanceof Error ? error.message : String(error)})`);
+      }
+      if (!parseFailed) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          taskErrors.push('metadata.json must be a JSON object');
+        } else {
+          const data = parsed as Record<string, unknown>;
+          if (typeof data.title !== 'string' || !data.title.trim()) {
+            taskErrors.push('title must be a non-empty string');
+          }
+          if (typeof data.difficulty !== 'string' || !data.difficulty.trim()) {
+            taskErrors.push('difficulty must be a non-empty string');
+          }
+          if (typeof data.estimated_minutes !== 'number' || !Number.isInteger(data.estimated_minutes) || data.estimated_minutes < 1) {
+            taskErrors.push('estimated_minutes must be an integer >= 1');
+          }
+          if (typeof data.marks !== 'number' || !Number.isInteger(data.marks) || data.marks < 2 || data.marks % 2 !== 0) {
+            taskErrors.push('marks must be an even integer >= 2');
+          }
+          for (const key of REQUIRED_TIMING_KEYS) {
+            const value = data[key];
+            if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+              taskErrors.push(`${key} must be an integer >= 0`);
+            }
+          }
+        }
       }
     }
+
     if (taskErrors.length > 0) {
       failures.push(`${taskId}: ${taskErrors.join('; ')}`);
     } else {

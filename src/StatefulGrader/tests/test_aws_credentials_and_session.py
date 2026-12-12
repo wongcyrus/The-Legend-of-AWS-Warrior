@@ -151,6 +151,7 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     (repo / "conftest.py").write_text("# conftest\n", encoding="utf-8")
     (repo / "helper" / "aws_cfn_helper.py").write_text("# helper\n", encoding="utf-8")
     (repo / "tests" / "game01" / "101_vpc" / "session.json").write_text("{}", encoding="utf-8")
+    (repo / "tests" / "game01" / "101_vpc" / "challenge.md").write_text("# VPC Challenge\nBuild VPC.\n", encoding="utf-8")
     (repo / "tests" / "game01" / "101_vpc" / "metadata.json").write_text(
         json.dumps(
             {
@@ -182,6 +183,7 @@ def test_build_game_source_zip_excludes_secrets_and_caches(tmp_path: Path):
     assert "conftest.py" in names
     assert "helper/aws_cfn_helper.py" in names
     assert "tests/game01/101_vpc/session.json" in names
+    assert "tests/game01/101_vpc/challenge.md" in names
     assert "tests/game01/101_vpc/metadata.json" in names
     assert "tests/game01/catalog.json" not in names
     assert "tests/game01/task_ideas_memory.json" not in names
@@ -212,9 +214,10 @@ def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
         "cleanup_seconds_estimate": 18,
     }
     (t1 / "metadata.json").write_text(json.dumps(valid_meta), encoding="utf-8")
+    (t1 / "challenge.md").write_text("# Good Challenge\nBuild the resource.\n", encoding="utf-8")
 
-    # Missing metadata.json fails fast
-    with pytest.raises(ValueError, match="102_missing_meta: missing metadata.json"):
+    # Missing metadata.json and missing challenge.md fail fast
+    with pytest.raises(ValueError, match="102_missing_meta:.*missing challenge\\.md.*missing metadata\\.json"):
         validate_pack_metadata(repo, game="game01")
     with pytest.raises(ValueError, match="102_missing_meta"):
         build_game_source_zip(repo, tmp_path / "fail.zip", game="game01")
@@ -224,7 +227,8 @@ def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
     build_game_source_zip(repo, bypass_zip, game="game01", require_metadata=False)
     assert bypass_zip.exists()
 
-    # Negative, odd marks, or missing timing fields fail with explicit errors
+    # Negative, odd marks, empty challenge.md, or missing timing fields fail with explicit errors
+    (t2 / "challenge.md").write_text("   \n", encoding="utf-8")
     bad_meta = {
         "title": "Bad Timing Task",
         "difficulty": "beginner",
@@ -239,17 +243,25 @@ def test_validate_pack_metadata_and_require_metadata_gate(tmp_path: Path):
         validate_pack_metadata(repo, game="game01")
     err_text = str(exc_info.value)
     assert "102_missing_meta" in err_text
+    assert "challenge.md must be non-empty" in err_text
     assert "marks must be an even integer >= 2" in err_text
     assert "setup_seconds_estimate" in err_text
     assert "check_seconds_estimate" in err_text
     assert "check_fail_seconds_estimate" in err_text
 
+    # Missing challenge.md with valid metadata.json also fails fast in build_game_source_zip
+    (t2 / "challenge.md").unlink()
+    (t2 / "metadata.json").write_text(json.dumps({**valid_meta, "title": "Fixed Task"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing challenge\\.md"):
+        build_game_source_zip(repo, tmp_path / "fail-missing-challenge.zip", game="game01")
+
     # Missing or <2 marks also rejected
+    (t2 / "challenge.md").write_text("# Fixed Challenge\nFix the resource.\n", encoding="utf-8")
     (t2 / "metadata.json").write_text(json.dumps({**valid_meta, "marks": 0}), encoding="utf-8")
     with pytest.raises(ValueError, match="marks must be an even integer >= 2"):
         validate_pack_metadata(repo, game="game01")
 
-    # Fixing t2 metadata allows validation and packaging to succeed
+    # Fixing t2 metadata and challenge.md allows validation and packaging to succeed
     (t2 / "metadata.json").write_text(json.dumps({**valid_meta, "title": "Fixed Task"}), encoding="utf-8")
     assert validate_pack_metadata(repo, game="game01") == ["101_good", "102_missing_meta"]
     ok_zip = tmp_path / "ok.zip"
