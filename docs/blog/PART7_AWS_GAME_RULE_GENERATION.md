@@ -89,10 +89,18 @@ for internal CI setup, reference solutions, and cleanup — NEVER a requirement 
 
 === TOOL-AGNOSTIC STUDENT INSTRUCTIONS ===
 - Students may solve using AWS Management Console, AWS CLI, SDK, CDK, Terraform, or CFN.
+- Detailed Guides (`instruction.md`, unlocked at -50% marks) MUST follow a Console-only
+  3-section walkthrough (`## Diagnosis`/`## Overview`, `## Step-by-Step Guide (AWS Management Console)`,
+  `## Verify Before Submitting`) with ZERO copy-paste `aws <service> ...` CLI commands.
 - NEVER tell students to write/deploy a CloudFormation stack or declare `LabRoleArn` /
   `LabInstanceProfileName`; refer directly to existing AWS Academy `LabRole` / `LabInstanceProfile`.
 - For `modify` / `debug` tasks, set `"answer_mode": "update_setup"` and `"task_type"` in
   `session.json` (which automatically runs `cfn.update_stack(stack_name)` inside `deploy_answer()`).
+
+=== PORTABLE HYBRID STRANDS AGENTSKILLS ===
+- When `<available_skills>` is loaded (`skills` tool), call `skills("aws-game-cfn")` before writing CFN,
+  `skills("aws-game-vpc")` for VPC/subnet/route/NACL/SG/endpoint tasks, plus curated official AWS skills
+  (such as `aws-sdk-python-usage`) — game-rule precedence always overrides generic production defaults.
 ```
 
 ---
@@ -144,7 +152,7 @@ Strict task independence rules also forbid hardcoded physical resource names in 
 
 Every task now ships **two distinct, strictly mandatory tool-agnostic briefs** (verified by `ValidationConfig.required_files`, `_validate_challenge_md()`, `review_task_fairness()`, and Gate 2 packaging checks):
 - **`challenge.md` (Shown by default — 100% Marks)**: Presents the scenario, target `{{variables}}`, constraints, and observable success criteria *without* giving away step-by-step fix spoilers (so strong students earn full complexity marks—`20`/`40`/`60` pts—by genuinely diagnosing the issue).
-- **`instruction.md` (Unlocked voluntarily — `-50%` Marks)**: Provides the full step-by-step Detailed Guide (`10`/`20`/`30` pts) while remaining 100% tool-agnostic (Console, CLI, SDK, CDK, Terraform, or CloudFormation).
+- **`instruction.md` (Unlocked voluntarily — `-50%` Marks)**: Follows a **Console-only 3-section Detailed Guide** structure (`## Diagnosis`/`## Overview`, `## Step-by-Step Guide (AWS Management Console)`, and `## Verify Before Submitting`) awarding `10`/`20`/`30` pts on pass—walking students step-by-step through verified AWS Management Console paths while deliberately omitting copy-paste `aws <service> ...` CLI commands so students cannot trivially share CLI one-liners to bypass the hint penalty, while still permitting any AWS tool for grading.
 
 Here is the real `challenge.md` from public [`003_lambda_dynamodb_debug`](https://github.com/wongcyrus/aws-game-rule-sample/tree/main/tests/sample/003_lambda_dynamodb_debug):
 
@@ -350,10 +358,11 @@ def test_cleanup(json_input):
 | **2. Empty / Unfixed Proof** | `SKIP_ANSWER_TESTS=True` | `test_03` **SKIPPED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Vacuous tests that pass when the student did nothing, or non-idempotent cleanups that crash when resources were never created; captures measured `check_fail_seconds_estimate` |
 | **3. Mandatory Near-Miss Trap Proof** | `ANSWER_TEMPLATE_FILE=wrong_answer.cfn.yaml` | `test_03` **PASSED**, `test_04` or `test_05` **FAILED**, `test_06` **PASSED** | Weak graders that only check whether a resource exists instead of checking required properties/behavior |
 
-**Mandatory `challenge.md`, Complexity `marks` & Measured `metadata.json` Gates (Gate 1 & Gate 2)**:
-- Every task must ship a non-empty `challenge.md` (`ValidationConfig.required_files` + `_validate_challenge_md()` + `review_task_fairness()`) and a `metadata.json` containing strict even integer check-only complexity `marks >= 2` (defaults: `beginner=20`, `intermediate=40`, `advanced=60`) plus 4 live-measured wait estimates extracted from 3-mode JUnit XML (`setup_seconds_estimate`, `check_seconds_estimate`, `check_fail_seconds_estimate`, `cleanup_seconds_estimate`) with `live_pytest_junit` provenance.
-- `workflow/runner.py` enforces **`validate_task_metadata_file(..., require_measured=True)`** (Gate 1) before accepting any generated task, backed offline by `static_tests/test_metadata_static.py` (**`16 / 16`** offline static tests in the public sample pack) and enforced again at upload/CDK synth time (Gate 2: `upload_game_source.py` + `validateRulePackMetadata`).
-- **Verified Live Scale Milestone (`90 / 90` Live Account B Runs)**: Across our complete 30-task private assignment pack, every task was live-verified across all 3 modes (**`90 / 90` live AWS Academy Learner Lab runs passed** with **`0` IAM/SCP/cleanup errors** and **`0` leftover `aws-game-*` stacks or resources**), alongside all 3 public sample tasks (`001`: `20` pts / `1s`/`1s`/`66s`, `002`: `20` pts / `72s`/`1s`/`66s`, `003`: `20` pts / `34s`/`2s`/`19s`) passing **`16 / 16`** offline static + metadata + challenge tests.
+**Mandatory `challenge.md`, Console-Only Detailed Guides, Complexity `marks` & Measured `metadata.json` Gates (Gate 1 & Gate 2)**:
+- Every task must ship a non-empty `challenge.md` (`ValidationConfig.required_files` + `_validate_challenge_md()` + `review_task_fairness()`), a Console-only 3-section `instruction.md` with zero copy-paste CLI commands, and a `metadata.json` containing a clean heading title (`_extract_instruction_title()` falls back cleanly to `challenge.md` H1 when `instruction.md` opens with `## Diagnosis`), strict even integer check-only complexity `marks >= 2` (defaults: `beginner=20`, `intermediate=40`, `advanced=60`), and 4 live-measured wait estimates extracted from 3-mode JUnit XML (`setup_seconds_estimate`, `check_seconds_estimate`, `check_fail_seconds_estimate`, `cleanup_seconds_estimate`) with `live_pytest_junit` provenance.
+- `workflow/runner.py` enforces **`validate_task_metadata_file(..., require_measured=True)`** (Gate 1) before accepting any generated task, backed offline by `static_tests/test_metadata_static.py` (**`48 / 48`** total offline static tests in the public sample pack) and enforced again at upload/CDK synth time (Gate 2: `upload_game_source.py` + `validateRulePackMetadata`).
+- **Portable Hybrid Strands `AgentSkills` & Pure-VPC Labs (`skills/`, `agents/skill_loader.py`, `scripts/sync_aws_skills.py`)**: Generator and Fixer load repo-local playbooks ([`aws-game-cfn`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/skills/aws-game-cfn/SKILL.md) and [`aws-game-vpc`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/skills/aws-game-vpc/SKILL.md)) alongside **9 curated, non-conflicting official AWS skills** (`aws/agent-toolkit-for-aws`, fetched with one stdlib-only command `python scripts/sync_aws_skills.py` on fresh machines while excluding conflicting `aws-cloudformation` and `aws-networking` defaults) plus a traversal-safe `read_skill_reference` tool. Combined with `$0` VPC validators (banning Lambda `VpcConfig` Hyperplane ENIs, `NatGateway`/`EIP`, `sg-*` `GroupName`, duplicate NACL `(RuleNumber, Egress)`, integer NACL `Protocol`, direct `perm.get("CidrIp")`, and `session.json` self-referencing `*_id` placeholders), **7 new live-verified VPC networking labs** (`215`, `218`, `221`, `224`, `227`, `230`, `233`) expanded our private `game01` pack to **37 live-verified missions across 8 AWS categories** (`458 / 458` offline static tests, **`0` leftover stacks/VPCs**; [AWS Academy Constraints & Migration Guide](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md) documents every Academy guardrail and future multi-account migration step).
+- **Verified Live Scale Milestones**: Every task in the 30-task baseline (`90 / 90` live Account B runs) and the 7 new VPC tasks (`21 / 21` live Account B runs) passed all 3 live verification modes cleanly with **`0` leftover `aws-game-*` stacks or VPCs**, alongside all 3 public sample tasks (`001`: `20` pts / `1s`/`1s`/`66s`, `002`: `20` pts / `72s`/`1s`/`66s`, `003`: `20` pts / `34s`/`2s`/`19s`) passing **`48 / 48`** offline static, metadata, harness-isolation, and cleanup-contract tests.
 
 ---
 
