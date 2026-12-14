@@ -1,4 +1,4 @@
-import { buildDaodunHero, buildChefKnife } from "./daodun-model.js?v=20261214-daodun-hero-2";
+import { buildDaodunHero, buildChefKnife } from "./daodun-model.js?v=20261214-daodun-hero-3";
 
 export const DEFAULT_HERO = "daodun";
 export const HERO_STORAGE_KEY = "aws_warrior_hero_v2";
@@ -52,6 +52,7 @@ export const HEROES = {
     yOffset: 0,
     weaponAnchor: "RightHand",
     shieldAnchor: "LeftHand",
+    attackTiming: 0.52,
     guardY: 1.45,
     guardDistance: 2.35,
     guardSideOffset: 0,
@@ -66,7 +67,7 @@ export const HEROES = {
     },
     weaponMount: {
       scaleMultiplier: 0.78,
-      position: [0, 0.10, 0.08],
+      position: [0, 0.28, 0.08],
       rotation: [0, Math.PI / 2, 0],
     },
     customWeaponMount: {
@@ -115,6 +116,8 @@ export const HEROES = {
     yOffset: 0,
     weaponAnchor: "Palm2R",
     shieldAnchor: "Palm2L",
+    robotAttackSlash: true,
+    attackTiming: 0.36,
     guardY: 2.8,
     guardDistance: 1.8,
     guardSideOffset: 0.35,
@@ -127,7 +130,7 @@ export const HEROES = {
     },
     weaponMount: {
       scaleMultiplier: 0.95,
-      position: [0, 0.002, 0.001],
+      position: [0, 0.002, 0.0055],
       rotation: [Math.PI / 2, 0, 0],
     },
     shieldMount: {
@@ -229,5 +232,34 @@ export function computeAnimalAttackSlash(progress) {
     weaponYaw: (totalYaw * 0.58) || 0,
     weaponPitch: pitch || 0,
     weaponLunge: lunge || 0,
+  };
+}
+
+export function computeRobotAttackSlash(progress) {
+  const p = Math.min(1, Math.max(0, Number(progress) || 0));
+  const smooth = x => x * x * (3 - 2 * x);
+  let pitchForward = 0;
+  let sweepYaw = 0;
+  let bodyTwist = 0;
+  if (p > 0 && p < 0.16) {
+    const u = smooth(p / 0.16);
+    pitchForward = -0.25 * u;
+    sweepYaw = -0.55 * u;
+    bodyTwist = -0.22 * u;
+  } else if (p >= 0.16 && p < 0.60) {
+    const u = smooth((p - 0.16) / 0.44);
+    const punchPhase = Math.sin(Math.min(1, u * 1.45) * Math.PI * 0.5);
+    pitchForward = -0.25 * (1 - u) + 1.42 * punchPhase * (1 - 0.12 * u);
+    sweepYaw = -0.55 + 1.75 * u;
+    bodyTwist = -0.22 * (1 - u) + 0.36 * Math.sin(u * Math.PI);
+  } else if (p >= 0.60 && p < 1) {
+    const u = smooth((p - 0.60) / 0.40);
+    pitchForward = 1.25 * (1 - u);
+    sweepYaw = 1.20 * (1 - u);
+  }
+  return {
+    pitchForward: pitchForward || 0,
+    sweepYaw: sweepYaw || 0,
+    bodyTwist: bodyTwist || 0,
   };
 }

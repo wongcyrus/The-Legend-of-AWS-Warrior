@@ -111,7 +111,7 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const tag = '20261214-daodun-hero-2';
+  const tag = '20261214-daodun-hero-3';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
     ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
@@ -127,7 +127,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261214-3/);
+  assert.match(sw, /aws-warrior-assets-v20261214-4/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

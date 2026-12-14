@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-2";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-3";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261214-daodun-hero-2";
+} from "./account-api.js?v=20261214-daodun-hero-3";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -47,11 +47,11 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash } from "./heroes.js?v=20261214-daodun-hero-2";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-daodun-hero-3";
 import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-2";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-3";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -61,8 +61,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey } from "./magic.js?v=20261214-daodun-hero-2";
-import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-2";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey } from "./magic.js?v=20261214-daodun-hero-3";
+import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-3";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -241,41 +241,72 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     const equipped = this.GetComponent?.("EquipWeapon");
     const weapon = equipped?._target;
     const head = this._bones?.Head;
+    const palm = this._bones?.[profile?.weaponAnchor || "Palm2R"];
     const stateName = this._stateMachine?._currentState?.Name;
-    if (profile?.animalAttackSlash && stateName === "attack" &&
-        typeof computeAnimalAttackSlash === "function" &&
-        typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
-      const action = this._animations?.attack?.action;
-      const duration = action?.getClip?.()?.duration || 0;
-      if (action && duration > 0) {
-        const slash = computeAnimalAttackSlash(action.time / duration);
-        if (head?.quaternion?.multiply) {
-          const qHeadYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.headYaw);
-          const qHeadPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.headPitch);
-          head.quaternion.multiply(qHeadYaw).multiply(qHeadPitch);
-        }
-        if (weapon && !equipped._params?.shield && weapon.parent === head && profile.weaponMount &&
-            weapon.quaternion?.copy && typeof THREE?.Euler === "function") {
-          const basePos = profile.weaponMount.position || [0, 0, 0];
-          const baseRot = profile.weaponMount.rotation || [0, 0, 0];
-          const baseQuat = new THREE.Quaternion().setFromEuler(
-            new THREE.Euler(baseRot[0], baseRot[1], baseRot[2], "XYZ"),
-          );
-          const qWeaponYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.weaponYaw);
-          const qWeaponPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.weaponPitch);
-          weapon.quaternion.copy(qWeaponYaw).multiply(qWeaponPitch).multiply(baseQuat);
-          weapon.position?.set?.(basePos[0], basePos[1] + slash.weaponLunge, basePos[2]);
-          this._animalSlashActive = true;
-        }
-        return;
-      }
-    }
-    if (this._animalSlashActive) {
-      this._animalSlashActive = false;
-      if (weapon && !equipped?._params?.shield && weapon.parent === head && profile?.weaponMount) {
+    const action = this._animations?.attack?.action;
+    const duration = action?.getClip?.()?.duration || 0;
+    const restoreWeapon = anchorBone => {
+      if (weapon && !equipped?._params?.shield && weapon.parent === anchorBone && profile?.weaponMount) {
         if (profile.weaponMount.position) weapon.position?.set?.(...profile.weaponMount.position);
         if (profile.weaponMount.rotation) weapon.rotation?.set?.(...profile.weaponMount.rotation);
       }
+    };
+
+    if (profile?.animalAttackSlash && stateName === "attack" && action && duration > 0 &&
+        typeof computeAnimalAttackSlash === "function" &&
+        typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
+      const slash = computeAnimalAttackSlash(action.time / duration);
+      if (head?.quaternion?.multiply) {
+        const qHeadYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.headYaw);
+        const qHeadPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.headPitch);
+        head.quaternion.multiply(qHeadYaw).multiply(qHeadPitch);
+      }
+      if (weapon && !equipped._params?.shield && weapon.parent === head && profile.weaponMount &&
+          weapon.quaternion?.copy && typeof THREE?.Euler === "function") {
+        const basePos = profile.weaponMount.position || [0, 0, 0];
+        const baseRot = profile.weaponMount.rotation || [0, 0, 0];
+        const baseQuat = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(baseRot[0], baseRot[1], baseRot[2], "XYZ"),
+        );
+        const qWeaponYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.weaponYaw);
+        const qWeaponPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.weaponPitch);
+        weapon.quaternion.copy(qWeaponYaw).multiply(qWeaponPitch).multiply(baseQuat);
+        weapon.position?.set?.(basePos[0], basePos[1] + slash.weaponLunge, basePos[2]);
+        this._animalSlashActive = true;
+      }
+      return;
+    }
+
+    if (profile?.robotAttackSlash && stateName === "attack" && action && duration > 0 &&
+        typeof computeRobotAttackSlash === "function" &&
+        typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
+      const slash = computeRobotAttackSlash(action.time / duration);
+      const body = this._bones?.Body;
+      if (body?.quaternion?.multiply && slash.bodyTwist) {
+        const qBodyTwist = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), slash.bodyTwist);
+        body.quaternion.multiply(qBodyTwist);
+      }
+      if (weapon && !equipped?._params?.shield && weapon.parent === palm && profile.weaponMount &&
+          weapon.quaternion?.copy && typeof THREE?.Euler === "function") {
+        const baseRot = profile.weaponMount.rotation || [0, 0, 0];
+        const baseQuat = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(baseRot[0], baseRot[1], baseRot[2], "XYZ"),
+        );
+        const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -slash.pitchForward);
+        const qSweep = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.sweepYaw);
+        weapon.quaternion.copy(qSweep).multiply(qPitch).multiply(baseQuat);
+        this._robotSlashActive = true;
+      }
+      return;
+    }
+
+    if (this._animalSlashActive) {
+      this._animalSlashActive = false;
+      restoreWeapon(head);
+    }
+    if (this._robotSlashActive) {
+      this._robotSlashActive = false;
+      restoreWeapon(palm);
     }
   }
 
@@ -454,7 +485,9 @@ class AttackController extends attack_controller.AttackController {
     }
     const oldTiming = this._timeElapsed;
     this._timeElapsed = m.time;
-    if (m.action !== "attack" || !(oldTiming < this._params.timing && this._timeElapsed >= this._params.timing)) {
+    const controller = this.GetComponent?.("BasicCharacterController");
+    const timing = controller?._heroProfile?.attackTiming ?? this._params.timing;
+    if (m.action !== "attack" || !(oldTiming < timing && this._timeElapsed >= timing)) {
       return;
     }
     const inventory = this.GetComponent("InventoryController");
@@ -865,6 +898,7 @@ class EnemyAttackController extends entity.Component {
 
 class HealthComponent extends health_component.HealthComponent {
   _UpdateUI() {
+    if (!this._params.updateUI) return;
     super._UpdateUI();
     const doc = typeof document !== "undefined" ? document : null;
     const bar = doc?.getElementById("health-bar");

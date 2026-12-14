@@ -14,6 +14,7 @@ import {
   selectAnimationClip,
   computeNormalizedMountScale,
   computeAnimalAttackSlash,
+  computeRobotAttackSlash,
 } from '../v2/heroes.js';
 import { buildDaodunHero, buildChefKnife } from '../v2/daodun-model.js';
 import { FINISHES } from '../v2/adventure.js';
@@ -562,32 +563,50 @@ test('computeAnimalAttackSlash produces smooth windup, forward horizontal cleave
     `forward strike should lunge forward and lift blade cleanly: ${JSON.stringify(strike)}`);
 });
 
+function loadGlbRigClip(glbName, clipPattern, scale = 1) {
+  const buf = readFileSync(new URL(`../v2/assets/quaternius/${glbName}`, import.meta.url));
+  const jsonLen = buf.readUInt32LE(12);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+  const bin = buf.subarray(20 + jsonLen + 8);
+  const readAcc = idx => {
+    const acc = gltf.accessors[idx], bv = gltf.bufferViews[acc.bufferView];
+    const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const comp = { SCALAR: 1, VEC3: 3, VEC4: 4 }[acc.type];
+    return new Float32Array(bin.buffer, bin.byteOffset + off, acc.count * comp);
+  };
+
+  const nodes = gltf.nodes.map((n, i) => {
+    const o = new THREE.Object3D();
+    const raw = n.name || `node_${i}`;
+    o.name = THREE.PropertyBinding?.sanitizeNodeName ? THREE.PropertyBinding.sanitizeNodeName(raw) : raw.replace(/\./g, '');
+    if (n.translation) o.position.fromArray(n.translation);
+    if (n.rotation) o.quaternion.fromArray(n.rotation);
+    if (n.scale) o.scale.fromArray(n.scale);
+    return o;
+  });
+  const root = new THREE.Group();
+  root.scale.setScalar(scale);
+  gltf.nodes.forEach((n, i) => (n.children || []).forEach(c => nodes[i].add(nodes[c])));
+  for (const r of gltf.scenes[0].nodes) root.add(nodes[r]);
+
+  const anim = gltf.animations.find(a => clipPattern.test(a.name));
+  assert.ok(anim, `${glbName} missing clip matching ${clipPattern}`);
+  const tracks = [];
+  for (const ch of anim.channels) {
+    const node = nodes[ch.target.node];
+    const samp = anim.samplers[ch.sampler];
+    const times = readAcc(samp.input), vals = readAcc(samp.output);
+    const prop = { translation: '.position', rotation: '.quaternion', scale: '.scale' }[ch.target.path];
+    if (prop === '.quaternion') tracks.push(new THREE.QuaternionKeyframeTrack(node.name + prop, times, vals));
+    else if (prop) tracks.push(new THREE.VectorKeyframeTrack(node.name + prop, times, vals));
+  }
+  return { root, nodes, clip: new THREE.AnimationClip(anim.name, -1, tracks) };
+}
+
 test('ShibaInu, Husky, and Fox Jump_ToIdle + forward slash never hits the floor and sweeps across the front', () => {
   for (const [heroId, glbName] of [['shiba', 'ShibaInu.glb'], ['husky', 'Husky.glb'], ['fox', 'Fox.glb']]) {
     const profile = HEROES[heroId];
-    const buf = readFileSync(new URL(`../v2/assets/quaternius/${glbName}`, import.meta.url));
-    const jsonLen = buf.readUInt32LE(12);
-    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
-    const bin = buf.subarray(20 + jsonLen + 8);
-    const readAcc = idx => {
-      const acc = gltf.accessors[idx], bv = gltf.bufferViews[acc.bufferView];
-      const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
-      const comp = { SCALAR: 1, VEC3: 3, VEC4: 4 }[acc.type];
-      return new Float32Array(bin.buffer, bin.byteOffset + off, acc.count * comp);
-    };
-
-    const nodes = gltf.nodes.map((n, i) => {
-      const o = new THREE.Object3D();
-      o.name = n.name || `node_${i}`;
-      if (n.translation) o.position.fromArray(n.translation);
-      if (n.rotation) o.quaternion.fromArray(n.rotation);
-      if (n.scale) o.scale.fromArray(n.scale);
-      return o;
-    });
-    const root = new THREE.Group();
-    root.scale.setScalar(profile.scale);
-    gltf.nodes.forEach((n, i) => (n.children || []).forEach(c => nodes[i].add(nodes[c])));
-    for (const r of gltf.scenes[0].nodes) root.add(nodes[r]);
+    const { root, nodes, clip } = loadGlbRigClip(glbName, /Jump_ToIdle$/i, profile.scale);
 
     const head = nodes.find(n => n.name === 'Head');
     const weapon = new THREE.Object3D();
@@ -599,18 +618,6 @@ test('ShibaInu, Husky, and Fox Jump_ToIdle + forward slash never hits the floor 
     weapon.add(tip);
     head.add(weapon);
 
-    const anim = gltf.animations.find(a => /Jump_ToIdle$/i.test(a.name));
-    assert.ok(anim, `${glbName} missing Jump_ToIdle clip`);
-    const tracks = [];
-    for (const ch of anim.channels) {
-      const node = nodes[ch.target.node];
-      const samp = anim.samplers[ch.sampler];
-      const times = readAcc(samp.input), vals = readAcc(samp.output);
-      const prop = { translation: '.position', rotation: '.quaternion', scale: '.scale' }[ch.target.path];
-      if (prop === '.quaternion') tracks.push(new THREE.QuaternionKeyframeTrack(node.name + prop, times, vals));
-      else if (prop) tracks.push(new THREE.VectorKeyframeTrack(node.name + prop, times, vals));
-    }
-    const clip = new THREE.AnimationClip(anim.name, -1, tracks);
     const mixer = new THREE.AnimationMixer(root);
     mixer.clipAction(clip).play();
 
@@ -645,13 +652,103 @@ test('ShibaInu, Husky, and Fox Jump_ToIdle + forward slash never hits the floor 
   }
 });
 
-test('BasicCharacterController._ApplyHeroAttackMotion applies slash during attack and restores resting mount afterward', () => {
+test('daodun Attack clip cleaves forward horizontally above ground across blade tips', () => {
+  assert.equal(HEROES.daodun.attackTiming, 0.52);
+  assert.ok(HEROES.daodun.weaponMount.position[1] >= 0.25);
+
+  const { model: dd, clips } = buildDaodunHero(THREE);
+  const knife = buildChefKnife(THREE);
+  knife.scale.setScalar(HEROES.daodun.customWeaponMount.scale);
+  knife.position.set(...HEROES.daodun.customWeaponMount.position);
+  knife.rotation.set(...HEROES.daodun.customWeaponMount.rotation);
+  const tip = new THREE.Object3D();
+  tip.position.set(0, 2.55, 0);
+  knife.add(tip);
+  dd.getObjectByName('RightHand').add(knife);
+
+  const attackClip = clips.find(c => c.name === 'Attack');
+  assert.ok(attackClip);
+  const mixer = new THREE.AnimationMixer(dd);
+  mixer.clipAction(attackClip).play();
+
+  let minY = Infinity, maxZ = -Infinity, peakDirZ = -Infinity, minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i <= 40; i++) {
+    const t = (i / 40) * attackClip.duration;
+    mixer.setTime(t);
+    dd.updateMatrixWorld(true);
+    const bp = knife.localToWorld(new THREE.Vector3(0, 0, 0));
+    const tp = tip.getWorldPosition(new THREE.Vector3());
+    const dir = tp.clone().sub(bp).normalize();
+    minY = Math.min(minY, tp.y, bp.y);
+    maxZ = Math.max(maxZ, tp.z);
+    if (t >= 0.40 && t <= 0.72) {
+      peakDirZ = Math.max(peakDirZ, dir.z);
+      minX = Math.min(minX, tp.x);
+      maxX = Math.max(maxX, tp.x);
+    }
+  }
+  assert.ok(minY >= 0.50, `daodun knife must stay cleanly off the floor (minY=${minY.toFixed(2)})`);
+  assert.ok(maxZ >= 3.4, `daodun knife must reach forward in +Z (maxZ=${maxZ.toFixed(2)})`);
+  assert.ok(peakDirZ >= 0.75, `daodun blade must cleave forward into +Z (peakDirZ=${peakDirZ.toFixed(2)})`);
+  assert.ok(minX < -0.5 && maxX > 0.7, `daodun cleave must sweep across front (x=${minX.toFixed(2)}..${maxX.toFixed(2)})`);
+});
+
+test('computeRobotAttackSlash + RobotExpressive Punch sweeps sword forward with early hit timing', () => {
+  assert.equal(HEROES.robot.robotAttackSlash, true);
+  assert.equal(HEROES.robot.attackTiming, 0.36);
+  const start = computeRobotAttackSlash(0);
+  const end = computeRobotAttackSlash(1);
+  for (const k of Object.keys(start)) {
+    assert.equal(start[k], 0);
+    assert.equal(end[k], 0);
+  }
+  const mid = computeRobotAttackSlash(0.42);
+  assert.ok(mid.pitchForward > 1.0, `robot strike pitches vertical blade forward (${mid.pitchForward})`);
+
+  const profile = HEROES.robot;
+  const { root, nodes, clip } = loadGlbRigClip('RobotExpressive.glb', /^Punch$/i, profile.scale);
+  const body = nodes.find(n => n.name === 'Body');
+  const palmR = nodes.find(n => n.name === 'Palm2R');
+  const weapon = new THREE.Object3D();
+  weapon.position.set(...profile.weaponMount.position);
+  weapon.rotation.set(...profile.weaponMount.rotation);
+  const tip = new THREE.Object3D();
+  tip.position.set(0, 0.032, 0);
+  weapon.add(tip);
+  palmR.add(weapon);
+
+  const mixer = new THREE.AnimationMixer(root);
+  mixer.clipAction(clip).play();
+  const baseQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...profile.weaponMount.rotation, 'XYZ'));
+  let minY = Infinity, maxZ = -Infinity, minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i <= 40; i++) {
+    const p = i / 40;
+    mixer.setTime(p * clip.duration);
+    const slash = computeRobotAttackSlash(p);
+    body.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), slash.bodyTwist));
+    const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -slash.pitchForward);
+    const qSweep = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.sweepYaw);
+    weapon.quaternion.copy(qSweep).multiply(qPitch).multiply(baseQuat);
+    root.updateMatrixWorld(true);
+    const tp = tip.getWorldPosition(new THREE.Vector3());
+    minY = Math.min(minY, tp.y);
+    maxZ = Math.max(maxZ, tp.z);
+    minX = Math.min(minX, tp.x);
+    maxX = Math.max(maxX, tp.x);
+  }
+  assert.ok(minY >= 0.55, `robot sword tip stays above floor (minY=${minY.toFixed(2)})`);
+  assert.ok(maxZ >= 5.5, `robot sword strikes forward (maxZ=${maxZ.toFixed(2)})`);
+  assert.ok(minX < -0.5 && maxX > 1.5, `robot sword sweeps across front (x=${minX.toFixed(2)}..${maxX.toFixed(2)})`);
+});
+
+test('BasicCharacterController._ApplyHeroAttackMotion handles quadruped & robot slashes and restores mount', () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const source = main.match(/class BasicCharacterController extends[\s\S]*?(?=\nclass BasicCharacterControllerInput)/)[0];
   const Controller = runInNewContext(source + '\nBasicCharacterController;', {
     player_entity: { BasicCharacterController: class {} },
     THREE,
     computeAnimalAttackSlash,
+    computeRobotAttackSlash,
     findMovementBlockers: () => [],
     clearShot: () => true,
   });
@@ -680,4 +777,52 @@ test('BasicCharacterController._ApplyHeroAttackMotion applies slash during attac
   assert.equal(c._animalSlashActive, false);
   assert.ok(Math.abs(weapon.position.y - HEROES.shiba.weaponMount.position[1]) < 1e-9);
   assert.ok(Math.abs(weapon.rotation.z - HEROES.shiba.weaponMount.rotation[2]) < 1e-6);
+
+  // Robot forward slash branch & mount restore
+  const body = new THREE.Bone();
+  body.name = 'Body';
+  const palmR = new THREE.Bone();
+  palmR.name = 'Palm2R';
+  const robotWeapon = new THREE.Object3D();
+  robotWeapon.position.set(...HEROES.robot.weaponMount.position);
+  robotWeapon.rotation.set(...HEROES.robot.weaponMount.rotation);
+  palmR.add(robotWeapon);
+
+  c._heroProfile = HEROES.robot;
+  c._bones = { Body: body, Palm2R: palmR };
+  c._stateMachine = { _currentState: { Name: 'attack' } };
+  c._animations = { attack: { action: { time: 0.36, getClip: () => ({ duration: 0.833 }) } } };
+  c.GetComponent = () => ({ _target: robotWeapon, _params: {} });
+
+  c._ApplyHeroAttackMotion();
+  assert.equal(c._robotSlashActive, true);
+  assert.ok(Math.abs(body.quaternion.y) > 0.05, 'robot Body twists cleanly into slash');
+  assert.ok(Math.abs(robotWeapon.rotation.x - HEROES.robot.weaponMount.rotation[0]) > 0.3,
+    'robot weapon pitches forward from upright rest pose');
+
+  c._stateMachine._currentState.Name = 'idle';
+  c._ApplyHeroAttackMotion();
+  assert.equal(c._robotSlashActive, false);
+  assert.ok(Math.abs(robotWeapon.rotation.x - HEROES.robot.weaponMount.rotation[0]) < 1e-6);
+  assert.ok(Math.abs(robotWeapon.rotation.z - HEROES.robot.weaponMount.rotation[2]) < 1e-6);
+
+  // AttackController respects hero attackTiming when BasicCharacterController is attached
+  const atkSource = main.match(/class AttackController extends[\s\S]*?(?=\nclass QuestComponent)/)[0];
+  let hitCount = 0;
+  const AttackCtrl = runInNewContext(atkSource + '\nAttackController;', {
+    attack_controller: { AttackController: class { constructor(p) { this._params = p; this._timeElapsed = 0; this._action = null; } } },
+    THREE,
+  });
+  const atk = new AttackCtrl({ timing: 0.7 });
+  atk._parent = { _position: { x: 0, z: 0 }, _rotation: new THREE.Quaternion() };
+  atk.GetComponent = name => {
+    if (name === 'BasicCharacterController') return { _heroProfile: HEROES.robot, _params: { world: { canWalk: () => true } } };
+    if (name === 'SpatialGridController') return { FindNearbyEntities: () => [{ entity: { _position: { x: 0, z: 3 }, GetComponent: () => ({ IsAlive: () => true }), Broadcast: () => hitCount++ } }] };
+    if (name === 'HealthComponent') return { _params: { strength: 50 } };
+    return null;
+  };
+  atk._OnAnimAction({ action: 'attack', time: 0.2 });
+  assert.equal(hitCount, 0);
+  atk._OnAnimAction({ action: 'attack', time: 0.38 });
+  assert.equal(hitCount, 1, 'robot punch hits at attackTiming=0.36 instead of 0.70');
 });

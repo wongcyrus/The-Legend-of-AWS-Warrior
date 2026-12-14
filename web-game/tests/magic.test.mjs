@@ -1302,3 +1302,111 @@ test('buildCloudArtCatalog exposes 18 unique arts with cheapest recipes, gated b
   assert.equal(game.cycleCloudArt(1), true);
   assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(catalog[0].spells));
 });
+
+test('HealthComponent._UpdateUI ignores enemies so killing monsters via magic never zeroes hero HP bar', async () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const baseHealthSrc = readFileSync(new URL('../src/health-component.js', import.meta.url), 'utf8')
+    .replace(/import\s+\{entity\}\s+from\s+"\.\/entity\.js";\s*/g, '')
+    .replace(/export\s+const\s+health_component\s*=/g, 'const health_component =');
+  const v2HealthSrc = main.match(/class HealthComponent extends health_component\.HealthComponent[\s\S]*?(?=\nclass EquipWeapon)/)[0];
+
+  const dom = {
+    'health-bar': { style: { width: '' } },
+    'health-value': { textContent: '' },
+    'stats-strength': { innerText: '' },
+    'stats-wisdomness': { innerText: '' },
+    'stats-benchpress': { innerText: '' },
+    'stats-curl': { innerText: '' },
+    'stats-experience': { innerText: '' },
+    'home-button': { textContent: '', classList: { add() {} } },
+  };
+  const HealthComponent = runInNewContext(
+    `${baseHealthSrc}\n${v2HealthSrc}\nHealthComponent;`,
+    {
+      entity: { Component: class { constructor() {} InitComponent() {} _RegisterHandler() {} Broadcast() {} FindEntity() { return { GetComponent: () => ({ Spawn() {} }) }; } GetComponent() { return { _target: {} }; } } },
+      document: { getElementById: id => dom[id] || null },
+      THREE: { Vector3: class { constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } add() { return this; } clone() { return new this.constructor(); } } },
+    },
+  );
+
+  const mockGame = {
+    progressChanging: false,
+    dodge: { active: false },
+    guard: { active: false },
+    sound: { play() {} },
+    feedback: { show() {}, flash() {} },
+    status() {},
+  };
+  const makeActor = () => ({ _position: new Object({ x: 0, z: 0, clone: () => ({ add: () => ({}) }) }), _rotation: {}, GetComponent: () => null, Broadcast() {} });
+  const player = new HealthComponent({
+    updateUI: true, health: 100, maxHealth: 100, strength: 50,
+    wisdomness: 50, benchpress: 1, curl: 1, experience: 0, level: 1, game: mockGame,
+  });
+  player._parent = makeActor();
+  player.InitComponent();
+  assert.equal(dom['health-bar'].style.width, '100%');
+  assert.equal(dom['health-value'].textContent, '100 / 100');
+
+  const monster = new HealthComponent({
+    health: 480, maxHealth: 480, strength: 16,
+    wisdomness: 5, benchpress: 1, curl: 1, experience: 0, level: 1, game: mockGame,
+  });
+  monster._parent = makeActor();
+  monster.InitComponent();
+  assert.equal(dom['health-bar'].style.width, '100%', 'spawning enemy must not overwrite hero HP bar');
+  assert.equal(dom['health-value'].textContent, '100 / 100');
+
+  // Lethal hit on monster (same path as Ultra Magic defeat / Combo / Base magic)
+  monster._OnDamage({ value: 480, attacker: player._parent });
+  assert.equal(monster._health, 0);
+  assert.equal(player._health, 100);
+  assert.equal(dom['health-bar'].style.width, '100%', 'monster death must not zero hero #health-bar');
+  assert.equal(dom['health-value'].textContent, '100 / 100', 'monster death must not zero hero #health-value');
+});
+
+test('all 18 Cloud Arts strictly damage enemy targets and never harm the player', () => {
+  const hitLog = [];
+  const enemyTargets = [
+    { id: 'enemy-1', x: 0, z: 10, boss: false },
+    { id: 'enemy-2', x: 12, z: 18, boss: true },
+  ];
+  let healCalls = 0;
+  let playerHp = 100;
+  const combat = new MagicCombat({
+    power: () => 50,
+    targets: () => enemyTargets,
+    canWalk: () => true,
+    clear: () => true,
+    waveClear: () => true,
+    damage: target => { hitLog.push(target.id); assert.notEqual(target.id, 'player'); },
+    defeat: target => { hitLog.push(target.id); assert.notEqual(target.id, 'player'); },
+    slow: () => {},
+    push: () => {},
+    effect: () => {},
+    recover: () => true,
+    heal: () => { healCalls++; playerHp = Math.min(100, playerHp + 35); return true; },
+  });
+
+  assert.equal(CLOUD_ART_CATALOG.length, 18);
+  let damagingArts = 0;
+  for (const art of CLOUD_ART_CATALOG) {
+    combat.cooldown = 0;
+    combat.clearProjectiles();
+    const beforeHits = hitLog.length;
+    const beforeHeals = healCalls;
+    const ok = art.spells.length > 1
+      ? combat.castCombination(art.spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true)
+      : combat.cast(art.spells[0], 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+    assert.equal(ok, true, `${art.id} should cast cleanly`);
+    for (let step = 0; step < 70; step++) combat.update(0.1);
+    if (art.id === 'shockwave') {
+      assert.equal(healCalls, beforeHeals + 1);
+    } else {
+      damagingArts++;
+      assert.ok(hitLog.length > beforeHits, `${art.id} should deal damage to enemy targets`);
+    }
+    assert.equal(playerHp, 100, `${art.id} must never reduce player HP`);
+  }
+  assert.equal(damagingArts, 17);
+  assert.ok(hitLog.every(id => id.startsWith('enemy-')));
+});

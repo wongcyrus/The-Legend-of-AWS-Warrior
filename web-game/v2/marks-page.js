@@ -9,7 +9,7 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261214-daodun-hero-2";
+} from "./account-api.js?v=20261214-daodun-hero-3";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");

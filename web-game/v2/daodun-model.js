@@ -12,6 +12,11 @@ function quatTuple(THREE, eulerX, eulerY, eulerZ) {
   return [q.x, q.y, q.z, q.w];
 }
 
+function quatYXZ(THREE, eulerY, eulerX, eulerZ) {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(eulerX, eulerY, eulerZ, "YXZ"));
+  return [q.x, q.y, q.z, q.w];
+}
+
 export function createDaodunCoatTexture(THREE) {
   if (typeof document === "undefined" || !THREE.CanvasTexture) return null;
   const size = 512;
@@ -313,37 +318,44 @@ function buildDaodunClips(THREE) {
   ]);
 
   const attack = new THREE.AnimationClip("Attack", 1.0, [
-    new THREE.VectorKeyframeTrack("Body.position", [0, 0.30, 0.58, 0.72, 1.0], [0, 1.24, 0, 0, 1.48, -0.18, 0, 1.42, 0.48, 0, 1.28, 0.34, 0, 1.24, 0]),
+    new THREE.VectorKeyframeTrack("Body.position", [0, 0.24, 0.48, 0.72, 1.0], [
+      0, 1.24, 0,
+      0, 1.40, -0.22,
+      0, 1.54, 0.64,
+      0, 1.44, 0.50,
+      0, 1.24, 0,
+    ]),
     new THREE.QuaternionKeyframeTrack(
       "Body.quaternion",
-      [0, 0.30, 0.58, 0.75, 1.0],
+      [0, 0.24, 0.48, 0.72, 1.0],
       [
-        ...quatTuple(THREE, 0, 0, 0),
-        ...quatTuple(THREE, -0.16, -0.45, 0),
-        ...quatTuple(THREE, 0.28, 0.55, 0),
-        ...quatTuple(THREE, 0.22, 0.42, 0),
-        ...quatTuple(THREE, 0, 0, 0),
+        ...quatYXZ(THREE, 0, 0, 0),
+        ...quatYXZ(THREE, -0.46, -0.10, 0),
+        ...quatYXZ(THREE, 0.42, 0.08, 0),
+        ...quatYXZ(THREE, 0.36, 0.06, 0),
+        ...quatYXZ(THREE, 0, 0, 0),
       ],
     ),
     new THREE.QuaternionKeyframeTrack(
       "RightArm.quaternion",
-      [0, 0.30, 0.56, 0.74, 1.0],
+      [0, 0.24, 0.44, 0.62, 0.76, 1.0],
       [
-        ...quatTuple(THREE, 0, 0, 0),
-        ...quatTuple(THREE, 0.25, 0.2, -1.05),
-        ...quatTuple(THREE, -1.25, -0.85, 0.65),
-        ...quatTuple(THREE, -0.95, -0.60, 0.45),
-        ...quatTuple(THREE, 0, 0, 0),
+        ...quatYXZ(THREE, 0, 0, 0),
+        ...quatYXZ(THREE, -0.42, -0.24, 0.12),
+        ...quatYXZ(THREE, 0.18, 1.32, -0.06),
+        ...quatYXZ(THREE, 0.76, 1.26, -0.18),
+        ...quatYXZ(THREE, 0.64, 1.05, -0.14),
+        ...quatYXZ(THREE, 0, 0, 0),
       ],
     ),
     new THREE.QuaternionKeyframeTrack(
       "LeftArm.quaternion",
-      [0, 0.30, 0.62, 1.0],
+      [0, 0.24, 0.56, 1.0],
       [
-        ...quatTuple(THREE, 0, 0, 0),
-        ...quatTuple(THREE, 0, 0.35, 0),
-        ...quatTuple(THREE, 0, 0.65, -0.15),
-        ...quatTuple(THREE, 0, 0, 0),
+        ...quatYXZ(THREE, 0, 0, 0),
+        ...quatYXZ(THREE, -0.32, 0.08, 0.08),
+        ...quatYXZ(THREE, 0.42, 0.06, -0.12),
+        ...quatYXZ(THREE, 0, 0, 0),
       ],
     ),
   ]);
