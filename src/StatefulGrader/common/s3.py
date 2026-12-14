@@ -9,6 +9,16 @@ from urllib.parse import unquote, urlparse
 import boto3
 
 logger = logging.getLogger(__name__)
+_DEFAULT_S3_CLIENT: Any = None
+
+
+def _get_s3_client(s3_client: Any = None) -> Any:
+    if s3_client is not None:
+        return s3_client
+    global _DEFAULT_S3_CLIENT
+    if _DEFAULT_S3_CLIENT is None:
+        _DEFAULT_S3_CLIENT = boto3.client("s3")
+    return _DEFAULT_S3_CLIENT
 
 
 def sanitize_email_key(email: str) -> str:
@@ -31,7 +41,7 @@ def upload_test_report(
     if not bucket or not os.path.exists(report_path):
         return ""
 
-    client = s3_client or boto3.client("s3")
+    client = _get_s3_client(s3_client)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     safe_email = sanitize_email_key(email)
     key = f"stateful/{game}/{safe_email}/{task_id}/test_report_{phase_id}_{stamp}.html"
@@ -89,7 +99,7 @@ def refresh_report_url(
     if not key:
         return raw
     try:
-        client = s3_client or boto3.client("s3")
+        client = _get_s3_client(s3_client)
         return str(
             client.generate_presigned_url(
                 "get_object",

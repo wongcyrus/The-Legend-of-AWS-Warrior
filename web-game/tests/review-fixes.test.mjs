@@ -111,7 +111,7 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const tag = '20261214-daodun-hero-4';
+  const tag = '20261214-marks-perf-1';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
     ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
@@ -128,7 +128,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261214-5/);
+  assert.match(sw, /aws-warrior-assets-v20261214-6/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
@@ -426,4 +426,79 @@ test('#153-10: sw.js catches post-timeout network rejection and syncServerGuideS
   await g.syncServerGuideStatus();
   assert.equal(marksBarCalls, 1);
   assert.equal(guideTabCalls, 1);
+});
+
+test('#153-11: loadInGameMarks fetches graderOptions and marks concurrently and handles graderOptions rejection', async () => {
+  const events = [];
+  let resolveOptions;
+  let resolveMarks;
+  const local = memStorage({ api_key: 'k-alice' });
+  const els = new Map([
+    ['marks-status', makeEl('marks-status')],
+    ['marks-refresh', makeEl('marks-refresh')],
+    ['marks-reset', makeEl('marks-reset')],
+    ['marks-pack-label', makeEl('marks-pack-label')],
+  ]);
+  const doc = { getElementById: id => els.get(id) ?? null };
+
+  const Game = loadGameClass({
+    localStorage: local,
+    document: doc,
+    baseUrl: 'https://example.invalid/Prod/',
+    fetchMarksData: async () => {
+      events.push('marks-start');
+      return await new Promise(res => { resolveMarks = res; });
+    },
+  });
+
+  const g = Object.create(Game.prototype);
+  g.api = {
+    baseUrl: 'https://example.invalid/Prod/',
+    game: 'sample',
+    graderOptions: null,
+    fetchGraderOptions: () => {
+      events.push('options-start');
+      return new Promise(res => {
+        resolveOptions = opts => {
+          g.api.graderOptions = opts;
+          res(opts);
+        };
+      });
+    },
+  };
+  let rendered = 0;
+  g.renderInGameMarks = () => { rendered++; };
+
+  const pending = g.loadInGameMarks();
+  // Both fetches start in the same tick before either resolves.
+  assert.deepEqual(events, ['options-start', 'marks-start']);
+  resolveMarks({ passed: [{ test: 'stateful:sample:001_s3', mark: 20 }], lastFailed: null });
+  resolveOptions({ backends: [{ id: 'python', sources: [{ id: 'sample', label: 'Sample Pack' }] }] });
+  await pending;
+
+  assert.equal(rendered, 1);
+  assert.equal(g._marksState.passed.length, 1);
+  assert.equal(els.get('marks-pack-label').textContent, 'Lab Pack: Sample Pack');
+
+  // If fetchGraderOptions rejects, marks still render cleanly without erroring out.
+  const Game2 = loadGameClass({
+    localStorage: local,
+    document: doc,
+    baseUrl: 'https://example.invalid/Prod/',
+    fetchMarksData: async () => ({ passed: [{ test: 'stateful:sample:002_sqs', mark: 10 }], lastFailed: null }),
+  });
+  const g2 = Object.create(Game2.prototype);
+  g2.api = {
+    baseUrl: 'https://example.invalid/Prod/',
+    game: 'sample',
+    graderOptions: null,
+    fetchGraderOptions: async () => { throw new Error('temporary network error'); },
+  };
+  let rendered2 = 0;
+  g2.renderInGameMarks = () => { rendered2++; };
+
+  await g2.loadInGameMarks();
+  assert.equal(rendered2, 1);
+  assert.equal(g2._marksState.passed.length, 1);
+  assert.equal(els.get('marks-status').hidden, true);
 });

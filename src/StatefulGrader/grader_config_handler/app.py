@@ -132,8 +132,9 @@ def handle_request(
             except ValueError:
                 return _json_response(403, {"message": "Invalid API key"})
 
+        preloaded_sources = cfg.list_sources()
         fallback_sources = []
-        if not cfg.list_sources():
+        if not preloaded_sources:
             try:
                 src_repo = game_source_repo or GameSourceRepository()
                 if src_repo.get("game01"):
@@ -145,6 +146,7 @@ def handle_request(
             email=email,
             ws_path="/ws",
             fallback_sources=fallback_sources,
+            preloaded_sources=preloaded_sources,
         )
         return _json_response(200, options)
 

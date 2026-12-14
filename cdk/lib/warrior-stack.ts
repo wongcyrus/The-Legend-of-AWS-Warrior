@@ -450,10 +450,10 @@ export class WarriorStack extends Stack {
         handler: config.Handler,
         runtime: lambda.Runtime.PYTHON_3_14,
         architecture: lambda.Architecture.X86_64,
-        memorySize: 256,
+        memorySize: 512,
         timeout: Duration.seconds(config.Timeout ?? 29),
         tracing: lambda.Tracing.ACTIVE,
-        layers: [statefulLayer],
+        ...(name === 'KeyGenFunction' ? { layers: [statefulLayer] } : {}),
         environment,
       });
       logicalId(fn, name);
@@ -870,10 +870,9 @@ export class WarriorStack extends Stack {
       handler: 'grader_config_handler.app.lambda_handler',
       runtime: lambda.Runtime.PYTHON_3_14,
       architecture: lambda.Architecture.X86_64,
-      memorySize: 256,
+      memorySize: 512,
       timeout: Duration.seconds(29),
       tracing: lambda.Tracing.ACTIVE,
-      layers: [statefulLayer],
       environment: {
         GraderConfigTable: graderConfigTable.tableName,
         GameSourceTable: gameSourceTable.tableName,

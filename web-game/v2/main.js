@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-4";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-marks-perf-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261214-daodun-hero-4";
+} from "./account-api.js?v=20261214-marks-perf-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -47,11 +47,11 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-daodun-hero-4";
-import { SoundEffects } from "./audio.js?v=20261214-daodun-hero-4";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-marks-perf-1";
+import { SoundEffects } from "./audio.js?v=20261214-marks-perf-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-4";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-marks-perf-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -61,8 +61,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261214-daodun-hero-4";
-import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-4";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261214-marks-perf-1";
+import { MagicEffects } from "./magic-effects.js?v=20261214-marks-perf-1";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -3926,9 +3926,11 @@ class Game {
       statusEl.textContent = "Loading marks...";
     }
     try {
-      if (!this.api?.graderOptions && this.api?.fetchGraderOptions) {
-        await this.api.fetchGraderOptions();
-      }
+      const needsGraderOptions = !this.api?.graderOptions && typeof this.api?.fetchGraderOptions === "function";
+      const [, data] = await Promise.all([
+        needsGraderOptions ? this.api.fetchGraderOptions().catch(() => null) : Promise.resolve(null),
+        fetchMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key }),
+      ]);
       const sources = this.api?.graderOptions?.backends?.find(b => b.id === "python")?.sources || [];
       const activeSourceId = this.api?.game || localStorage.getItem(SOURCE_STORAGE_KEY) || sources[0]?.id || "";
       const activeSource = sources.find(s => s.id === activeSourceId);
@@ -3940,7 +3942,6 @@ class Game {
         packLabelEl.textContent = label;
         packLabelEl.hidden = !label;
       }
-      const data = await fetchMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
       this._marksState = { passed: data.passed, lastFailed: data.lastFailed, sources, activeSourceId };
       if (statusEl) {
         statusEl.hidden = true;

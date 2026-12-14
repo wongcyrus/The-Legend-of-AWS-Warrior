@@ -28,8 +28,14 @@ def _to_plain_python(value: Any) -> Any:
     return value
 
 
+_DEFAULT_DYNAMODB_RESOURCE: Any = None
+
+
 def _default_dynamodb_resource():
-    return boto3.resource("dynamodb")
+    global _DEFAULT_DYNAMODB_RESOURCE
+    if _DEFAULT_DYNAMODB_RESOURCE is None:
+        _DEFAULT_DYNAMODB_RESOURCE = boto3.resource("dynamodb")
+    return _DEFAULT_DYNAMODB_RESOURCE
 
 
 class ApiKeyLookupRepository:
@@ -873,17 +879,15 @@ class GraderConfigRepository:
             return default
         return bool(item.get("enabled", default))
 
-    def evaluate_source_access(
+    def _evaluate_source_item(
         self,
         source_id: str,
+        item: Optional[Dict[str, Any]],
         *,
         email: str = "",
         now: Optional[datetime] = None,
         require_registered: bool = False,
     ) -> tuple[bool, str, Optional[Dict[str, Any]]]:
-        if not self.table_name:
-            return True, "", None
-        item = self.get_source(source_id)
         if item is None:
             if require_registered:
                 return False, f"Lab pack '{source_id}' is not registered.", None
@@ -908,6 +912,25 @@ class GraderConfigRepository:
 
         return True, "", item
 
+    def evaluate_source_access(
+        self,
+        source_id: str,
+        *,
+        email: str = "",
+        now: Optional[datetime] = None,
+        require_registered: bool = False,
+    ) -> tuple[bool, str, Optional[Dict[str, Any]]]:
+        if not self.table_name:
+            return True, "", None
+        item = self.get_source(source_id)
+        return self._evaluate_source_item(
+            source_id,
+            item,
+            email=email,
+            now=now,
+            require_registered=require_registered,
+        )
+
     def list_available_options(
         self,
         *,
@@ -915,6 +938,7 @@ class GraderConfigRepository:
         now: Optional[datetime] = None,
         ws_path: str = "/ws",
         fallback_sources: Optional[List[str]] = None,
+        preloaded_sources: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """Build student-safe enabled Python backend & source pack list (never exposes S3 URIs)."""
         backend_rows = {b["id"]: b for b in self.list_backends()}
@@ -923,10 +947,10 @@ class GraderConfigRepository:
 
         backends: List[Dict[str, Any]] = []
         accessible_sources: List[Dict[str, Any]] = []
-        raw_sources = self.list_sources()
+        raw_sources = preloaded_sources if preloaded_sources is not None else self.list_sources()
         if raw_sources:
             for src in raw_sources:
-                ok, _reason, _item = self.evaluate_source_access(src["id"], email=email, now=now)
+                ok, _reason, _item = self._evaluate_source_item(src["id"], src, email=email, now=now)
                 if not ok:
                     continue
                 accessible_sources.append(

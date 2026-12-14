@@ -667,3 +667,144 @@ def test_get_passed_test_exposes_full_marks_and_hint_used_and_resetmarks_preserv
     assert reset_state["reset_count"] == 3
     assert reset_state["detailed_instruction_unlocked"] is True
     assert reset_state["total_points"] == 0
+
+
+def test_marks_handlers_reuse_boto3_clients_and_deduplicate_report_urls(monkeypatch):
+    import boto3
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    import common.s3 as s3_mod
+    import platform_api.app as platform_app
+
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
+    passed_rows = [
+        {
+            "User": "alice@example.com",
+            "Test": f"stateful:sample:{i:03d}_task",
+            "Marks": Decimal("10"),
+            "FullMarks": Decimal("10"),
+            "Time": f"202612110500{i:02d}",
+            "LogUrl": f"https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_{i}.html?X-Amz-Security-Token=OLD",
+            "JsonResultUrl": f"https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_{i}.html?X-Amz-Security-Token=OLD",
+            "XmlResultUrl": f"https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_{i}.html?X-Amz-Security-Token=OLD",
+        }
+        for i in range(15)
+    ]
+    passed_rows.append(
+        {
+            "User": "alice@example.com",
+            "Test": "stateful:sample:099_distinct",
+            "Marks": Decimal("20"),
+            "FullMarks": Decimal("20"),
+            "Time": "20261211050059",
+            "LogUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_99_log.html?X-Amz-Security-Token=OLD",
+            "JsonResultUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_99.json?X-Amz-Security-Token=OLD",
+            "XmlResultUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_99_log.html?X-Amz-Security-Token=OLD",
+        }
+    )
+    passed = _MemoryTable(passed_rows, pk="User", sk="Test")
+    failed = _MemoryTable(
+        [
+            {
+                "User": "alice@example.com",
+                "TestTime": "20261211051500",
+                "Test": "stateful:sample:015_fail",
+                "Time": "20261211051500",
+                "LogUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_fail.html?X-Amz-Security-Token=OLD",
+                "JsonResultUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_fail.html?X-Amz-Security-Token=OLD",
+                "XmlResultUrl": "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/report_fail.html?X-Amz-Security-Token=OLD",
+            }
+        ],
+        pk="User",
+        sk="TestTime",
+    )
+    ddb = _MemoryDynamo(
+        {
+            "ApiKeyLookupTable": lookup,
+            "PassedTestTable": passed,
+            "FailedTestTable": failed,
+        }
+    )
+
+    signed_calls: List[tuple] = []
+    ddb_creations = 0
+    s3_creations = 0
+
+    class _FakeS3:
+        def generate_presigned_url(self, op: str, Params: Dict[str, Any], ExpiresIn: int) -> str:
+            signed_calls.append((op, Params["Bucket"], Params["Key"], ExpiresIn))
+            return f"https://resigned.example/{Params['Bucket']}/{Params['Key']}?exp={ExpiresIn}"
+
+    fake_s3 = _FakeS3()
+
+    def _fake_resource(service_name: str, *args: Any, **kwargs: Any):
+        nonlocal ddb_creations
+        if service_name == "dynamodb":
+            ddb_creations += 1
+            return ddb
+        raise AssertionError(f"Unexpected boto3.resource({service_name!r})")
+
+    def _fake_client(service_name: str, *args: Any, **kwargs: Any):
+        nonlocal s3_creations
+        if service_name == "s3":
+            s3_creations += 1
+            return fake_s3
+        raise AssertionError(f"Unexpected boto3.client({service_name!r})")
+
+    monkeypatch.setenv("API_KEY_LOOKUP_TABLE", "ApiKeyLookupTable")
+    monkeypatch.setenv("PASSED_TEST_TABLE", "PassedTestTable")
+    monkeypatch.setenv("FAILED_TEST_TABLE", "FailedTestTable")
+    monkeypatch.setenv("TEST_RESULT_BUCKET", "my-reports-bucket")
+    monkeypatch.setattr(boto3, "resource", _fake_resource)
+    monkeypatch.setattr(boto3, "client", _fake_client)
+
+    platform_app._DEFAULT_DYNAMODB_RESOURCE = None
+    platform_app._DEFAULT_APIGW_CLIENT = None
+    s3_mod._DEFAULT_S3_CLIENT = None
+    try:
+        r1 = handle_get_passed_test({"headers": {"x-api-key": "k-alice"}})
+        r2 = handle_get_passed_test({"headers": {"x-api-key": "k-alice"}})
+        r_fail = handle_get_last_failed_test({"headers": {"x-api-key": "k-alice"}})
+
+        assert r1["statusCode"] == 200
+        assert r2["statusCode"] == 200
+        assert r_fail["statusCode"] == 200
+        rows = json.loads(r1["body"])
+        assert len(rows) == 16
+        assert rows[0]["logUrl"].startswith("https://resigned.example/my-reports-bucket/")
+        assert rows[0]["jsonResultUrl"] == rows[0]["logUrl"]
+        assert rows[0]["xmlResultUrl"] == rows[0]["logUrl"]
+        assert rows[-1]["logUrl"] != rows[-1]["jsonResultUrl"]
+        assert rows[-1]["logUrl"] == rows[-1]["xmlResultUrl"]
+
+        # Reused module-level clients across all 3 invocations (1 DynamoDB resource + 1 S3 client).
+        assert ddb_creations == 1
+        assert s3_creations == 1
+        # 17 unique URLs per get_passed_test call (15 shared + 2 distinct) + 1 unique URL for get_last_failed_test.
+        assert len(signed_calls) == 17 + 17 + 1
+    finally:
+        platform_app._DEFAULT_DYNAMODB_RESOURCE = None
+        platform_app._DEFAULT_APIGW_CLIENT = None
+        s3_mod._DEFAULT_S3_CLIENT = None
+
+    # Lightweight marks/config Lambdas do not include cryptography from StatefulGraderLayer;
+    # verify importing platform_api.app never eagerly imports cryptography.
+    stateful_root = str(Path(__file__).resolve().parents[1])
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                f"sys.path.insert(0, {stateful_root!r}); "
+                "import platform_api.app; "
+                "assert 'cryptography' not in sys.modules, 'cryptography must stay lazy for keygen only'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout

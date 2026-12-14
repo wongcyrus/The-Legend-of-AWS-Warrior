@@ -205,3 +205,48 @@ def test_ws_handler_enforces_python_toggle_but_allows_reset_cleanup():
     )
     assert allowed["statusCode"] == 200
     assert len(invoked) == 1
+
+
+def test_grader_options_avoids_duplicate_source_query_and_n_plus_one_get_item():
+    class _CountingGraderConfigRepo(_InMemoryGraderConfigRepo):
+        def __init__(self) -> None:
+            super().__init__()
+            self.get_item_calls = 0
+            self.list_calls: List[str] = []
+
+        def get_item(self, kind: str, item_id: str):
+            self.get_item_calls += 1
+            return super().get_item(kind, item_id)
+
+        def list_by_kind(self, kind: str) -> List[Dict[str, Any]]:
+            self.list_calls.append(kind)
+            return super().list_by_kind(kind)
+
+    repo = _CountingGraderConfigRepo()
+    repo.set_backend("python", enabled=True)
+    repo.set_source("game01", enabled=True, source="s3://b/game01.zip", label="Pack 1", order=1)
+    repo.set_source(
+        "game02",
+        enabled=True,
+        source="s3://b/game02.zip",
+        label="Alice Only",
+        order=2,
+        allowed_emails=["alice@example.com"],
+    )
+    repo.set_source("game03", enabled=False, source="s3://b/game03.zip", label="Disabled", order=3)
+
+    # Reset counters accumulated during fixture setup.
+    repo.get_item_calls = 0
+    repo.list_calls.clear()
+
+    resp = handle_request(
+        {"httpMethod": "GET", "path": "/Prod/grader-options", "headers": {"x-api-key": "k-alice"}},
+        config_repo=repo,
+        api_key_repo=_FakeKeyRepo({"k-alice": "alice@example.com"}),
+    )
+    assert resp["statusCode"] == 200
+    payload = json.loads(resp["body"])
+    assert [s["id"] for s in payload["backends"][0]["sources"]] == ["game01", "game02"]
+    assert repo.list_calls.count("PYTHON_SOURCE") == 1
+    assert repo.list_calls.count("BACKEND") == 1
+    assert repo.get_item_calls == 0

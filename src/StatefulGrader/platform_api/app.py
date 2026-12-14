@@ -16,10 +16,29 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from common.s3 import refresh_report_url as _shared_refresh_report_url
-from platform_api.aes_crypto import encrypt_string
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+_DEFAULT_DYNAMODB_RESOURCE: Any = None
+_DEFAULT_APIGW_CLIENT: Any = None
+
+
+def _get_dynamodb_resource(dynamodb: Any = None) -> Any:
+    if dynamodb is not None:
+        return dynamodb
+    global _DEFAULT_DYNAMODB_RESOURCE
+    if _DEFAULT_DYNAMODB_RESOURCE is None:
+        _DEFAULT_DYNAMODB_RESOURCE = boto3.resource("dynamodb")
+    return _DEFAULT_DYNAMODB_RESOURCE
+
+
+def _get_apigw_client(apigw_client: Any = None) -> Any:
+    if apigw_client is not None:
+        return apigw_client
+    global _DEFAULT_APIGW_CLIENT
+    if _DEFAULT_APIGW_CLIENT is None:
+        _DEFAULT_APIGW_CLIENT = boto3.client("apigateway")
+    return _DEFAULT_APIGW_CLIENT
 
 _EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
@@ -134,7 +153,7 @@ def _resolve_email_from_api_key(
     if not token:
         return None
     table_name = lookup_table_name or _lookup_table_name()
-    ddb = dynamodb or boto3.resource("dynamodb")
+    ddb = _get_dynamodb_resource(dynamodb)
     table = ddb.Table(table_name)
 
     try:
@@ -145,7 +164,7 @@ def _resolve_email_from_api_key(
     except Exception as exc:
         logger.warning("ApiKeyLookupTable read failed, falling back to API Gateway: %s", exc)
 
-    apigw = apigw_client or boto3.client("apigateway")
+    apigw = _get_apigw_client(apigw_client)
     try:
         position: Optional[str] = None
         while True:
@@ -209,8 +228,10 @@ def handle_keygen(
     if not email:
         return _json_response(400, "Missing email")
 
+    from platform_api.aes_crypto import encrypt_string
+
     encrypted_key = encrypt_string(supplied_hash, email)
-    apigw = apigw_client or boto3.client("apigateway")
+    apigw = _get_apigw_client(apigw_client)
 
     api_key_id: Optional[str] = None
     api_key_value: Optional[str] = None
@@ -276,7 +297,7 @@ def handle_keygen(
     final_key_value = api_key_value or encrypted_key
     if table_name:
         try:
-            ddb = dynamodb or boto3.resource("dynamodb")
+            ddb = _get_dynamodb_resource(dynamodb)
             ddb.Table(table_name).put_item(
                 Item={
                     "ApiKey": final_key_value,
@@ -353,9 +374,10 @@ def _handle_aws_account_status(
     lookup_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Inspect stored AWS Learner Lab credentials, verify live STS validity, and estimate time left."""
+    ddb = _get_dynamodb_resource(dynamodb)
     email = _resolve_email_from_api_key(
         api_key,
-        dynamodb=dynamodb,
+        dynamodb=ddb,
         apigw_client=apigw_client,
         lookup_table_name=lookup_table_name,
     )
@@ -364,7 +386,6 @@ def _handle_aws_account_status(
     if not _is_valid_email(email):
         return _json_response(400, "Invalid email")
 
-    ddb = dynamodb or boto3.resource("dynamodb")
     table_name = aws_account_table_name or os.getenv("AWS_ACCOUNT_TABLE", "AwsAccountTable")
     item = (ddb.Table(table_name).get_item(Key={"User": email}) or {}).get("Item") or {}
     access_key = str(item.get("AccessKeyId") or "")
@@ -598,9 +619,10 @@ def handle_aws_account(
     if not access_key or not secret_key or not session_token:
         return _json_response(400, "Invalid request")
 
+    ddb = _get_dynamodb_resource(dynamodb)
     email = _resolve_email_from_api_key(
         api_key,
-        dynamodb=dynamodb,
+        dynamodb=ddb,
         apigw_client=apigw_client,
         lookup_table_name=lookup_table_name,
     )
@@ -616,7 +638,6 @@ def handle_aws_account(
     if not _is_valid_email(email):
         status_text = "invalid api key"
     else:
-        ddb = dynamodb or boto3.resource("dynamodb")
         table_name = aws_account_table_name or os.getenv("AWS_ACCOUNT_TABLE", "AwsAccountTable")
         table = ddb.Table(table_name)
         now_stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
@@ -678,6 +699,27 @@ def _refresh_report_url(
     )
 
 
+def _refresh_report_url_cached(
+    raw_url: Any,
+    cache: Dict[str, str],
+    *,
+    s3_client: Any = None,
+    bucket_name: Optional[str] = None,
+    expires_in_seconds: int = 3600,
+) -> str:
+    raw = str(raw_url or "").strip()
+    if not raw:
+        return ""
+    if raw not in cache:
+        cache[raw] = _refresh_report_url(
+            raw,
+            s3_client=s3_client,
+            bucket_name=bucket_name,
+            expires_in_seconds=expires_in_seconds,
+        )
+    return cache[raw]
+
+
 def handle_get_passed_test(
     event: Dict[str, Any],
     *,
@@ -693,9 +735,10 @@ def handle_get_passed_test(
     if not api_key:
         return _json_response(200, "Options request")
 
+    ddb = _get_dynamodb_resource(dynamodb)
     email = _resolve_email_from_api_key(
         api_key,
-        dynamodb=dynamodb,
+        dynamodb=ddb,
         apigw_client=apigw_client,
         lookup_table_name=lookup_table_name,
     )
@@ -704,7 +747,6 @@ def handle_get_passed_test(
     if not _is_valid_email(email):
         return _json_response(400, "Invalid email")
 
-    ddb = dynamodb or boto3.resource("dynamodb")
     table = ddb.Table(passed_table_name or os.getenv("PASSED_TEST_TABLE", "PassedTestTable"))
     items: List[Dict[str, Any]] = []
     kwargs: Dict[str, Any] = {"KeyConditionExpression": Key("User").eq(email)}
@@ -716,6 +758,7 @@ def handle_get_passed_test(
             break
         kwargs["ExclusiveStartKey"] = last_key
 
+    signed_url_cache: Dict[str, str] = {}
     records = []
     for item in items:
         mark_val = _to_int(item.get("Marks"), 0)
@@ -728,18 +771,21 @@ def handle_get_passed_test(
                 "full_marks": full_marks_val,
                 "hint_used": bool(item.get("HintUsed", False)),
                 "time": _format_record_time(str(item.get("Time") or "")),
-                "logUrl": _refresh_report_url(
+                "logUrl": _refresh_report_url_cached(
                     item.get("LogUrl"),
+                    signed_url_cache,
                     s3_client=s3_client,
                     bucket_name=report_bucket_name,
                 ),
-                "jsonResultUrl": _refresh_report_url(
+                "jsonResultUrl": _refresh_report_url_cached(
                     item.get("JsonResultUrl"),
+                    signed_url_cache,
                     s3_client=s3_client,
                     bucket_name=report_bucket_name,
                 ),
-                "xmlResultUrl": _refresh_report_url(
+                "xmlResultUrl": _refresh_report_url_cached(
                     item.get("XmlResultUrl"),
+                    signed_url_cache,
                     s3_client=s3_client,
                     bucket_name=report_bucket_name,
                 ),
@@ -764,16 +810,16 @@ def handle_get_last_failed_test(
     if not api_key:
         return _json_response(200, "Options request")
 
+    ddb = _get_dynamodb_resource(dynamodb)
     email = _resolve_email_from_api_key(
         api_key,
-        dynamodb=dynamodb,
+        dynamodb=ddb,
         apigw_client=apigw_client,
         lookup_table_name=lookup_table_name,
     )
     if not email or not _is_valid_email(email):
         return _json_response(200, [])
 
-    ddb = dynamodb or boto3.resource("dynamodb")
     table = ddb.Table(failed_table_name or os.getenv("FAILED_TEST_TABLE", "FailedTestTable"))
     resp = table.query(
         KeyConditionExpression=Key("User").eq(email),
@@ -785,22 +831,26 @@ def handle_get_last_failed_test(
         return _json_response(200, [])
 
     first = items[0]
+    signed_url_cache: Dict[str, str] = {}
     record = {
         "test": str(first.get("Test") or ""),
         "mark": 0,
         "time": _format_record_time(str(first.get("Time") or "")),
-        "logUrl": _refresh_report_url(
+        "logUrl": _refresh_report_url_cached(
             first.get("LogUrl"),
+            signed_url_cache,
             s3_client=s3_client,
             bucket_name=report_bucket_name,
         ),
-        "jsonResultUrl": _refresh_report_url(
+        "jsonResultUrl": _refresh_report_url_cached(
             first.get("JsonResultUrl"),
+            signed_url_cache,
             s3_client=s3_client,
             bucket_name=report_bucket_name,
         ),
-        "xmlResultUrl": _refresh_report_url(
+        "xmlResultUrl": _refresh_report_url_cached(
             first.get("XmlResultUrl"),
+            signed_url_cache,
             s3_client=s3_client,
             bucket_name=report_bucket_name,
         ),
@@ -948,16 +998,16 @@ def handle_reset_marks(
         return _json_response(401, "Set your API key first.")
 
     try:
+        ddb = _get_dynamodb_resource(dynamodb)
         email = _resolve_email_from_api_key(
             api_key,
-            dynamodb=dynamodb,
+            dynamodb=ddb,
             apigw_client=apigw_client,
             lookup_table_name=lookup_table_name,
         )
         if not email or not _is_valid_email(email):
             return _json_response(401, "Invalid API key.")
 
-        ddb = dynamodb or boto3.resource("dynamodb")
         passed_tbl = passed_table_name or os.getenv("PASSED_TEST_TABLE")
         failed_tbl = failed_table_name or os.getenv("FAILED_TEST_TABLE")
         task_tbl = task_state_table_name if task_state_table_name is not None else os.getenv("TASK_STATE_TABLE", "")

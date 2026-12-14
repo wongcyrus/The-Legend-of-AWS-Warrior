@@ -664,3 +664,28 @@ with tempfile.TemporaryDirectory() as td:
 `;
   execFileSync(pythonBin, ['-c', script, join(repoRoot, 'src/StatefulGrader')], { stdio: 'inherit' });
 });
+
+test('detaches StatefulGraderLayer from lightweight platform REST Lambdas and bumps memory to 512 MB', () => {
+  const template = synth(false, true, true);
+  const json = template.toJSON();
+  const lightweightIds = [
+    'GetPassedTestFunction',
+    'GetTheLastFailedTestFunction',
+    'GraderConfigFunction',
+    'AwsAccountFunction',
+    'KeyTestFunction',
+    'ResetMarksFunction',
+  ];
+  for (const id of lightweightIds) {
+    const fn = json.Resources[id];
+    assert.ok(fn, `Missing resource ${id}`);
+    assert.equal(fn.Properties.MemorySize, 512, `${id} should have 512 MB memory for faster CPU/cold start`);
+    assert.equal(fn.Properties.Layers, undefined, `${id} must not mount heavy StatefulGraderLayer`);
+  }
+
+  for (const id of ['KeyGenFunction', 'StatefulGameWebSocketHandlerFunction', 'StatefulGameCommandFunction']) {
+    const fn = json.Resources[id];
+    assert.ok(fn, `Missing resource ${id}`);
+    assert.ok(Array.isArray(fn.Properties.Layers) && fn.Properties.Layers.length >= 1, `${id} must retain StatefulGraderLayer`);
+  }
+});
