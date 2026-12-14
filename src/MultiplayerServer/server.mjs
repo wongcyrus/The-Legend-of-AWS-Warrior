@@ -1,0 +1,582 @@
+import http from "node:http";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer, WebSocket } from "ws";
+import { verifyJoinTicket } from "./auth.mjs";
+import { ALLOWED_EMOTES, CoopWorldSim, MAP_IDS } from "./world-sim.mjs";
+
+const HELLO_TIMEOUT_MS = 10_000;
+const TICK_INTERVAL_MS = 100;
+const KEEPALIVE_INTERVAL_MS = 25_000;
+const MAX_PAYLOAD_BYTES = 8192;
+
+function readJsonBody(req) {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", chunk => {
+      size += chunk.length;
+      if (size > 64 * 1024) {
+        rejectBody(new Error("Payload too large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolveBody({});
+        return;
+      }
+      try {
+        resolveBody(JSON.parse(raw));
+      } catch (err) {
+        rejectBody(err);
+      }
+    });
+    req.on("error", rejectBody);
+  });
+}
+
+function writeJson(res, statusCode, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json",
+    "Content-Length": Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+function sendWs(ws, payload) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    ws.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createMultiplayerServer({
+  port = Number(process.env.PORT || 8080),
+  hooksPort = Number(process.env.HOOKS_PORT || 9000),
+  host = "0.0.0.0",
+  devSecret = process.env.MP_DEV_SECRET || "",
+  devRoomId = process.env.MP_DEV_ROOM_ID || "",
+  tickMs = TICK_INTERVAL_MS,
+  helloTimeoutMs = HELLO_TIMEOUT_MS,
+} = {}) {
+  const sim = new CoopWorldSim();
+  const socketsByPlayerId = new Map();
+  let roomSecret = devSecret || "";
+  let roomId = devRoomId || (devSecret ? "cloudlands" : "");
+  let ready = false;
+  let running = Boolean(devSecret);
+  let suspended = false;
+  let lastTickAt = Date.now();
+  let tickTimer = null;
+  let keepaliveTimer = null;
+
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_PAYLOAD_BYTES,
+    handleProtocols: protocols => (protocols.size ? [...protocols][0] : false),
+  });
+
+  function broadcastToMap(mapId, payload, excludePlayerId = null) {
+    const encoded = JSON.stringify(payload);
+    for (const [pid, client] of socketsByPlayerId.entries()) {
+      if (excludePlayerId && pid === excludePlayerId) continue;
+      const player = sim.players.get(pid);
+      if (!player || player.mapId !== mapId) continue;
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(encoded);
+        } catch {
+          // Ignore write failures; keepalive or close handler cleans up.
+        }
+      }
+    }
+  }
+
+  function broadcastRoom(payload, excludePlayerId = null) {
+    const encoded = JSON.stringify(payload);
+    for (const [pid, client] of socketsByPlayerId.entries()) {
+      if (excludePlayerId && pid === excludePlayerId) continue;
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(encoded);
+        } catch {
+          // Ignore write failures.
+        }
+      }
+    }
+  }
+
+  function startTickLoop() {
+    if (tickTimer) return;
+    lastTickAt = Date.now();
+    tickTimer = setInterval(() => {
+      if (!running || suspended) return;
+      const now = Date.now();
+      const dt = Math.max(0, Math.min(0.5, (now - lastTickAt) / 1000));
+      lastTickAt = now;
+      const { attacks, respawns } = sim.step(dt, now);
+      for (const atk of attacks) broadcastToMap(atk.mapId, atk);
+      for (const rsp of respawns) broadcastToMap(rsp.mapId, rsp);
+      for (const mapId of sim.activeMapIds()) {
+        broadcastToMap(mapId, sim.getMapSnapshot(mapId, now));
+      }
+    }, tickMs);
+    tickTimer.unref?.();
+
+    if (!keepaliveTimer) {
+      keepaliveTimer = setInterval(() => {
+        for (const ws of wss.clients) {
+          if (ws._isAlive === false) {
+            ws.terminate();
+            continue;
+          }
+          ws._isAlive = false;
+          try {
+            ws.ping();
+          } catch {
+            ws.terminate();
+          }
+        }
+      }, KEEPALIVE_INTERVAL_MS);
+      keepaliveTimer.unref?.();
+    }
+  }
+
+  function stopTickLoop() {
+    if (tickTimer) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+    if (keepaliveTimer) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    }
+  }
+
+  function cleanupPlayerSocket(ws) {
+    const pid = ws._playerId;
+    if (!pid) return;
+    if (socketsByPlayerId.get(pid) === ws) {
+      socketsByPlayerId.delete(pid);
+      const removed = sim.removePlayer(pid);
+      if (removed) {
+        broadcastToMap(removed.mapId, {
+          type: "player_leave",
+          playerId: removed.id,
+          mapId: removed.mapId,
+        });
+      }
+    }
+    ws._playerId = null;
+  }
+
+  wss.on("connection", ws => {
+    ws._isAlive = true;
+    ws._playerId = null;
+    ws._tokens = 30;
+    ws._lastTokenRefill = Date.now();
+
+    const authTimer = setTimeout(() => {
+      if (!ws._playerId) {
+        ws.close(4401, "Authentication timeout");
+      }
+    }, helloTimeoutMs);
+    authTimer.unref?.();
+
+    ws.on("pong", () => {
+      ws._isAlive = true;
+    });
+
+    ws.on("close", () => {
+      clearTimeout(authTimer);
+      cleanupPlayerSocket(ws);
+    });
+
+    ws.on("error", () => {
+      clearTimeout(authTimer);
+      cleanupPlayerSocket(ws);
+    });
+
+    ws.on("message", raw => {
+      ws._isAlive = true;
+      const now = Date.now();
+      const elapsedSec = Math.max(0, (now - ws._lastTokenRefill) / 1000);
+      ws._tokens = Math.min(40, ws._tokens + elapsedSec * 25);
+      ws._lastTokenRefill = now;
+      if (ws._tokens < 1) {
+        return;
+      }
+      ws._tokens -= 1;
+
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString("utf8"));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+        return;
+      }
+
+      if (msg.type === "ping") {
+        sendWs(ws, { type: "pong", ts: now });
+        return;
+      }
+
+      if (!ws._playerId) {
+        if (msg.type !== "hello") {
+          ws.close(4401, "Expected hello");
+          return;
+        }
+        const verified = verifyJoinTicket(
+          msg.joinTicket,
+          roomSecret,
+          Math.floor(now / 1000),
+          roomId || null,
+        );
+        if (!verified) {
+          ws.close(4401, "Invalid join ticket");
+          return;
+        }
+
+        const existingSocket = socketsByPlayerId.get(verified.playerId);
+        if (existingSocket && existingSocket !== ws) {
+          existingSocket._playerId = null;
+          socketsByPlayerId.delete(verified.playerId);
+          sim.removePlayer(verified.playerId);
+          try {
+            existingSocket.close(4409, "Replaced by new session");
+          } catch {
+            // Ignore close errors.
+          }
+        }
+
+        const mapId = MAP_IDS.includes(msg.mapId) ? msg.mapId : "village";
+        const added = sim.addPlayer({
+          playerId: verified.playerId,
+          displayName: verified.displayName,
+          mapId,
+          nowMs: now,
+        });
+        if (!added.ok) {
+          ws.close(4429, "Room full");
+          return;
+        }
+        sim.updatePlayerState(verified.playerId, msg, now);
+        ws._playerId = verified.playerId;
+        socketsByPlayerId.set(verified.playerId, ws);
+        clearTimeout(authTimer);
+        startTickLoop();
+
+        const serialized = sim.serializePlayer(sim.players.get(verified.playerId));
+        sendWs(ws, {
+          type: "welcome",
+          playerId: serialized.id,
+          displayName: serialized.name,
+          roomId: verified.roomId,
+          mapId: serialized.mapId,
+          players: sim.getPlayersOnMap(serialized.mapId),
+          monsters: sim.getMapMonsters(serialized.mapId),
+        });
+        broadcastToMap(
+          serialized.mapId,
+          { type: "player_join", player: serialized },
+          serialized.id,
+        );
+        return;
+      }
+
+      const playerId = ws._playerId;
+      const player = sim.players.get(playerId);
+      if (!player) return;
+
+      switch (msg.type) {
+        case "state": {
+          sim.updatePlayerState(playerId, msg, now);
+          break;
+        }
+        case "attack": {
+          const weapon = typeof msg.weapon === "string" ? msg.weapon.slice(0, 24) : player.weapon;
+          broadcastToMap(
+            player.mapId,
+            {
+              type: "player_attack",
+              playerId,
+              weapon,
+              yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
+            },
+            playerId,
+          );
+          break;
+        }
+        case "magic": {
+          const spells = Array.isArray(msg.spells)
+            ? msg.spells.filter(s => typeof s === "string").slice(0, 5).map(s => s.slice(0, 24))
+            : [];
+          if (!spells.length) break;
+          broadcastToMap(
+            player.mapId,
+            {
+              type: "player_magic",
+              playerId,
+              playerName: player.name,
+              spells,
+              comboId: typeof msg.comboId === "string" ? msg.comboId.slice(0, 32) : null,
+              rumbling: Boolean(msg.rumbling),
+              origin: {
+                x: Number.isFinite(Number(msg.x)) ? Number(msg.x) : player.x,
+                z: Number.isFinite(Number(msg.z)) ? Number(msg.z) : player.z,
+              },
+              yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
+            },
+            playerId,
+          );
+          break;
+        }
+        case "emote": {
+          const emote = typeof msg.emote === "string" ? msg.emote.trim() : "";
+          if (!ALLOWED_EMOTES.has(emote)) break;
+          broadcastToMap(player.mapId, {
+            type: "player_emote",
+            playerId,
+            playerName: player.name,
+            emote,
+            ts: now,
+          });
+          break;
+        }
+        case "mission_pass": {
+          const taskTitle = typeof msg.taskTitle === "string"
+            ? msg.taskTitle.replace(/[<>]/g, "").trim().slice(0, 48)
+            : "AWS Mission";
+          broadcastRoom(
+            {
+              type: "mission_pass",
+              playerId,
+              playerName: player.name,
+              taskTitle: taskTitle || "AWS Mission",
+              mapId: player.mapId,
+              ts: now,
+            },
+            playerId,
+          );
+          break;
+        }
+        case "map_change": {
+          const targetMap = typeof msg.mapId === "string" ? msg.mapId : "";
+          const prevMap = player.mapId;
+          const changed = sim.changePlayerMap(playerId, targetMap, { x: msg.x, z: msg.z }, now);
+          if (!changed) break;
+          broadcastToMap(prevMap, {
+            type: "player_leave",
+            playerId,
+            mapId: prevMap,
+          });
+          sendWs(ws, {
+            type: "map_sync",
+            mapId: changed.nextMap,
+            players: sim.getPlayersOnMap(changed.nextMap),
+            monsters: sim.getMapMonsters(changed.nextMap),
+          });
+          broadcastToMap(
+            changed.nextMap,
+            { type: "player_join", player: changed.player },
+            playerId,
+          );
+          break;
+        }
+        case "monster_hit": {
+          const result = sim.applyMonsterHit(playerId, msg, now);
+          if (!result.ok) break;
+          broadcastToMap(player.mapId, result.damagedEvent);
+          if (result.killedEvent) {
+            broadcastToMap(player.mapId, result.killedEvent);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    });
+  });
+
+  const server = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url || "/", "http://localhost");
+    if (req.method === "GET" && reqUrl.pathname === "/health") {
+      writeJson(res, 200, {
+        ok: true,
+        ready,
+        running,
+        suspended,
+        roomId: roomId || null,
+        players: sim.players.size,
+      });
+      return;
+    }
+    writeJson(res, 404, { error: "Not found" });
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    const reqUrl = new URL(req.url || "/", "http://localhost");
+    if (reqUrl.pathname !== "/mp" && reqUrl.pathname !== "/") {
+      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, ws => {
+      wss.emit("connection", ws, req);
+    });
+  });
+
+  const hooksServer = http.createServer(async (req, res) => {
+    const reqUrl = new URL(req.url || "/", "http://localhost");
+    if (req.method !== "POST") {
+      writeJson(res, 405, { error: "Method not allowed" });
+      return;
+    }
+    let body = {};
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      writeJson(res, 400, { error: "Invalid JSON" });
+      return;
+    }
+
+    switch (reqUrl.pathname) {
+      case "/aws/lambda-microvms/runtime/v1/ready": {
+        if (!ready) {
+          writeJson(res, 503, { status: "BOOTING" });
+          return;
+        }
+        writeJson(res, 200, { status: "READY" });
+        return;
+      }
+      case "/aws/lambda-microvms/runtime/v1/run": {
+        let payload = body;
+        if (typeof body.runHookPayload === "string" && body.runHookPayload.trim()) {
+          try {
+            payload = JSON.parse(body.runHookPayload);
+          } catch {
+            writeJson(res, 400, { error: "Invalid runHookPayload JSON" });
+            return;
+          }
+        } else if (body.runHookPayload && typeof body.runHookPayload === "object") {
+          payload = body.runHookPayload;
+        }
+        if (typeof payload.roomSecret === "string" && payload.roomSecret.trim()) {
+          roomSecret = payload.roomSecret.trim();
+        }
+        if (typeof payload.roomId === "string" && payload.roomId.trim()) {
+          roomId = payload.roomId.trim();
+        }
+        running = Boolean(roomSecret);
+        suspended = false;
+        lastTickAt = Date.now();
+        startTickLoop();
+        writeJson(res, 200, { status: "RUNNING", roomId: roomId || null });
+        return;
+      }
+      case "/aws/lambda-microvms/runtime/v1/suspend": {
+        suspended = true;
+        stopTickLoop();
+        writeJson(res, 200, { status: "SUSPENDED" });
+        return;
+      }
+      case "/aws/lambda-microvms/runtime/v1/resume": {
+        suspended = false;
+        lastTickAt = Date.now();
+        if (running) startTickLoop();
+        writeJson(res, 200, { status: "RESUMED" });
+        return;
+      }
+      case "/aws/lambda-microvms/runtime/v1/terminate": {
+        running = false;
+        stopTickLoop();
+        writeJson(res, 200, { status: "TERMINATING" });
+        setImmediate(() => {
+          close().catch(() => {});
+        });
+        return;
+      }
+      default:
+        writeJson(res, 404, { error: "Unknown hook path" });
+    }
+  });
+
+  async function start() {
+    await new Promise((resolveStart, rejectStart) => {
+      server.once("error", rejectStart);
+      server.listen(port, host, () => {
+        server.removeListener("error", rejectStart);
+        resolveStart();
+      });
+    });
+    await new Promise((resolveHooks, rejectHooks) => {
+      hooksServer.once("error", rejectHooks);
+      hooksServer.listen(hooksPort, host, () => {
+        hooksServer.removeListener("error", rejectHooks);
+        resolveHooks();
+      });
+    });
+    ready = true;
+    if (running && !suspended) {
+      startTickLoop();
+    }
+    return {
+      port: server.address().port,
+      hooksPort: hooksServer.address().port,
+      sim,
+    };
+  }
+
+  async function close() {
+    stopTickLoop();
+    for (const client of wss.clients) {
+      try {
+        client.terminate();
+      } catch {
+        // Ignore terminate errors.
+      }
+    }
+    await Promise.all([
+      new Promise(r => (wss.close(() => r()))),
+      new Promise(r => (server.listening ? server.close(() => r()) : r())),
+      new Promise(r => (hooksServer.listening ? hooksServer.close(() => r()) : r())),
+    ]);
+  }
+
+  return {
+    start,
+    close,
+    sim,
+    server,
+    hooksServer,
+    wss,
+    getState: () => ({ ready, running, suspended, roomId, players: sim.players.size }),
+  };
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const srv = createMultiplayerServer();
+  srv.start()
+    .then(info => {
+      console.log(`[MultiplayerServer] listening on ws port=${info.port}, hooks=${info.hooksPort}`);
+    })
+    .catch(err => {
+      console.error("[MultiplayerServer] fatal startup error:", err);
+      process.exit(1);
+    });
+  for (const sig of ["SIGTERM", "SIGINT"]) {
+    process.on(sig, () => {
+      srv.close().finally(() => process.exit(0));
+    });
+  }
+}

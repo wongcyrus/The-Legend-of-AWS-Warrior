@@ -1,5 +1,5 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261214-ws-fix-1";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261214-mp-coop-1";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 
 export class MagicEffects {

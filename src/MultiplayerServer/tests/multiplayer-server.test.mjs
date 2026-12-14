@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { WebSocket } from "ws";
+import { signJoinTicket, verifyJoinTicket } from "../auth.mjs";
+import { CoopWorldSim } from "../world-sim.mjs";
+import { createMultiplayerServer } from "../server.mjs";
+
+function nextMessage(ws, predicate = () => true, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.off("message", onMessage);
+      reject(new Error("Timed out waiting for WebSocket message"));
+    }, timeoutMs);
+    function onMessage(raw) {
+      const msg = JSON.parse(raw.toString("utf8"));
+      if (predicate(msg)) {
+        clearTimeout(timer);
+        ws.off("message", onMessage);
+        resolve(msg);
+      }
+    }
+    ws.on("message", onMessage);
+  });
+}
+
+function connectWs(url, protocols = []) {
+  return new Promise((resolve, reject) => {
+    const ws = protocols.length ? new WebSocket(url, protocols) : new WebSocket(url);
+    const timer = setTimeout(() => reject(new Error("WS connect timeout")), 4000);
+    ws.once("open", () => {
+      clearTimeout(timer);
+      resolve(ws);
+    });
+    ws.once("error", err => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+test("join tickets verify HMAC signatures, expiry, and room binding", () => {
+  const secret = "test-room-secret-123";
+  const now = 1_800_000_000;
+  const ticket = signJoinTicket(
+    { playerId: "p1", displayName: "Alice", roomId: "cloudlands", exp: now + 300 },
+    secret,
+  );
+  const ok = verifyJoinTicket(ticket, secret, now + 10, "cloudlands");
+  assert.deepEqual(ok, { playerId: "p1", displayName: "Alice", roomId: "cloudlands", exp: now + 300 });
+  assert.equal(verifyJoinTicket(ticket, "wrong-secret", now + 10, "cloudlands"), null);
+  assert.equal(verifyJoinTicket(ticket, secret, now + 301, "cloudlands"), null);
+  assert.equal(verifyJoinTicket(ticket, secret, now + 10, "other-room"), null);
+  const [body, sig] = ticket.split(".");
+  const tamperedBody = Buffer.from(
+    JSON.stringify({ playerId: "admin", displayName: "Alice", roomId: "cloudlands", exp: now + 300 }),
+    "utf8",
+  ).toString("base64url");
+  assert.equal(verifyJoinTicket(`${tamperedBody}.${sig}`, secret, now + 10, "cloudlands"), null);
+  assert.equal(verifyJoinTicket(`${body}.invalid`, secret, now + 10, "cloudlands"), null);
+});
+
+test("CoopWorldSim tracks multi-contributor monster kills, AI attacks, and respawns", () => {
+  const sim = new CoopWorldSim({ random: () => 0.25 });
+  assert.equal(sim.getMapMonsters("village").length, 25);
+  assert.equal(sim.getMapMonsters("village")[24].boss, true);
+  assert.equal(sim.getMapMonsters("mountains").length, 15);
+  assert.equal(sim.getMapMonsters("mountains")[14].elite, true);
+
+  sim.addPlayer({ playerId: "alice", displayName: "Alice", mapId: "village", nowMs: 1000 });
+  sim.addPlayer({ playerId: "bob", displayName: "Bob", mapId: "village", nowMs: 1000 });
+
+  const boss = sim.getMapMonsters("village")[24];
+  sim.updatePlayerState("alice", { x: boss.x - 3, z: boss.z, hp: 100, maxHp: 100 }, 1100);
+  sim.updatePlayerState("bob", { x: boss.x + 3, z: boss.z, hp: 100, maxHp: 100 }, 1100);
+
+  const hit1 = sim.applyMonsterHit("alice", { monsterId: 24, damage: 200, kind: "melee" }, 1200);
+  assert.equal(hit1.ok, true);
+  assert.equal(hit1.damagedEvent.hp, 280);
+  assert.equal(hit1.killedEvent, null);
+
+  const hit2 = sim.applyMonsterHit("bob", { monsterId: 24, damage: 300, kind: "magic" }, 1400);
+  assert.equal(hit2.ok, true);
+  assert.equal(hit2.damagedEvent.hp, 0);
+  assert.ok(hit2.killedEvent);
+  assert.deepEqual(hit2.killedEvent.contributors.sort(), ["alice", "bob"]);
+  assert.equal(hit2.killedEvent.boss, true);
+
+  // Monster #0 chases and attacks Alice when outside safe zone.
+  const m0 = sim.maps.get("village")[0];
+  sim.updatePlayerState("alice", { x: m0.x, z: m0.z + 3, hp: 100, maxHp: 100 }, 2000);
+  const tick1 = sim.step(0.1, 2100);
+  assert.equal(tick1.attacks.length, 0);
+  assert.equal(m0.state, "attack");
+  const tick2 = sim.step(0.5, 2600);
+  const tick3 = sim.step(0.5, 3100);
+  const allAttacks = [...tick2.attacks, ...tick3.attacks];
+  assert.ok(allAttacks.some(a => a.monsterId === 0 && a.targetPlayerId === "alice"));
+
+  // Simulate 30s boss respawn.
+  let respawned = [];
+  for (let i = 0; i < 65; i += 1) {
+    const out = sim.step(0.5, 4000 + i * 500);
+    respawned.push(...out.respawns);
+  }
+  assert.ok(respawned.some(r => r.monsterId === 24));
+  assert.equal(sim.getMapMonsters("village")[24].alive, true);
+});
+
+test("CoopWorldSim ultimate wave window hits multiple monsters in one cast then enforces cooldown", () => {
+  const sim = new CoopWorldSim({ random: () => 0.1 });
+  sim.addPlayer({ playerId: "p1", displayName: "P1", mapId: "village", nowMs: 1000 });
+  const m0 = sim.maps.get("village")[0];
+  const m1 = sim.maps.get("village")[1];
+  sim.updatePlayerState("p1", { x: (m0.x + m1.x) / 2, z: (m0.z + m1.z) / 2, hp: 100 }, 1100);
+
+  const k0 = sim.applyMonsterHit("p1", { monsterId: 0, kind: "ultimate" }, 2000);
+  const k1 = sim.applyMonsterHit("p1", { monsterId: 1, kind: "ultimate" }, 3500);
+  assert.equal(k0.ok, true);
+  assert.equal(k1.ok, true);
+  assert.ok(k0.killedEvent && k1.killedEvent);
+
+  const m2Attempt = sim.applyMonsterHit("p1", { monsterId: 2, kind: "ultimate" }, 12000);
+  assert.equal(m2Attempt.ok, false);
+  assert.equal(m2Attempt.reason, "ULTIMATE_COOLDOWN");
+});
+
+test("CoopWorldSim allows AoE magic hits across multiple distinct monsters in the same tick", () => {
+  const sim = new CoopWorldSim({ random: () => 0.1 });
+  sim.addPlayer({ playerId: "aoe", displayName: "Mage", mapId: "village", nowMs: 1000 });
+  const monsters = sim.maps.get("village");
+  sim.updatePlayerState("aoe", { x: monsters[0].x, z: monsters[0].z, hp: 100 }, 1100);
+  const h0 = sim.applyMonsterHit("aoe", { monsterId: 0, damage: 40, kind: "magic" }, 2000);
+  const h1 = sim.applyMonsterHit("aoe", { monsterId: 1, damage: 40, kind: "magic" }, 2000);
+  const h2 = sim.applyMonsterHit("aoe", { monsterId: 2, damage: 40, kind: "magic" }, 2000);
+  assert.equal(h0.ok && h1.ok && h2.ok, true);
+});
+
+test("MultiplayerServer handles MicroVM hooks, auth rejection, two-player co-op sync, and map switch", async () => {
+  const srv = createMultiplayerServer({ port: 0, hooksPort: 0, tickMs: 40, helloTimeoutMs: 1500 });
+  const info = await srv.start();
+  const baseHttp = `http://127.0.0.1:${info.port}`;
+  const baseHooks = `http://127.0.0.1:${info.hooksPort}`;
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+
+  try {
+    const readyRes = await fetch(`${baseHooks}/aws/lambda-microvms/runtime/v1/ready`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(readyRes.status, 200);
+    assert.equal((await readyRes.json()).status, "READY");
+
+    const roomSecret = "microvm-runtime-secret-xyz";
+    const roomId = "class-room-1";
+    const runRes = await fetch(`${baseHooks}/aws/lambda-microvms/runtime/v1/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        microvmId: "vm-test-envelope",
+        runHookPayload: JSON.stringify({ roomId, roomSecret }),
+      }),
+    });
+    assert.equal(runRes.status, 200);
+
+    const healthRes = await fetch(`${baseHttp}/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.ready, true);
+    assert.equal(health.running, true);
+    assert.equal(health.roomId, roomId);
+
+    // Invalid join ticket closes with 4401.
+    const badWs = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const badClose = new Promise(resolve => badWs.once("close", code => resolve(code)));
+    badWs.send(JSON.stringify({ type: "hello", joinTicket: "bogus.ticket", mapId: "village" }));
+    assert.equal(await badClose, 4401);
+
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const t1 = signJoinTicket({ playerId: "u1", displayName: "Warrior One", roomId, exp }, roomSecret);
+    const t2 = signJoinTicket({ playerId: "u2", displayName: "Warrior Two", roomId, exp }, roomSecret);
+
+    const ws1 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w1Promise = nextMessage(ws1, m => m.type === "welcome");
+    ws1.send(JSON.stringify({ type: "hello", joinTicket: t1, mapId: "village", hero: "daodun" }));
+    const w1 = await w1Promise;
+    assert.equal(w1.playerId, "u1");
+    assert.equal(w1.monsters.length, 25);
+
+    const joinNotice = nextMessage(ws1, m => m.type === "player_join" && m.player.id === "u2");
+    const ws2 = await connectWs(wsEndpoint);
+    const w2Promise = nextMessage(ws2, m => m.type === "welcome");
+    ws2.send(JSON.stringify({ type: "hello", joinTicket: t2, mapId: "village", hero: "fox", x: -90, z: -65 }));
+    const w2 = await w2Promise;
+    assert.equal(w2.players.length, 2);
+    await joinNotice;
+
+    // Ping/pong + emote broadcast + mission_pass broadcast.
+    const pongP = nextMessage(ws1, m => m.type === "pong");
+    ws1.send(JSON.stringify({ type: "ping" }));
+    assert.equal((await pongP).type, "pong");
+
+    const emoteP = nextMessage(ws2, m => m.type === "player_emote");
+    ws1.send(JSON.stringify({ type: "emote", emote: "gg" }));
+    assert.equal((await emoteP).emote, "gg");
+
+    const passP = nextMessage(ws2, m => m.type === "mission_pass");
+    ws1.send(JSON.stringify({ type: "mission_pass", taskTitle: "VPC Subnet Lab" }));
+    assert.equal((await passP).taskTitle, "VPC Subnet Lab");
+
+    // Dual-player co-op monster hit + kill on village monster #0 (-90, -65, Ghost 80 HP).
+    ws1.send(JSON.stringify({ type: "state", mapId: "village", x: -90, z: -64, yaw: 0, hero: "daodun", hp: 100 }));
+    ws2.send(JSON.stringify({ type: "state", mapId: "village", x: -91, z: -65, yaw: 1.5, hero: "fox", hp: 100 }));
+    await nextMessage(ws1, m => m.type === "snapshot" && m.players.length === 2);
+
+    const dmgP = nextMessage(ws2, m => m.type === "monster_damaged" && m.monsterId === 0);
+    ws1.send(JSON.stringify({ type: "monster_hit", mapId: "village", monsterId: 0, damage: 45, kind: "melee" }));
+    assert.equal((await dmgP).hp, 35);
+
+    const kill1 = nextMessage(ws1, m => m.type === "monster_killed" && m.monsterId === 0);
+    const kill2 = nextMessage(ws2, m => m.type === "monster_killed" && m.monsterId === 0);
+    ws2.send(JSON.stringify({ type: "monster_hit", mapId: "village", monsterId: 0, damage: 50, kind: "magic" }));
+    const [k1, k2] = await Promise.all([kill1, kill2]);
+    assert.deepEqual(k1.contributors.sort(), ["u1", "u2"]);
+    assert.equal(k2.killerId, "u2");
+
+    // Map change removes player from village and syncs mountains.
+    const leaveP = nextMessage(ws1, m => m.type === "player_leave" && m.playerId === "u2");
+    const syncP = nextMessage(ws2, m => m.type === "map_sync" && m.mapId === "mountains");
+    ws2.send(JSON.stringify({ type: "map_change", mapId: "mountains", x: 0, z: 180 }));
+    await Promise.all([leaveP, syncP]);
+
+    // Suspend & resume lifecycle hooks.
+    const suspRes = await fetch(`${baseHooks}/aws/lambda-microvms/runtime/v1/suspend`, { method: "POST", body: "{}" });
+    assert.equal((await suspRes.json()).status, "SUSPENDED");
+    const resRes = await fetch(`${baseHooks}/aws/lambda-microvms/runtime/v1/resume`, { method: "POST", body: "{}" });
+    assert.equal((await resRes.json()).status, "RESUMED");
+
+    ws1.close();
+    ws2.close();
+  } finally {
+    await srv.close();
+  }
+});

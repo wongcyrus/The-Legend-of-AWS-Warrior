@@ -1,6 +1,6 @@
 import { BUILDINGS, LAKE } from "./layout.js";
 
-export function drawMinimap(ctx, map, markers, player, outage = null) {
+export function drawMinimap(ctx, map, markers, player, outage = null, remotePlayers = []) {
   ctx.fillStyle = map.id === "village" ? "#294940" : "#" + map.ground.toString(16).padStart(6, "0");
   ctx.fillRect(0, 0, 200, 200);
   const scale = 91 / map.limit;
@@ -37,6 +37,14 @@ export function drawMinimap(ctx, map, markers, player, outage = null) {
     ctx.fillStyle = marker.userData.visited ? "#6ce39a" : "#ffda88";
     ctx.beginPath(); ctx.arc(...point(guide.x, guide.z), 2.5, 0, Math.PI * 2); ctx.fill();
   });
+  for (const peer of remotePlayers || []) {
+    if (!Number.isFinite(peer?.x) || !Number.isFinite(peer?.z)) continue;
+    const [px, pz] = point(peer.x, peer.z);
+    ctx.fillStyle = "#0d2228";
+    ctx.beginPath(); ctx.arc(px, pz, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#5cf2ff";
+    ctx.beginPath(); ctx.arc(px, pz, 3, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.fillStyle = "#ffffff";
   ctx.beginPath(); ctx.arc(...point(player.x, player.z), 3.5, 0, Math.PI * 2); ctx.fill();
 }

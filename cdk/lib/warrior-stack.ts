@@ -8,7 +8,7 @@ import {
   aws_apigatewayv2_integrations as apigatewayv2Integrations,
   aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins, aws_dynamodb as dynamodb,
-  aws_iam as iam, aws_lambda as lambda, aws_s3 as s3,
+  aws_iam as iam, aws_lambda as lambda, aws_logs as logs, aws_s3 as s3,
   aws_s3_assets as assets, aws_s3_deployment as deployment,
   custom_resources as cr,
 } from 'aws-cdk-lib';
@@ -37,6 +37,7 @@ interface FunctionDefinition {
 export interface WarriorStackProps extends StackProps {
   readonly examMode?: boolean;
   readonly voiceEnabled?: boolean;
+  readonly multiplayerEnabled?: boolean;
   readonly deploySampleRules?: boolean;
   readonly sampleRulePackRoot?: string;
   readonly enableFaultInjection?: boolean;
@@ -336,17 +337,21 @@ function intrinsicTokens(value: unknown): unknown {
 export class WarriorStack extends Stack {
   constructor(scope: Construct, id: string, props: WarriorStackProps = {}) {
     super(scope, id, props);
+    if (props.examMode && props.multiplayerEnabled) {
+      throw new Error('Multiplayer cannot be enabled in exam mode.');
+    }
     const assetRoot = props.assetRoot ?? join(root, 'cdk/.build');
     const deploySampleRules = props.deploySampleRules ?? true;
     const manifest = JSON.parse(readFileSync(join(assetRoot, 'manifest.json'), 'utf8')) as {
-      exam: boolean; voice: boolean; deploySample?: boolean; sampleSourceRoot?: string;
+      exam: boolean; voice: boolean; multiplayer?: boolean; deploySample?: boolean; sampleSourceRoot?: string;
     };
     if (
       manifest.exam !== Boolean(props.examMode) ||
       manifest.voice !== Boolean(props.voiceEnabled) ||
+      (manifest.multiplayer !== undefined && manifest.multiplayer !== Boolean(props.multiplayerEnabled)) ||
       (manifest.deploySample !== undefined && manifest.deploySample !== deploySampleRules)
     ) {
-      throw new Error('Asset build does not match mode/voice/deploySample context. Re-run npm run build with matching flags.');
+      throw new Error('Asset build does not match mode/voice/multiplayer/deploySample context. Re-run npm run build with matching flags.');
     }
     const template = { Resources: WARRIOR_RESOURCES };
     new CfnParameter(this, 'SecretHash', {
@@ -551,6 +556,9 @@ export class WarriorStack extends Stack {
     logicalId(distribution, 'CloudFrontDistribution');
     if (props.voiceEnabled) {
       this.addVoice(template.Resources, assetRoot, api);
+    }
+    if (props.multiplayerEnabled && !props.examMode) {
+      this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api);
     }
     for (const name of ['ApplicationResourceGroup', 'ApplicationInsightsMonitoring']) {
       const definition = template.Resources[name];
@@ -1068,5 +1076,173 @@ export class WarriorStack extends Stack {
     }
 
     return new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`);
+  }
+
+  private addMultiplayer(
+    assetRoot: string,
+    statefulCode: lambda.Code,
+    statefulLayer: lambda.ILayerVersion,
+    tables: Record<string, dynamodb.ITable>,
+    api: apigateway.RestApi,
+  ): void {
+    const mpRoomTable = new dynamodb.Table(this, 'MultiplayerRoomTable', {
+      partitionKey: { name: 'roomId', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expiresAt',
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    logicalId(mpRoomTable, 'MultiplayerRoomTable');
+
+    const imageSlug = `${this.stackName.toLowerCase()}-mp-room`;
+    const mpImageLogGroup = new logs.LogGroup(this, 'MultiplayerImageLogGroup', {
+      logGroupName: `/aws/lambda/microvms/${imageSlug}-build`,
+      retention: logs.RetentionDays.TWO_WEEKS,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const mpRuntimeLogGroup = new logs.LogGroup(this, 'MultiplayerRuntimeLogGroup', {
+      logGroupName: `/aws/lambda/microvms/${imageSlug}`,
+      retention: logs.RetentionDays.TWO_WEEKS,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    const mpAsset = new assets.Asset(this, 'MultiplayerRoomServerAsset', {
+      path: join(assetRoot, 'mp-room-server/room-server.zip'),
+    });
+
+    const mpBuildRole = new iam.Role(this, 'MultiplayerMicrovmBuildRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+    });
+    mpAsset.grantRead(mpBuildRole);
+    mpImageLogGroup.grantWrite(mpBuildRole);
+    mpBuildRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+      resources: [
+        mpImageLogGroup.logGroupArn,
+        `${mpImageLogGroup.logGroupArn}:*`,
+        `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:/aws/lambda/microvms/*`,
+      ],
+    }));
+
+    // Room server only emits runtime logs; it never touches student DynamoDB tables or S3 buckets.
+    const mpExecRole = new iam.Role(this, 'MultiplayerMicrovmExecRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+    });
+    mpExecRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+      resources: [
+        mpRuntimeLogGroup.logGroupArn,
+        `${mpRuntimeLogGroup.logGroupArn}:*`,
+        `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:/aws/lambda/microvms/*`,
+      ],
+    }));
+
+    const httpIngressArn = `arn:${this.partition}:lambda:${this.region}:aws:network-connector:aws-network-connector:HTTP_INGRESS`;
+    const internetEgressArn = `arn:${this.partition}:lambda:${this.region}:aws:network-connector:aws-network-connector:INTERNET_EGRESS`;
+
+    const mpImage = new lambda.CfnMicrovmImage(this, 'MultiplayerMicrovmImage', {
+      name: imageSlug,
+      description: 'AWS Warrior V2 Co-op Multiplayer Room Server',
+      baseImageArn: `arn:${this.partition}:lambda:${this.region}:aws:microvm-image:al2023-1`,
+      baseImageVersion: '4',
+      buildRoleArn: mpBuildRole.roleArn,
+      codeArtifact: { uri: `s3://${mpAsset.s3BucketName}/${mpAsset.s3ObjectKey}` },
+      cpuConfigurations: [{ architecture: 'ARM_64' }],
+      resources: [{ minimumMemoryInMiB: 1024 }],
+      additionalOsCapabilities: [],
+      egressNetworkConnectors: [internetEgressArn],
+      environmentVariables: [
+        { key: 'PORT', value: '8080' },
+        { key: 'HOOKS_PORT', value: '9000' },
+      ],
+      hooks: {
+        port: 9000,
+        microvmImageHooks: { ready: 'ENABLED', readyTimeoutInSeconds: 60 },
+        microvmHooks: {
+          run: 'ENABLED',
+          runTimeoutInSeconds: 15,
+          suspend: 'ENABLED',
+          suspendTimeoutInSeconds: 10,
+          resume: 'ENABLED',
+          resumeTimeoutInSeconds: 15,
+          terminate: 'ENABLED',
+          terminateTimeoutInSeconds: 10,
+        },
+      },
+      logging: { cloudWatch: { logGroup: mpImageLogGroup.logGroupName } },
+    });
+    mpImage.node.addDependency(mpBuildRole);
+    const mpBuildPolicy = mpBuildRole.node.tryFindChild('DefaultPolicy');
+    if (mpBuildPolicy) mpImage.node.addDependency(mpBuildPolicy);
+    mpImage.node.addDependency(mpImageLogGroup);
+
+    const mpControlFn = new lambda.Function(this, 'MultiplayerControlFunction', {
+      code: statefulCode,
+      handler: 'multiplayer_handler.app.lambda_handler',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 512,
+      timeout: Duration.seconds(29),
+      tracing: lambda.Tracing.ACTIVE,
+      layers: [statefulLayer],
+      environment: {
+        EXAM_MODE: 'false',
+        MP_ENABLED: 'true',
+        ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
+        MP_ROOM_TABLE: mpRoomTable.tableName,
+        MP_MICROVM_IMAGE_ARN: mpImage.attrImageArn,
+        MP_MICROVM_IMAGE_VERSION: mpImage.attrLatestActiveImageVersion,
+        MP_MICROVM_EXEC_ROLE_ARN: mpExecRole.roleArn,
+        MP_HTTP_INGRESS_ARN: httpIngressArn,
+        MP_INTERNET_EGRESS_ARN: internetEgressArn,
+        MP_RUNTIME_LOG_GROUP: mpRuntimeLogGroup.logGroupName,
+        MP_MICROVM_PORT: '8080',
+      },
+    });
+    logicalId(mpControlFn, 'MultiplayerControlFunction');
+
+    tables.ApiKeyLookupTable.grantReadData(mpControlFn);
+    mpRoomTable.grantReadWriteData(mpControlFn);
+    mpControlFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: [
+        'lambda:RunMicrovm',
+        'lambda:GetMicrovm',
+        'lambda:ResumeMicrovm',
+        'lambda:SuspendMicrovm',
+        'lambda:TerminateMicrovm',
+        'lambda:CreateMicrovmAuthToken',
+      ],
+      resources: [
+        mpImage.attrImageArn,
+        `${mpImage.attrImageArn}:*`,
+        `${mpImage.attrImageArn}/*`,
+        `arn:${this.partition}:lambda:${this.region}:${this.account}:microvm:*`,
+        `arn:${this.partition}:lambda:${this.region}:${this.account}:microvm/*`,
+      ],
+    }));
+    mpControlFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['lambda:ListMicrovms'],
+      resources: ['*'],
+    }));
+    mpControlFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['lambda:PassNetworkConnector'],
+      resources: [httpIngressArn, internetEgressArn],
+    }));
+    mpControlFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['iam:PassRole'],
+      resources: [mpExecRole.roleArn],
+      conditions: { StringEquals: { 'iam:PassedToService': 'lambda.amazonaws.com' } },
+    }));
+
+    const mpIntegration = new apigateway.LambdaIntegration(mpControlFn);
+    api.root.resourceForPath('/mp/join').addMethod('POST', mpIntegration, { apiKeyRequired: true });
+    api.root.resourceForPath('/mp/status').addMethod('GET', mpIntegration, { apiKeyRequired: true });
+
+    for (const [name, value] of Object.entries({
+      MultiplayerRoomTableName: mpRoomTable.tableName,
+      MultiplayerMicrovmImageArn: mpImage.attrImageArn,
+      MultiplayerJoinEndpoint: `${api.url}mp/join`,
+    })) {
+      new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
+    }
   }
 }

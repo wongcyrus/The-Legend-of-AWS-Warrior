@@ -14,6 +14,10 @@ const deploySample = app.node.tryGetContext('deploySample') ?? 'true';
 if (deploySample !== 'true' && deploySample !== 'false') {
   throw new Error('deploySample must be true or false');
 }
+const multiplayer = app.node.tryGetContext('multiplayer') ?? 'false';
+if (multiplayer !== 'true' && multiplayer !== 'false') {
+  throw new Error('multiplayer must be true or false');
+}
 const enableFaultInjection = app.node.tryGetContext('enableFaultInjection') ?? 'false';
 if (enableFaultInjection !== 'true' && enableFaultInjection !== 'false') {
   throw new Error('enableFaultInjection must be true or false');
@@ -28,6 +32,7 @@ new WarriorStack(app, stackName, {
   },
   examMode: mode === 'exam',
   voiceEnabled: voice === 'true',
+  multiplayerEnabled: mode !== 'exam' && multiplayer === 'true',
   deploySampleRules: deploySample === 'true',
   enableFaultInjection: enableFaultInjection === 'true',
 });

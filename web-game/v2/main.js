@@ -13,9 +13,11 @@ import { attack_controller } from "../src/attacker-controller.js";
 import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
-import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
+import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-ws-fix-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-mp-coop-1";
+import { MultiplayerClient, MP_EMOTES } from "./multiplayer-client.js?v=20261214-mp-coop-1";
+import { RemotePlayerManager } from "./remote-players.js?v=20261214-mp-coop-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +30,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261214-ws-fix-1";
+} from "./account-api.js?v=20261214-mp-coop-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -39,7 +41,7 @@ import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261211-ux-rewards-1";
+import { drawMinimap } from "./minimap.js?v=20261214-mp-coop-1";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -47,11 +49,11 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-ws-fix-1";
-import { SoundEffects } from "./audio.js?v=20261214-ws-fix-1";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-mp-coop-1";
+import { SoundEffects } from "./audio.js?v=20261214-mp-coop-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-ws-fix-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-mp-coop-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -61,8 +63,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261214-ws-fix-1";
-import { MagicEffects } from "./magic-effects.js?v=20261214-ws-fix-1";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261214-mp-coop-1";
+import { MagicEffects } from "./magic-effects.js?v=20261214-mp-coop-1";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -502,7 +504,13 @@ class AttackController extends attack_controller.AttackController {
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this._parent._rotation);
     forward.y = 0;
     if (forward.lengthSq() > 0) forward.normalize();
-    let baseDamage = this.GetComponent("HealthComponent")._params.strength;
+    const healthComp = this.GetComponent("HealthComponent");
+    const game = healthComp?._params?.game;
+    game?.multiplayer?.sendAttack?.({
+      weapon: equip?._name || game.weapon || "Sword",
+      yaw: Math.atan2(forward.x, forward.z),
+    });
+    let baseDamage = healthComp._params.strength;
     if (item) baseDamage = Math.round(baseDamage * item.Params.damage);
 
     for (const c of nearby) {
@@ -705,12 +713,56 @@ class NPCController extends npc_entity.NPCController {
     super._UpdateAI(dt);
   }
 
+  _UpdateFromServer(dt) {
+    const srv = this._mpServerState;
+    if (!srv) return;
+    const health = this.GetComponent("HealthComponent");
+    if (!srv.alive) {
+      if (health) health._health = 0;
+      if (this._stateMachine?._currentState?.Name !== "death") {
+        this._stateMachine.SetState("death");
+      }
+      this._mixer?.update?.(dt);
+      return;
+    }
+    if (health) {
+      if (Number.isFinite(Number(srv.maxHp))) health._maxHealth = Math.max(1, srv.maxHp);
+      if (Number.isFinite(Number(srv.hp))) health._health = Math.max(1, srv.hp);
+    }
+    if (this._target) this._target.visible = true;
+    const blend = 1 - Math.exp(-12 * Math.max(0, dt));
+    const curX = this._parent._position.x;
+    const curZ = this._parent._position.z;
+    const nx = curX + (srv.x - curX) * blend;
+    const nz = curZ + (srv.z - curZ) * blend;
+    this._position.set(nx, 0, nz);
+    this._parent.SetPosition(this._position);
+    if (this._target) {
+      this._target.position.set(nx, this.profile?.hover || 0, nz);
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Number(srv.yaw) || 0);
+      this._target.quaternion.slerp(q, blend);
+      this._parent.SetQuaternion(this._target.quaternion);
+    }
+    const desired = srv.state === "attack" ? "attack" : srv.state === "walk" ? "walk" : "idle";
+    if (this._stateMachine?._currentState?.Name !== desired && this._animations?.[desired]) {
+      this._stateMachine.SetState(desired);
+    }
+    this._mixer?.update?.(dt);
+    if (this.kind === "Bat" && this._target && health?.IsAlive()) {
+      this._target.position.y = this.profile.hover + Math.sin(this._params.game.clock.elapsedTime * 7) * 0.35;
+    }
+  }
+
   Update(dt) {
     if (this._params.game.traveling) return;
     if (this.parried > 0) this.parried = Math.max(0, this.parried - dt);
     if (this.magicSlow > 0) {
       this.magicSlow = Math.max(0, this.magicSlow - dt);
       dt *= 0.4;
+    }
+    if (this._params.game.isCoopMonstersActive?.() && this._mpServerState) {
+      this._UpdateFromServer(dt);
+      return;
     }
     super.Update(dt);
     if (this.kind === "Bat" && this._target && this.GetComponent("HealthComponent").IsAlive()) {
@@ -722,6 +774,7 @@ class NPCController extends npc_entity.NPCController {
     if (this._stateMachine._currentState?.Name === "death") return;
     this._stateMachine.SetState("death");
     this._params.game.sound.play("death");
+    if (this._params.game.isCoopMonstersActive?.()) return;
     this._params.game.defeated++;
     document.getElementById("defeated").textContent = this._params.game.defeated;
     this._params.game.onMonsterDefeated?.(this._parent._position);
@@ -824,6 +877,19 @@ class EnemyAttackController extends entity.Component {
     const controller = this.GetComponent("NPCController");
     const player = this.game.player;
     this.updateSuperLabel(controller, health);
+    if (this.game.isCoopMonstersActive?.()) {
+      if (this.remaining !== null) {
+        this.remaining -= dt;
+        this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
+        this.ring.material.color.setHex(this.remaining < 0.3 ? 0xff4c4c : 0xffb95e);
+        if (this.remaining <= 0) {
+          this.remaining = null;
+          this.ring.visible = false;
+          this.aimLine.visible = false;
+        }
+      }
+      return;
+    }
     if (this.game.traveling || !controller._stateMachine._currentState || !health.IsAlive() ||
         !player.GetComponent("HealthComponent").IsAlive()) { this.reset(); return; }
     const profile = controller.profile;
@@ -961,6 +1027,25 @@ class HealthComponent extends health_component.HealthComponent {
     }
     const before = this._health;
     this.deathGradeBatch = message.gradingBatch;
+    if (!this._params.updateUI && game?.isCoopMonstersActive?.() && !message._fromServer &&
+        Number.isInteger(this._parent?._mpMonsterId)) {
+      const dmg = Math.max(1, Math.round(message.value));
+      game.multiplayer.sendMonsterHit({
+        mapId: game.map.id,
+        monsterId: this._parent._mpMonsterId,
+        damage: dmg,
+        kind: game._mpHitKind || (message.gradingBatch ? "magic" : "melee"),
+        slow: message._mpSlow || 0,
+        push: message._mpPush || 0,
+        fromX: message._mpFromX ?? game.player?._position?.x ?? 0,
+        fromZ: message._mpFromZ ?? game.player?._position?.z ?? 0,
+      });
+      this._health = Math.max(1, this._health - dmg);
+      game.sound.play("hit");
+      game.feedback.show(position, String(dmg), "#ffe0a0");
+      game.feedback.flash(this.GetComponent("NPCController")?._target);
+      return;
+    }
     super._OnDamage(message);
     if (this._health < before) {
       game.sound.play(this._params.updateUI ? "hurt" : "hit");
@@ -1325,6 +1410,8 @@ class Game {
       },
     });
     this.bindUI();
+    this.initMultiplayer?.();
+    this.setupMultiplayerUI?.();
     this.refreshVoiceWallet();
   }
 
@@ -1685,6 +1772,14 @@ class Game {
         else this.magicEffects.spawnAvatarFormation(origin, forward);
       }
       const healNotice = !combined && spell === "shockwave" ? "HP recovered. " : "";
+      this.multiplayer?.sendMagic?.({
+        spells: ids,
+        comboId: combo?.id || null,
+        rumbling,
+        x: origin.x,
+        z: origin.z,
+        yaw: Math.atan2(forward.x, forward.z),
+      });
       this.magicStatus(`${chineseName} cast! ${healNotice}${free ? "Infinitive Magic Mode - no MP spent." : `Spent ${cost} MP.`}`);
       const title = document.getElementById("cloud-art-title");
       if (title) {
@@ -1730,13 +1825,32 @@ class Game {
       canWalk: (x, z) => this.world.canWalk(x, z),
       clear: (from, to) => clearShot(from, to, (x, z) => this.world.canWalk(x, z)),
       waveClear: (from, to) => isMagicWaveClear(this.map, from, to),
-      damage: (target, value, gradingBatch) => target.actor.Broadcast({ topic: "health.damage", value, attacker: this.player, gradingBatch }),
-      defeat: (target, gradingBatch) => target.actor.Broadcast({ topic: "health.damage",
-        value: target.actor.GetComponent("HealthComponent")._health, attacker: this.player, gradingBatch }),
+      damage: (target, value, gradingBatch) => {
+        this._mpHitKind = "magic";
+        try {
+          return target.actor.Broadcast({ topic: "health.damage", value, attacker: this.player, gradingBatch });
+        } finally {
+          this._mpHitKind = null;
+        }
+      },
+      defeat: (target, gradingBatch) => {
+        this._mpHitKind = "ultimate";
+        try {
+          return target.actor.Broadcast({
+            topic: "health.damage",
+            value: target.actor.GetComponent("HealthComponent")._health,
+            attacker: this.player,
+            gradingBatch,
+          });
+        } finally {
+          this._mpHitKind = null;
+        }
+      },
       slow: (target, duration) => {
         target.actor.GetComponent("NPCController").magicSlow = duration;
       },
       push: (target, from, distance) => {
+        if (this.isCoopMonstersActive?.()) return;
         const dx = target.x - from.x, dz = target.z - from.z, length = Math.hypot(dx, dz) || 1;
         const position = target.actor._position.clone();
         for (let step = 0; step < Math.ceil(distance / 0.4); step++) {
@@ -2039,6 +2153,7 @@ class Game {
     if (key) {
       this.syncServerGuideStatus?.();
     }
+    this.updateMultiplayerConnection?.();
     if (changed && this.map.id === "village" && this.boss?.GetComponent("NPCController")._stateMachine._currentState &&
         !this.boss.GetComponent("HealthComponent").IsAlive()) this.respawnEnemy(this.boss, BOSS);
   }
@@ -2864,6 +2979,9 @@ class Game {
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.04;
     this.scene.add(this.sun, this.sun.target);
+    if (typeof RemotePlayerManager === "function") {
+      this.remotePlayers = new RemotePlayerManager(this.scene);
+    }
     this.applyQuality();
     window.addEventListener("resize", () => this.resize());
     this.resize();
@@ -2996,6 +3114,7 @@ class Game {
       monster.AddComponent(new EnemyAttackController(this, boss));
       this.scene.add(monster.GetComponent("EnemyAttackController").ring);
       monster.SetPosition(new THREE.Vector3(x, 0, z));
+      monster._mpMonsterId = index;
       this.manager.Add(monster);
       this.enemies.push(monster);
       if (boss) this.boss = monster;
@@ -3184,6 +3303,7 @@ class Game {
       const active = Boolean(position);
       const npc = actor.GetComponent("NPCController");
       npc._params.world = world;
+      npc._mpServerState = null;
       if (active) npc.setMonster(index === MAPS.village.enemies.length ? "Cyclops" : monsterFor(id, index),
         id !== "village" && index === map.enemies.length - 1);
       npc._target.visible = active;
@@ -3193,6 +3313,8 @@ class Game {
       register(actor, active, position);
       if (active) this.respawnEnemy(actor, { x: position[0], z: position[1] });
     });
+    this.remotePlayers?.clear?.();
+    this.multiplayer?.sendMapChange?.(id, arrival[0], arrival[1]);
     cleanupExpiredEffects(this.manager, true);
     const effects = this.manager.Get("level-up-spawner").GetComponent("LevelUpComponentSpawner");
     effects._params.scene = root;
@@ -5350,6 +5472,7 @@ class Game {
           result.allCompleted ? `🏆 All Tasks Complete!` : `✅ Mission Passed: ${questLabel}`,
           rewardSummary || passMessage,
         );
+        this.multiplayer?.sendMissionPass?.(questLabel);
         if (typeof document !== "undefined" && document.hidden) {
           this._pendingTabOutcome = this.lastGradeOutcome;
         }
@@ -5635,8 +5758,14 @@ class Game {
   }
 
   drawMap() {
-    drawMinimap(document.getElementById("map").getContext("2d"),
-      this.map, this.markers, this.player._position, null);
+    drawMinimap(
+      document.getElementById("map").getContext("2d"),
+      this.map,
+      this.markers,
+      this.player._position,
+      null,
+      this.remotePlayers?.getMinimapPositions?.() || [],
+    );
   }
 
   warmOfflineMapAssets() {
@@ -5717,7 +5846,12 @@ class Game {
     }
     this.sound.step(Math.hypot(this.player._position.x - beforeX, this.player._position.z - beforeZ),
       controller._stateMachine._currentState?.Name === "run");
-    this.respawns.update(dt, monster => this.respawnEnemy(monster));
+    this.remotePlayers?.update?.(dt);
+    const localMpState = this.getMultiplayerLocalState?.();
+    if (localMpState) this.multiplayer?.sendState?.(localMpState);
+    if (!this.isCoopMonstersActive?.()) {
+      this.respawns.update(dt, monster => this.respawnEnemy(monster));
+    }
     if (this.traveling || this.progressChanging || !this.player.GetComponent("HealthComponent").IsAlive() ||
         isSafePosition(this.map, this.player._position.x, this.player._position.z)) this.spikes.clear();
     else this.spikes.update(dt, {
@@ -5845,6 +5979,396 @@ class Game {
     document.getElementById("loading-message").textContent = error.message;
     document.getElementById("loading-actions").hidden = false;
     document.getElementById("graphics-help").hidden = !(error instanceof WebGLUnavailableError);
+  }
+
+  isCoopMonstersActive() {
+    return Boolean(this.multiplayer?.isCoopActive?.());
+  }
+
+  getMultiplayerLocalState() {
+    if (!this.player) return null;
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+    const yaw = Math.atan2(forward.x, forward.z);
+    const controller = this.player.GetComponent?.("BasicCharacterController");
+    const health = this.player.GetComponent?.("HealthComponent");
+    const state = this.dodge?.active ? "dodge" :
+      this.guard?.active ? "block" :
+      (controller?._stateMachine?._currentState?.Name || "idle");
+    return {
+      mapId: this.map?.id || "village",
+      x: this.player._position?.x || 0,
+      z: this.player._position?.z || 0,
+      yaw,
+      hero: this.hero || "daodun",
+      weapon: this.weapon || "Sword",
+      shield: this.shield || "Shield_Round",
+      finish: this.progress?.data?.finish || "plain",
+      state,
+      hp: Math.ceil(health?._health ?? 100),
+      maxHp: Math.ceil(health?._maxHealth ?? 100),
+    };
+  }
+
+  initMultiplayer() {
+    const mpAllowed = typeof multiplayerEnabled !== "undefined" && multiplayerEnabled === true;
+    const inExam = typeof examMode !== "undefined" && examMode === true;
+    if (!mpAllowed || inExam || typeof MultiplayerClient !== "function") {
+      this.multiplayer = null;
+      return;
+    }
+    this.multiplayer = new MultiplayerClient({
+      baseUrl: typeof baseUrl !== "undefined" ? baseUrl : "",
+      enabled: true,
+      examMode: false,
+      callbacks: {
+        getLocalState: () => this.getMultiplayerLocalState(),
+        onStatus: msg => {
+          const stEl = document.getElementById("mp-dialog-status");
+          if (stEl) stEl.textContent = msg;
+          this.refreshMultiplayerUI();
+        },
+        onConnectionChange: (connected, info) => {
+          if (!connected) {
+            this.remotePlayers?.clear?.();
+            for (const actor of this.enemies || []) {
+              const npc = actor.GetComponent?.("NPCController");
+              if (npc) npc._mpServerState = null;
+            }
+          } else if (info?.roomId) {
+            this.showCoopToast(`Joined Co-op room "${info.roomId}" (${(info.players || []).length} online).`);
+          }
+          this.refreshMultiplayerUI();
+        },
+        onWelcome: msg => this.applyCoopSnapshot(msg),
+        onMapSync: msg => this.applyCoopSnapshot(msg),
+        onSnapshot: msg => this.applyCoopSnapshot(msg),
+        onPlayerJoin: player => {
+          if (player?.id && player.id !== this.multiplayer?.playerId) {
+            this.remotePlayers?.addOrUpdatePlayer?.(player, this.multiplayer?.playerId);
+            this.showCoopToast(`${player.name || "A classmate"} entered ${this.map?.name || "the map"}.`);
+          }
+          this.refreshMultiplayerUI();
+        },
+        onPlayerLeave: msg => {
+          if (msg?.playerId) {
+            this.remotePlayers?.removePlayer?.(msg.playerId);
+          }
+          this.refreshMultiplayerUI();
+        },
+        onPlayerAttack: msg => {
+          if (msg?.playerId && msg.playerId !== this.multiplayer?.playerId) {
+            this.remotePlayers?.triggerAttack?.(msg.playerId, msg.yaw);
+          }
+        },
+        onPlayerMagic: msg => {
+          if (msg?.playerId && msg.playerId !== this.multiplayer?.playerId) {
+            this.remotePlayers?.triggerMagic?.(msg);
+          }
+        },
+        onPlayerEmote: msg => {
+          if (!msg?.playerId) return;
+          this.remotePlayers?.triggerEmote?.(msg.playerId, msg.emote);
+          if (msg.playerId !== this.multiplayer?.playerId) {
+            const label = (typeof MP_EMOTES !== "undefined" && MP_EMOTES?.[msg.emote]?.text) || msg.emote;
+            this.showCoopToast(`${msg.playerName || "Classmate"}: ${label}`);
+          }
+        },
+        onMissionPass: msg => {
+          if (msg?.playerName) {
+            this.showCoopToast(`${msg.playerName} passed ${msg.taskTitle || "an AWS mission"}!`, "mission");
+          }
+        },
+        onMonsterDamaged: evt => this.onCoopMonsterDamaged(evt),
+        onMonsterKilled: evt => this.onCoopMonsterKilled(evt),
+        onMonsterAttack: evt => this.onCoopMonsterAttack(evt),
+        onMonsterRespawn: evt => this.onCoopMonsterRespawn(evt),
+      },
+    });
+  }
+
+  updateMultiplayerConnection() {
+    if (!this.multiplayer) return;
+    const key = (typeof localStorage !== "undefined" ? localStorage.getItem("api_key") : "")?.trim();
+    if (!key || !this.multiplayer.isPreferenceEnabled()) {
+      if (this.multiplayer.welcomed || this.multiplayer.connecting) {
+        this.multiplayer.disconnect();
+      }
+      this.refreshMultiplayerUI();
+      return;
+    }
+    if (!this.multiplayer.welcomed && !this.multiplayer.connecting) {
+      this.multiplayer.connect(this.getMultiplayerLocalState() || {}).catch(() => {});
+    }
+    this.refreshMultiplayerUI();
+  }
+
+  setupMultiplayerUI() {
+    const mpBtn = document.getElementById("mp-button");
+    const mpDialog = document.getElementById("mp-dialog");
+    const mpForm = document.getElementById("mp-form");
+    const mpClose = document.getElementById("mp-close");
+    const mpCloseX = document.getElementById("mp-close-x");
+    const mpEmotes = document.getElementById("mp-emotes");
+    if (!this.multiplayer) {
+      if (mpBtn) mpBtn.hidden = true;
+      if (mpEmotes) mpEmotes.hidden = true;
+      return;
+    }
+    if (mpBtn) {
+      mpBtn.hidden = false;
+      mpBtn.onclick = () => this.openMultiplayerDialog();
+    }
+    const closeMp = () => {
+      mpDialog?.close?.();
+      this.renderer?.domElement?.focus?.();
+    };
+    if (mpClose) mpClose.onclick = closeMp;
+    if (mpCloseX) mpCloseX.onclick = closeMp;
+    if (mpDialog) mpDialog.addEventListener?.("close", () => this.renderer?.domElement?.focus?.());
+    if (mpForm) mpForm.onsubmit = event => this.submitMultiplayerDialog(event);
+    for (const btn of document.querySelectorAll?.("#mp-emotes [data-mp-emote]") || []) {
+      btn.onclick = () => {
+        const emote = btn.dataset.mpEmote;
+        this.multiplayer?.sendEmote?.(emote);
+        this.renderer?.domElement?.focus?.();
+      };
+    }
+    this.refreshMultiplayerUI();
+  }
+
+  refreshMultiplayerUI() {
+    const mpBtn = document.getElementById("mp-button");
+    const mpEmotes = document.getElementById("mp-emotes");
+    const mpStatus = document.getElementById("mp-dialog-status");
+    const mpRoster = document.getElementById("mp-roster");
+    if (!this.multiplayer) {
+      if (mpBtn) mpBtn.hidden = true;
+      if (mpEmotes) mpEmotes.hidden = true;
+      return;
+    }
+    const active = this.multiplayer.isCoopActive();
+    const connecting = Boolean(this.multiplayer.connecting);
+    const count = active ? this.multiplayer.onlinePlayers.size : 0;
+    if (mpBtn) {
+      mpBtn.hidden = false;
+      mpBtn.classList?.toggle?.("is-connected", active);
+      mpBtn.classList?.toggle?.("is-connecting", connecting && !active);
+      mpBtn.textContent = active
+        ? `Co-op: ${count} Online`
+        : connecting
+          ? "Co-op: Joining..."
+          : this.multiplayer.isPreferenceEnabled()
+            ? "Co-op: Solo"
+            : "Co-op: Off";
+    }
+    if (mpEmotes) {
+      mpEmotes.hidden = !active;
+    }
+    if (mpStatus && active) {
+      mpStatus.textContent = `Connected to room "${this.multiplayer.roomId}" as ${this.multiplayer.displayName || "Warrior"}.`;
+    }
+    if (mpRoster) {
+      const items = [];
+      if (active) {
+        for (const peer of this.multiplayer.onlinePlayers.values()) {
+          const li = document.createElement("li");
+          const meTag = peer.id === this.multiplayer.playerId ? " (You)" : "";
+          li.textContent = `${peer.name || peer.id}${meTag} · ${peer.hero || "daodun"}`;
+          items.push(li);
+        }
+      }
+      if (!items.length) {
+        const li = document.createElement("li");
+        li.textContent = active ? "Exploring this map..." : "Not connected to Co-op room.";
+        items.push(li);
+      }
+      mpRoster.replaceChildren(...items);
+    }
+  }
+
+  openMultiplayerDialog() {
+    const dialog = document.getElementById("mp-dialog");
+    if (!dialog || !this.multiplayer) return;
+    const toggle = document.getElementById("mp-enabled-toggle");
+    const nameInput = document.getElementById("mp-display-name");
+    const roomInput = document.getElementById("mp-room-input");
+    if (toggle) toggle.checked = this.multiplayer.isPreferenceEnabled();
+    if (nameInput) nameInput.value = this.multiplayer.getDisplayName();
+    if (roomInput) roomInput.value = this.multiplayer.getRoomId();
+    this.refreshMultiplayerUI();
+    if (!dialog.open) dialog.showModal?.();
+  }
+
+  async submitMultiplayerDialog(event) {
+    event?.preventDefault?.();
+    if (!this.multiplayer) return false;
+    const toggle = document.getElementById("mp-enabled-toggle");
+    const nameInput = document.getElementById("mp-display-name");
+    const roomInput = document.getElementById("mp-room-input");
+    const enabled = Boolean(toggle?.checked);
+    this.multiplayer.setPreferenceEnabled(enabled);
+    if (nameInput) this.multiplayer.setDisplayName(nameInput.value);
+    if (roomInput) this.multiplayer.setRoomId(roomInput.value);
+    if (!enabled) {
+      this.multiplayer.disconnect();
+    } else {
+      this.multiplayer.disconnect();
+      this.multiplayer.connect(this.getMultiplayerLocalState() || {}).catch(() => {});
+    }
+    this.refreshMultiplayerUI();
+    document.getElementById("mp-dialog")?.close?.();
+    return true;
+  }
+
+  showCoopToast(text, tone = "info") {
+    if (!text) return;
+    // Defer visual toast clutter while blocking modal dialogs are open.
+    if (document.querySelector?.("dialog[open]")) return;
+    if (typeof document.ariaNotify === "function") {
+      try {
+        document.ariaNotify(text);
+      } catch {}
+    }
+    const container = document.getElementById("mp-toasts");
+    if (!container) return;
+    while (container.children.length >= 4) {
+      container.firstChild?.remove?.();
+    }
+    const toast = document.createElement("div");
+    toast.className = `mp-toast${tone === "mission" ? " is-mission" : ""}`;
+    toast.textContent = text;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = "0";
+      setTimeout(() => toast.remove?.(), 260);
+    }, 3600);
+  }
+
+  applyCoopSnapshot(snapshot) {
+    if (!snapshot || snapshot.mapId !== this.map?.id) return;
+    this.remotePlayers?.syncPlayers?.(snapshot.players || [], this.multiplayer?.playerId);
+    for (const m of snapshot.monsters || []) {
+      const actor = this.enemies?.[m.id];
+      const npc = actor?.GetComponent?.("NPCController");
+      if (npc) npc._mpServerState = m;
+      const health = actor?.GetComponent?.("HealthComponent");
+      if (health) {
+        if (Number.isFinite(Number(m.maxHp))) health._maxHealth = Math.max(1, m.maxHp);
+        health._health = m.alive ? Math.max(1, Number(m.hp) || 1) : 0;
+      }
+    }
+    if (document.getElementById("mp-dialog")?.open) {
+      this.refreshMultiplayerUI();
+    }
+  }
+
+  onCoopMonsterDamaged(evt) {
+    if (!evt || evt.mapId !== this.map?.id) return;
+    const actor = this.enemies?.[evt.monsterId];
+    if (!actor) return;
+    const npc = actor.GetComponent?.("NPCController");
+    const health = actor.GetComponent?.("HealthComponent");
+    if (npc) {
+      npc._mpServerState = { ...(npc._mpServerState || {}), hp: evt.hp, maxHp: evt.maxHp, alive: evt.hp > 0 };
+    }
+    if (health) {
+      if (Number.isFinite(Number(evt.maxHp))) health._maxHealth = Math.max(1, evt.maxHp);
+      if (evt.hp > 0) health._health = evt.hp;
+    }
+    if (evt.attackerId !== this.multiplayer?.playerId && npc?._target && this.feedback?.show) {
+      const pos = actor._position.clone().add(new THREE.Vector3(0, 7, 0));
+      this.feedback.show(pos, String(evt.damage), "#9cf2ff");
+      this.feedback.flash(npc._target);
+      this.sound?.play?.("hit");
+    }
+  }
+
+  onCoopMonsterKilled(evt) {
+    if (!evt || evt.mapId !== this.map?.id) return;
+    const actor = this.enemies?.[evt.monsterId];
+    const health = actor?.GetComponent?.("HealthComponent");
+    const npc = actor?.GetComponent?.("NPCController");
+    if (npc) {
+      npc._mpServerState = { ...(npc._mpServerState || {}), hp: 0, alive: false, state: "death" };
+    }
+    if (health) {
+      health._health = 0;
+    }
+    npc?._OnDeath?.();
+
+    const localId = this.multiplayer?.playerId;
+    const contributors = Array.isArray(evt.contributors) ? evt.contributors : [];
+    if (localId && contributors.includes(localId)) {
+      this.defeated++;
+      const defEl = document.getElementById("defeated");
+      if (defEl) defEl.textContent = this.defeated;
+      const pos = actor?._position || new THREE.Vector3(evt.x || 0, 0, evt.z || 0);
+      if (contributors.length > 1 && this.feedback?.show) {
+        this.feedback.show(pos.clone().add(new THREE.Vector3(0, 9.2, 0)), "CO-OP KILL!", "#5cf2ff");
+      }
+      this.onMonsterDefeated?.(pos);
+      this.grade(health?.deathGradeBatch);
+      if (evt.boss) this.rewardBoss();
+    }
+  }
+
+  onCoopMonsterRespawn(evt) {
+    if (!evt || evt.mapId !== this.map?.id) return;
+    const actor = this.enemies?.[evt.monsterId];
+    if (!actor) return;
+    const npc = actor.GetComponent?.("NPCController");
+    if (npc) npc._mpServerState = null;
+    this.respawnEnemy(actor, { x: evt.x, z: evt.z });
+    const health = actor.GetComponent?.("HealthComponent");
+    if (health && Number.isFinite(Number(evt.maxHp))) {
+      health._maxHealth = health._params.maxHealth = health._params.health = evt.maxHp;
+      health._health = Number.isFinite(Number(evt.hp)) ? evt.hp : evt.maxHp;
+    }
+  }
+
+  onCoopMonsterAttack(evt) {
+    if (!evt || evt.mapId !== this.map?.id) return;
+    const actor = this.enemies?.[evt.monsterId];
+    if (!actor || actor._active === false) return;
+    const npc = actor.GetComponent?.("NPCController");
+    const enemyAttack = actor.GetComponent?.("EnemyAttackController");
+    const health = actor.GetComponent?.("HealthComponent");
+    if (!npc || !health?.IsAlive()) return;
+
+    const distToLocal = this.player ? actor._position.distanceTo(this.player._position) : Infinity;
+    const cue = { Yeti: "yeti", Cactus: "cactus", Bat: "bat" }[npc.kind];
+    if (cue && distToLocal < 42) this.sound?.play?.(cue, distToLocal);
+    npc._stateMachine?.SetState?.("attack");
+    if (enemyAttack?.ring) {
+      enemyAttack.remaining = 0.45;
+      enemyAttack.ring.position.set(actor._position.x, 0.12, actor._position.z);
+      enemyAttack.ring.visible = true;
+    }
+
+    if (evt.ranged && evt.origin && evt.aim) {
+      const origin = { x: evt.origin.x, z: evt.origin.z };
+      const fired = evt.elite && this.spikes?.fireFan
+        ? this.spikes.fireFan(origin, evt.aim, evt.damage, actor)
+        : this.spikes?.fire?.(origin, evt.aim, evt.damage, actor);
+      if (fired && distToLocal < 42) this.sound?.play?.("spike", distToLocal);
+      return;
+    }
+
+    if (evt.targetPlayerId && evt.targetPlayerId === this.multiplayer?.playerId &&
+        this.player?.GetComponent?.("HealthComponent")?.IsAlive?.() &&
+        !isSafePosition(this.map, this.player._position.x, this.player._position.z) &&
+        distToLocal <= (npc.profile?.reach || 5.5) + 2) {
+      const chill = Boolean(evt.elite && this.map?.id === "mountains");
+      if (chill) {
+        this.magicEffects?.spawn?.("ward", actor._position, { range: npc.profile.reach, duration: 0.6, color: npc.profile.color }, 1);
+      }
+      this.player.Broadcast({
+        topic: "health.damage",
+        value: Number(evt.damage) || npc.profile?.damage || 6,
+        attacker: actor,
+        chill,
+      });
+    }
   }
 }
 

@@ -1,0 +1,654 @@
+import {
+  BOSS,
+  CHESTS,
+  MAPS,
+  MONSTERS,
+  createScenery,
+  findMonsterSpawn,
+  isMapWalkable,
+  isSafePosition,
+  isWalkable,
+  monsterFor,
+  superMonsterProfile,
+} from "./game-data.mjs";
+
+export const MAP_IDS = Object.freeze(["village", "mountains", "desert", "dungeon"]);
+export const ALLOWED_HEROES = new Set(["daodun", "shiba", "husky", "fox", "robot", "knight"]);
+export const ALLOWED_FINISHES = new Set([
+  "plain",
+  "copper",
+  "verdant",
+  "solar",
+  "crystal",
+  "frostpeak",
+  "sunspire",
+  "vault",
+]);
+export const ALLOWED_STATES = new Set(["idle", "walk", "run", "attack", "death", "block", "dodge"]);
+export const ALLOWED_EMOTES = new Set(["wave", "gg", "help", "boss", "cheer"]);
+export const MAX_PLAYERS_PER_ROOM = 50;
+export const CONTRIBUTOR_WINDOW_MS = 30_000;
+export const ULTIMATE_COOLDOWN_MS = 50_000;
+export const ULTIMATE_WAVE_WINDOW_MS = 6_000;
+const HIT_COOLDOWN_MS = 80;
+const GEAR_NAME_RE = /^[A-Za-z0-9 _-]{1,28}$/;
+
+function round2(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function round3(value) {
+  return Math.round((Number(value) || 0) * 1000) / 1000;
+}
+
+function clampCoord(value, limit) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(-limit, Math.min(limit, num));
+}
+
+function normalizeGearName(value, fallback) {
+  const text = typeof value === "string" ? value.trim() : "";
+  return GEAR_NAME_RE.test(text) ? text : fallback;
+}
+
+export class CoopWorldSim {
+  constructor({ random = Math.random } = {}) {
+    this.random = random;
+    this.players = new Map();
+    this.maps = new Map();
+    const scenery = createScenery(71829);
+    this._villageTrees = Array.isArray(scenery?.trees) ? scenery.trees : [];
+    for (const mapId of MAP_IDS) {
+      this._initMapMonsters(mapId);
+    }
+  }
+
+  _initMapMonsters(mapId) {
+    const map = MAPS[mapId];
+    if (!map) return;
+    const monsters = [];
+    for (let index = 0; index < map.enemies.length; index += 1) {
+      const [x, z] = map.enemies[index];
+      const kind = monsterFor(mapId, index);
+      const elite = mapId !== "village" && index === map.enemies.length - 1;
+      const profile = elite ? superMonsterProfile(kind, mapId) : MONSTERS[kind];
+      monsters.push(this._createMonster({
+        id: index,
+        mapId,
+        kind,
+        boss: false,
+        elite,
+        profile,
+        x,
+        z,
+      }));
+    }
+    if (mapId === "village") {
+      const bossProfile = {
+        ...MONSTERS.Cyclops,
+        label: BOSS.name,
+        health: 480,
+        damage: 16,
+        scale: 0.084,
+        windup: 1.15,
+        cooldown: 1,
+      };
+      monsters.push(this._createMonster({
+        id: map.enemies.length,
+        mapId,
+        kind: "Cyclops",
+        boss: true,
+        elite: false,
+        profile: bossProfile,
+        x: BOSS.x,
+        z: BOSS.z,
+      }));
+    }
+    this.maps.set(mapId, monsters);
+  }
+
+  _createMonster({ id, mapId, kind, boss, elite, profile, x, z }) {
+    const speed = profile.ranged ? 0 : Math.max(3, Math.min(13, (profile.acceleration || 40) / 5));
+    return {
+      id,
+      mapId,
+      kind,
+      label: profile.label || kind,
+      boss: Boolean(boss),
+      elite: Boolean(elite),
+      ranged: Boolean(profile.ranged),
+      color: profile.color ?? null,
+      profile,
+      speed,
+      x,
+      z,
+      yaw: this.random() * Math.PI * 2,
+      state: "idle",
+      alive: true,
+      hp: profile.health,
+      maxHp: profile.health,
+      damage: profile.damage,
+      windupRemaining: 0,
+      cooldownRemaining: 0,
+      respawnRemaining: 0,
+      targetPlayerId: null,
+      aim: null,
+      slowRemaining: 0,
+      contributors: new Map(),
+    };
+  }
+
+  canWalk(mapId, x, z) {
+    const map = MAPS[mapId];
+    if (!map || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+    if (mapId === "village") {
+      return isWalkable(x, z, 1.5, this._villageTrees) &&
+        !CHESTS.some(chest => Math.hypot(x - chest.x, z - chest.z) < 2);
+    }
+    return isMapWalkable(map, x, z, 1.5);
+  }
+
+  isSafe(mapId, x, z) {
+    const map = MAPS[mapId];
+    if (!map) return true;
+    if (mapId === "village") {
+      return Math.abs(x) < 62 && Math.abs(z) < 50;
+    }
+    return isSafePosition(map, x, z);
+  }
+
+  hasClearShot(mapId, from, to) {
+    const distance = Math.hypot(to.x - from.x, to.z - from.z);
+    if (!Number.isFinite(distance)) return false;
+    const steps = Math.max(1, Math.min(50, Math.ceil(distance / 1.0)));
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      const x = from.x + (to.x - from.x) * t;
+      const z = from.z + (to.z - from.z) * t;
+      if (!this.canWalk(mapId, x, z)) return false;
+    }
+    return true;
+  }
+
+  addPlayer({ playerId, displayName, mapId = "village", nowMs = Date.now() }) {
+    if (!this.players.has(playerId) && this.players.size >= MAX_PLAYERS_PER_ROOM) {
+      return { ok: false, reason: "ROOM_FULL" };
+    }
+    const normalizedMap = MAP_IDS.includes(mapId) ? mapId : "village";
+    const spawn = MAPS[normalizedMap].spawn;
+    const player = {
+      id: playerId,
+      name: String(displayName || playerId).slice(0, 20),
+      mapId: normalizedMap,
+      hero: "daodun",
+      weapon: "Sword",
+      shield: "Shield_Round",
+      finish: "plain",
+      state: "idle",
+      x: spawn[0],
+      z: spawn[1],
+      yaw: Math.PI,
+      hp: 100,
+      maxHp: 100,
+      lastHitByMonster: new Map(),
+      lastUltimateStartMs: 0,
+      joinedAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+    this.players.set(playerId, player);
+    return { ok: true, player: this.serializePlayer(player) };
+  }
+
+  removePlayer(playerId) {
+    const existing = this.players.get(playerId);
+    if (!existing) return null;
+    this.players.delete(playerId);
+    return this.serializePlayer(existing);
+  }
+
+  updatePlayerState(playerId, msg, nowMs = Date.now()) {
+    const player = this.players.get(playerId);
+    if (!player) return null;
+    if (typeof msg.mapId === "string" && MAP_IDS.includes(msg.mapId) && msg.mapId !== player.mapId) {
+      return null;
+    }
+    const limit = MAPS[player.mapId]?.limit ?? 165;
+    if (msg.x !== undefined) player.x = clampCoord(msg.x, limit);
+    if (msg.z !== undefined) player.z = clampCoord(msg.z, limit);
+    if (Number.isFinite(Number(msg.yaw))) {
+      player.yaw = ((Number(msg.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    }
+    if (typeof msg.hero === "string" && ALLOWED_HEROES.has(msg.hero)) player.hero = msg.hero;
+    if (msg.weapon !== undefined) player.weapon = normalizeGearName(msg.weapon, player.weapon);
+    if (msg.shield !== undefined) player.shield = normalizeGearName(msg.shield, player.shield);
+    if (typeof msg.finish === "string" && ALLOWED_FINISHES.has(msg.finish)) player.finish = msg.finish;
+    if (typeof msg.state === "string" && ALLOWED_STATES.has(msg.state)) player.state = msg.state;
+    const maxHp = Number(msg.maxHp);
+    if (Number.isFinite(maxHp) && maxHp >= 1 && maxHp <= 1000) {
+      player.maxHp = Math.round(maxHp);
+    }
+    const hp = Number(msg.hp);
+    if (Number.isFinite(hp) && hp >= 0) {
+      player.hp = Math.min(player.maxHp, Math.round(hp));
+    }
+    player.updatedAtMs = nowMs;
+    return player;
+  }
+
+  changePlayerMap(playerId, mapId, position = null, nowMs = Date.now()) {
+    const player = this.players.get(playerId);
+    if (!player || !MAP_IDS.includes(mapId)) return null;
+    const prevMap = player.mapId;
+    const map = MAPS[mapId];
+    const [sx, sz] = map.spawn;
+    const nextX = Number.isFinite(Number(position?.x)) ? clampCoord(position.x, map.limit) : sx;
+    const nextZ = Number.isFinite(Number(position?.z)) ? clampCoord(position.z, map.limit) : sz;
+    player.mapId = mapId;
+    player.x = nextX;
+    player.z = nextZ;
+    player.state = "idle";
+    player.updatedAtMs = nowMs;
+    return { prevMap, nextMap: mapId, player: this.serializePlayer(player) };
+  }
+
+  getPlayersOnMap(mapId) {
+    const list = [];
+    for (const player of this.players.values()) {
+      if (player.mapId === mapId) list.push(this.serializePlayer(player));
+    }
+    return list;
+  }
+
+  serializePlayer(player) {
+    return {
+      id: player.id,
+      name: player.name,
+      mapId: player.mapId,
+      hero: player.hero,
+      weapon: player.weapon,
+      shield: player.shield,
+      finish: player.finish,
+      state: player.state,
+      x: round2(player.x),
+      z: round2(player.z),
+      yaw: round3(player.yaw),
+      hp: player.hp,
+      maxHp: player.maxHp,
+    };
+  }
+
+  serializeMonster(monster) {
+    return {
+      id: monster.id,
+      kind: monster.kind,
+      label: monster.label,
+      boss: monster.boss,
+      elite: monster.elite,
+      ranged: monster.ranged,
+      x: round2(monster.x),
+      z: round2(monster.z),
+      yaw: round3(monster.yaw),
+      hp: Math.max(0, Math.ceil(monster.hp)),
+      maxHp: Math.max(1, Math.ceil(monster.maxHp)),
+      alive: monster.alive,
+      state: monster.state,
+    };
+  }
+
+  getMapMonsters(mapId) {
+    const monsters = this.maps.get(mapId) || [];
+    return monsters.map(m => this.serializeMonster(m));
+  }
+
+  getMapSnapshot(mapId, nowMs = Date.now()) {
+    return {
+      type: "snapshot",
+      mapId,
+      ts: nowMs,
+      players: this.getPlayersOnMap(mapId),
+      monsters: this.getMapMonsters(mapId),
+    };
+  }
+
+  activeMapIds() {
+    const active = new Set();
+    for (const player of this.players.values()) {
+      active.add(player.mapId);
+    }
+    return [...active];
+  }
+
+  _pruneContributors(monster, nowMs) {
+    for (const [contributorId, ts] of monster.contributors.entries()) {
+      if (nowMs - ts > CONTRIBUTOR_WINDOW_MS || !this.players.has(contributorId)) {
+        monster.contributors.delete(contributorId);
+      }
+    }
+  }
+
+  applyMonsterHit(playerId, payload = {}, nowMs = Date.now()) {
+    const player = this.players.get(playerId);
+    if (!player || player.hp <= 0) {
+      return { ok: false, reason: "PLAYER_UNAVAILABLE" };
+    }
+    const mapId = typeof payload.mapId === "string" ? payload.mapId : player.mapId;
+    if (mapId !== player.mapId) {
+      return { ok: false, reason: "MAP_MISMATCH" };
+    }
+    const monsterId = Number(payload.monsterId);
+    const monsters = this.maps.get(player.mapId) || [];
+    const monster = Number.isInteger(monsterId) ? monsters[monsterId] : null;
+    if (!monster || !monster.alive) {
+      return { ok: false, reason: "MONSTER_DEAD_OR_MISSING" };
+    }
+    const kind = payload.kind === "ultimate" ? "ultimate" : payload.kind === "magic" ? "magic" : "melee";
+    const lastMonsterHitAt = player.lastHitByMonster.get(monster.id) || 0;
+    if (kind !== "ultimate" && nowMs - lastMonsterHitAt < HIT_COOLDOWN_MS) {
+      return { ok: false, reason: "RATE_LIMITED" };
+    }
+    const distance = Math.hypot(monster.x - player.x, monster.z - player.z);
+    const maxRange = kind === "melee" ? 16 : 140;
+    if (distance > maxRange) {
+      return { ok: false, reason: "OUT_OF_RANGE" };
+    }
+
+    let appliedDamage = Number(payload.damage);
+    if (kind === "ultimate") {
+      const sinceUltimate = nowMs - (player.lastUltimateStartMs || 0);
+      if (player.lastUltimateStartMs > 0 &&
+          sinceUltimate > ULTIMATE_WAVE_WINDOW_MS &&
+          sinceUltimate < ULTIMATE_COOLDOWN_MS) {
+        return { ok: false, reason: "ULTIMATE_COOLDOWN" };
+      }
+      if (player.lastUltimateStartMs === 0 || sinceUltimate >= ULTIMATE_COOLDOWN_MS) {
+        player.lastUltimateStartMs = nowMs;
+      }
+      appliedDamage = Math.max(1, Math.ceil(monster.hp));
+    } else {
+      if (!Number.isFinite(appliedDamage) || appliedDamage <= 0) {
+        return { ok: false, reason: "INVALID_DAMAGE" };
+      }
+      appliedDamage = Math.min(700, Math.max(1, Math.round(appliedDamage)));
+      player.lastHitByMonster.set(monster.id, nowMs);
+    }
+
+    this._pruneContributors(monster, nowMs);
+    monster.contributors.set(player.id, nowMs);
+
+    const slow = Number(payload.slow);
+    if (Number.isFinite(slow) && slow > 0) {
+      monster.slowRemaining = Math.max(monster.slowRemaining, Math.min(6, slow));
+    }
+    const pushDistance = Number(payload.push);
+    if (Number.isFinite(pushDistance) && pushDistance > 0 && !monster.ranged) {
+      const clampedPush = Math.min(12, pushDistance);
+      const fromX = Number.isFinite(Number(payload.fromX)) ? Number(payload.fromX) : player.x;
+      const fromZ = Number.isFinite(Number(payload.fromZ)) ? Number(payload.fromZ) : player.z;
+      const dx = monster.x - fromX;
+      const dz = monster.z - fromZ;
+      const len = Math.hypot(dx, dz) || 1;
+      let curX = monster.x;
+      let curZ = monster.z;
+      const steps = Math.max(1, Math.ceil(clampedPush / 0.5));
+      for (let i = 0; i < steps; i += 1) {
+        const nextX = curX + (dx / len) * 0.5;
+        const nextZ = curZ + (dz / len) * 0.5;
+        if (!this.canWalk(monster.mapId, nextX, nextZ) || this.isSafe(monster.mapId, nextX, nextZ)) break;
+        curX = nextX;
+        curZ = nextZ;
+      }
+      monster.x = curX;
+      monster.z = curZ;
+    }
+
+    monster.hp = Math.max(0, monster.hp - appliedDamage);
+    const damagedEvent = {
+      type: "monster_damaged",
+      mapId: monster.mapId,
+      monsterId: monster.id,
+      attackerId: player.id,
+      attackerName: player.name,
+      damage: appliedDamage,
+      hp: Math.ceil(monster.hp),
+      maxHp: Math.ceil(monster.maxHp),
+      x: round2(monster.x),
+      z: round2(monster.z),
+    };
+
+    if (monster.hp > 0) {
+      return { ok: true, damagedEvent, killedEvent: null };
+    }
+
+    monster.alive = false;
+    monster.hp = 0;
+    monster.state = "death";
+    monster.windupRemaining = 0;
+    monster.targetPlayerId = null;
+    monster.aim = null;
+    monster.slowRemaining = 0;
+    monster.respawnRemaining = monster.boss ? 30 : 8 + this.random() * 7;
+
+    this._pruneContributors(monster, nowMs);
+    const contributors = [...monster.contributors.keys()];
+    if (!contributors.includes(player.id)) contributors.push(player.id);
+    monster.contributors.clear();
+
+    const killedEvent = {
+      type: "monster_killed",
+      mapId: monster.mapId,
+      monsterId: monster.id,
+      kind: monster.kind,
+      label: monster.label,
+      boss: monster.boss,
+      elite: monster.elite,
+      killerId: player.id,
+      killerName: player.name,
+      contributors,
+      x: round2(monster.x),
+      z: round2(monster.z),
+    };
+    return { ok: true, damagedEvent, killedEvent };
+  }
+
+  _respawnMonster(monster, playersOnMap) {
+    const map = MAPS[monster.mapId];
+    if (!map) return false;
+    let position = null;
+    if (monster.boss && monster.mapId === "village") {
+      position = { x: BOSS.x, z: BOSS.z };
+    } else {
+      const monsters = this.maps.get(monster.mapId) || [];
+      const occupied = [
+        ...monsters.filter(other => other !== monster && other.alive).map(m => ({ x: m.x, z: m.z })),
+        ...playersOnMap.map(p => ({ x: p.x, z: p.z })),
+      ];
+      const anchor = playersOnMap[0] || { x: map.spawn[0], z: map.spawn[1] };
+      const extent = monster.mapId === "village" ? 145 : map.limit - 20;
+      position = findMonsterSpawn({
+        canWalk: (x, z) => this.canWalk(monster.mapId, x, z),
+        player: anchor,
+        occupied,
+        random: this.random,
+        extent,
+        isSafe: (x, z) => this.isSafe(monster.mapId, x, z),
+      });
+      if (!position) return false;
+    }
+
+    const scaleBoost = (monster.boss || monster.elite)
+      ? 1 + 0.25 * Math.min(6, Math.max(0, playersOnMap.length - 1))
+      : 1;
+    monster.maxHp = Math.round(monster.profile.health * scaleBoost);
+    monster.hp = monster.maxHp;
+    monster.damage = monster.profile.damage;
+    monster.alive = true;
+    monster.state = "idle";
+    monster.x = position.x;
+    monster.z = position.z;
+    monster.yaw = this.random() * Math.PI * 2;
+    monster.windupRemaining = 0;
+    monster.cooldownRemaining = 0;
+    monster.respawnRemaining = 0;
+    monster.targetPlayerId = null;
+    monster.aim = null;
+    monster.slowRemaining = 0;
+    monster.contributors.clear();
+    return true;
+  }
+
+  step(dt, nowMs = Date.now()) {
+    const clampedDt = Math.max(0, Math.min(0.5, Number(dt) || 0));
+    const attacks = [];
+    const respawns = [];
+    const playersByMap = new Map();
+    for (const player of this.players.values()) {
+      if (!playersByMap.has(player.mapId)) playersByMap.set(player.mapId, []);
+      playersByMap.get(player.mapId).push(player);
+    }
+
+    for (const [mapId, monsters] of this.maps.entries()) {
+      const mapPlayers = playersByMap.get(mapId) || [];
+      const activePlayers = mapPlayers.filter(p => p.hp > 0 && !this.isSafe(mapId, p.x, p.z));
+
+      for (const monster of monsters) {
+        if (!monster.alive) {
+          if (monster.respawnRemaining > 0) {
+            monster.respawnRemaining = Math.max(0, monster.respawnRemaining - clampedDt);
+          }
+          if (monster.respawnRemaining <= 0) {
+            if (this._respawnMonster(monster, mapPlayers)) {
+              respawns.push({
+                type: "monster_respawn",
+                mapId,
+                monsterId: monster.id,
+                x: round2(monster.x),
+                z: round2(monster.z),
+                hp: monster.hp,
+                maxHp: monster.maxHp,
+              });
+            } else {
+              monster.respawnRemaining = 1;
+            }
+          }
+          continue;
+        }
+
+        if (mapPlayers.length === 0) {
+          monster.state = "idle";
+          monster.windupRemaining = 0;
+          monster.targetPlayerId = null;
+          continue;
+        }
+
+        let effectiveDt = clampedDt;
+        if (monster.slowRemaining > 0) {
+          monster.slowRemaining = Math.max(0, monster.slowRemaining - clampedDt);
+          effectiveDt *= 0.4;
+        }
+        if (monster.cooldownRemaining > 0) {
+          monster.cooldownRemaining = Math.max(0, monster.cooldownRemaining - clampedDt);
+        }
+
+        let nearest = null;
+        let nearestDist = Infinity;
+        for (const p of activePlayers) {
+          if (monster.boss && Math.hypot(p.x - BOSS.x, p.z - BOSS.z) > 28) continue;
+          const d = Math.hypot(p.x - monster.x, p.z - monster.z);
+          if (d <= 36 && d < nearestDist) {
+            nearest = p;
+            nearestDist = d;
+          }
+        }
+
+        if (monster.windupRemaining > 0) {
+          monster.windupRemaining = Math.max(0, monster.windupRemaining - clampedDt);
+          monster.state = "attack";
+          if (monster.windupRemaining <= 0) {
+            const targetPlayer = this.players.get(monster.targetPlayerId);
+            const stillOnMap = targetPlayer && targetPlayer.mapId === mapId &&
+              targetPlayer.hp > 0 && !this.isSafe(mapId, targetPlayer.x, targetPlayer.z);
+            const distNow = stillOnMap
+              ? Math.hypot(targetPlayer.x - monster.x, targetPlayer.z - monster.z)
+              : Infinity;
+            const aim = monster.aim || (stillOnMap ? { x: targetPlayer.x, z: targetPlayer.z } : null);
+            const canHit = monster.ranged
+              ? Boolean(aim && stillOnMap)
+              : Boolean(stillOnMap && distNow <= monster.profile.reach + 1.5 &&
+                this.hasClearShot(mapId, monster, targetPlayer));
+            if (canHit && aim) {
+              attacks.push({
+                type: "monster_attack",
+                mapId,
+                monsterId: monster.id,
+                kind: monster.kind,
+                elite: monster.elite,
+                boss: monster.boss,
+                ranged: monster.ranged,
+                targetPlayerId: targetPlayer.id,
+                origin: { x: round2(monster.x), z: round2(monster.z) },
+                aim: { x: round2(aim.x), z: round2(aim.z) },
+                damage: monster.damage,
+                ts: nowMs,
+              });
+            }
+            monster.cooldownRemaining = monster.profile.cooldown;
+            monster.windupRemaining = 0;
+            monster.targetPlayerId = null;
+            monster.aim = null;
+            monster.state = "idle";
+          }
+          continue;
+        }
+
+        if (!nearest) {
+          monster.state = "idle";
+          continue;
+        }
+
+        const dx = nearest.x - monster.x;
+        const dz = nearest.z - monster.z;
+        monster.yaw = Math.atan2(dx, dz);
+
+        if (nearestDist <= monster.profile.range && monster.cooldownRemaining <= 0 &&
+            this.hasClearShot(mapId, monster, nearest)) {
+          monster.windupRemaining = monster.profile.windup;
+          monster.targetPlayerId = nearest.id;
+          monster.aim = { x: nearest.x, z: nearest.z };
+          monster.state = "attack";
+          continue;
+        }
+
+        if (monster.ranged || monster.speed <= 0 || nearestDist <= 3.0) {
+          monster.state = "idle";
+          continue;
+        }
+
+        const stepDist = Math.min(monster.speed * effectiveDt, Math.max(0, nearestDist - 2.4));
+        if (stepDist <= 0.01) {
+          monster.state = "idle";
+          continue;
+        }
+        const nx = (dx / nearestDist) * stepDist;
+        const nz = (dz / nearestDist) * stepDist;
+        const candX = monster.x + nx;
+        const candZ = monster.z + nz;
+        let moved = false;
+        if (this.canWalk(mapId, candX, candZ) && !this.isSafe(mapId, candX, candZ)) {
+          monster.x = candX;
+          monster.z = candZ;
+          moved = true;
+        } else if (this.canWalk(mapId, candX, monster.z) && !this.isSafe(mapId, candX, monster.z)) {
+          monster.x = candX;
+          moved = true;
+        } else if (this.canWalk(mapId, monster.x, candZ) && !this.isSafe(mapId, monster.x, candZ)) {
+          monster.z = candZ;
+          moved = true;
+        }
+        monster.state = moved ? "walk" : "idle";
+      }
+    }
+
+    return { attacks, respawns };
+  }
+}

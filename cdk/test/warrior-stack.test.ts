@@ -132,25 +132,31 @@ function verifyReferences(template: Template) {
   for (const id of edges.keys()) check(id, new Set());
 }
 
-function synth(exam: boolean, voice: boolean, deploySample = true) {
+function synth(exam: boolean, voice: boolean, deploySample = true, multiplayer = false) {
   const directory = mkdtempSync(join(tmpdir(), 'warrior-cdk-'));
   try {
-    for (const asset of [
+    const assetDirs = [
       'website', 'voice', 'voice-agent',
       'stateful-grader', 'stateful-grader-layer', 'stateful-sample-assets',
-    ]) {
+    ];
+    if (multiplayer) assetDirs.push('mp-room-server');
+    for (const asset of assetDirs) {
       mkdirSync(join(directory, asset));
       if (asset === 'stateful-sample-assets') {
         writeValidSampleZip(join(directory, asset, 'sample.zip'));
+      } else if (asset === 'mp-room-server') {
+        writeStoredZip(join(directory, asset, 'room-server.zip'), {
+          Dockerfile: 'FROM public.ecr.aws/docker/library/node:22-alpine\n',
+        });
       } else {
         writeFileSync(join(directory, asset, 'fixture.txt'), 'test asset');
       }
     }
-    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice, deploySample }));
+    writeFileSync(join(directory, 'manifest.json'), JSON.stringify({ exam, voice, multiplayer, deploySample }));
     const app = new App({ outdir: join(directory, 'out') });
     const stack = new WarriorStack(app, 'TestWarrior', {
       env: { account: '111111111111', region: 'us-east-1' },
-      examMode: exam, voiceEnabled: voice,
+      examMode: exam, voiceEnabled: voice, multiplayerEnabled: multiplayer,
       deploySampleRules: deploySample, assetRoot: directory,
     });
     const template = Template.fromStack(stack);
@@ -687,5 +693,97 @@ test('detaches StatefulGraderLayer from lightweight platform REST Lambdas and bu
     const fn = json.Resources[id];
     assert.ok(fn, `Missing resource ${id}`);
     assert.ok(Array.isArray(fn.Properties.Layers) && fn.Properties.Layers.length >= 1, `${id} must retain StatefulGraderLayer`);
+  }
+});
+
+test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boundary and rejects exam mode', () => {
+  const template = synth(false, true, true, true);
+  const json = template.toJSON();
+
+  template.resourceCountIs('AWS::Lambda::MicrovmImage', 1);
+  template.hasResourceProperties('AWS::Lambda::MicrovmImage', {
+    CpuConfigurations: [{ Architecture: 'ARM_64' }],
+    Resources: [{ MinimumMemoryInMiB: 1024 }],
+    Hooks: {
+      Port: 9000,
+      MicrovmImageHooks: { Ready: 'ENABLED', ReadyTimeoutInSeconds: 60 },
+      MicrovmHooks: {
+        Run: 'ENABLED',
+        RunTimeoutInSeconds: 15,
+        Suspend: 'ENABLED',
+        SuspendTimeoutInSeconds: 10,
+        Resume: 'ENABLED',
+        ResumeTimeoutInSeconds: 15,
+        Terminate: 'ENABLED',
+        TerminateTimeoutInSeconds: 10,
+      },
+    },
+  });
+
+  const roomTable = json.Resources.MultiplayerRoomTable;
+  assert.ok(roomTable, 'Missing MultiplayerRoomTable');
+  assert.equal(roomTable.Properties.TimeToLiveSpecification?.AttributeName, 'expiresAt');
+
+  const mpFn = json.Resources.MultiplayerControlFunction;
+  assert.ok(mpFn, 'Missing MultiplayerControlFunction');
+  assert.equal(mpFn.Properties.Runtime, 'python3.14');
+  assert.equal(mpFn.Properties.Handler, 'multiplayer_handler.app.lambda_handler');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_ENABLED, 'true');
+
+  // Verify API Gateway /mp/join (POST) and /mp/status (GET) with apiKeyRequired.
+  const routePath = (resourceId: { Ref?: string }): string => {
+    if (!resourceId?.Ref || !json.Resources[resourceId.Ref]) return '';
+    const res = json.Resources[resourceId.Ref].Properties;
+    return `${routePath(res.ParentId)}/${res.PathPart}`;
+  };
+  const mpMethods = Object.values(template.findResources('AWS::ApiGateway::Method'))
+    .map(m => m.Properties as { HttpMethod: string; ApiKeyRequired?: boolean; ResourceId: { Ref?: string } })
+    .filter(m => routePath(m.ResourceId).startsWith('/mp/') && m.HttpMethod !== 'OPTIONS');
+  assert.deepEqual(
+    mpMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${Boolean(m.ApiKeyRequired)}`).sort(),
+    ['GET:/mp/status:true', 'POST:/mp/join:true'],
+  );
+
+  // Verify IAM isolation for MultiplayerControlFunction and MultiplayerMicrovmExecRole.
+  const policies = Object.entries(template.findResources('AWS::IAM::Policy'));
+  const controlPolicyEntry = policies.find(([id]) => id.startsWith('MultiplayerControlFunction'));
+  assert.ok(controlPolicyEntry, 'Missing IAM policy for MultiplayerControlFunction');
+  const controlPolicyStr = JSON.stringify(controlPolicyEntry[1]);
+  assert.match(controlPolicyStr, /lambda:RunMicrovm/);
+  assert.match(controlPolicyStr, /lambda:CreateMicrovmAuthToken/);
+  assert.match(controlPolicyStr, /lambda:PassNetworkConnector/);
+  assert.match(controlPolicyStr, /iam:PassRole/);
+  assert.match(controlPolicyStr, /MultiplayerRoomTable/);
+  assert.match(controlPolicyStr, /ApiKeyLookupTable/);
+  assert.ok(!controlPolicyStr.includes('AwsAccountTable'), 'Control function must not access AwsAccountTable');
+  assert.ok(!controlPolicyStr.includes('PassedTestTable'), 'Control function must not access PassedTestTable');
+
+  const execPolicyEntry = policies.find(([id]) => id.startsWith('MultiplayerMicrovmExecRole'));
+  assert.ok(execPolicyEntry, 'Missing IAM policy for MultiplayerMicrovmExecRole');
+  const execPolicyStr = JSON.stringify(execPolicyEntry[1]);
+  assert.match(execPolicyStr, /logs:PutLogEvents/);
+  assert.ok(!execPolicyStr.includes('dynamodb:'), 'MicroVM exec role must not touch DynamoDB');
+  assert.ok(!execPolicyStr.includes('s3:'), 'MicroVM exec role must not touch S3');
+
+  for (const outName of ['MultiplayerRoomTableName', 'MultiplayerMicrovmImageArn', 'MultiplayerJoinEndpoint']) {
+    assert.ok(json.Outputs?.[outName], `Missing output ${outName}`);
+  }
+
+  // Reject multiplayer in exam mode.
+  const dir = mkdtempSync(join(tmpdir(), 'warrior-cdk-exam-mp-'));
+  try {
+    for (const asset of ['website', 'stateful-grader', 'stateful-grader-layer', 'mp-room-server']) {
+      mkdirSync(join(dir, asset));
+      writeFileSync(join(dir, asset, asset === 'mp-room-server' ? 'room-server.zip' : 'fixture.txt'), 'test');
+    }
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ exam: true, voice: false, multiplayer: true }));
+    assert.throws(
+      () => new WarriorStack(new App(), 'ExamMpReject', {
+        assetRoot: dir, examMode: true, voiceEnabled: false, multiplayerEnabled: true, deploySampleRules: false,
+      }),
+      /Multiplayer cannot be enabled in exam mode/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

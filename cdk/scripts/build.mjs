@@ -8,6 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const output = join(root, 'cdk/.build');
 const exam = process.argv.includes('--exam');
 const voice = process.argv.includes('--voice');
+const multiplayer = !exam && process.argv.includes('--multiplayer');
 const deploySample = !process.argv.includes('--no-sample');
 const sampleDirArg = process.argv.find(arg => arg.startsWith('--sample-dir='))?.slice('--sample-dir='.length);
 const sampleDirOverride = sampleDirArg || process.env.SAMPLE_RULES_DIR || '';
@@ -25,6 +26,7 @@ const constantLines = [
   "export const wsUrl = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;",
   `export const statefulGameId = '${deploySample ? 'sample' : 'game01'}';`,
   `export const examMode = ${exam};`,
+  `export const multiplayerEnabled = ${multiplayer};`,
 ].join('\n') + '\n';
 
 if (!exam) {
@@ -205,11 +207,58 @@ print(f"Packaged sample rule pack -> {sys.argv[3]}")
     throw new Error('Failed to build stateful sample asset zip: stateful-sample-assets/sample.zip');
   }
 }
+if (multiplayer) {
+  const mpSrc = join(output, 'mp-room-server-src');
+  const mpOutDir = join(output, 'mp-room-server');
+  const mpZipPath = join(mpOutDir, 'room-server.zip');
+  mkdirSync(mpSrc, { recursive: true });
+  mkdirSync(mpOutDir, { recursive: true });
+  for (const rel of [
+    'Dockerfile',
+    'package.json',
+    'package-lock.json',
+    'server.mjs',
+    'world-sim.mjs',
+    'auth.mjs',
+    'game-data.mjs',
+  ]) {
+    cpSync(join(root, 'src/MultiplayerServer', rel), join(mpSrc, rel));
+  }
+  const mpGameData = join(mpSrc, 'game-data');
+  mkdirSync(mpGameData, { recursive: true });
+  for (const file of ['layout.js', 'maps.js', 'monsters.js', 'spawning.js']) {
+    cpSync(join(root, 'web-game/v2', file), join(mpGameData, file));
+  }
+  run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], mpSrc);
+  run(pythonBin, [
+    '-c',
+    `import os, pathlib, sys, zipfile
+src = pathlib.Path(sys.argv[1]).resolve()
+out = pathlib.Path(sys.argv[2]).resolve()
+with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+    for root_dir, dirs, files in os.walk(src, followlinks=False):
+        dirs.sort()
+        files.sort()
+        for fname in files:
+            fpath = pathlib.Path(root_dir) / fname
+            if fpath.is_symlink():
+                continue
+            zf.write(fpath, arcname=fpath.relative_to(src).as_posix())
+print(f'Packaged MicroVM room server -> {out}')
+`,
+    mpSrc,
+    mpZipPath,
+  ]);
+  if (!existsSync(mpZipPath)) {
+    throw new Error('Failed to build MicroVM artifact zip: mp-room-server/room-server.zip');
+  }
+}
 writeFileSync(
   join(output, 'manifest.json'),
   JSON.stringify({
     exam,
     voice,
+    multiplayer,
     deploySample,
     ...(deploySample && sampleDirOverride ? { sampleSourceRoot: resolve(sampleDirOverride) } : {}),
   }),

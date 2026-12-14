@@ -568,3 +568,22 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 @media (prefers-reduced-motion: reduce) {
   .npc-bubble { transition: none; }
 }
+.mp-nav-pill { border-radius: 999px; font-size: 11px; font-weight: 700; padding: 6px 11px; white-space: nowrap; border-color: #74938b; background: #142c32cc; color: #cde8e4; }
+.mp-nav-pill.is-connected { border-color: #5cf2ff; background: rgba(14, 58, 68, 0.9); color: #d8fbff; box-shadow: 0 0 10px rgba(92, 242, 255, 0.28); }
+.mp-nav-pill.is-connecting { border-color: #ffd381; color: #ffe6ad; }
+.mp-emotes { left: 50%; bottom: 42px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 8px; border-radius: 999px; background: rgba(13, 30, 35, 0.88); border: 1px solid #5cf2ff55; backdrop-filter: blur(8px); }
+.mp-emotes button { padding: 3px 10px; font-size: 11px; border-radius: 999px; background: #18363e; border-color: #5cf2ff55; color: #e2fcff; }
+.mp-emotes button:hover:not(:disabled) { background: #23505c; border-color: #5cf2ff; }
+.mp-toasts { position: fixed; top: 98px; left: 50%; transform: translateX(-50%); z-index: 22; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: min(92vw, 420px); }
+.mp-toast { padding: 7px 14px; border-radius: 9px; border: 1px solid #5cf2ff88; background: rgba(12, 29, 36, 0.94); color: #ebfeff; font-size: 12.5px; font-weight: 600; text-align: center; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45); transition: opacity 0.25s ease; }
+.mp-toast.is-mission { border-color: #6ce39a; color: #d7fbe6; }
+@media (prefers-reduced-motion: reduce) {
+  .mp-toast { transition: none; }
+}
+.mp-dialog { width: min(460px, calc(100vw - 24px)); }
+.mp-toggle-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; cursor: pointer; font-size: 13px; color: #f4ebd4; }
+.mp-toggle-row input { width: auto; accent-color: #5cf2ff; }
+.mp-roster-box { margin-top: 14px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(92, 242, 255, 0.25); background: rgba(10, 24, 29, 0.72); }
+.mp-roster-list { margin: 8px 0 0; padding-left: 18px; max-height: 130px; overflow-y: auto; font-size: 12.5px; color: #d7eff2; }
+.mp-roster-list li { margin: 3px 0; }
+
