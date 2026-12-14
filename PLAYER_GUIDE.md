@@ -53,6 +53,29 @@ You can use keyboard/mouse shortcuts or click the interactive action chips in th
 
 ---
 
+## Playable Heroes (`HERO` Bar)
+
+Switch heroes live at any time from the left-side **`HERO`** selector (your selection persists locally in `localStorage` under `aws_warrior_hero_v2`). Every hero supports all 15 melee weapons, all 5 shields, and hero-aware Cloud Art clones & super magic:
+
+| Selector | Hero | Asset & License | Weapon / Shield Mount Notes |
+| --- | --- | --- | --- |
+| **`🔪 我的刀盾`** *(Default)* | Bread-loaf Doge-frog warrior (`web-game/v2/daodun-model.js`) | Original procedural Three.js (zero external license restrictions) | Automatically mounts a stainless-steel **Chef's Knife** when `Sword` (`1`) is equipped; holds all 14 other weapons & shields on `RightHand` / `LeftHand` |
+| **`🐕 柴犬`** | 3D Shiba Inu (`ShibaInu.glb`) | CC0 1.0 Public Domain (Quaternius) | Mouth-held weapons (`Head`) + flank-mounted shields (`Torso2`) |
+| **`🐺 哈士奇`** | Silver Husky (`Husky.glb`) | CC0 1.0 Public Domain (Quaternius) | Mouth-held weapons (`Head`) + flank-mounted shields (`Torso2`) |
+| **`🦊 靈狐`** | Crimson Fox (`Fox.glb`) | CC0 1.0 Public Domain (Quaternius) | Mouth-held weapons (`Head`) + flank-mounted shields (`Torso2`) |
+| **`🤖 機甲`** | Expressive Cloud Mecha (`RobotExpressive.glb`) | CC0 1.0 Public Domain (Quaternius) | Articulated `Palm2R` weapon grip + `Palm2L` outward-facing shield |
+| **`🛡️ 騎士`** | Cloud Knight (`castle_guard_01.fbx`) | Classic V2 RPG hero rig | `RightHandIndex1` weapon grip + `LeftHand` shield mount |
+
+| `🔪 我的刀盾` (Default) | `🐕 柴犬` (CC0 Quaternius) | `🐺 哈士奇` (CC0 Quaternius) |
+| :---: | :---: | :---: |
+| ![我的刀盾 hero wielding Chef's Knife and Heater Shield](docs/images/hero_daodun.jpg) | ![3D Shiba Inu hero with Sword and Shield](docs/images/hero_shiba.jpg) | ![Husky hero with Sword and Shield](docs/images/hero_husky.jpg) |
+| **`🦊 靈狐` (CC0 Quaternius)** | **`🤖 機甲` (CC0 Quaternius)** | **`🛡️ 騎士` (Cloud Knight)** |
+| ![Fox hero with Sword and Shield](docs/images/hero_fox.jpg) | ![Cloud Robot Mecha hero with Sword and Shield](docs/images/hero_robot.jpg) | ![Cloud Knight hero with Sword and Shield](docs/images/hero_knight.jpg) |
+
+- **Hero-Aware Magic & Super Magic**: Casting **`Auto Scaling Army`** spawns 5 animated shadow clones of your equipped hero, while **`EKS Susanoo Mecha`** (`3.8×` cyan spectral avatar), **`Global Deployment`** (four `6×` Cloud Avatars), and **`Hyperscale Rumbling`** (four `7.5×` Colossal Titans) dynamically clone your active hero, render attached non-skinned weapons/shields separately from skinned meshes, and align VFX armor/ribs/skulls proportionally around every hero height.
+
+---
+
 ## 3. Weapons, Shields & Timed Perfect Parry
 
 ### 15 Melee Weapon Styles
@@ -100,7 +123,7 @@ Combining **2, 3, or 4 Cloud Arts** in a single cast awakens a dedicated **Anime
 #### Tier 2 — 3-Art Grand Awakening Combos
 | Combo Keys | English / Chinese Banner | AWS Service Theme | Anime Reference & Combat Effect |
 |---|---|---|---|
-| **`3 + 4 + 5`** *(or `3+4+6` / `3+4+7`)* | **`EKS Susanoo Mecha`**<br>**須佐能乎・容器魔神** | Amazon EKS | *Naruto (Complete Body Susanoo `完成体・須佐能乎`)* — Manifests a **24-unit glowing cyan Susanoo colossus & ribcage** around the Warrior, cleaving **4 times** with twin 26-unit energy katanas across a **42-unit** radius (`4.2×` Power + knockback per cleave). |
+| **`3 + 4 + 5`** *(or `3+4+6` / `3+4+7`)* | **`EKS Susanoo Mecha`**<br>**須佐能乎・容器魔神** | Amazon EKS | *Naruto (Complete Body Susanoo `完成体・須佐能乎`)* — Manifests a **3.8× glowing cyan spectral clone of your active hero inside proportionally scaled Susanoo wireframe armor & hexagonal ribcage rings** around the Warrior, cleaving **4 times** with twin energy katanas across a **42-unit** radius (`4.2×` Power + knockback per cleave). |
 | **`3 + 5 + 6`** *(or `4 + 5 + 6`)* | **`Step Functions Malevolent Shrine`**<br>**伏魔御廚子・無伺服器斬界** | AWS Step Functions | *Jujutsu Kaisen (Malevolent Shrine `伏魔御廚子`)* — Summons a **16-unit dark-crimson Torii Shrine** and unleashes **8 rapid omnidirectional Cleave & Dismantle (`捌` & `解`) slash waves** across a **38-unit** radius over `4.5s` (`2.8×` Power + slow per wave). |
 | **`3 + 5 + 7`** *(or `4+5+7` / `3+6+7`)* | **`Lake Formation Planetary Devastation`**<br>**地爆天星・資料湖封印** | AWS Lake Formation | *Naruto (Chibaku Tensei `地爆天星`)* — Launches a **pitch-black gravity singularity** into the sky (`y = 24`) `22` units ahead that rips **18 massive earthen boulders** up from the ground into a floating planetoid, pulling enemies inward 3 times before an **`8.5×` Power** AoE crush. |
 | **`4 + 6 + 7`** *(or `5 + 6 + 7`)* | **`EBS Snapshot Time Rewind`**<br>**時空回溯・快照結界** | Amazon EBS Snapshots | *JoJo's Bizarre Adventure / Bleach (Santen Kesshun)* — Projects a **34-unit golden celestial clockwork astrolabe** with counter-rotating hands that heavily slows enemies (`2.5s`) and pulses **4 golden time-shockwaves** (`3.4×` Power each). |

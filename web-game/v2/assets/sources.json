@@ -6,12 +6,12 @@
   "source": "https://kenney.nl/assets/fantasy-town-kit",
   "download": "https://kenney.nl/media/pages/assets/fantasy-town-kit/efe948d309-1754222374/kenney_fantasy-town-kit_2.0.zip",
   "contents": "26 selected GLB models and their shared colormap; original License.txt included.",
-  "existingAssets": "Nature, weapons and all 16 animated monsters reuse the repository's Quaternius CC0 packs. Guide NPCs combine the existing girl/guard FBX characters with Quaternius CC0 GLB characters under quaternius/ (KnightCharacter.glb and RobotExpressive.glb; see quaternius/LICENSE.txt).",
+  "existingAssets": "Nature, weapons and all 16 animated monsters reuse the repository's Quaternius CC0 packs. The default player hero ('daodun', 我的刀盾) uses an original zero-license procedural Three.js model paired with a selectable roster of Quaternius CC0 heroes (ShibaInu.glb, Husky.glb, Fox.glb, RobotExpressive.glb, and KnightCharacter.glb; see quaternius/LICENSE.txt) plus the classic guard FBX.",
   "quaterniusCharacters": {
     "author": "Tomás Laulhé (Quaternius)",
     "license": "CC0-1.0",
     "source": "https://quaternius.com",
-    "contents": "KnightCharacter.glb (Single Knight Pack) and RobotExpressive.glb (Quaternius / Three.js r118); see quaternius/LICENSE.txt."
+    "contents": "ShibaInu.glb, Husky.glb, Fox.glb (Ultimate Animated Animal Pack via Poly Pizza), KnightCharacter.glb (Single Knight Pack), and RobotExpressive.glb (Quaternius / Three.js r118); see quaternius/LICENSE.txt."
   },
   "kenneyAudio": {
     "author": "Kenney",

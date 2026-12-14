@@ -42,7 +42,7 @@ export class MagicEffects {
     }
     const color = to?.color || ({ domain: SPELLS.frost.color, ward: SPELLS.storm.color,
       anchor: SPELLS.shockwave.color, recall: SPELLS.shockwave.color,
-      clone: SPELLS.fireball.color })[kind] || SPELLS.lightning.color;
+      clone: SPELLS.fireball.color, "susanoo-mecha": 0x38bdf8 })[kind] || SPELLS.lightning.color;
     const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7,
       side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
     const object = new THREE.Group(), radius = to?.range || 4;
@@ -60,7 +60,7 @@ export class MagicEffects {
       item.rotation.x = -Math.PI / 2;
       return item;
     };
-    let duration = to?.duration || (kind === "lightning" ? 1.2 : 0.8), mixer, model, attack, blade;
+    let duration = to?.duration || (kind === "lightning" ? 1.2 : 0.8), mixer, model, attack, blade, staticMaterial = null;
     const skins = [];
     if (kind === "release-boundary") {
       ring(radius);
@@ -164,69 +164,67 @@ export class MagicEffects {
     } else if (kind === "clone" || kind === "avatar" || kind === "titan") {
       const controller = this.character();
       if (!controller?._target) { material.dispose(); return; }
-      const cpu = this.cpuSkinning();
-      material.skinning = !cpu;
-      model = SkeletonUtils.clone(controller._target);
-      model.position.set(0, 0, 0);
-      model.rotation.set(0, Math.atan2(from.dx, from.dz), 0);
-      if (kind === "avatar" || kind === "titan") {
-        model.scale.multiplyScalar(kind === "titan" ? 7.5 : 6);
-        model.rotation.y = 0;
-        object.rotation.y = Math.atan2(from.dx, from.dz);
-      }
-      model.traverse(item => {
-        if (item.isMesh) {
-          if (cpu && item.isSkinnedMesh) {
-            const source = item.geometry;
-            item.geometry = source.clone();
-            item.frustumCulled = false;
-            skins.push({ mesh: item, source, geometry: item.geometry });
-          }
-          item.material = material;
-          item.castShadow = false;
-          item.receiveShadow = false;
-        }
-      });
+      const scaleMultiplier = kind === "titan" ? 7.5 : kind === "avatar" ? 6 : 1;
+      const cloned = this._cloneHeroModel(controller, material, { scaleMultiplier, clipKind: kind });
+      model = cloned.model;
+      mixer = cloned.mixer;
+      attack = cloned.attack;
+      staticMaterial = cloned.staticMaterial;
+      skins.push(...cloned.skins);
       object.add(model);
-      mixer = new THREE.AnimationMixer(model);
-      const runClip = kind === "avatar" ? controller._animations.idle?.clip :
-        kind === "titan" ? (controller._animations.walk?.clip || controller._animations.run?.clip || controller._animations.idle?.clip) :
-        controller._animations.run?.clip || controller._animations.walk?.clip;
-      const attackClip = controller._animations.attack?.clip;
-      if (runClip) mixer.clipAction(runClip).play();
-      if (attackClip && kind !== "titan") attack = mixer.clipAction(attackClip);
-      mixer.update(0);
-      model.updateMatrixWorld(true);
-      this.poseSkins(skins);
       duration = kind === "avatar" || kind === "titan" ? 6 : 3.2;
-      if (kind === "avatar") {
-        const armor = mesh(new THREE.BoxGeometry(15, 18, 9), 0, 22.5, 0);
-        armor.material = new THREE.MeshBasicMaterial({ color: SPELLS.storm.color, wireframe: true,
-          transparent: true, opacity: 0.4, depthWrite: false });
-        const core = mesh(new THREE.OctahedronGeometry(2.25), 0, 22.5, 4.8);
-        core.material = new THREE.MeshBasicMaterial({ color: SPELLS.frost.color, transparent: true,
-          opacity: 0.9, depthWrite: false });
-        blade = mesh(new THREE.BoxGeometry(0.9, 22.5, 2.1), 12, 21, 0);
-        blade.material = new THREE.MeshBasicMaterial({ color: 0xffb454, transparent: true,
-          opacity: 0.7, depthWrite: false });
-      } else if (kind === "titan") {
-        const ribs = mesh(new THREE.BoxGeometry(16, 22, 10), 0, 24, 0);
-        ribs.material = new THREE.MeshBasicMaterial({ color: 0xff4500, wireframe: true,
-          transparent: true, opacity: 0.55, depthWrite: false, fog: false, toneMapped: false });
-        const skull = mesh(new THREE.OctahedronGeometry(3.2), 0, 36, 3.8);
-        skull.material = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true,
-          opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
-        for (let i = 0; i < 3; i++) {
-          const steam = mesh(new THREE.SphereGeometry(4.2, 10, 8), (i - 1) * 5.5, 18 + i * 5, -2);
-          steam.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffedd5 : 0xfed7aa,
+      if (kind === "clone") {
+        model.rotation.set(0, Math.atan2(from.dx, from.dz), 0);
+      } else {
+        const bounds = this._measureHeroBounds(model, kind === "titan"
+          ? { minY: 0, maxY: 45, width: 16, height: 45, depth: 10, maxZ: 5 }
+          : { minY: 0, maxY: 36, width: 14, height: 36, depth: 8, maxZ: 4.5 });
+        object.rotation.y = Math.atan2(from.dx, from.dz);
+        const minH = kind === "titan" ? 12 : 10, minW = kind === "titan" ? 10 : 8, minD = kind === "titan" ? 8 : 6;
+        const h = Math.max(bounds.height, minH), w = Math.max(bounds.width, minW), d = Math.max(bounds.depth, minD);
+        const baseY = bounds.minY;
+        if (kind === "avatar") {
+          const armor = mesh(
+            new THREE.BoxGeometry(Math.max(w * 1.10, h * 0.42), Math.max(h * 0.56, 8), Math.max(d * 1.10, h * 0.25)),
+            0, baseY + h * 0.56, 0);
+          armor.material = new THREE.MeshBasicMaterial({ color: SPELLS.storm.color, wireframe: true,
+            transparent: true, opacity: 0.4, depthWrite: false });
+          const core = mesh(new THREE.OctahedronGeometry(Math.max(h * 0.062, 1.4)),
+            0, baseY + h * 0.56, Math.max(bounds.maxZ * 0.92, d * 0.55));
+          core.material = new THREE.MeshBasicMaterial({ color: SPELLS.frost.color, transparent: true,
+            opacity: 0.9, depthWrite: false });
+          blade = mesh(
+            new THREE.BoxGeometry(Math.max(h * 0.025, 0.65), Math.max(h * 0.62, 12), Math.max(h * 0.058, 1.5)),
+            Math.max(w * 0.58, h * 0.33), baseY + h * 0.54, 0);
+          blade.material = new THREE.MeshBasicMaterial({ color: 0xffb454, transparent: true,
+            opacity: 0.7, depthWrite: false });
+        } else if (kind === "titan") {
+          const ribs = mesh(
+            new THREE.BoxGeometry(Math.max(w * 1.10, h * 0.36), Math.max(h * 0.52, 10), Math.max(d * 1.10, h * 0.23)),
+            0, baseY + h * 0.53, 0);
+          ribs.material = new THREE.MeshBasicMaterial({ color: 0xff4500, wireframe: true,
             transparent: true, opacity: 0.55, depthWrite: false, fog: false, toneMapped: false });
-          steam.userData = { titanSteam: i + 1, baseY: 18 + i * 5 };
+          const skull = mesh(new THREE.OctahedronGeometry(Math.max(h * 0.072, 1.8)),
+            0, baseY + h * 0.80, Math.max(bounds.maxZ * 0.72, d * 0.42));
+          skull.material = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true,
+            opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
+          const steamRadius = Math.max(h * 0.092, 2.4);
+          const steamRise = Math.max(h * 0.22, 5);
+          for (let i = 0; i < 3; i++) {
+            const steamY = baseY + h * (0.40 + i * 0.11);
+            const steam = mesh(new THREE.SphereGeometry(steamRadius, 10, 8),
+              (i - 1) * Math.max(w * 0.30, 4.5), steamY, -Math.max(d * 0.25, 2));
+            steam.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffedd5 : 0xfed7aa,
+              transparent: true, opacity: 0.55, depthWrite: false, fog: false, toneMapped: false });
+            steam.userData = { titanSteam: i + 1, baseY: steamY, steamRise };
+          }
+          const ringOuter = Math.max(w * 0.52, 9.2);
+          const stompRing = mesh(new THREE.RingGeometry(ringOuter * 0.70, ringOuter, segments), 0, 0.35, 0);
+          stompRing.rotation.x = -Math.PI / 2;
+          stompRing.material = new THREE.MeshBasicMaterial({ color: 0xff5436, transparent: true,
+            opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+          stompRing.userData = { titanStep: true };
         }
-        const stompRing = mesh(new THREE.RingGeometry(6.5, 9.2, segments), 0, 0.35, 0);
-        stompRing.rotation.x = -Math.PI / 2;
-        stompRing.material = new THREE.MeshBasicMaterial({ color: 0xff5436, transparent: true,
-          opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-        stompRing.userData = { titanStep: true };
       }
     } else if (kind === "blade-barrage") {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
@@ -408,21 +406,59 @@ export class MagicEffects {
       }
     } else if (kind === "susanoo-mecha") {
       ring(radius);
-      const armor = mesh(new THREE.BoxGeometry(12, 22, 8), 0, 12, 0);
-      armor.material = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
-        transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
-      for (let i = 0; i < 4; i++) {
-        const rib = mesh(new THREE.RingGeometry(6.5 + i * 0.8, 7.6 + i * 0.8, 6), 0, 4 + i * 4, 0);
-        rib.rotation.x = Math.PI / 2;
-      }
-      const crest = mesh(new THREE.OctahedronGeometry(3.2), 0, 24, 2);
-      crest.material = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true,
-        opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
-      for (const side of [-1, 1]) {
-        const katana = mesh(new THREE.BoxGeometry(1.1, 1.1, 26), side * 8, 11, 6);
-        katana.material = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true,
-          opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
-        katana.userData = { susanooBlade: side };
+      const controller = this.character();
+      if (controller?._target && typeof SkeletonUtils?.clone === "function") {
+        material.opacity = 0.45;
+        const cloned = this._cloneHeroModel(controller, material, { scaleMultiplier: 3.8, clipKind: "susanoo" });
+        model = cloned.model;
+        mixer = cloned.mixer;
+        attack = cloned.attack;
+        staticMaterial = cloned.staticMaterial;
+        skins.push(...cloned.skins);
+        if (staticMaterial) staticMaterial.opacity = 0.45;
+        object.add(model);
+        const bounds = this._measureHeroBounds(model, { minY: 0, maxY: 22, width: 12, height: 22, depth: 8, maxZ: 4 });
+        const h = Math.max(bounds.height, 8), w = Math.max(bounds.width, 6), d = Math.max(bounds.depth, 5);
+        const baseY = bounds.minY;
+        const armorW = Math.max(w * 1.18, h * 0.46), armorH = Math.max(h * 0.72, 10), armorD = Math.max(d * 1.18, h * 0.30);
+        const armor = mesh(new THREE.BoxGeometry(armorW, armorH, armorD), 0, baseY + armorH * 0.55, 0);
+        armor.material = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
+          transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
+        for (let i = 0; i < 4; i++) {
+          const innerR = Math.max(w, d) * 0.52 + i * Math.max(w * 0.06, 0.6);
+          const rib = mesh(new THREE.RingGeometry(innerR, innerR + Math.max(w * 0.09, 0.9), 6), 0, baseY + h * (0.20 + i * 0.19), 0);
+          rib.rotation.x = Math.PI / 2;
+        }
+        const crest = mesh(new THREE.OctahedronGeometry(Math.max(h * 0.13, 1.8)),
+          0, baseY + h * 1.02, Math.max(bounds.maxZ * 0.55, 1.5));
+        crest.material = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true,
+          opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
+        const bladeLen = Math.max(h * 1.15, 18);
+        const bladeThick = Math.max(h * 0.048, 0.85);
+        for (const side of [-1, 1]) {
+          const katana = mesh(new THREE.BoxGeometry(bladeThick, bladeThick, bladeLen),
+            side * Math.max(w * 0.68, 6.5), baseY + h * 0.52, Math.max(d * 0.55, 4.5));
+          katana.material = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true,
+            opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
+          katana.userData = { susanooBlade: side };
+        }
+      } else {
+        const armor = mesh(new THREE.BoxGeometry(12, 22, 8), 0, 12, 0);
+        armor.material = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
+          transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
+        for (let i = 0; i < 4; i++) {
+          const rib = mesh(new THREE.RingGeometry(6.5 + i * 0.8, 7.6 + i * 0.8, 6), 0, 4 + i * 4, 0);
+          rib.rotation.x = Math.PI / 2;
+        }
+        const crest = mesh(new THREE.OctahedronGeometry(3.2), 0, 24, 2);
+        crest.material = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true,
+          opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
+        for (const side of [-1, 1]) {
+          const katana = mesh(new THREE.BoxGeometry(1.1, 1.1, 26), side * 8, 11, 6);
+          katana.material = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true,
+            opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
+          katana.userData = { susanooBlade: side };
+        }
       }
     } else if (kind === "malevolent-shrine") {
       for (const existing of this.active) {
@@ -595,12 +631,84 @@ export class MagicEffects {
     object.position.set(from.x, 0, from.z);
     if (this.active.length >= 40) this.remove(this.active[0]);
     this.scene.add(object);
-    this.active.push({ object, material, kind, from: { x: from.x, z: from.z },
+    this.active.push({ object, material, staticMaterial, kind, from: { x: from.x, z: from.z },
       to: to ? { x: to.x, z: to.z } : null, age: 0, duration, radius,
       reduced, level, mixer, model, attack, skins, ownedGeometries, blade, poseAge: 0, strikes: 0,
       source: ["anchor", "domain", "ward", "clone", "titan", "release-wave", "release-boundary",
         "blade-barrage", "singularity", "almighty-push", "omniscience", "edge-flash", "titan-meteor",
         "susanoo-mecha", "malevolent-shrine", "planetary-devastation", "time-rewind", "aurora-excalibur", "infinite-void"].includes(kind) ? from : null });
+  }
+  _cloneHeroModel(controller, material, { scaleMultiplier = 1, clipKind = "clone" } = {}) {
+    const model = SkeletonUtils.clone(controller._target);
+    let hasSkinned = false;
+    model.traverse(item => { if (item.isSkinnedMesh) hasSkinned = true; });
+    const cpu = this.cpuSkinning();
+    material.skinning = hasSkinned && !cpu;
+    const staticMaterial = (hasSkinned && !cpu) ? material.clone() : null;
+    if (staticMaterial) staticMaterial.skinning = false;
+    model.position.set(0, 0, 0);
+    model.rotation.set(0, 0, 0);
+    if (scaleMultiplier !== 1) model.scale.multiplyScalar(scaleMultiplier);
+    const skins = [];
+    model.traverse(item => {
+      if (item.isMesh) {
+        if (cpu && item.isSkinnedMesh) {
+          const source = item.geometry;
+          item.geometry = source.clone();
+          item.frustumCulled = false;
+          skins.push({ mesh: item, source, geometry: item.geometry });
+        }
+        item.material = (item.isSkinnedMesh || !staticMaterial) ? material : staticMaterial;
+        item.castShadow = false;
+        item.receiveShadow = false;
+      }
+    });
+    const mixer = new THREE.AnimationMixer(model);
+    const anims = controller._animations || {};
+    const runClip = clipKind === "avatar" ? anims.idle?.clip :
+      clipKind === "titan" ? (anims.walk?.clip || anims.run?.clip || anims.idle?.clip) :
+      clipKind === "susanoo" ? (anims.attack?.clip || anims.idle?.clip || anims.walk?.clip) :
+      (anims.run?.clip || anims.walk?.clip || anims.idle?.clip);
+    const attackClip = anims.attack?.clip;
+    if (runClip) mixer.clipAction(runClip).play();
+    const attack = (attackClip && clipKind !== "titan" && clipKind !== "susanoo") ? mixer.clipAction(attackClip) : null;
+    mixer.update(0);
+    model.updateMatrixWorld(true);
+    this.poseSkins(skins);
+    return { model, mixer, attack, skins, staticMaterial };
+  }
+  _measureHeroBounds(model, fallback) {
+    if (!THREE.Box3 || !THREE.Vector3) return fallback;
+    try {
+      const box = new THREE.Box3().setFromObject(model);
+      if (box.isEmpty()) return fallback;
+      const coords = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
+      if (!coords.every(Number.isFinite)) return fallback;
+      return {
+        minY: box.min.y,
+        maxY: box.max.y,
+        width: Math.max(box.max.x - box.min.x, 1),
+        height: Math.max(box.max.y - box.min.y, 1),
+        depth: Math.max(box.max.z - box.min.z, 1),
+        maxZ: box.max.z,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+  _stepModelAnimation(effect, dt) {
+    effect.mixer?.update(dt);
+    effect.poseAge += dt;
+    if (effect.skins.length && effect.poseAge >= 1 / 20) {
+      effect.model.updateMatrixWorld(true);
+      this.poseSkins(effect.skins);
+      effect.poseAge = 0;
+    }
+  }
+  clearCharacterModels() {
+    for (const effect of [...this.active]) {
+      if (effect.model) this.remove(effect);
+    }
   }
   poseSkins(skins) {
     if (!skins.length) return;
@@ -628,7 +736,8 @@ export class MagicEffects {
     effect.skins.forEach(skin => geometries.add(skin.geometry));
     effect.ownedGeometries.forEach(geometry => geometries.add(geometry));
     effect.mixer?.stopAllAction();
-    if (effect.model) effect.mixer.uncacheRoot(effect.model);
+    if (effect.model) effect.mixer?.uncacheRoot?.(effect.model);
+    if (effect.staticMaterial) materials.add(effect.staticMaterial);
     effect.object.traverse(item => {
       if (effect.model && item.skeleton?.boneTexture) item.skeleton.boneTexture.dispose();
       if (item.geometry && !effect.model) geometries.add(item.geometry);
@@ -644,7 +753,9 @@ export class MagicEffects {
       else effect.age += dt;
       if (effect.age >= effect.duration || effect.source?.done) { this.remove(effect); continue; }
       const t = effect.age / effect.duration;
-      effect.material.opacity = 0.7 * Math.min(1, (1 - t) * 4);
+      const baseOpacity = effect.kind === "susanoo-mecha" && effect.model ? 0.45 : 0.7;
+      effect.material.opacity = baseOpacity * Math.min(1, (1 - t) * 4);
+      if (effect.staticMaterial) effect.staticMaterial.opacity = effect.material.opacity;
       if (effect.kind === "release-wave") {
         effect.object.scale.setScalar(effect.source.radius);
         effect.material.opacity = 0.85 * Math.min(1, (effect.duration - effect.age) / 0.2);
@@ -687,7 +798,8 @@ export class MagicEffects {
             stomp * 1.6, (effect.source.originZ ?? effect.source.z) + effect.source.dz * dist);
           effect.object.children.forEach(item => {
             if (item.userData?.titanSteam) {
-              item.position.y = item.userData.baseY + ((effect.age * 8 + item.userData.titanSteam * 2) % 10);
+              const rise = item.userData.steamRise || 10;
+              item.position.y = item.userData.baseY + ((effect.age * rise * 0.8 + item.userData.titanSteam * (rise * 0.2)) % rise);
               item.scale?.setScalar?.(0.85 + Math.sin(effect.age * 6 + item.userData.titanSteam) * 0.25);
             } else if (item.userData?.titanStep) {
               item.position.y = 0.35 - stomp * 1.6;
@@ -708,13 +820,7 @@ export class MagicEffects {
         }
         if (effect.blade) effect.blade.rotation.z = effect.age < 0.7 ? -0.3 :
           Math.sin(Math.min(effect.age - 0.7, 4.8) / 1.6 * Math.PI * 2) * 1.1;
-        effect.mixer.update(dt);
-        effect.poseAge += dt;
-        if (effect.skins.length && effect.poseAge >= 1 / 20) {
-          effect.model.updateMatrixWorld(true);
-          this.poseSkins(effect.skins);
-          effect.poseAge = 0;
-        }
+        this._stepModelAnimation(effect, dt);
       } else if (["domain", "ward", "anchor"].includes(effect.kind)) {
         effect.object.scale.setScalar(Math.min(1, effect.age * 3));
         if (!effect.reduced) effect.object.rotation.y += dt * (effect.kind === "domain" ? 0.3 : 0.12);
@@ -814,10 +920,12 @@ export class MagicEffects {
       } else if (effect.kind === "susanoo-mecha") {
         const charTarget = this.character?.()?._target;
         if (charTarget?.position) effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
+        if (charTarget?.quaternion && effect.object.quaternion?.copy) effect.object.quaternion.copy(charTarget.quaternion);
         effect.object.children.forEach(item => {
           if (item.userData?.susanooBlade && item.rotation)
             item.rotation.y = Math.sin(effect.age * 7) * 1.4 * item.userData.susanooBlade;
         });
+        if (effect.model) this._stepModelAnimation(effect, dt);
       } else if (effect.kind === "malevolent-shrine") {
         effect.object.children.forEach(item => {
           if (item.userData?.shrineSlash !== undefined && item.rotation) {

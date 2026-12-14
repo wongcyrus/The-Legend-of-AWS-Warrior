@@ -2,6 +2,19 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-14] — 6 Playable Heroes ("我的刀盾" Default + CC0 Roster) & Hero-Aware Super Magic
+
+### Added & Fixed
+- **6 Playable Heroes (`web-game/v2/heroes.js`, `daodun-model.js`, `main.js`, `game-v2.html`, `style.css`)**:
+  - Made the original procedural **"我的刀盾"** (`daodun`, `SphereBufferGeometry`-based Doge-frog warrior with tucked ears, 3-toed webbed feet, Chef's Knife for `Sword`, and full 5-clip animation) the default V2 hero (`DEFAULT_HERO = "daodun"`, persisted client-side via `localStorage` `aws_warrior_hero_v2` without changing `game-save.js`).
+  - Added **5 selectable companions** in the live HUD `HERO` bar: Quaternius CC0 `🐕 柴犬` (`ShibaInu.glb`), `🐺 哈士奇` (`Husky.glb`), `🦊 靈狐` (`Fox.glb`), `🤖 機甲` (`RobotExpressive.glb`, sanitized `Palm2R`/`Palm2L` anchors + outward shield orientation), and classic `🛡️ 騎士` (`castle_guard_01.fbx`), documented in `web-game/v2/assets/quaternius/LICENSE.txt` and `web-game/v2/assets/sources.json`.
+  - Preserved `BasicCharacterControllerProxy._animations` object identity across live hero swaps, swapped `DaodunChefKnife` ↔ `Sword.fbx` cleanly, and synced `?v=20261214-daodun-hero-1` + `web-game/sw.js` (`aws-warrior-assets-v20261214-2`).
+- **Hero-Aware Shadow Clones & Super Magic (`web-game/v2/magic-effects.js`, `web-game/tests/heroes.test.mjs`)**:
+  - Extracted `_cloneHeroModel()`, `_measureHeroBounds()`, `_stepModelAnimation()`, and `clearCharacterModels()`.
+  - Fixed mixed skinned-body + non-skinned attached weapon/shield WebGL rendering by assigning `material` (`skinning: hasSkinned && !cpu`) to `SkinnedMesh`es and a synchronized `staticMaterial` (`skinning: false`, disposed once in `remove()`) to non-skinned child weapon/shield meshes.
+  - Scaled `Global Deployment` (`avatar` `6×`), `Hyperscale Rumbling` (`titan` `7.5×`), and upgraded `EKS Susanoo Mecha` (`3.8×` spectral hero clone) overlays proportionally to each hero's `Box3` bounds while clearing active character-model VFX in `_UnloadCharacterModel()` before hero disposal.
+  - Updated docs (`README.md`, `PLAYER_GUIDE.md`, `PART5`, `PART6`, `PART8`) and exported 11 headless Chrome WebGL captures (`docs/images/hero_*.jpg`). Verified **337 web-game Node tests**, **11 CDK tests**, and **Chrome WebGL (`0` exceptions / `0` console errors)**.
+
 ## [2026-12-12] — Two-Tier Challenge Mode (100%) vs. Detailed Guide (-50%), Check-Only Complexity Marks & Mandatory `challenge.md` Gate 2
 
 ### Added & Hardened

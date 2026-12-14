@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (12 December 2026).** Traditional cloud labs ask students to read a static PDF, click through five browser tabs, and stare at a plain-text pass/fail log. This post walks through **what it actually feels like to play real hands-on AWS missions inside [The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)**—from spawning into an offline-ready 3D open world and taking quests from 13 roaming NPC guides, to tackling **Challenge Mode (100% marks)** vs. an optional **Detailed Guide (-50% marks)** in your own Learner Lab account and slaying a monster to trigger automated Python grading.
+> **Scope (14 December 2026).** Traditional cloud labs ask students to read a static PDF, click through five browser tabs, and stare at a plain-text pass/fail log. This post walks through **what it actually feels like to play real hands-on AWS missions inside [The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)**—from choosing among **6 playable heroes** (defaulting to the iconic **"我的刀盾"** Warrior alongside 5 CC0/classic heroes) inside an offline-ready 3D open world and taking quests from 13 roaming NPC guides, to tackling **Challenge Mode (100% marks)** vs. an optional **Detailed Guide (-50% marks)** in your own Learner Lab account and slaying a monster to trigger automated Python grading.
 
 ![The Legend of AWS Warrior V2 — Playing Hands-On AWS Missions in a 3D Action RPG](../images/aws_warrior_v2_blog_part5_cover.jpg)
 
@@ -119,6 +119,39 @@ Once your AWS resources are ready, you don't click a gray "Submit Assignment" bu
 - **40 Bundled CC0 Kenney.nl Sound Effects**: Sword swings, axe cleaves, perfect parry clangs, combo awakenings, ultimate casts, distance-attenuated monster cues, `gradingStart` hums, `missionPass` chimes, and UI clicks all play from **40 local CC0 audio assets** (with hybrid Web Audio synth fallback).
 - **Zero-Stress Auto-Revive**: Picked a fight with the Frostpeak Titan right before grading and got flattened? No panic—your warrior automatically revives back in Cloudhaven Village with full HP after a brief recovery pause (or immediately via `Space` / **Revive in village**), keeping your active AWS mission and any background grading run safely intact.
 - **Background `GRADING...` & Desktop Notifications**: The moment a monster falls, the top-center **`GRADING...`** banner starts ticking while Python `pytest` checks your Account B resources—and if you switch tabs while it runs, an optional desktop notification pings you the instant your grade lands.
+
+#### 6 Playable Heroes ("我的刀盾" Default + 5 CC0 Heroes) & Hero-Aware Super Magic
+
+Players can switch live in the HUD **`HERO`** bar (persisted locally via `aws_warrior_hero_v2`, zero server save schema change, and zero restrictive asset licenses) across **6 distinct warriors**:
+
+| Hero Selector | Character | Model & License | Gear & Combat Mounts |
+| --- | --- | --- | --- |
+| **`🔪 我的刀盾`** *(Default)* | Bread-loaf Doge-frog warrior (`web-game/v2/daodun-model.js`) | **100% Original Procedural Three.js** | Automatically wields a procedural stainless-steel **Chef's Knife** when `Sword` is selected, plus all 15 weapons & 5 shields (`RightHand`/`LeftHand`) |
+| **`🐕 柴犬`** | Quaternius 3D Shiba Inu (`ShibaInu.glb`) | **CC0 1.0 Public Domain** (Quaternius) | Mouth-held weapons (`Head`) + side-mounted shields (`Torso2`) |
+| **`🐺 哈士奇`** | Quaternius Silver Husky (`Husky.glb`) | **CC0 1.0 Public Domain** (Quaternius) | Mouth-held weapons (`Head`) + flank-mounted shields (`Torso2`) |
+| **`🦊 靈狐`** | Quaternius Crimson Fox (`Fox.glb`) | **CC0 1.0 Public Domain** (Quaternius) | Mouth-held weapons (`Head`) + flank-mounted shields (`Torso2`) |
+| **`🤖 機甲`** | Expressive Cloud Mecha (`RobotExpressive.glb`) | **CC0 1.0 Public Domain** (Quaternius) | Articulated `Palm2R` weapon grip + `Palm2L` outward-facing shield |
+| **`🛡️ 騎士`** | Classic Cloud Knight (`castle_guard_01.fbx`) | Existing V2 RPG hero rig | `RightHandIndex1` weapon grip + `LeftHand` shield mount |
+
+| `🔪 我的刀盾` (Default) | `🐕 柴犬` (CC0 Quaternius) | `🐺 哈士奇` (CC0 Quaternius) |
+| :---: | :---: | :---: |
+| ![我的刀盾 hero wielding Chef's Knife and Heater Shield](../images/hero_daodun.jpg) | ![3D Shiba Inu hero with Sword and Shield](../images/hero_shiba.jpg) | ![Husky hero with Sword and Shield](../images/hero_husky.jpg) |
+| **`🦊 靈狐` (CC0 Quaternius)** | **`🤖 機甲` (CC0 Quaternius)** | **`🛡️ 騎士` (Cloud Knight)** |
+| ![Fox hero with Sword and Shield](../images/hero_fox.jpg) | ![Cloud Robot Mecha hero with Sword and Shield](../images/hero_robot.jpg) | ![Cloud Knight hero with Sword and Shield](../images/hero_knight.jpg) |
+
+Every **hero-dependent spell and super magic** dynamically clones, animates, and proportionally wraps whichever warrior you have equipped (`MagicEffects` in `web-game/v2/magic-effects.js`):
+
+- **Shadow Clones (`Auto Scaling Army`)**: Spawns 5 animated forward-charging clones of your active hero (`hasSkinned` gating + separate `skinning: false` `staticMaterial` for attached swords and shields on skinned heroes).
+- **Super Magic Ultimates (`Global Deployment` 6× Avatars & `Hyperscale Rumbling` 7.5× Colossal Titans)** and **`EKS Susanoo Mecha` (`3.8×` Spectral Avatar)**: Measure the cloned hero's `Box3` bounds so wireframe armor, chest cores, energy blades, Titan ribs/skulls/steam, and twin Susanoo katanas align cleanly around short heroes (`我的刀盾`) and tall knights alike—while clearing active hero-model VFX cleanly before live mid-cast hero swaps.
+
+| `影分身・彈性軍勢` (5× Clones) | `全域部署` (4× `6×` Avatars) |
+| :---: | :---: |
+| ![Five animated 我的刀盾 shadow clones charging forward](../images/hero_daodun_shadow_clones.jpg) | ![Global Deployment spawning four 6x Purple Cloud Avatars of 我的刀盾](../images/hero_daodun_avatar.jpg) |
+| **`地鳴・超大規模踏境` (`我的刀盾` 7.5× Titans)** | **`須佐能乎・容器魔神` (`3.8×` Spectral Mecha)** |
+| ![Hyperscale Rumbling spawning 7.5x Colossal Titans of 我的刀盾](../images/hero_daodun_rumbling.jpg) | ![EKS Susanoo Mecha wrapping 我的刀盾 inside a cyan spectral colossus](../images/hero_daodun_susanoo.jpg) |
+
+![Hyperscale Rumbling Colossal Titan 3D Shiba Inu wielding Sword and Heater Shield](../images/hero_shiba_rumbling.jpg)
+*Hero-aware Super Magic on skinned CC0 characters (`3D 柴犬`): separate `skinning: false` weapon/shield materials keep mounted gear sharp on 7.5× Colossal Titans alongside proportional Titan ribs and steam overlays.*
 
 ---
 

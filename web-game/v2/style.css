@@ -167,6 +167,8 @@ kbd { display: inline-block; padding: 1px 5px; margin-right: 4px; background: #2
 .slot-key { position: absolute; top: 1px; left: 3px; color: #ffe0a0; font-size: 8.5px; font-weight: 700; }
 .shield-bar { grid-template-columns: repeat(6, 1fr); margin-bottom: 4px; }
 .shield-bar button { height: 30px; }
+.hero-bar { grid-template-columns: repeat(3, 1fr); margin-bottom: 4px; }
+.hero-bar button { height: 26px; font-size: 10px; padding: 2px; font-weight: 600; color: #f6e7c6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #dodge-state, #explore-hint, #shield-state { font-size: 10.5px; margin: 4px 0; padding: 3px 7px; border-radius: 5px; background: #0e2024cc; border-left: 2.5px solid #ffb454; line-height: 1.35; }
 #explore-hint.is-clickable { cursor: pointer; text-decoration: underline dotted #ffd381aa; }
 #explore-hint.is-clickable:hover { background: #19353be6; color: #fff8e7; }

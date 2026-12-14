@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261212-g-proximity-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261212-g-proximity-1";
+} from "./account-api.js?v=20261214-daodun-hero-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -47,10 +47,11 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip } from "./heroes.js?v=20261214-daodun-hero-1";
 import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261212-g-proximity-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-1";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -61,9 +62,180 @@ import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionS
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
 import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat } from "./magic.js?v=20261122-fused-combos-1";
-import { MagicEffects } from "./magic-effects.js?v=20261030-anime-combos-6";
+import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-1";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
+  _DetachEquippedTargets() {
+    for (const name of ["EquipWeapon", "EquipShield"]) {
+      const equipped = this._parent?.GetComponent?.(name);
+      if (equipped?._target?.parent) equipped._target.parent.remove(equipped._target);
+    }
+  }
+
+  _UnloadCharacterModel() {
+    this._params?.game?.magicEffects?.clearCharacterModels?.();
+    this._DetachEquippedTargets();
+    if (this._mixer) {
+      this._mixer.stopAllAction?.();
+      if (this._target) this._mixer.uncacheRoot?.(this._target);
+      this._mixer = null;
+    }
+    if (this._target) {
+      this._target.parent?.remove(this._target);
+      this._target.traverse(object => {
+        if (!object.isMesh) return;
+        object.geometry?.dispose?.();
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          material?.dispose?.();
+        }
+      });
+      this._target = null;
+    }
+    this._bones = {};
+    if (this._animations) {
+      for (const key of Object.keys(this._animations)) delete this._animations[key];
+    } else {
+      this._animations = {};
+    }
+  }
+
+  _FinishCharacterLoad(model, profile, animations) {
+    const prevPos = this._target?.position?.clone?.() || this._parent?._position?.clone?.() || new THREE.Vector3();
+    const prevQuat = this._target?.quaternion?.clone?.() || this._parent?._rotation?.clone?.() || new THREE.Quaternion();
+    const currentStateName = this._stateMachine?._currentState?.Name || null;
+    this._UnloadCharacterModel();
+
+    this._target = model;
+    this._heroId = profile.id;
+    this._heroProfile = profile;
+    model.scale.setScalar(profile.scale);
+    model.position.set(prevPos.x, profile.yOffset || 0, prevPos.z);
+    model.quaternion.copy(prevQuat);
+    this._params.scene.add(model);
+
+    const bones = {};
+    const registerBone = bone => {
+      if (!bone) return;
+      if (bone.name) bones[bone.name] = bone;
+      if (bone.userData?.name) bones[bone.userData.name] = bone;
+    };
+    model.traverse(node => {
+      node.castShadow = true;
+      node.receiveShadow = true;
+      if (node.isBone) registerBone(node);
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+        if (material?.map) material.map.encoding = THREE.sRGBEncoding;
+      }
+      if (node.isSkinnedMesh && node.skeleton?.bones) {
+        for (const bone of node.skeleton.bones) registerBone(bone);
+      }
+    });
+    this._bones = bones;
+    this._mixer = animations.mixer;
+    if (!this._animations) this._animations = {};
+    for (const key of Object.keys(this._animations)) delete this._animations[key];
+    Object.assign(this._animations, animations.map);
+    if (this._stateMachine?._proxy) this._stateMachine._proxy._animations = this._animations;
+
+    this.Broadcast({
+      topic: "load.character",
+      model: this._target,
+      bones: this._bones,
+      hero: profile,
+    });
+
+    if (this._stateMachine?._currentState) {
+      this._stateMachine._currentState.Exit?.();
+      this._stateMachine._currentState = null;
+    }
+    const alive = this._parent?.GetComponent?.("HealthComponent")?.IsAlive?.() ?? true;
+    const nextState = !alive && this._animations.death ? "death" :
+      (currentStateName === "walk" || currentStateName === "run") && this._animations[currentStateName]
+        ? currentStateName : "idle";
+    this._stateMachine?.SetState?.(nextState);
+  }
+
+  _LoadModels(heroId) {
+    const profile = getHeroProfile(heroId || this._heroId || this._params?.hero || DEFAULT_HERO);
+    const revision = (this._heroRevision = (this._heroRevision || 0) + 1);
+    this._heroId = profile.id;
+    this._heroProfile = profile;
+
+    if (profile.format === "procedural") {
+      Promise.resolve().then(() => {
+        if (revision !== this._heroRevision) return;
+        const { model, clips } = profile.buildModel(THREE);
+        const mixer = new THREE.AnimationMixer(model);
+        const map = {};
+        for (const [key, patterns] of Object.entries(profile.clips || {})) {
+          const clip = selectAnimationClip(clips || [], patterns);
+          if (clip) map[key] = { clip, action: mixer.clipAction(clip) };
+        }
+        this._FinishCharacterLoad(model, profile, { mixer, map });
+      }).catch(err => {
+        console.error("[HeroLoader]", err);
+        if (revision !== this._heroRevision) return;
+        this._params?.game?.status?.(`Could not build ${profile.label} hero model.`);
+      });
+      return;
+    }
+
+    if (profile.format === "glb") {
+      const loader = new GLTFLoader();
+      loader.load(profile.model, gltf => {
+        if (revision !== this._heroRevision) return;
+        const model = gltf.scene || gltf;
+        const mixer = new THREE.AnimationMixer(model);
+        const clips = gltf.animations || [];
+        const map = {};
+        for (const [key, patterns] of Object.entries(profile.clips || {})) {
+          const clip = selectAnimationClip(clips, patterns);
+          if (clip) map[key] = { clip, action: mixer.clipAction(clip) };
+        }
+        this._FinishCharacterLoad(model, profile, { mixer, map });
+      }, undefined, err => {
+        console.error("[HeroLoader]", err);
+        if (revision !== this._heroRevision) return;
+        this._params?.game?.status?.("Could not load Shiba Inu hero model. Try selecting a hero again.");
+      });
+      return;
+    }
+
+    const loader = new FBXLoader();
+    loader.setPath(profile.path || "./resources/guard/");
+    const fbxName = profile.model.split("/").pop();
+    loader.load(fbxName, fbx => {
+      if (revision !== this._heroRevision) return;
+      const mixer = new THREE.AnimationMixer(fbx);
+      const map = {};
+      const manager = new THREE.LoadingManager();
+      manager.onLoad = () => {
+        if (revision !== this._heroRevision) return;
+        this._FinishCharacterLoad(fbx, profile, { mixer, map });
+      };
+      const animLoader = new FBXLoader(manager);
+      animLoader.setPath(profile.path || "./resources/guard/");
+      for (const [key, file] of Object.entries(profile.animations || {})) {
+        animLoader.load(file, anim => {
+          if (revision !== this._heroRevision) return;
+          const clip = anim.animations?.[0];
+          if (clip) map[key] = { clip, action: mixer.clipAction(clip) };
+        });
+      }
+    }, undefined, err => {
+      console.error("[HeroLoader]", err);
+      if (revision !== this._heroRevision) return;
+      this._params?.game?.status?.("Could not load Knight hero model. Try selecting a hero again.");
+    });
+  }
+
+  setHero(heroId) {
+    const next = getHeroProfile(heroId).id;
+    if (next === this._heroId && this._target) return false;
+    this._LoadModels(next);
+    return true;
+  }
+
   Update(dt) {
     const game = this._params.game;
     if (this._target?.position) this._target.position.y = 0;
@@ -749,6 +921,86 @@ class EquipWeapon extends equip_weapon_component.EquipWeapon {
     });
   }
 
+  _ShouldUseCustomWeapon() {
+    const hero = this._hero || this._params?.hero;
+    return Boolean(!this._params?.shield && this._name === "Sword" && typeof hero?.buildDefaultWeapon === "function");
+  }
+
+  _OnCharacterLoaded(message) {
+    const prevCustom = Boolean(this._isCustomWeapon);
+    this._bones = message.bones;
+    this._hero = message.hero || null;
+    if (this._name && prevCustom !== this._ShouldUseCustomWeapon()) {
+      const itemName = this._name;
+      this._revision = (this._revision || 0) + 1;
+      this._UnloadModels();
+      const item = this.GetComponent?.("InventoryController")?.GetItemByName?.(itemName)?.GetComponent?.("InventoryItem");
+      if (item) {
+        this._LoadModels(item, () => this._AttachTarget());
+        return;
+      }
+    }
+    this._AttachTarget();
+  }
+
+  _ResolveBone() {
+    if (!this._bones) return null;
+    const anchor = this._params?.shield
+      ? (this._hero?.shieldAnchor || this._params.anchor)
+      : (this._hero?.weaponAnchor || this._params.anchor);
+    return this._bones[anchor] || this._bones[this._params?.anchor] || null;
+  }
+
+  _ApplyRestingTransform(bone) {
+    if (!this._target) return;
+    const baseScale = this._baseScale ?? 0.25;
+    if (this._hero?.format === "glb" || this._hero?.format === "procedural") {
+      if (this._isCustomWeapon && this._hero?.customWeaponMount) {
+        const custom = this._hero.customWeaponMount;
+        this._target.scale?.setScalar?.(custom.scale ?? 1.0);
+        if (custom.position) this._target.position?.set?.(...custom.position);
+        if (custom.rotation) this._target.rotation?.set?.(...custom.rotation);
+        return;
+      }
+      bone?.updateWorldMatrix?.(true, false);
+      const fallbackScale = this._hero.format === "glb" ? 135 : 1;
+      const worldScale = bone?.getWorldScale
+        ? Math.max(...bone.getWorldScale(new THREE.Vector3()).toArray(), 1e-6)
+        : fallbackScale;
+      const mount = this._params?.shield ? this._hero.shieldMount : this._hero.weaponMount;
+      const localScale = (baseScale * 0.035 * (mount?.scaleMultiplier ?? 1)) / worldScale;
+      this._target.scale?.setScalar?.(localScale);
+      if (mount?.position) this._target.position?.set?.(...mount.position);
+      if (mount?.rotation) this._target.rotation?.set?.(...mount.rotation);
+      return;
+    }
+    this._target.scale?.setScalar?.(baseScale);
+    this._target.position?.set?.(0, 0, 0);
+    if (this._params?.shield) {
+      this._target.rotation?.set?.(Math.PI / 2, 0, Math.PI / 2);
+    } else {
+      this._target.rotation?.set?.(0, 0, 0);
+      this._target.rotateY?.(Math.PI);
+      this._target.rotateX?.(-Math.PI / 3);
+      this._target.rotateY?.(-1);
+    }
+  }
+
+  _AttachTarget() {
+    if (!this._bones) {
+      super._AttachTarget?.();
+      return;
+    }
+    const bone = this._ResolveBone();
+    if (bone && this._target) {
+      if (this._target.parent && this._target.parent !== bone) {
+        this._target.parent.remove(this._target);
+      }
+      this._ApplyRestingTransform(bone);
+      bone.add(this._target);
+    }
+  }
+
   _OnEquip(message) {
     const name = message.value || null;
     if (name === this._name) return;
@@ -763,12 +1015,25 @@ class EquipWeapon extends equip_weapon_component.EquipWeapon {
   }
 
   _LoadModels(item, callback) {
+    if (this._ShouldUseCustomWeapon()) {
+      const hero = this._hero || this._params?.hero;
+      const model = hero.buildDefaultWeapon(THREE);
+      this._target = model;
+      this._baseScale = item.RenderParams.scale;
+      this._isCustomWeapon = true;
+      model.traverse?.(object => { object.castShadow = true; object.receiveShadow = true; });
+      this.applyFinish();
+      callback();
+      return;
+    }
+    this._isCustomWeapon = false;
     const revision = this._revision;
     const loader = new FBXLoader(new THREE.LoadingManager());
     loader.setPath("./resources/weapons/FBX/");
     loader.load(item.RenderParams.name + ".fbx", model => {
       if (revision !== this._revision) { this.disposeModel(model); return; }
       this._target = model;
+      this._baseScale = item.RenderParams.scale;
       model.scale.setScalar(item.RenderParams.scale);
       if (this._params.shield) {
         const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
@@ -833,16 +1098,22 @@ class EquipShield extends EquipWeapon {
     const active = this._params.game.guard.active;
     if (active && this._target.parent) {
       const player = this._params.game.player, hand = this._target.parent;
+      const dist = this._hero?.guardDistance ?? 1.4;
+      const side = this._hero?.guardSideOffset ?? 0.6;
+      const guardY = this._hero?.guardY ?? 3;
       this.forward.set(0, 0, 1).applyQuaternion(player._rotation);
-      this.point.copy(player._position).addScaledVector(this.forward, 1.4);
-      this.point.x += this.forward.z * 0.6;
-      this.point.z -= this.forward.x * 0.6;
-      this.point.y = 3;
+      this.point.copy(player._position).addScaledVector(this.forward, dist);
+      this.point.x += this.forward.z * side;
+      this.point.z -= this.forward.x * side;
+      this.point.y = guardY;
       hand.updateWorldMatrix(true, false);
       this._target.position.copy(hand.worldToLocal(this.point));
       hand.getWorldQuaternion(this.parentRotation);
       this.rotation.setFromUnitVectors(this._shieldNormal, this.forward);
       this._target.quaternion.copy(this.parentRotation.inverse().multiply(this.rotation));
+    } else if ((this._hero?.format === "glb" || this._hero?.format === "procedural") && this._hero.shieldMount) {
+      if (this._hero.shieldMount.position) this._target.position.set(...this._hero.shieldMount.position);
+      if (this._hero.shieldMount.rotation) this._target.rotation.set(...this._hero.shieldMount.rotation);
     } else {
       this._target.position.set(0, 0, 0);
       this._target.rotation.set(Math.PI / 2, 0, Math.PI / 2);
@@ -911,6 +1182,7 @@ class Game {
     this.dodge = new DodgeMotion();
     this.guard = new ShieldGuard();
     this.worldEvents = new WorldEvents();
+    this.hero = readSavedHero();
     this.weapon = "Sword";
     this.infinitiveMagic = false;
     this.shield = "Shield_Round";
@@ -1674,6 +1946,22 @@ class Game {
     return true;
   }
 
+  selectHero(id) {
+    const profile = getHeroProfile(id);
+    if (!this.player) return false;
+    const changed = this.hero !== profile.id;
+    this.hero = saveHeroChoice(profile.id);
+    document.querySelectorAll("[data-hero]").forEach(button =>
+      button.setAttribute("aria-pressed", String(button.dataset.hero === this.hero)));
+    const controller = this.player.GetComponent("BasicCharacterController");
+    controller?.setHero?.(this.hero);
+    if (changed) {
+      this.sound?.play?.("equip");
+      this.status(`Hero: ${profile.label}`);
+    }
+    return true;
+  }
+
   cycleWeapon(step = 1) {
     return this.selectWeapon(nextWeapon(Object.keys(WEAPONS), this.weapon, step));
   }
@@ -2215,6 +2503,23 @@ class Game {
       quality.blur?.();
       this.renderer?.domElement?.focus?.();
     };
+    const heroBar = document.getElementById("hero-bar");
+    if (heroBar) {
+      for (const [id, hero] of Object.entries(HEROES)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.hero = id;
+        button.setAttribute("aria-label", hero.label);
+        button.setAttribute("aria-pressed", String(id === this.hero));
+        button.title = hero.label;
+        button.textContent = hero.badge;
+        button.onclick = () => {
+          this.selectHero(id);
+          this.renderer?.domElement?.focus?.();
+        };
+        heroBar.appendChild(button);
+      }
+    }
     for (const [id, kind, entries] of [
       ["weapon-bar", "weapon", Object.entries(WEAPONS).map(([name, weapon]) => [name, weapon.label])],
       ["shield-bar", "shield", [["None", "No shield"], ...Object.entries(SHIELDS)]],
@@ -2398,7 +2703,7 @@ class Game {
   }
 
   spawnPlayer() {
-    const params = { camera: this.camera, scene: this.scene, world: this.world, game: this };
+    const params = { camera: this.camera, scene: this.scene, world: this.world, game: this, hero: this.hero };
     const spawner = new entity.Entity();
     spawner.AddComponent(new level_up_component.LevelUpComponentSpawner({ ...params, scene: this.worldRoot }));
     this.manager.Add(spawner, "level-up-spawner");
@@ -2412,8 +2717,8 @@ class Game {
     const player = new entity.Entity();
     player.AddComponent(new BasicCharacterControllerInput(params));
     player.AddComponent(new BasicCharacterController(params));
-    player.AddComponent(new EquipWeapon({ anchor: "RightHandIndex1", game: this }));
-    player.AddComponent(new EquipShield({ anchor: "LeftHand", game: this, shield: true }));
+    player.AddComponent(new EquipWeapon({ anchor: "RightHandIndex1", game: this, hero: getHeroProfile(this.hero) }));
+    player.AddComponent(new EquipShield({ anchor: "LeftHand", game: this, shield: true, hero: getHeroProfile(this.hero) }));
     player.AddComponent(new InventoryController());
     player.AddComponent(new HealthComponent(this.stats(true)));
     player.AddComponent(new SpatialGridController({ grid: this.grid }));
