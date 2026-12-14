@@ -111,7 +111,7 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const tag = '20261214-marks-perf-1';
+  const tag = '20261214-ws-fix-1';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
     ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
@@ -128,7 +128,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261214-6/);
+  assert.match(sw, /aws-warrior-assets-v20261214-7/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
@@ -501,4 +501,101 @@ test('#153-11: loadInGameMarks fetches graderOptions and marks concurrently and 
   assert.equal(rendered2, 1);
   assert.equal(g2._marksState.passed.length, 1);
   assert.equal(els.get('marks-status').hidden, true);
+});
+
+test('#153-12: setSource keeps socket when wsUrl unchanged, idle close clears state, and heartbeat pings only in-flight', async () => {
+  const sockets = [];
+  class FakeWs {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.closed = false;
+      this.sent = [];
+      this.listeners = { open: [], message: [], error: [], close: [] };
+      sockets.push(this);
+    }
+    addEventListener(ev, fn) { this.listeners[ev].push(fn); }
+    removeEventListener(ev, fn) { this.listeners[ev] = this.listeners[ev].filter(f => f !== fn); }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() { this.closed = true; this.readyState = 3; }
+    emit(ev, payload = {}) { for (const fn of [...this.listeners[ev]]) fn(payload); }
+  }
+
+  const keys = memStorage({ api_key: 'k-ws-test' });
+  const api = new GameApi({
+    baseUrl: 'https://example.invalid/Prod/',
+    wsUrl: 'wss://example.invalid/ws',
+    game: 'sample',
+    storage: memStorage(),
+    keys,
+    WebSocketCtor: FakeWs,
+    wsHeartbeatMs: 25,
+    fetcher: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        backends: [{ id: 'python', wsPath: '/ws', sources: [{ id: 'game01' }] }],
+        defaultSource: 'game01',
+      }),
+    }),
+  });
+
+  // Connect once
+  const connPromise = api._ensureSocket(5000);
+  const sock1 = sockets[0];
+  sock1.readyState = 1;
+  sock1.emit('open');
+  assert.equal(await connPromise, sock1);
+  assert.equal(sock1.listeners.close.length, 1);
+
+  // 1a. setSource({ source }) and single-source fetchGraderOptions() do NOT close open WS when wsUrl is unchanged
+  api.setSource({ source: 'other-pack' });
+  assert.equal(sock1.closed, false);
+  assert.equal(api.socket, sock1);
+  await api.fetchGraderOptions();
+  assert.equal(api.game, 'game01');
+  assert.equal(sock1.closed, false);
+  assert.equal(api.socket, sock1);
+
+  // 1b. setSource({ wsUrl }) with a genuinely different URL closes the old socket and removes idle close listener
+  api.setSource({ source: 'game01', wsUrl: 'wss://other.invalid/ws' });
+  assert.equal(sock1.closed, true);
+  assert.equal(sock1.listeners.close.length, 0);
+  assert.equal(api.socket, null);
+
+  // 2. Idle close clears api.socket and listener ref cleanly
+  const conn2 = api._ensureSocket(5000);
+  const sock2 = sockets[1];
+  sock2.readyState = 1;
+  sock2.emit('open');
+  assert.equal(await conn2, sock2);
+  assert.equal(sock2.listeners.close.length, 1);
+  sock2.readyState = 3;
+  sock2.emit('close');
+  assert.equal(api.socket, null);
+  assert.equal(api._socketCloseHandler, null);
+
+  // 3. In-flight heartbeat pings while awaiting response, then stops immediately after resolution
+  const conn3 = api._ensureSocket(5000);
+  const sock3 = sockets[2];
+  sock3.readyState = 1;
+  sock3.emit('open');
+  await conn3;
+
+  const cmdPromise = api.sendWsCommand({ action: 'talk', intent: 'grade' }, { timeoutMs: 5000 });
+  await new Promise(res => setTimeout(res, 90));
+  const pingsWhilePending = sock3.sent.filter(m => m.action === 'ping').length;
+  assert.ok(pingsWhilePending >= 2, `Expected >=2 in-flight pings, got ${pingsWhilePending}`);
+
+  const sentCmd = sock3.sent.find(m => m.action === 'talk');
+  sock3.emit('message', {
+    data: JSON.stringify({ type: 'game_status', request_id: sentCmd.requestId, data: { status: 'COMPLETED' } }),
+  });
+  assert.deepEqual(await cmdPromise, { status: 'COMPLETED' });
+  assert.equal(api._heartbeatTimer, null);
+
+  const countAfterResolve = sock3.sent.filter(m => m.action === 'ping').length;
+  await new Promise(res => setTimeout(res, 70));
+  assert.equal(sock3.sent.filter(m => m.action === 'ping').length, countAfterResolve);
 });

@@ -145,6 +145,8 @@ def handle_event(
         return _error_response(400, "Invalid JSON payload")
 
     action = str(body.get("action", "")).strip()
+    if action == "ping":
+        return _response(200, {"status": "PONG"})
     api_key = str(body.get("apiKey", "")).strip()
     game = str(body.get("game", "game01")).strip() or "game01"
     npc = str(body.get("npc", "warrior")).strip() or "warrior"

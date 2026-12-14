@@ -13,6 +13,7 @@ export class GameApi {
     keys = localStorage,
     fetcher = (...args) => globalThis.fetch(...args),
     WebSocketCtor = globalThis.WebSocket,
+    wsHeartbeatMs = 45000,
   }) {
     this.baseUrl = baseUrl;
     this.wsUrl = wsUrl;
@@ -24,8 +25,11 @@ export class GameApi {
     this.keys = keys;
     this.fetcher = fetcher;
     this.WebSocketCtor = WebSocketCtor;
+    this.wsHeartbeatMs = Number.isFinite(wsHeartbeatMs) && wsHeartbeatMs > 0 ? wsHeartbeatMs : 0;
     this.socket = null;
     this._connectingPromise = null;
+    this._heartbeatTimer = null;
+    this._socketCloseHandler = null;
     this._pendingWsRequests = new Set();
     this.grading = null;
     this.graderOptions = null;
@@ -44,15 +48,49 @@ export class GameApi {
     return `${QUEST_KEY}:python:${this.game}`;
   }
 
+  _stopHeartbeat() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
+  }
+
+  _syncHeartbeat() {
+    if (this._pendingWsRequests.size === 0 || !this.wsHeartbeatMs || !this.socket) {
+      this._stopHeartbeat();
+      return;
+    }
+    if (this._heartbeatTimer) return;
+    this._heartbeatTimer = setInterval(() => {
+      const OPEN = this.WebSocketCtor?.OPEN ?? 1;
+      if (this.socket && this.socket.readyState === OPEN && this._pendingWsRequests.size > 0) {
+        try {
+          this.socket.send(JSON.stringify({ action: "ping" }));
+        } catch {}
+      } else {
+        this._stopHeartbeat();
+      }
+    }, this.wsHeartbeatMs);
+    this._heartbeatTimer?.unref?.();
+  }
+
   closeSocket() {
+    this._stopHeartbeat();
     this._connectingPromise = null;
-    if (this.socket && typeof this.socket.close === "function") {
-      try { this.socket.close(); } catch {}
+    if (this.socket) {
+      if (this._socketCloseHandler) {
+        this.socket.removeEventListener?.("close", this._socketCloseHandler);
+        this._socketCloseHandler = null;
+      }
+      if (typeof this.socket.close === "function") {
+        try { this.socket.close(); } catch {}
+      }
     }
     this.socket = null;
   }
 
   setSource({ source, wsUrl } = {}) {
+    const prevWsUrl = this.wsUrl;
     if (typeof source === "string" && source.trim()) {
       this.game = source.trim();
       this.keys?.setItem?.(SOURCE_KEY, this.game);
@@ -60,7 +98,9 @@ export class GameApi {
     if (wsUrl !== undefined) {
       this.wsUrl = wsUrl;
     }
-    this.closeSocket();
+    if (wsUrl !== undefined && this.wsUrl !== prevWsUrl) {
+      this.closeSocket();
+    }
   }
 
   // Backwards-compatible alias for callers passing { source, wsUrl }.
@@ -153,6 +193,13 @@ export class GameApi {
     if (this._connectingPromise) {
       return await this._connectingPromise;
     }
+    if (this.socket) {
+      if (this._socketCloseHandler) {
+        this.socket.removeEventListener?.("close", this._socketCloseHandler);
+        this._socketCloseHandler = null;
+      }
+      this.socket = null;
+    }
     const sock = new Ws(url);
     this.socket = sock;
     const connectPromise = new Promise((resolve, reject) => {
@@ -179,6 +226,15 @@ export class GameApi {
         if (settled) return;
         settled = true;
         cleanup();
+        const onIdleClose = () => {
+          if (this.socket === sock) {
+            this.socket = null;
+            this._socketCloseHandler = null;
+            this._stopHeartbeat();
+          }
+        };
+        this._socketCloseHandler = onIdleClose;
+        sock.addEventListener("close", onIdleClose);
         resolve(sock);
       };
       const onError = () => fail(new Error("WebSocket connection failed. Please retry."));
@@ -202,12 +258,14 @@ export class GameApi {
     const requestId = `ws-${Date.now()}-${++this._reqCounter}`;
     const frame = { game: this.game, ...payload, apiKey: key, requestId };
     this._pendingWsRequests.add(requestId);
+    this._syncHeartbeat();
 
     return await new Promise((resolve, reject) => {
       let settled = false;
       const cleanup = () => {
         clearTimeout(timer);
         this._pendingWsRequests.delete(requestId);
+        this._syncHeartbeat();
         sock.removeEventListener?.("message", onMessage);
         sock.removeEventListener?.("error", onError);
         sock.removeEventListener?.("close", onClose);
@@ -275,6 +333,7 @@ export class GameApi {
       sock.addEventListener("close", onClose);
       try {
         sock.send(JSON.stringify(frame));
+        if (!settled) this._syncHeartbeat();
       } catch (err) {
         if (this.socket === sock) this.socket = null;
         settleReject(err instanceof Error ? err : new Error("Failed to send WebSocket frame."));

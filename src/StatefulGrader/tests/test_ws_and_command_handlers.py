@@ -864,3 +864,29 @@ def test_challenge_vs_detailed_guide_zero_leakage_sticky_reset_and_half_marks(tm
     assert passed_repo.passes[-1]["marks"] == 20
     assert passed_repo.passes[-1]["full_marks"] == 40
     assert passed_repo.passes[-1]["hint_used"] is True
+
+
+def test_ws_handler_ping_returns_pong_without_db_or_async_invoke():
+    class _FailIfCalled:
+        def __getattr__(self, name: str):
+            raise AssertionError(f"ping must not touch {name}")
+
+    resp = handle_event(
+        {
+            "requestContext": {
+                "routeKey": "$default",
+                "connectionId": "conn-ping-1",
+                "domainName": "example.execute-api.us-east-1.amazonaws.com",
+                "stage": "ws",
+            },
+            "body": json.dumps({"action": "ping"}),
+        },
+        api_key_repo=_FailIfCalled(),
+        throttle_repo=_FailIfCalled(),
+        guard_repo=_FailIfCalled(),
+        config_repo=_FailIfCalled(),
+        invoker=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("ping must not invoke command Lambda")),
+        send_ws=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("ping must not call Management API")),
+    )
+    assert resp["statusCode"] == 200
+    assert json.loads(resp["body"]) == {"status": "PONG"}
