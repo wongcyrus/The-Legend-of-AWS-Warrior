@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
+import * as THREE from '../v2/vendor/three/build/three.module.js';
 import {
   MagicWallet,
   MagicCombat,
@@ -14,6 +15,9 @@ import {
   buildCloudArtCatalog,
   availableCloudArts,
   canonicalSpellKey,
+  COMBO_COVERAGE,
+  inCorridor,
+  computeMagicCameraPose,
 } from '../v2/magic.js';
 import { MONSTERS, SUPER_MONSTERS, superMonsterProfile, monsterFor } from '../v2/monsters.js';
 import { MAPS } from '../v2/maps.js';
@@ -1409,4 +1413,302 @@ test('all 18 Cloud Arts strictly damage enemy targets and never harm the player'
   }
   assert.equal(damagingArts, 17);
   assert.ok(hitLog.every(id => id.startsWith('enemy-')));
+});
+
+test('corridor combos match beam/lane width, follow diagonal aim, remove 4-target cap, and wait for projectile front', () => {
+  const byId = Object.fromEntries(CLOUD_ART_CATALOG.map(art => [art.id, art]));
+
+  // 1. All 4 corridor combos respect exact halfWidth and reject outside enemies even when inside the old cone
+  for (const id of ['blade-barrage', 'singularity', 'edge-flash', 'aurora-excalibur']) {
+    const spec = COMBO_COVERAGE[id];
+    const zInside = Math.min(spec.range - 5, 45);
+    const targets = [
+      { id: 'center', x: 0, z: 20 },
+      { id: 'edge-in', x: spec.halfWidth - 0.5, z: zInside },
+      { id: 'outside', x: spec.halfWidth + 3, z: zInside },
+      { id: 'behind', x: 0, z: -8 },
+    ];
+    const h = harness(targets);
+    assert.equal(h.magic.castCombination(byId[id].spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true), true);
+    for (let i = 0; i < 40; i++) h.magic.update(0.1);
+    const hitIds = new Set(h.hits.map(hit => hit.id));
+    assert.equal(hitIds.has('center'), true, `${id} hits center enemy`);
+    assert.equal(hitIds.has('edge-in'), true, `${id} hits enemy inside ±${spec.halfWidth} lane`);
+    assert.equal(hitIds.has('outside'), false, `${id} must not hit enemy at lateral=${spec.halfWidth + 3}`);
+    assert.equal(hitIds.has('behind'), false, `${id} must not hit enemy behind player`);
+  }
+
+  // 2. blade-barrage hits 6 enemies simultaneously (old .slice(0, 4) cap removed)
+  const crowd = Array.from({ length: 6 }, (_, i) => ({ id: `m-${i}`, x: (i - 2.5) * 3, z: 20 }));
+  const barrage = harness(crowd);
+  barrage.magic.castCombination(byId['blade-barrage'].spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+  barrage.magic.update(0.6);
+  assert.equal(new Set(barrage.hits.map(h => h.id)).size, 6);
+
+  // 3. Projectile-front timing for singularity & edge-flash
+  const singFar = harness([{ id: 'far', x: 0, z: 100 }]);
+  singFar.magic.castCombination(byId.singularity.spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+  singFar.magic.update(0.6); // orbZ ≈ 18, far(100) not reached yet
+  assert.equal(singFar.hits.length, 0, 'singularity does not hit z=100 before orb travels there');
+  singFar.magic.update(1.8); // age 2.4 -> orb reached ~115
+  assert.ok(singFar.hits.some(h => h.id === 'far'), 'singularity hits z=100 once orb reaches it');
+
+  const flashFar = harness([{ id: 'far', x: 0, z: 58 }]);
+  flashFar.magic.castCombination(byId['edge-flash'].spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+  flashFar.magic.update(0.45); // front ≈ 24.4 + 4 = 28.4
+  assert.equal(flashFar.hits.length, 0, 'edge-flash does not hit z=58 before dragon reaches it');
+  flashFar.magic.update(0.8);
+  assert.ok(flashFar.hits.some(h => h.id === 'far'), 'edge-flash hits z=58 once dragon advances');
+
+  // 4. Diagonal aim (45 degrees): along = (dx+dz)/sqrt(2), lateral = |dx-dz|/sqrt(2)
+  assert.equal(inCorridor({ x: 0, z: 0 }, { x: 1, z: 1 }, { x: 20, z: 20 }, { minZ: 0, maxZ: 50, halfWidth: 7 }), true);
+  assert.equal(inCorridor({ x: 0, z: 0 }, { x: 1, z: 1 }, { x: 10, z: 30 }, { minZ: 0, maxZ: 50, halfWidth: 7 }), false);
+});
+
+test('follow-player combos, clamped offset AoE, double meteor hits, and seal/waveClear rules stay synced', () => {
+  const byId = Object.fromEntries(CLOUD_ART_CATALOG.map(art => [art.id, art]));
+
+  // 1. susanoo-mecha and almighty-push follow live playerPosition
+  for (const id of ['susanoo-mecha', 'almighty-push']) {
+    let playerPos = { x: 0, z: 0 };
+    const hits = [];
+    const combat = new MagicCombat({
+      power: () => 50,
+      playerPosition: () => playerPos,
+      targets: () => [
+        { id: 'origin-enemy', x: 0, z: 10 },
+        { id: 'moved-enemy', x: 120, z: 10 },
+      ],
+      canWalk: () => true,
+      clear: () => true,
+      waveClear: () => true,
+      damage: target => hits.push(target.id),
+      slow: () => {},
+      push: () => {},
+      effect: () => {},
+    });
+    combat.castCombination(byId[id].spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+    playerPos = { x: 120, z: 0 };
+    combat.update(0.5);
+    assert.deepEqual(hits, ['moved-enemy'], `${id} moves its hit zone to live playerPosition`);
+  }
+
+  // 2. titan-meteor & planetary-devastation clamp offset center before solid wall and hit twice on titan-meteor
+  for (const id of ['titan-meteor', 'planetary-devastation']) {
+    const effects = [];
+    const hits = [];
+    const combat = new MagicCombat({
+      power: () => 50,
+      targets: () => [{ id: 'front-wall', x: 0, z: 11 }],
+      canWalk: (x, z) => z < 5, // ground blocked (e.g. pond/rock) must NOT block aerial combo!
+      clear: (a, b) => Math.max(a.z, b.z) < 5,
+      waveClear: (a, b) => Math.max(a.z, b.z) <= 12, // wall begins after z=12
+      damage: (target, val) => hits.push({ id: target.id, val }),
+      slow: () => {},
+      push: () => {},
+      effect: (kind, source) => effects.push({ kind, source }),
+    });
+    combat.castCombination(byId[id].spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+    const center = effects[0].source;
+    assert.ok(center.z >= 10 && center.z <= 12, `${id} clamps center just before wall (z=${center.z})`);
+    if (id === 'titan-meteor') {
+      combat.update(1.25);
+      assert.equal(hits.length, 1, 'Meteor 1 hits at 1.2s');
+      combat.update(0.15);
+      assert.equal(hits.length, 2, 'Meteor 2 hits at 1.35s');
+    } else {
+      combat.update(2.0);
+      assert.equal(hits.length, 1);
+    }
+  }
+
+  // 3. fireball clone seal matches reach (4 normal, 6.5 peered) & titan-meteor impactWave never exceeds 1.0
+  const normalArmy = harness([]);
+  normalArmy.cast('fireball');
+  normalArmy.magic.update(3.2);
+  const sealOpts = normalArmy.effects.filter(([k]) => k === 'seal').map(([, , o]) => o.range);
+  assert.equal(sealOpts.length, 15);
+  assert.ok(sealOpts.every(r => r === 4));
+
+  const peeredArmy = harness([]);
+  peeredArmy.cast('storm');
+  peeredArmy.magic.cooldown = 0;
+  peeredArmy.cast('fireball');
+  peeredArmy.magic.update(3.2);
+  const peeredSealOpts = peeredArmy.effects.filter(([k]) => k === 'seal').map(([, , o]) => o.range);
+  assert.ok(peeredSealOpts.every(r => r === 6.5));
+
+  // Verify titan-meteor impactWave scale <= 1.0 in MagicEffects
+  let maxImpactScale = 0;
+  class TrackedResource {
+    constructor(o) { Object.assign(this, o); }
+    dispose() {}
+    clone() { return new TrackedResource({ ...this }); }
+  }
+  class TrackedObj {
+    constructor(g, m) {
+      Object.assign(this, { geometry: g, material: m, rotation: {}, userData: {} });
+      this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.children = [];
+      const self = this;
+      this.scale = {
+        setScalar(v) { if (self.userData?.impactWave) maxImpactScale = Math.max(maxImpactScale, v); },
+        set() {},
+      };
+    }
+    add(i) { this.children.push(i); }
+    traverse(fn) { fn(this); this.children.forEach(c => c.traverse(fn)); }
+  }
+  const source = readFileSync(new URL('../v2/magic-effects.js', import.meta.url), 'utf8')
+    .replace(/^import .*$/gm, '').replace('export class', 'class');
+  const MagicEffects = runInNewContext(source + '\nMagicEffects;', {
+    THREE: {
+      MeshBasicMaterial: TrackedResource, LineBasicMaterial: TrackedResource, BufferGeometry: TrackedResource,
+      SphereGeometry: TrackedResource, RingGeometry: TrackedResource, TubeGeometry: TrackedResource,
+      BoxGeometry: TrackedResource, OctahedronGeometry: TrackedResource, CatmullRomCurve3: class {},
+      Mesh: TrackedObj, Line: TrackedObj, Group: TrackedObj, Vector3: class {}, DoubleSide: 2,
+    },
+    SPELLS,
+    COMBO_COVERAGE,
+  });
+  const eff = new MagicEffects({ add() {}, remove() {} });
+  eff.spawn('titan-meteor', { x: 0, z: 0 }, { range: 26, duration: 2.8 });
+  for (let i = 0; i < 25; i++) eff.update(0.1);
+  assert.ok(maxImpactScale > 0.9 && maxImpactScale <= 1.0, `titan-meteor wave stays <= radius (${maxImpactScale})`);
+});
+
+test('computeMagicCameraPose frames every spell, recovers cleanly, and Game.updateCamera restores exact resting view', () => {
+  const idlePose = computeMagicCameraPose([]);
+  assert.equal(idlePose.active, false);
+  assert.equal(idlePose.yawOffset, 0);
+  assert.equal(idlePose.fovOffset, 0);
+  assert.equal(computeMagicCameraPose([{ kind: 'cast', age: 0.2, duration: 0.8 }]).active, false);
+
+  // Two-phase combos shift smoothly between sky gaze and beam/crater detonation
+  const skyPose = computeMagicCameraPose([{ kind: 'aurora-excalibur', age: 0.4, duration: 3.2, source: { dx: 0, dz: 1 } }]);
+  const beamPose = computeMagicCameraPose([{ kind: 'aurora-excalibur', age: 1.1, duration: 3.2, source: { dx: 0, dz: 1 } }]);
+  assert.equal(skyPose.active, true);
+  assert.ok(skyPose.lookYOffset > beamPose.lookYOffset, 'sky sword phase looks higher than beam impact');
+  assert.ok(beamPose.fovOffset > skyPose.fovOffset && beamPose.lookAhead > skyPose.lookAhead);
+
+  // Near end of effect duration, envelope eases offsets smoothly back toward 0
+  const tailPose = computeMagicCameraPose([{ kind: 'aurora-excalibur', age: 3.15, duration: 3.2, source: { dx: 0, dz: 1 } }]);
+  assert.ok(Math.abs(tailPose.yawOffset) < Math.abs(beamPose.yawOffset) * 0.25);
+
+  // Priority ordering: Ultimate > Combo > Base; Base spells include brief ward/anchor recovery before field ends
+  const prioritized = computeMagicCameraPose([
+    { kind: 'lightning', age: 0.3, duration: 1.2, from: { x: 0, z: 0 }, to: { x: 0, z: 120 } },
+    { kind: 'release-boundary', age: 0.3, duration: 6.0, source: { heading: 0 } },
+  ]);
+  assert.equal(prioritized.kind, 'release-boundary');
+  assert.equal(prioritized.isFullRelease, true);
+  assert.equal(computeMagicCameraPose([{ kind: 'ward', age: 0.9, duration: 8 }]).active, true);
+  assert.equal(computeMagicCameraPose([{ kind: 'ward', age: 2.0, duration: 8 }]).active, false, 'storm pulse recovers while ward lingers');
+  assert.equal(computeMagicCameraPose([{ kind: 'anchor', age: 0.7, duration: 13 }]).active, true);
+  assert.equal(computeMagicCameraPose([{ kind: 'anchor', age: 1.5, duration: 13 }]).active, false, 'shockwave pulse recovers while anchor lingers');
+
+  // All 18 Cloud Art camera triggers produce non-zero framing; reducedMotion suppresses yaw/fov swings
+  for (const kind of ['release-boundary', 'aurora-excalibur', 'infinite-void', 'planetary-devastation', 'susanoo-mecha',
+    'malevolent-shrine', 'time-rewind', 'titan-meteor', 'singularity', 'almighty-push', 'blade-barrage', 'edge-flash',
+    'omniscience', 'lightning', 'clone', 'domain', 'ward', 'anchor']) {
+    const pose = computeMagicCameraPose([{
+      kind, age: 0.5, duration: kind === 'lightning' ? 1.2 : 4.0,
+      from: { x: 0, z: 0 }, to: { x: 0, z: 80 }, source: { dx: 0, dz: 1 },
+    }]);
+    assert.equal(pose.active, true, `${kind} activates dynamic camera framing`);
+    const reduced = computeMagicCameraPose([{
+      kind, age: 0.5, duration: 4.0, from: { x: 0, z: 0 }, to: { x: 0, z: 80 },
+    }], { reducedMotion: true });
+    assert.equal(reduced.yawOffset, 0);
+    assert.equal(reduced.fovOffset, 0);
+  }
+
+  // Exercise Game.prototype.updateCamera(dt) full shift + smooth recovery without mutating player cameraDistance/Pitch/Yaw
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    THREE,
+    FULL_RELEASE_RANGE: 128,
+    computeMagicCameraPose,
+    matchMedia: () => ({ matches: false }),
+  });
+  let projCalls = 0;
+  const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.5, 850);
+  const origProj = camera.updateProjectionMatrix.bind(camera);
+  camera.updateProjectionMatrix = () => { projCalls++; origProj(); };
+  const game = Object.create(Game.prototype);
+  Object.assign(game, {
+    camera,
+    scene: { fog: { near: 95, far: 310 } },
+    map: { fogNear: 95, fogFar: 310 },
+    player: {
+      _position: new THREE.Vector3(0, 0, 0),
+      _rotation: new THREE.Quaternion(),
+      GetComponent: () => ({ _target: { position: { y: 0 } } }),
+    },
+    cameraDistance: 29,
+    cameraYaw: 0,
+    cameraPitch: 0.65,
+    cameraBoxes: [],
+    magicEffects: { active: [] },
+  });
+
+  // Settle resting camera first
+  for (let i = 0; i < 40; i++) game.updateCamera(0.05);
+  const restPos = game.camera.position.clone();
+  assert.equal(game.camera.fov, 55);
+
+  // Trigger aurora-excalibur -> camera swings sideways, zooms out, raises FOV
+  const effect = { kind: 'aurora-excalibur', age: 1.0, duration: 3.2, source: { dx: 0, dz: 1 } };
+  game.magicEffects.active.push(effect);
+  for (let i = 0; i < 20; i++) {
+    effect.age = 1.0 + i * 0.02;
+    game.updateCamera(0.05);
+  }
+  assert.ok(game.camera.fov > 60, `FOV widened during Excalibur (fov=${game.camera.fov})`);
+  assert.ok(Math.abs(game.camera.position.x - restPos.x) > 25, 'camera orbited laterally into dramatic 3/4 view');
+  assert.ok(game._cameraLookAt.z > 10, 'camera lookAt panned forward along beam');
+
+  // Remove expired effect -> camera recovers smoothly back to exact resting pose & FOV
+  game.magicEffects.active.length = 0;
+  for (let i = 0; i < 60; i++) game.updateCamera(0.05);
+  assert.equal(game.cameraDistance, 29);
+  assert.equal(game.cameraYaw, 0);
+  assert.equal(game.cameraPitch, 0.65);
+  assert.equal(game.camera.fov, 55);
+  assert.ok(game.camera.position.distanceTo(restPos) < 0.05, 'camera position recovered smoothly');
+  assert.ok(game._cameraLookAt.distanceTo(new THREE.Vector3(0, 5, 0)) < 0.05, 'lookAt target recovered');
+  assert.ok(projCalls >= 2);
+});
+
+test('MagicCombat emits timed phase SFX callbacks for ultimates, beams, meteors, gravity, domains, and time ticks', () => {
+  const cues = [];
+  const h = new MagicCombat({
+    power: () => 50,
+    targets: () => [{ id: 'e1', x: 0, z: 12 }],
+    canWalk: () => true,
+    clear: () => true,
+    waveClear: () => true,
+    damage: () => {},
+    slow: () => {},
+    push: () => {},
+    effect: () => {},
+    sound: cue => cues.push(cue),
+  });
+  for (const spells of [
+    Object.keys(SPELLS),
+    ['frost', 'shockwave'],
+    ['lightning', 'frost', 'shockwave'],
+    ['fireball', 'storm', 'shockwave'],
+    ['lightning', 'fireball', 'frost', 'storm'],
+    ['lightning', 'fireball'],
+    ['lightning', 'frost', 'storm'],
+  ]) {
+    h.cooldown = 0;
+    h.clearProjectiles();
+    h.castCombination(spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+    for (let i = 0; i < 45; i++) h.update(0.1);
+  }
+  for (const expected of ['magicWave', 'magicMeteor', 'magicGravity', 'magicTime', 'magicBeam', 'magicBarrage']) {
+    assert.ok(cues.includes(expected), `expected timed cue ${expected} in ${JSON.stringify(cues)}`);
+  }
 });

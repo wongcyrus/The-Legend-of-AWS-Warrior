@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-3";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-4";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261214-daodun-hero-3";
+} from "./account-api.js?v=20261214-daodun-hero-4";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -47,11 +47,11 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-daodun-hero-3";
-import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261214-daodun-hero-4";
+import { SoundEffects } from "./audio.js?v=20261214-daodun-hero-4";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-3";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-4";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -61,8 +61,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey } from "./magic.js?v=20261214-daodun-hero-3";
-import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-3";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261214-daodun-hero-4";
+import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-4";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -1721,6 +1721,8 @@ class Game {
     });
     this.magic = new MagicCombat({
       power: () => this.player.GetComponent("HealthComponent")._params.strength,
+      playerPosition: () => this.player?._position,
+      sound: cue => this.sound?.play?.(cue),
       targets: () => this.enemies.filter(actor => actor._active !== false &&
         actor.GetComponent("NPCController")._target?.visible && actor.GetComponent("HealthComponent").IsAlive())
         .map(actor => ({ id: actor.Name, actor, x: actor._position.x, z: actor._position.z,
@@ -5567,36 +5569,51 @@ class Game {
   updateCamera(dt) {
     const target = (this._cameraTarget ??= new THREE.Vector3()).copy(this.player._position);
     const charY = this.player.GetComponent("BasicCharacterController")?._target?.position?.y || 0;
-    const skyMeteor = this.magicEffects?.active.some(effect =>
-      (effect.kind === "titan-meteor" && effect.age < 1.6) ||
-      (effect.kind === "planetary-devastation" && effect.age < 2.2));
-    target.y += 5 + charY * 0.75 + (skyMeteor ? 9 : 0);
     const fullRelease = this.magicEffects?.active.some(effect =>
       effect.kind === "avatar" || effect.kind === "titan" || effect.kind === "release-boundary");
-    const comboFraming = this.magicEffects?.active.reduce((max, effect) => Math.max(max, {
-      "singularity": 82, "aurora-excalibur": 82, "planetary-devastation": 62, "titan-meteor": 56,
-      "blade-barrage": 62, "edge-flash": 58, "susanoo-mecha": 56, "malevolent-shrine": 54,
-      "infinite-void": 60, "almighty-push": 52, "time-rewind": 50,
-    }[effect.kind] || 0), 0) || 0;
-    const halfFov = this.camera.fov * Math.PI / 360;
-    const fitFov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * this.camera.aspect));
-    const framing = fullRelease ? FULL_RELEASE_RANGE / Math.sin(fitFov) / Math.hypot(1, 0.65) :
-      Math.max(comboFraming, charY > 0 || skyMeteor ? 48 : 0);
+    const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const baseFov = (this._baseCameraFov ??= this.camera.fov || 55);
+    const pose = typeof computeMagicCameraPose === "function"
+      ? computeMagicCameraPose(this.magicEffects?.active || [], {
+          baseDistance: this.cameraDistance,
+          basePitch: this.cameraPitch ?? 0.65,
+          baseFov,
+          aspect: this.camera.aspect || 1,
+          charY,
+          reducedMotion,
+        })
+      : { active: false, framing: 0, yawOffset: 0, pitchOffset: 0, lookAhead: 0, lookYOffset: 0, fovOffset: 0, forward: null };
+    const comboFraming = pose.active && !fullRelease ? pose.framing : 0;
+    const framing = fullRelease ? Math.max(pose.framing, 0) : Math.max(comboFraming, charY > 0 ? 48 : 0);
+    if (pose.lookAhead) {
+      const dir = pose.forward || new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+      target.x += (dir.x || 0) * pose.lookAhead;
+      target.z += (dir.z || 0) * pose.lookAhead;
+    }
+    target.y += 5 + charY * 0.75 + pose.lookYOffset;
     const cameraDistance = Math.max(this.cameraDistance, framing);
+    const blend = 1 - Math.pow(0.002, Math.max(0, dt));
     const viewDistance = cameraDistance * Math.hypot(1, 0.65);
     const far = Math.max(850, viewDistance + FULL_RELEASE_RANGE * 2);
-    if (this.camera.far !== far) {
+    const targetFov = baseFov + pose.fovOffset;
+    const rawNextFov = Number.isFinite(this.camera.fov)
+      ? this.camera.fov + (targetFov - this.camera.fov) * blend
+      : targetFov;
+    const nextFov = Math.abs(targetFov - rawNextFov) <= 0.015 ? targetFov : rawNextFov;
+    const fovChanged = Number.isFinite(nextFov) && Math.abs((this.camera.fov ?? targetFov) - nextFov) > 1e-4;
+    if (fovChanged) this.camera.fov = nextFov;
+    if (this.camera.far !== far || fovChanged) {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
     this.scene.fog.near = fullRelease ? Math.max(this.map.fogNear, viewDistance - FULL_RELEASE_RANGE) : this.map.fogNear;
     this.scene.fog.far = fullRelease ? Math.max(this.map.fogFar, viewDistance + FULL_RELEASE_RANGE * 2) : this.map.fogFar;
-    const pitch = this.cameraPitch ?? 0.65;
-    const yaw = this.cameraYaw || 0;
+    const pitch = Math.max(0.18, Math.min(1.38, (this.cameraPitch ?? 0.65) + pose.pitchOffset));
+    const yaw = (this.cameraYaw || 0) + pose.yawOffset;
     const desired = (this._cameraDesired ??= new THREE.Vector3())
       .set(Math.sin(yaw) * cameraDistance, cameraDistance * pitch + charY * 0.4, -Math.cos(yaw) * cameraDistance)
       .applyQuaternion(this.player._rotation).add(this.player._position);
-    this.camera.position.lerp(desired, 1 - Math.pow(0.002, dt));
+    this.camera.position.lerp(desired, blend);
     if (!fullRelease && !comboFraming && charY <= 0) {
       const direction = (this._cameraDir ??= new THREE.Vector3()).copy(this.camera.position).sub(target);
       let distance = direction.length();
@@ -5610,7 +5627,10 @@ class Game {
         }
       }
     }
-    this.camera.lookAt(target);
+    if (!this._cameraLookAt) this._cameraLookAt = new THREE.Vector3().copy(target);
+    else if (this._cameraLookAt.distanceTo(target) > 80) this._cameraLookAt.copy(target);
+    else this._cameraLookAt.lerp(target, blend);
+    this.camera.lookAt(this._cameraLookAt);
   }
 
   drawMap() {

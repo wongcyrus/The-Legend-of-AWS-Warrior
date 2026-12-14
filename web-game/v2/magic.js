@@ -144,6 +144,301 @@ export function availableCloudArts(balance, infinitiveMagic = false, catalog = C
 
 export const FULL_RELEASE_RANGE = 128;
 
+const MAGIC_CAMERA_PRIORITY = {
+  "release-boundary": 101,
+  avatar: 100,
+  titan: 100,
+  "aurora-excalibur": 85,
+  "infinite-void": 85,
+  "planetary-devastation": 80,
+  "susanoo-mecha": 78,
+  "malevolent-shrine": 78,
+  "time-rewind": 76,
+  "titan-meteor": 74,
+  singularity: 72,
+  "almighty-push": 72,
+  "blade-barrage": 70,
+  "edge-flash": 70,
+  omniscience: 68,
+  lightning: 35,
+  clone: 32,
+  domain: 28,
+  ward: 24,
+  anchor: 22,
+  recall: 22,
+};
+
+function smoothstep(x) {
+  const t = Math.min(1, Math.max(0, Number(x) || 0));
+  return t * t * (3 - 2 * t);
+}
+
+function mixNum(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function envelope(age, duration, rampIn = 0.25, rampOut = Math.min(0.6, duration * 0.28)) {
+  if (!Number.isFinite(age) || !Number.isFinite(duration) || duration <= 0 || age < 0 || age >= duration) return 0;
+  const enter = rampIn > 0 ? smoothstep(age / rampIn) : 1;
+  const exit = rampOut > 0 ? smoothstep((duration - age) / rampOut) : 1;
+  return Math.min(enter, exit);
+}
+
+function extractEffectForward(effect) {
+  if (effect?.source && Number.isFinite(effect.source.dx) && Number.isFinite(effect.source.dz)) {
+    const len = Math.hypot(effect.source.dx, effect.source.dz);
+    if (len > 1e-6) return { x: effect.source.dx / len, z: effect.source.dz / len };
+  }
+  if (effect?.source && Number.isFinite(effect.source.heading)) {
+    return { x: Math.sin(effect.source.heading), z: Math.cos(effect.source.heading) };
+  }
+  if (effect?.from && effect?.to && Number.isFinite(effect.to.x) && Number.isFinite(effect.to.z)) {
+    const dx = effect.to.x - effect.from.x;
+    const dz = effect.to.z - effect.from.z;
+    const len = Math.hypot(dx, dz);
+    if (len > 1) return { x: dx / len, z: dz / len };
+  }
+  return null;
+}
+
+function effectSpanSq(effect) {
+  if (!effect?.from || !effect?.to || !Number.isFinite(effect.to.x) || !Number.isFinite(effect.to.z)) return 0;
+  const dx = effect.to.x - effect.from.x;
+  const dz = effect.to.z - effect.from.z;
+  return dx * dx + dz * dz;
+}
+
+export function computeMagicCameraPose(activeEffects = [], {
+  baseDistance = 29,
+  basePitch = 0.65,
+  baseFov = 55,
+  aspect = 16 / 9,
+  charY = 0,
+  reducedMotion = false,
+} = {}) {
+  const inactive = {
+    active: false, kind: null, framing: 0, yawOffset: 0, pitchOffset: 0,
+    lookAhead: 0, lookYOffset: 0, fovOffset: 0, forward: null, isFullRelease: false,
+  };
+  const list = Array.isArray(activeEffects) ? activeEffects : [];
+  let best = null;
+  let bestPriority = 0;
+  let bestSpan = -1;
+
+  for (const effect of list) {
+    const prio = MAGIC_CAMERA_PRIORITY[effect?.kind] || 0;
+    if (!prio) continue;
+    const span = effectSpanSq(effect);
+    if (prio > bestPriority || (prio === bestPriority && span > bestSpan)) {
+      best = effect;
+      bestPriority = prio;
+      bestSpan = span;
+    }
+  }
+  if (!best) return inactive;
+
+  const kind = best.kind;
+  const age = Number(best.age) || 0;
+  const duration = Number(best.duration) || 1;
+  const progress = Math.min(1, Math.max(0, age / Math.max(duration, 1e-6)));
+
+  let w = 0;
+  let rawFraming = baseDistance;
+  let yawOffset = 0;
+  let pitchOffset = 0;
+  let lookAhead = 0;
+  let lookYOffset = 0;
+  let fovOffset = 0;
+  let isFullRelease = false;
+
+  if (kind === "release-boundary" || kind === "avatar" || kind === "titan") {
+    isFullRelease = true;
+    w = envelope(age, duration, 0.25, 0.7);
+    const halfFov = baseFov * Math.PI / 360;
+    const fitFov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * Math.max(0.5, aspect)));
+    rawFraming = FULL_RELEASE_RANGE / Math.sin(fitFov) / Math.hypot(1, basePitch || 0.65);
+    yawOffset = 0.42 * Math.sin(progress * Math.PI * 1.35);
+    pitchOffset = 0.20;
+    lookYOffset = 10;
+    fovOffset = 7;
+  } else if (kind === "aurora-excalibur") {
+    w = envelope(age, duration);
+    const m = smoothstep((age - 0.65) / 0.25);
+    rawFraming = mixNum(76, 88, m);
+    yawOffset = mixNum(-0.50, -0.62, m);
+    pitchOffset = mixNum(-0.08, 0.16, m);
+    lookAhead = mixNum(12, 26, m);
+    lookYOffset = mixNum(11, 4, m);
+    fovOffset = mixNum(4, 8, m);
+  } else if (kind === "infinite-void") {
+    w = envelope(age, duration);
+    rawFraming = 66;
+    yawOffset = 0.65 * Math.sin(progress * Math.PI);
+    pitchOffset = 0.18;
+    lookYOffset = 6;
+    fovOffset = 6;
+  } else if (kind === "planetary-devastation") {
+    w = envelope(age, duration);
+    const m = smoothstep((age - 1.75) / 0.25);
+    rawFraming = mixNum(68, 72, m);
+    yawOffset = mixNum(0.48 * Math.sin(progress * Math.PI), 0.38, m);
+    pitchOffset = mixNum(-0.05, 0.16, m);
+    lookAhead = 20;
+    lookYOffset = mixNum(13, 5, m);
+    fovOffset = mixNum(6, 7, m);
+  } else if (kind === "susanoo-mecha") {
+    w = envelope(age, duration);
+    rawFraming = 60;
+    yawOffset = -0.46;
+    pitchOffset = -0.06;
+    lookYOffset = 7;
+    fovOffset = 5;
+  } else if (kind === "malevolent-shrine") {
+    w = envelope(age, duration);
+    rawFraming = 60;
+    yawOffset = 0.50;
+    pitchOffset = 0.18;
+    lookYOffset = 6;
+    fovOffset = 5;
+  } else if (kind === "time-rewind") {
+    w = envelope(age, duration);
+    rawFraming = 56;
+    yawOffset = -0.38;
+    pitchOffset = 0.34;
+    lookYOffset = 3;
+    fovOffset = 4;
+  } else if (kind === "titan-meteor") {
+    w = envelope(age, duration);
+    const m = smoothstep((age - 1.15) / 0.25);
+    rawFraming = mixNum(62, 64, m);
+    yawOffset = mixNum(-0.45, -0.42, m);
+    pitchOffset = mixNum(-0.06, 0.20, m);
+    lookAhead = mixNum(18, 20, m);
+    lookYOffset = mixNum(14, 3, m);
+    fovOffset = mixNum(5, 6, m);
+  } else if (kind === "singularity") {
+    w = envelope(age, duration);
+    rawFraming = 84;
+    yawOffset = 0.58;
+    pitchOffset = 0.12;
+    lookAhead = 24;
+    lookYOffset = 5;
+    fovOffset = 7;
+  } else if (kind === "almighty-push") {
+    w = envelope(age, duration);
+    rawFraming = 56;
+    yawOffset = 0.42 * Math.sin(progress * Math.PI);
+    pitchOffset = 0.10;
+    lookYOffset = 5;
+    fovOffset = 5;
+  } else if (kind === "blade-barrage") {
+    w = envelope(age, duration);
+    rawFraming = 66;
+    yawOffset = -0.55;
+    pitchOffset = 0.06;
+    lookAhead = 20;
+    lookYOffset = 5;
+    fovOffset = 5;
+  } else if (kind === "edge-flash") {
+    w = envelope(age, duration);
+    rawFraming = 60;
+    yawOffset = 0.50;
+    pitchOffset = 0.08;
+    lookAhead = 18;
+    lookYOffset = 3;
+    fovOffset = 5;
+  } else if (kind === "omniscience") {
+    w = envelope(age, duration);
+    rawFraming = 52;
+    yawOffset = 0.42 * Math.sin(progress * Math.PI);
+    pitchOffset = 0.16;
+    lookYOffset = 5;
+    fovOffset = 4;
+  } else if (kind === "lightning") {
+    w = envelope(age, duration, 0.18, 0.45);
+    rawFraming = baseDistance + 8;
+    yawOffset = -0.24;
+    pitchOffset = -0.04;
+    lookAhead = 12;
+    lookYOffset = 1;
+    fovOffset = 4;
+  } else if (kind === "clone") {
+    w = envelope(age, duration, 0.25, 0.7);
+    rawFraming = 42;
+    yawOffset = 0.30;
+    pitchOffset = 0.10;
+    lookAhead = 10;
+    lookYOffset = 2;
+    fovOffset = 3;
+  } else if (kind === "domain") {
+    w = envelope(age, duration, 0.3, 1.2);
+    rawFraming = 42;
+    yawOffset = 0.22 * Math.sin(progress * Math.PI);
+    pitchOffset = 0.14;
+    lookYOffset = 2;
+    fovOffset = 3;
+  } else if (kind === "ward") {
+    w = age >= 0 && age < 1.8 ? Math.sin((age / 1.8) * Math.PI) : 0;
+    rawFraming = 38;
+    yawOffset = -0.24;
+    pitchOffset = 0.08;
+    lookYOffset = 1;
+    fovOffset = 2.5;
+  } else if (kind === "anchor" || kind === "recall") {
+    const win = kind === "recall" ? Math.min(duration, 1.4) : 1.4;
+    w = age >= 0 && age < win ? Math.sin((age / win) * Math.PI) : 0;
+    rawFraming = 35;
+    yawOffset = 0.32;
+    pitchOffset = -0.06;
+    lookYOffset = 2;
+    fovOffset = 3;
+  }
+
+  if (w <= 1e-4) return inactive;
+
+  const framing = rawFraming > baseDistance
+    ? baseDistance + (rawFraming - baseDistance) * w
+    : baseDistance;
+  return {
+    active: true,
+    kind,
+    framing,
+    yawOffset: (reducedMotion ? 0 : yawOffset * w) || 0,
+    pitchOffset: (pitchOffset * w) || 0,
+    lookAhead: (lookAhead * w) || 0,
+    lookYOffset: (lookYOffset * w) || 0,
+    fovOffset: (reducedMotion ? 0 : fovOffset * w) || 0,
+    forward: extractEffectForward(best),
+    isFullRelease,
+  };
+}
+
+export const COMBO_COVERAGE = {
+  "blade-barrage": { shape: "corridor", range: 75, halfWidth: 14, duration: 2.6 },
+  "singularity": { shape: "corridor", range: 115, halfWidth: 11, duration: 2.5 },
+  "almighty-push": { shape: "circle", range: 32, followPlayer: true, duration: 2.4 },
+  "omniscience": { shape: "circle", range: 28, duration: 7.0 },
+  "edge-flash": { shape: "corridor", range: 65, halfWidth: 7, duration: 3.0 },
+  "titan-meteor": { shape: "circle", range: 26, offset: 22, duration: 2.8 },
+  "susanoo-mecha": { shape: "circle", range: 42, followPlayer: true, duration: 3.6 },
+  "malevolent-shrine": { shape: "circle", range: 38, duration: 4.5 },
+  "planetary-devastation": { shape: "circle", range: 36, offset: 22, duration: 3.2 },
+  "time-rewind": { shape: "circle", range: 34, duration: 4.0 },
+  "aurora-excalibur": { shape: "corridor", range: 110, halfWidth: 10, duration: 3.2 },
+  "infinite-void": { shape: "circle", range: 44, duration: 6.0 },
+};
+
+export function inCorridor(origin, forward, target, { minZ = -1, maxZ = 100, halfWidth = 10 } = {}) {
+  const len = Math.hypot(forward?.x, forward?.z) || 1;
+  const fx = (forward?.x ?? 0) / len;
+  const fz = (forward?.z ?? 1) / len;
+  const dx = (target?.x ?? 0) - (origin?.x ?? 0);
+  const dz = (target?.z ?? 0) - (origin?.z ?? 0);
+  const along = dx * fx + dz * fz;
+  const lateral = Math.abs(dx * fz - dz * fx);
+  return along >= minZ && along <= maxZ && lateral <= halfWidth;
+}
+
 export function validWallet(wallet) {
   return wallet?.max === 100 &&
     ["balance", "earned", "spent", "revision"].every(name =>
@@ -305,14 +600,21 @@ export class MagicWallet {
 export class MagicCombat {
   constructor({ targets, canWalk, clear, damage, slow, push, effect, power = () => 50,
     recover = () => false, defeat = (target, batch) => damage(target, Number.MAX_SAFE_INTEGER, batch),
-    waveClear = clear, heal = () => false }) {
-    Object.assign(this, { targets, canWalk, clear, damage, slow, push, effect, power, recover, defeat, waveClear, heal });
+    waveClear = clear, heal = () => false, playerPosition = null, sound = () => {} }) {
+    Object.assign(this, { targets, canWalk, clear, damage, slow, push, effect, power, recover, defeat, waveClear, heal, playerPosition, sound });
     this.cooldown = 0;
     this.fields = [];
     this.clones = [];
     this.combos = [];
     this.anchor = null;
     this.release = null;
+  }
+  resolveOffsetCenter(origin, forward, offset) {
+    for (let d = offset; d >= 0; d -= 2) {
+      const candidate = { x: origin.x + forward.x * d, z: origin.z + forward.z * d };
+      if (this.waveClear(origin, candidate)) return candidate;
+    }
+    return { x: origin.x, z: origin.z };
   }
   enemies(from, range, clear = this.clear) {
     return this.targets().filter(target => Math.hypot(target.x - from.x, target.z - from.z) <= range &&
@@ -357,61 +659,26 @@ export class MagicCombat {
     const length = Math.hypot(direction.x, direction.z) || 1;
     const forward = { x: direction.x / length, z: direction.z / length };
     const power = this.power();
-    if (combo.id === "blade-barrage") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, dx: forward.x, dz: forward.z,
-        age: 0, step: 0, duration: 2.6, power, batch };
-      this.combos.push(state);
-      this.effect("blade-barrage", state, { dx: forward.x, dz: forward.z, range: 75, duration: 2.6, color: combo.color }, 1);
-    } else if (combo.id === "singularity") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, dx: forward.x, dz: forward.z,
-        age: 0, step: 0, duration: 2.5, power, batch };
-      this.combos.push(state);
-      this.effect("singularity", state, { dx: forward.x, dz: forward.z, range: 115, duration: 2.5, color: combo.color }, 1);
-    } else if (combo.id === "almighty-push") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, age: 0, step: 0, duration: 2.4, power, batch };
-      this.combos.push(state);
-      this.effect("almighty-push", state, { range: 32, duration: 2.4, color: combo.color }, 1);
-    } else if (combo.id === "omniscience") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, age: 0, step: 0, duration: 7.0, power, batch };
-      this.combos.push(state);
-      this.effect("omniscience", state, { range: 28, duration: 7.0, color: combo.color }, 1);
-    } else if (combo.id === "edge-flash") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, dx: forward.x, dz: forward.z,
-        age: 0, step: 0, duration: 3.0, power, batch };
-      this.combos.push(state);
-      this.effect("edge-flash", state, { dx: forward.x, dz: forward.z, range: 65, duration: 3.0, color: combo.color }, 1);
-    } else if (combo.id === "titan-meteor") {
-      const impact = { x: origin.x + forward.x * 22, z: origin.z + forward.z * 22 };
-      const state = { id: combo.id, x: impact.x, z: impact.z, age: 0, step: 0, duration: 2.8, power, batch };
-      this.combos.push(state);
-      this.effect("titan-meteor", state, { range: 26, duration: 2.8, color: combo.color }, 1);
-    } else if (combo.id === "susanoo-mecha") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, age: 0, step: 0, duration: 3.6, power, batch };
-      this.combos.push(state);
-      this.effect("susanoo-mecha", state, { range: 42, duration: 3.6, color: combo.color }, 1);
-    } else if (combo.id === "malevolent-shrine") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, age: 0, step: 0, duration: 4.5, power, batch };
-      this.combos.push(state);
-      this.effect("malevolent-shrine", state, { range: 38, duration: 4.5, color: combo.color }, 1);
-    } else if (combo.id === "planetary-devastation") {
-      const center = { x: origin.x + forward.x * 22, z: origin.z + forward.z * 22 };
-      const state = { id: combo.id, x: center.x, z: center.z, age: 0, step: 0, duration: 3.2, power, batch };
-      this.combos.push(state);
-      this.effect("planetary-devastation", state, { range: 36, duration: 3.2, color: combo.color }, 1);
-    } else if (combo.id === "time-rewind") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, age: 0, step: 0, duration: 4.0, power, batch };
-      this.combos.push(state);
-      this.effect("time-rewind", state, { range: 34, duration: 4.0, color: combo.color }, 1);
-    } else if (combo.id === "aurora-excalibur") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, dx: forward.x, dz: forward.z,
-        age: 0, step: 0, duration: 3.2, power, batch };
-      this.combos.push(state);
-      this.effect("aurora-excalibur", state, { dx: forward.x, dz: forward.z, range: 110, duration: 3.2, color: combo.color }, 1);
-    } else if (combo.id === "infinite-void") {
-      const state = { id: combo.id, x: origin.x, z: origin.z, age: 0, step: 0, duration: 6.0, power, batch };
-      this.combos.push(state);
-      this.effect("infinite-void", state, { range: 44, duration: 6.0, color: combo.color }, 1);
-    }
+    const spec = COMBO_COVERAGE[combo.id] || { shape: "circle", range: 32, duration: 3.0 };
+    const center = spec.offset ? this.resolveOffsetCenter(origin, forward, spec.offset) : { x: origin.x, z: origin.z };
+    const state = {
+      id: combo.id,
+      x: center.x,
+      z: center.z,
+      ...(spec.shape === "corridor" ? { dx: forward.x, dz: forward.z } : {}),
+      age: 0,
+      step: 0,
+      duration: spec.duration,
+      power,
+      batch,
+    };
+    this.combos.push(state);
+    this.effect(combo.id, state, {
+      ...(spec.shape === "corridor" ? { dx: forward.x, dz: forward.z, halfWidth: spec.halfWidth } : {}),
+      range: spec.range,
+      duration: spec.duration,
+      color: combo.color,
+    }, 1);
   }
   cast(id, level, origin, direction, pay, batch = {}) {
     if (!this.canCast(id, level, origin, direction) || typeof pay !== "function" || pay(SPELLS[id].cost) !== true) return false;
@@ -491,6 +758,7 @@ export class MagicCombat {
           range: FULL_RELEASE_RANGE, heading: release.heading + i * Math.PI / 2,
           color: i % 2 ? SPELLS.storm.color : SPELLS.lightning.color, duration: 1.4,
         }, 1);
+        this.sound?.("magicWave");
       }
       for (const wave of release.waves) {
         if (wave.done) continue;
@@ -526,7 +794,8 @@ export class MagicCombat {
             const dx = target.x - clone.x, dz = target.z - clone.z;
             return dx * clone.dx + dz * clone.dz >= -0.5;
           });
-          this.effect("seal", clone, { color: SPELLS.fireball.color, range: 3 }, 1);
+          this.effect("seal", clone, { color: SPELLS.fireball.color, range: reach }, 1);
+          this.sound?.("magicBarrage");
           if (target) {
             this.damage(target, Math.round(clone.damage / 3), clone.batch);
             if (clone.peered) this.push?.(target, clone, target.boss ? 0.5 : 2.5);
@@ -552,6 +821,7 @@ export class MagicCombat {
         if (field.age >= 6) {
           for (const target of targets) this.damage(target, Math.round(field.damage * 0.4), field.batch);
           this.effect("seal", field, { range: SPELLS.frost.range, color: SPELLS.frost.color }, 1);
+          this.sound?.("magicDomain");
         }
       } else {
         for (const target of targets) {
@@ -572,21 +842,37 @@ export class MagicCombat {
     }
     for (const combo of [...this.combos]) {
       combo.age += dt;
+      const spec = COMBO_COVERAGE[combo.id];
+      if (spec?.followPlayer && typeof this.playerPosition === "function") {
+        const pos = this.playerPosition();
+        if (Number.isFinite(pos?.x) && Number.isFinite(pos?.z)) {
+          combo.x = pos.x;
+          combo.z = pos.z;
+        }
+      }
       if (combo.id === "blade-barrage") {
-        while (combo.step < 3 && combo.age + 1e-8 >= 0.45 + combo.step * 0.6) {
+        const range = spec?.range ?? 75;
+        const halfWidth = spec?.halfWidth ?? 14;
+        while (combo.step < 3 && combo.age + 1e-8 >= 0.55 + combo.step * 0.7) {
           combo.step++;
-          const targets = this.enemies(combo, 75).filter(target => {
-            const dx = target.x - combo.x, dz = target.z - combo.z, dist = Math.hypot(dx, dz);
-            return !dist || (dx * combo.dx + dz * combo.dz) / dist >= 0.25;
-          }).slice(0, 4);
+          this.sound?.("magicBarrage");
+          const front = Math.min(range, Math.max(25, combo.age * 46));
+          const forward = { x: combo.dx, z: combo.dz };
+          const targets = this.enemies(combo, range + 4, this.waveClear)
+            .filter(target => inCorridor(combo, forward, target, { minZ: -2, maxZ: front, halfWidth }));
           for (const target of targets) this.damage(target, Math.round(combo.power * 2.2), combo.batch);
         }
       } else if (combo.id === "singularity") {
-        while (combo.step < 4 && combo.age + 1e-8 >= 0.45 + combo.step * 0.45) {
+        const range = spec?.range ?? 115;
+        const halfWidth = spec?.halfWidth ?? 11;
+        while (combo.step < 4 && combo.age + 1e-8 >= 0.55 + combo.step * 0.6) {
           combo.step++;
-          for (const target of this.enemies(combo, 115)) {
-            const dx = target.x - combo.x, dz = target.z - combo.z, dist = Math.hypot(dx, dz);
-            if (!dist || (dx * combo.dx + dz * combo.dz) / dist >= 0.25) {
+          this.sound?.(combo.step === 1 ? "magicBeam" : "magicGravity");
+          const shoot = Math.max(0, Math.min(1, (combo.age - 0.35) / Math.max(0.1, combo.duration - 0.35)));
+          const orbZ = 5 + shoot * range;
+          const forward = { x: combo.dx, z: combo.dz };
+          for (const target of this.enemies(combo, range + 10, this.waveClear)) {
+            if (inCorridor(combo, forward, target, { minZ: -2, maxZ: Math.min(range + 5, orbZ + 10), halfWidth })) {
               this.damage(target, Math.round(combo.power * 3.4), combo.batch);
               this.push?.(target, combo, target.boss ? 1.5 : 5);
               this.slow?.(target, target.boss ? 0.5 : 1.2);
@@ -596,7 +882,8 @@ export class MagicCombat {
       } else if (combo.id === "almighty-push") {
         while (combo.step < 2 && combo.age + 1e-8 >= 0.35 + combo.step * 0.85) {
           combo.step++;
-          for (const target of this.enemies(combo, 32)) {
+          this.sound?.("magicGravity");
+          for (const target of this.enemies(combo, spec?.range ?? 32, this.waveClear)) {
             this.damage(target, Math.round(combo.power * 3.0), combo.batch);
             this.push?.(target, combo, target.boss ? 1.5 : 6);
           }
@@ -604,32 +891,48 @@ export class MagicCombat {
       } else if (combo.id === "omniscience") {
         while (combo.step < 6 && combo.age + 1e-8 >= 0.8 + combo.step * 1.0) {
           combo.step++;
-          for (const target of this.enemies(combo, 28)) {
+          if (combo.step === 1 || combo.step === 4) this.sound?.("magicDomain");
+          for (const target of this.enemies(combo, spec?.range ?? 28, this.waveClear)) {
             this.damage(target, Math.round(combo.power * 1.8), combo.batch);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
           }
         }
       } else if (combo.id === "edge-flash") {
-        while (combo.step < 3 && combo.age + 1e-8 >= 0.3 + combo.step * 0.75) {
+        const range = spec?.range ?? 65;
+        const halfWidth = spec?.halfWidth ?? 7;
+        while (combo.step < 3 && combo.age + 1e-8 >= 0.4 + combo.step * 0.75) {
           combo.step++;
-          for (const target of this.enemies(combo, 65)) {
-            const dx = target.x - combo.x, dz = target.z - combo.z, dist = Math.hypot(dx, dz);
-            if (!dist || (dx * combo.dx + dz * combo.dz) / dist >= 0.35)
+          this.sound?.("magicBeam");
+          const front = Math.min(range, Math.max(0, combo.age / 1.2) * range);
+          const forward = { x: combo.dx, z: combo.dz };
+          for (const target of this.enemies(combo, range + 4, this.waveClear)) {
+            if (inCorridor(combo, forward, target, { minZ: -2, maxZ: Math.min(range, front + 4), halfWidth }))
               this.damage(target, Math.round(combo.power * 3.2), combo.batch);
           }
         }
       } else if (combo.id === "titan-meteor") {
+        const range = spec?.range ?? 26;
         if (combo.step === 0 && combo.age + 1e-8 >= 1.2) {
           combo.step++;
-          for (const target of this.enemies(combo, 26)) {
-            this.damage(target, Math.round(combo.power * 9.0), combo.batch);
-            this.push?.(target, combo, target.boss ? 2 : 5);
+          this.sound?.("magicMeteor");
+          for (const target of this.enemies(combo, range, this.waveClear)) {
+            this.damage(target, Math.round(combo.power * 5.5), combo.batch);
+            this.push?.(target, combo, target.boss ? 1.5 : 3.5);
+          }
+        }
+        if (combo.step === 1 && combo.age + 1e-8 >= 1.35) {
+          combo.step++;
+          this.sound?.("magicMeteor");
+          for (const target of this.enemies(combo, range, this.waveClear)) {
+            this.damage(target, Math.round(combo.power * 3.5), combo.batch);
+            this.push?.(target, combo, target.boss ? 1.0 : 2.5);
           }
         }
       } else if (combo.id === "susanoo-mecha") {
         while (combo.step < 4 && combo.age + 1e-8 >= 0.4 + combo.step * 0.75) {
           combo.step++;
-          for (const target of this.enemies(combo, 42)) {
+          this.sound?.("magicBarrage");
+          for (const target of this.enemies(combo, spec?.range ?? 42, this.waveClear)) {
             this.damage(target, Math.round(combo.power * 4.2), combo.batch);
             this.push?.(target, combo, target.boss ? 1.5 : 4);
           }
@@ -637,22 +940,26 @@ export class MagicCombat {
       } else if (combo.id === "malevolent-shrine") {
         while (combo.step < 8 && combo.age + 1e-8 >= 0.35 + combo.step * 0.5) {
           combo.step++;
-          for (const target of this.enemies(combo, 38)) {
+          this.sound?.("magicBarrage");
+          for (const target of this.enemies(combo, spec?.range ?? 38, this.waveClear)) {
             this.damage(target, Math.round(combo.power * 2.8), combo.batch);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
           }
         }
       } else if (combo.id === "planetary-devastation") {
+        const range = spec?.range ?? 36;
         while (combo.step < 3 && combo.age + 1e-8 >= 0.45 + combo.step * 0.45) {
           combo.step++;
-          for (const target of this.enemies(combo, 36)) {
+          this.sound?.("magicGravity");
+          for (const target of this.enemies(combo, range, this.waveClear)) {
             this.push?.(target, combo, target.boss ? -1.5 : -4.5);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
           }
         }
         if (combo.step === 3 && combo.age + 1e-8 >= 1.9) {
           combo.step++;
-          for (const target of this.enemies(combo, 36)) {
+          this.sound?.("magicMeteor");
+          for (const target of this.enemies(combo, range, this.waveClear)) {
             this.damage(target, Math.round(combo.power * 8.5), combo.batch);
             this.push?.(target, combo, target.boss ? 2 : 6);
           }
@@ -660,24 +967,30 @@ export class MagicCombat {
       } else if (combo.id === "time-rewind") {
         while (combo.step < 4 && combo.age + 1e-8 >= 0.4 + combo.step * 0.85) {
           combo.step++;
-          for (const target of this.enemies(combo, 34)) {
+          this.sound?.("magicTime");
+          for (const target of this.enemies(combo, spec?.range ?? 34, this.waveClear)) {
             this.damage(target, Math.round(combo.power * 3.4), combo.batch);
             this.slow?.(target, target.boss ? 0.8 : 2.5);
           }
         }
       } else if (combo.id === "aurora-excalibur") {
+        const range = spec?.range ?? 110;
+        const halfWidth = spec?.halfWidth ?? 10;
         while (combo.step < 4 && combo.age + 1e-8 >= 0.75 + combo.step * 0.55) {
           combo.step++;
-          for (const target of this.enemies(combo, 110)) {
-            const dx = target.x - combo.x, dz = target.z - combo.z, dist = Math.hypot(dx, dz);
-            if (!dist || (dx * combo.dx + dz * combo.dz) / dist >= 0.35)
+          if (combo.step === 1 || combo.step === 3) this.sound?.("magicBeam");
+          const forward = { x: combo.dx, z: combo.dz };
+          for (const target of this.enemies(combo, range + 5, this.waveClear)) {
+            if (inCorridor(combo, forward, target, { minZ: -1, maxZ: range + 2.5, halfWidth }))
               this.damage(target, Math.round(combo.power * 4.8), combo.batch);
           }
         }
       } else if (combo.id === "infinite-void") {
         while (combo.step < 6 && combo.age + 1e-8 >= 0.5 + combo.step * 0.85) {
           combo.step++;
-          for (const target of this.enemies(combo, 44)) {
+          if (combo.step === 1) this.sound?.("magicDomain");
+          else if (combo.step === 6) this.sound?.("magicMeteor");
+          for (const target of this.enemies(combo, spec?.range ?? 44, this.waveClear)) {
             this.damage(target, Math.round(combo.power * (combo.step === 6 ? 6.0 : 3.2)), combo.batch);
             this.slow?.(target, target.boss ? 1.0 : 3.0);
           }

@@ -280,6 +280,8 @@ test('all new combat, AWS mission, and UI sound cues synthesize cleanly and all 
   for (const effect of [
     'perfectParry', 'comboAwaken', 'ultimateCast', 'missionPass',
     'expiredAlert', 'gradingStart', 'uiClick', 'tabSwitch', 'dialogOpen', 'mpGain',
+    'magicFire', 'magicShock', 'magicBeam', 'magicMeteor', 'magicBarrage',
+    'magicGravity', 'magicDomain', 'magicTime', 'magicWave',
   ]) {
     const before = sources.length;
     assert.equal(sound.play(effect), true, effect);

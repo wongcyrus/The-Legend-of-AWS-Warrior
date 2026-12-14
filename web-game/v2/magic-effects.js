@@ -1,5 +1,5 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS } from "./magic.js?v=20261030-anime-combos-1";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261214-daodun-hero-4";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 
 export class MagicEffects {
@@ -32,7 +32,7 @@ export class MagicEffects {
       const heading = angle + i * Math.PI / 2;
       const dx = Math.sin(heading), dz = Math.cos(heading);
       this.spawn("titan", { x: origin.x + dx * 12, z: origin.z + dz * 12, originX: origin.x, originZ: origin.z, dx, dz },
-        { color: 0xdc2626, range: 118, duration: 6 }, 1);
+        { color: 0xdc2626, range: 128, duration: 6 }, 1);
     }
   }
   spawn(kind, from, to, level = 1) {
@@ -59,6 +59,22 @@ export class MagicEffects {
       const item = mesh(new THREE.RingGeometry(size * 0.94, size, segments), 0, 0.2, 0);
       item.rotation.x = -Math.PI / 2;
       return item;
+    };
+    const comboHalfWidth = (id, fallback) =>
+      to?.halfWidth || (typeof COMBO_COVERAGE !== "undefined" ? COMBO_COVERAGE[id]?.halfWidth : 0) || fallback;
+    const corridorGuide = (halfW, len, laneColor, edgeColor, startZ = 0, baseOpacity = 0.18, railOpacity = 0.72, tagKey = null) => {
+      const laneMat = new THREE.MeshBasicMaterial({ color: laneColor, transparent: true,
+        opacity: baseOpacity, depthWrite: false, fog: false, toneMapped: false });
+      const railMat = new THREE.MeshBasicMaterial({ color: edgeColor, transparent: true,
+        opacity: railOpacity, depthWrite: false, fog: false, toneMapped: false });
+      const lane = mesh(new THREE.BoxGeometry(halfW * 2, 0.12, len), 0, 0.16, startZ + len / 2);
+      lane.material = laneMat;
+      if (tagKey) lane.userData = { [tagKey]: baseOpacity };
+      for (const side of [-1, 1]) {
+        const rail = mesh(new THREE.BoxGeometry(0.45, 0.22, len), side * halfW, 0.22, startZ + len / 2);
+        rail.material = railMat;
+        if (tagKey) rail.userData = { [tagKey]: railOpacity };
+      }
     };
     let duration = to?.duration || (kind === "lightning" ? 1.2 : 0.8), mixer, model, attack, blade, staticMaterial = null;
     const skins = [];
@@ -228,10 +244,12 @@ export class MagicEffects {
       }
     } else if (kind === "blade-barrage") {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      const halfW = comboHalfWidth("blade-barrage", 14);
+      corridorGuide(halfW, radius, 0xffb400, 0xffe082, 0);
       const count = reduced ? 8 : 18;
       for (let i = 0; i < count; i++) {
         const arc = (i / Math.max(1, count - 1) - 0.5) * Math.PI * 0.9;
-        const x = Math.sin(arc) * 13, y = 5 + Math.cos(arc) * 8 + (i % 3) * 1.5, z = -3 - (i % 3) * 1.5;
+        const x = Math.sin(arc) * (halfW - 1), y = 5 + Math.cos(arc) * 8 + (i % 3) * 1.5, z = -3 - (i % 3) * 1.5;
         const portal = mesh(new THREE.RingGeometry(1.1, 1.45, segments), x, y, z);
         portal.material = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true,
           opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
@@ -243,6 +261,8 @@ export class MagicEffects {
       }
     } else if (kind === "singularity") {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      const halfW = comboHalfWidth("singularity", 11);
+      corridorGuide(halfW, radius, 0x9333ea, 0xe879f9, 0);
       const blue = mesh(new THREE.SphereGeometry(2.6, 16, 12), -8, 6.8, 5);
       blue.material = new THREE.MeshBasicMaterial({ color: 0x00d2ff, transparent: true,
         opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
@@ -345,16 +365,18 @@ export class MagicEffects {
       }
     } else if (kind === "edge-flash") {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      const halfW = comboHalfWidth("edge-flash", 7);
+      corridorGuide(halfW, radius, 0xff5500, 0xffd700, 0);
       const pointsA = [], pointsB = [];
       for (let i = 0; i <= 18; i++) {
         const s = i / 18, z = s * radius;
-        pointsA.push(new THREE.Vector3(Math.sin(s * Math.PI * 6) * 2.6, 3.2 + Math.cos(s * Math.PI * 6) * 1.8, z));
-        pointsB.push(new THREE.Vector3(-Math.sin(s * Math.PI * 6) * 2.6, 3.2 - Math.cos(s * Math.PI * 6) * 1.8, z));
+        pointsA.push(new THREE.Vector3(Math.sin(s * Math.PI * 6) * 4.8, 3.2 + Math.cos(s * Math.PI * 6) * 1.8, z));
+        pointsB.push(new THREE.Vector3(-Math.sin(s * Math.PI * 6) * 4.8, 3.2 - Math.cos(s * Math.PI * 6) * 1.8, z));
       }
-      const flameDragon = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pointsA), reduced ? 18 : 48, 0.65, 6, false));
+      const flameDragon = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pointsA), reduced ? 18 : 48, 0.72, 6, false));
       flameDragon.material = new THREE.MeshBasicMaterial({ color: 0xff4500, transparent: true,
         opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
-      const thunderDragon = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pointsB), reduced ? 18 : 48, 0.38, 6, false));
+      const thunderDragon = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pointsB), reduced ? 18 : 48, 0.44, 6, false));
       thunderDragon.material = new THREE.MeshBasicMaterial({ color: 0xffd700, transparent: true,
         opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
       const head = mesh(new THREE.OctahedronGeometry(2.3), 0, 3.5, 4);
@@ -364,7 +386,7 @@ export class MagicEffects {
       const count = reduced ? 4 : 8;
       for (let i = 1; i <= count; i++) {
         const z = i * radius / count;
-        const pillar = mesh(new THREE.BoxGeometry(1.1, 9, 1.1), (i % 2 ? 1 : -1) * 2.4, 4.5, z);
+        const pillar = mesh(new THREE.BoxGeometry(1.1, 9, 1.1), (i % 2 ? 1 : -1) * 5.5, 4.5, z);
         pillar.userData = { stepPillar: i / count };
       }
     } else if (kind === "titan-meteor") {
@@ -406,6 +428,11 @@ export class MagicEffects {
       }
     } else if (kind === "susanoo-mecha") {
       ring(radius);
+      const waveRing = ring(radius);
+      waveRing.material = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true,
+        opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+      waveRing.scale?.setScalar?.(0.001);
+      waveRing.userData = { susanooWave: true };
       const controller = this.character();
       if (controller?._target && typeof SkeletonUtils?.clone === "function") {
         material.opacity = 0.45;
@@ -484,8 +511,9 @@ export class MagicEffects {
       const count = reduced ? 10 : 24;
       for (let i = 0; i < count; i++) {
         const a = i * Math.PI * 2 / count;
+        const r = radius * (0.30 + (i % 4) * 0.20);
         const slash = mesh(new THREE.BoxGeometry(0.32, 0.32, 14),
-          Math.cos(a) * radius * 0.55, 2 + (i % 5) * 2.2, Math.sin(a) * radius * 0.55);
+          Math.cos(a) * r, 2 + (i % 5) * 2.2, Math.sin(a) * r);
         slash.rotation.y = a + 0.8;
         slash.rotation.z = (i % 3 - 1) * 0.6;
         slash.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0xff2a4b,
@@ -541,6 +569,8 @@ export class MagicEffects {
       }
     } else if (kind === "aurora-excalibur") {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      const halfW = comboHalfWidth("aurora-excalibur", 10);
+      corridorGuide(halfW, radius, 0x64ffda, 0xfff59d, 2.5, 0.10, 0.45, "excaliburLane");
       const skyBeam = mesh(new THREE.BoxGeometry(4.8, 92, 4.8), 0, 46, 2.5);
       skyBeam.material = new THREE.MeshBasicMaterial({ color: 0xfff9c4, transparent: true,
         opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
@@ -569,13 +599,13 @@ export class MagicEffects {
         ringItem.userData = { excaliburGatherRing: i + 1, baseY: 12 + i * 18 };
       }
 
-      const outerBeam = mesh(new THREE.BoxGeometry(8.5, 5.8, radius), 0, 3.2, radius / 2 + 2.5);
+      const outerBeam = mesh(new THREE.BoxGeometry(18, 7.5, radius), 0, 3.8, radius / 2 + 2.5);
       outerBeam.material = new THREE.MeshBasicMaterial({ color: 0x64ffda, transparent: true,
         opacity: 0.82, depthWrite: false, fog: false, toneMapped: false });
       outerBeam.scale?.setScalar?.(0.001);
       outerBeam.userData = { excaliburBeam: true };
 
-      const innerBeam = mesh(new THREE.BoxGeometry(4.2, 3.4, radius), 0, 3.2, radius / 2 + 2.5);
+      const innerBeam = mesh(new THREE.BoxGeometry(8.5, 4.5, radius), 0, 3.8, radius / 2 + 2.5);
       innerBeam.material = new THREE.MeshBasicMaterial({ color: 0xfff9c4, transparent: true,
         opacity: 0.96, depthWrite: false, fog: false, toneMapped: false });
       innerBeam.scale?.setScalar?.(0.001);
@@ -590,7 +620,7 @@ export class MagicEffects {
 
       const count = reduced ? 5 : 10;
       for (let i = 1; i <= count; i++) {
-        const r = mesh(new THREE.RingGeometry(4.6, 6.0, segments), 0, 3.2, i * radius / count);
+        const r = mesh(new THREE.RingGeometry(8.2, 10.2, segments), 0, 3.8, i * radius / count);
         r.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffd700 : 0x64ffda, transparent: true,
           opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
         r.scale?.setScalar?.(0.001);
@@ -781,7 +811,7 @@ export class MagicEffects {
           } else if (item.userData?.rumblingTitan !== undefined) {
             if (effect.rumbling) {
               const a = item.userData.rumblingTitan;
-              const r = 14 + march * (effect.radius * 0.92 - 14);
+              const r = 14 + march * (effect.radius * 0.98 - 14);
               item.scale?.setScalar?.(1);
               item.position?.set?.(Math.cos(a) * r, 14 + stomp * 1.8, Math.sin(a) * r);
             } else {
@@ -864,18 +894,19 @@ export class MagicEffects {
           effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
         }
         const centerY = flyY + 3.2;
-        const pulseAge = Math.max(0, effect.age - 0.3);
-        const wave = (pulseAge % 0.95) / 0.95;
+        const pulseAge = Math.max(0, effect.age - 0.35);
+        const inPulse = effect.age >= 0.35 && effect.age < 2.05;
+        const wave = inPulse ? (pulseAge % 0.85) / 0.85 : 0;
         effect.object.children.forEach(item => {
           if (item.userData?.pushOrigin) {
             item.position?.set?.(0, centerY, 0);
             item.scale?.setScalar?.(1 + Math.sin(effect.age * 18) * 0.2);
           } else if (item.userData?.pushDome) {
             item.position?.set?.(0, centerY, 0);
-            const scale = effect.age < 0.3 ? 0.08 : (0.08 + wave * 0.98) * item.userData.pushDome;
+            const scale = !inPulse ? 0.08 : (0.08 + wave * 0.98) * item.userData.pushDome;
             item.scale?.setScalar?.(scale);
           } else if (item.userData?.radial !== undefined) {
-            const dist = effect.age < 0.3 ? 1.5 : 2 + wave * (effect.radius - 2);
+            const dist = !inPulse ? 1.5 : 2 + wave * (effect.radius - 2);
             const pitch = item.userData.pitch || 0;
             item.position?.set?.(Math.cos(item.userData.radial) * dist,
               centerY + Math.sin(pitch) * dist * 0.45,
@@ -912,7 +943,7 @@ export class MagicEffects {
             item.position?.set?.(0, 46 * (1 - fall2) + 9.5 * fall2, 0);
             if (item.rotation) { item.rotation.y -= dt * 2.6; item.rotation.z = (item.rotation.z || 0) + dt * 1.8; }
           } else if (item.userData?.impactWave) {
-            item.scale?.setScalar?.(impacted ? Math.min(1.3, (effect.age - 1.2) * 2.5) : 0.01);
+            item.scale?.setScalar?.(impacted ? Math.min(1.0, (effect.age - 1.2) * 2.5) : 0.01);
           } else if (item.userData?.impactSpire) {
             item.position.y = impacted ? Math.min(5.5, (effect.age - 1.2) * 18) : -6;
           }
@@ -921,9 +952,16 @@ export class MagicEffects {
         const charTarget = this.character?.()?._target;
         if (charTarget?.position) effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
         if (charTarget?.quaternion && effect.object.quaternion?.copy) effect.object.quaternion.copy(charTarget.quaternion);
+        const pulseAge = effect.age - 0.4;
+        const inPulse = pulseAge >= 0 && effect.age < 3.4;
+        const wave = inPulse ? (pulseAge % 0.75) / 0.75 : 0;
         effect.object.children.forEach(item => {
           if (item.userData?.susanooBlade && item.rotation)
             item.rotation.y = Math.sin(effect.age * 7) * 1.4 * item.userData.susanooBlade;
+          else if (item.userData?.susanooWave) {
+            item.scale?.setScalar?.(inPulse ? 0.15 + wave * 0.85 : 0.001);
+            if (item.material) item.material.opacity = inPulse ? 0.85 * (1 - wave * 0.65) : 0;
+          }
         });
         if (effect.model) this._stepModelAnimation(effect, dt);
       } else if (effect.kind === "malevolent-shrine") {
@@ -1025,6 +1063,12 @@ export class MagicEffects {
             } else {
               item.scale?.setScalar?.(0.001);
             }
+          } else if (item.userData?.excaliburLane !== undefined) {
+            const fade = hasImpacted ? Math.max(0, Math.min(1, (effect.duration - effect.age) / 0.6)) : 1;
+            const targetOp = item.userData.excaliburLane > 0.3
+              ? (hasImpacted ? 0.82 * fade : 0.45)
+              : (hasImpacted ? 0.24 * fade : 0.10);
+            if (item.material) item.material.opacity = targetOp;
           }
         });
       } else if (effect.kind === "infinite-void") {

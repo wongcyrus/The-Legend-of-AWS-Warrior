@@ -111,12 +111,13 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const tag = '20261214-daodun-hero-3';
+  const tag = '20261214-daodun-hero-4';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
     ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
     ['../tasks.html', [`v2/style.css?v=${tag}`, `v2/tasks-page.js?v=${tag}`]],
-    ['../v2/main.js', [`./api.js?v=${tag}`, `./account-api.js?v=${tag}`, `./markdown.js?v=${tag}`, `./heroes.js?v=${tag}`, `./magic.js?v=${tag}`]],
+    ['../v2/main.js', [`./api.js?v=${tag}`, `./account-api.js?v=${tag}`, `./audio.js?v=${tag}`, `./markdown.js?v=${tag}`, `./heroes.js?v=${tag}`, `./magic.js?v=${tag}`, `./magic-effects.js?v=${tag}`]],
+    ['../v2/magic-effects.js', [`./magic.js?v=${tag}`]],
     ['../v2/marks-page.js', [`./account-api.js?v=${tag}`]],
     ['../v2/tasks-page.js', [`./api.js?v=${tag}`, `./markdown.js?v=${tag}`, `./account-api.js?v=${tag}`]],
   ];
@@ -127,7 +128,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261214-4/);
+  assert.match(sw, /aws-warrior-assets-v20261214-5/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
