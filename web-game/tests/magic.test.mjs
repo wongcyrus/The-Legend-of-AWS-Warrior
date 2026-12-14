@@ -3,7 +3,18 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
-import { MagicWallet, MagicCombat, SPELLS, COMBO_ARTS, comboArtFor, spellDamage } from '../v2/magic.js';
+import {
+  MagicWallet,
+  MagicCombat,
+  SPELLS,
+  COMBO_ARTS,
+  comboArtFor,
+  spellDamage,
+  CLOUD_ART_CATALOG,
+  buildCloudArtCatalog,
+  availableCloudArts,
+  canonicalSpellKey,
+} from '../v2/magic.js';
 import { MONSTERS, SUPER_MONSTERS, superMonsterProfile, monsterFor } from '../v2/monsters.js';
 import { MAPS } from '../v2/maps.js';
 
@@ -1183,4 +1194,111 @@ test('Ctrl+Alt+M gives visible HUD feedback, avoids top-bar focus traps, and all
   assert.equal(mpClasses.has('is-infinitive'), false);
   assert.equal(nodes['magic-cast'].disabled, true);
   assert.match(nodes['status'].textContent, /Infinitive Magic Mode disabled/);
+});
+
+test('buildCloudArtCatalog exposes 18 unique arts with cheapest recipes, gated by available MP or Free Mode', async () => {
+  const catalog = buildCloudArtCatalog();
+  assert.equal(catalog.length, 18);
+  assert.equal(CLOUD_ART_CATALOG.length, 18);
+  assert.equal(new Set(catalog.map(a => a.id)).size, 18);
+  assert.equal(catalog.filter(a => a.tier === 'base').length, 5);
+  assert.equal(catalog.filter(a => a.tier === 'combo').length, 12);
+  assert.equal(catalog.filter(a => a.tier === 'ultimate').length, 1);
+
+  const byId = Object.fromEntries(catalog.map(a => [a.id, a]));
+  assert.equal(byId['blade-barrage'].cost, 27);
+  assert.equal(byId['almighty-push'].cost, 27);
+  assert.equal(byId['susanoo-mecha'].cost, 42);
+  assert.equal(byId['aurora-excalibur'].cost, 62);
+  assert.equal(byId['infinite-void'].cost, 72);
+  assert.equal(byId['global-deployment'].cost, 87);
+
+  for (const art of catalog) {
+    if (art.tier === 'combo') assert.equal(comboArtFor(art.spells)?.id, art.id);
+    if (art.tier === 'base') assert.equal(art.spells.length, 1);
+    if (art.tier === 'ultimate') assert.equal(art.spells.length, 5);
+  }
+
+  assert.equal(availableCloudArts(0, false).length, 0);
+  assert.equal(availableCloudArts(12, false).length, 1);
+  assert.equal(availableCloudArts(27, false).length, 7);
+  assert.equal(availableCloudArts(72, false).length, 17);
+  assert.equal(availableCloudArts(87, false).length, 18);
+  assert.equal(availableCloudArts(0, true).length, 18);
+
+  // Exercise Game.prototype.selectCloudArt, cycleCloudArt, setMagicTab, and castIfSelected
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const nodes = {
+    'mp-value': { textContent: '' },
+    'mp-bar': { style: {}, classList: { toggle() {} } },
+    'magic-badges': { textContent: '' },
+    'magic-selection': { textContent: '' },
+    'magic-cast': { disabled: true, textContent: '', title: '', classList: { toggle() {} } },
+    'status': { textContent: '' },
+  };
+  const spellButtons = Object.keys(SPELLS).map(id => ({
+    dataset: { spell: id },
+    attrs: {},
+    disabled: false,
+    setAttribute(k, v) { this.attrs[k] = v; },
+  }));
+  const tabButtons = ['ready', 'base', 'combo', 'ultimate'].map(tab => ({
+    dataset: { magicTab: tab },
+    textContent: tab,
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+  }));
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    document: {
+      getElementById: id => nodes[id] || null,
+      querySelector: sel => (sel === '[data-magic-tab="ready"]' ? tabButtons[0] : null),
+      querySelectorAll: sel => (sel === '[data-spell]' ? spellButtons : sel === '[data-magic-tab]' ? tabButtons : []),
+    },
+    SPELLS, comboArtFor, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, FULL_RELEASE_RANGE: 128,
+    THREE: { Vector3: class { constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } applyQuaternion() { return this; } } },
+  });
+
+  const combat = harness();
+  let castCalls = 0;
+  const game = Object.create(Game.prototype);
+  Object.assign(game, {
+    infinitiveMagic: false,
+    magicTab: 'ready',
+    ready: true,
+    magic: combat.magic,
+    dodge: { active: false },
+    spell: 'lightning',
+    selectedSpells: ['lightning'],
+    voiceWallet: { syncKey() {}, wallet: walletData(35), checking: 0, busy: false, pending: null },
+    sound: { play() {}, speakAttack() {} },
+    saveCheckpoint() {},
+    castMagic() { castCalls++; return true; },
+  });
+
+  // At 35 MP: lightning(12), fireball(15), storm(15), frost(20), shockwave(25), blade-barrage(27), almighty-push(27), singularity(32), omniscience(35) => 9 arts
+  assert.equal(availableCloudArts(35, false).length, 9);
+  game.setMagicTab('combo');
+  assert.equal(game.magicTab, 'combo');
+  assert.equal(tabButtons[2].attrs['aria-selected'], 'true');
+  assert.equal(tabButtons[0].textContent, 'Ready (9)');
+
+  // Selecting an already-selected art with castIfSelected casts immediately
+  assert.equal(game.selectCloudArt(byId['blade-barrage'], { castIfSelected: true }), true);
+  assert.deepEqual(Array.from(game.selectedSpells), ['lightning', 'fireball']);
+  assert.equal(castCalls, 0);
+  assert.equal(game.selectCloudArt(byId['blade-barrage'], { castIfSelected: true }), true);
+  assert.equal(castCalls, 1);
+
+  // Cycling at 35 MP stays within affordable pool
+  assert.equal(game.cycleCloudArt(1), true);
+  assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(byId['almighty-push'].spells));
+
+  // Infinitive Magic Mode unlocks all 18 arts even at 0 MP
+  game.voiceWallet.wallet.balance = 0;
+  game.infinitiveMagic = true;
+  game.updateMagicUI();
+  assert.equal(tabButtons[0].textContent, 'Ready (18)');
+  game.selectCloudArt(byId['global-deployment']);
+  assert.equal(game.cycleCloudArt(1), true);
+  assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(catalog[0].spells));
 });

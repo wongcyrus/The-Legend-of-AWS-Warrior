@@ -1,4 +1,4 @@
-import { buildDaodunHero, buildChefKnife } from "./daodun-model.js?v=20261214-daodun-hero-1";
+import { buildDaodunHero, buildChefKnife } from "./daodun-model.js?v=20261214-daodun-hero-2";
 
 export const DEFAULT_HERO = "daodun";
 export const HERO_STORAGE_KEY = "aws_warrior_hero_v2";
@@ -7,7 +7,7 @@ const ANIMAL_CLIPS = {
   idle: [/^(?:AnimalArmature\|)?Idle$/i],
   walk: [/^(?:AnimalArmature\|)?Walk$/i],
   run: [/^(?:AnimalArmature\|)?Gallop$/i],
-  attack: [/^(?:AnimalArmature\|)?Attack$/i],
+  attack: [/^(?:AnimalArmature\|)?Jump_ToIdle$/i, /^(?:AnimalArmature\|)?Attack$/i],
   death: [/^(?:AnimalArmature\|)?Death$/i],
 };
 
@@ -23,6 +23,7 @@ function createAnimalHero({ id, label, shortLabel, badge, model, scale = 1.35 })
     yOffset: 0,
     weaponAnchor: "Head",
     shieldAnchor: "Torso2",
+    animalAttackSlash: true,
     guardY: 2.55,
     guardDistance: 3.65,
     guardSideOffset: 0,
@@ -30,7 +31,7 @@ function createAnimalHero({ id, label, shortLabel, badge, model, scale = 1.35 })
     weaponMount: {
       scaleMultiplier: 0.85,
       position: [0.0011, 0.0045, -0.0020],
-      rotation: [0.22, -0.18, -1.36],
+      rotation: [0.10, -0.22, -1.24],
     },
     shieldMount: {
       scaleMultiplier: 0.90,
@@ -199,4 +200,34 @@ export function computeNormalizedMountScale(
   referenceBoneScale = 0.035,
 ) {
   return (baseScale * referenceBoneScale * scaleMultiplier) / Math.max(boneWorldScale, 1e-6);
+}
+
+export function computeAnimalAttackSlash(progress) {
+  const p = Math.min(1, Math.max(0, Number(progress) || 0));
+  const smooth = x => x * x * (3 - 2 * x);
+  let totalYaw = 0;
+  let pitch = 0;
+  let lunge = 0;
+  if (p > 0 && p < 0.26) {
+    const u = smooth(p / 0.26);
+    totalYaw = -0.42 * u;
+    pitch = 0.22 * u;
+    lunge = -0.0008 * u;
+  } else if (p >= 0.26 && p < 0.68) {
+    const u = smooth((p - 0.26) / 0.42);
+    totalYaw = -0.42 + 2.57 * u;
+    pitch = 0.22 * (1 - u) + 0.18 * u + 0.20 * Math.sin(u * Math.PI);
+    lunge = -0.0008 * (1 - u) + 0.0038 * Math.sin(u * Math.PI);
+  } else if (p >= 0.68 && p < 1) {
+    const u = smooth((p - 0.68) / 0.32);
+    totalYaw = 2.15 * (1 - u);
+    pitch = 0.18 * (1 - u);
+  }
+  return {
+    headYaw: (totalYaw * 0.42) || 0,
+    headPitch: (0.32 * Math.sin(p * Math.PI)) || 0,
+    weaponYaw: (totalYaw * 0.58) || 0,
+    weaponPitch: pitch || 0,
+    weaponLunge: lunge || 0,
+  };
 }

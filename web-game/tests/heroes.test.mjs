@@ -13,6 +13,7 @@ import {
   saveHeroChoice,
   selectAnimationClip,
   computeNormalizedMountScale,
+  computeAnimalAttackSlash,
 } from '../v2/heroes.js';
 import { buildDaodunHero, buildChefKnife } from '../v2/daodun-model.js';
 import { FINISHES } from '../v2/adventure.js';
@@ -53,11 +54,15 @@ test('heroes catalog defaults to daodun and defines all 6 playable heroes', () =
     assert.equal(hero.format, 'glb');
     assert.equal(hero.weaponAnchor, 'Head');
     assert.equal(hero.shieldAnchor, 'Torso2');
+    assert.equal(hero.animalAttackSlash, true);
     assert.ok(hero.weaponMount);
     assert.ok(hero.shieldMount);
     for (const clipKey of ['idle', 'walk', 'run', 'attack', 'death']) {
       assert.ok(hero.clips[clipKey].length >= 1);
     }
+    const { animNames } = readGlbHeader(`../v2/assets/quaternius/${animalId === 'shiba' ? 'ShibaInu' : animalId[0].toUpperCase() + animalId.slice(1)}.glb`);
+    const fakeClips = [...animNames].map(name => ({ name }));
+    assert.match(selectAnimationClip(fakeClips, hero.clips.attack)?.name || '', /Jump_ToIdle/i);
   }
 
   assert.equal(HEROES.robot.format, 'glb');
@@ -541,4 +546,138 @@ test('susanoo-mecha clones active hero cleanly and clearCharacterModels skips pu
   assert.equal(effects.active.some(e => e.kind === 'susanoo-mecha'), false);
   assert.equal(effects.active.some(e => e.kind === 'domain'), true);
   effects.clear();
+});
+
+test('computeAnimalAttackSlash produces smooth windup, forward horizontal cleave, and full reset', () => {
+  const start = computeAnimalAttackSlash(0);
+  const end = computeAnimalAttackSlash(1);
+  for (const k of Object.keys(start)) {
+    assert.equal(start[k], 0);
+    assert.ok(Math.abs(end[k]) < 1e-9);
+  }
+  const windup = computeAnimalAttackSlash(0.20);
+  assert.ok(windup.weaponYaw < -0.15 && windup.headYaw < -0.1, 'winds up to the right');
+  const strike = computeAnimalAttackSlash(0.52);
+  assert.ok(strike.weaponYaw > 0.4 && strike.headYaw > 0.3 && strike.weaponPitch > 0.25 && strike.weaponLunge > 0.002,
+    `forward strike should lunge forward and lift blade cleanly: ${JSON.stringify(strike)}`);
+});
+
+test('ShibaInu, Husky, and Fox Jump_ToIdle + forward slash never hits the floor and sweeps across the front', () => {
+  for (const [heroId, glbName] of [['shiba', 'ShibaInu.glb'], ['husky', 'Husky.glb'], ['fox', 'Fox.glb']]) {
+    const profile = HEROES[heroId];
+    const buf = readFileSync(new URL(`../v2/assets/quaternius/${glbName}`, import.meta.url));
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    const bin = buf.subarray(20 + jsonLen + 8);
+    const readAcc = idx => {
+      const acc = gltf.accessors[idx], bv = gltf.bufferViews[acc.bufferView];
+      const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+      const comp = { SCALAR: 1, VEC3: 3, VEC4: 4 }[acc.type];
+      return new Float32Array(bin.buffer, bin.byteOffset + off, acc.count * comp);
+    };
+
+    const nodes = gltf.nodes.map((n, i) => {
+      const o = new THREE.Object3D();
+      o.name = n.name || `node_${i}`;
+      if (n.translation) o.position.fromArray(n.translation);
+      if (n.rotation) o.quaternion.fromArray(n.rotation);
+      if (n.scale) o.scale.fromArray(n.scale);
+      return o;
+    });
+    const root = new THREE.Group();
+    root.scale.setScalar(profile.scale);
+    gltf.nodes.forEach((n, i) => (n.children || []).forEach(c => nodes[i].add(nodes[c])));
+    for (const r of gltf.scenes[0].nodes) root.add(nodes[r]);
+
+    const head = nodes.find(n => n.name === 'Head');
+    const weapon = new THREE.Object3D();
+    weapon.position.set(...profile.weaponMount.position);
+    weapon.rotation.set(...profile.weaponMount.rotation);
+    const tip = new THREE.Object3D();
+    // 0.032 Head-local matches ~4.3 world units (full sword/claymore blade reach)
+    tip.position.set(0, 0.032, 0);
+    weapon.add(tip);
+    head.add(weapon);
+
+    const anim = gltf.animations.find(a => /Jump_ToIdle$/i.test(a.name));
+    assert.ok(anim, `${glbName} missing Jump_ToIdle clip`);
+    const tracks = [];
+    for (const ch of anim.channels) {
+      const node = nodes[ch.target.node];
+      const samp = anim.samplers[ch.sampler];
+      const times = readAcc(samp.input), vals = readAcc(samp.output);
+      const prop = { translation: '.position', rotation: '.quaternion', scale: '.scale' }[ch.target.path];
+      if (prop === '.quaternion') tracks.push(new THREE.QuaternionKeyframeTrack(node.name + prop, times, vals));
+      else if (prop) tracks.push(new THREE.VectorKeyframeTrack(node.name + prop, times, vals));
+    }
+    const clip = new THREE.AnimationClip(anim.name, -1, tracks);
+    const mixer = new THREE.AnimationMixer(root);
+    mixer.clipAction(clip).play();
+
+    const baseQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...profile.weaponMount.rotation, 'XYZ'));
+    let minY = Infinity, maxZ = -Infinity, minX = Infinity, maxX = -Infinity;
+    for (let t = 0; t <= clip.duration; t += 0.05) {
+      mixer.setTime(t);
+      const slash = computeAnimalAttackSlash(t / clip.duration);
+      head.quaternion
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.headYaw))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.headPitch));
+      weapon.quaternion
+        .copy(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.weaponYaw))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.weaponPitch))
+        .multiply(baseQuat);
+      weapon.position.set(
+        profile.weaponMount.position[0],
+        profile.weaponMount.position[1] + slash.weaponLunge,
+        profile.weaponMount.position[2],
+      );
+      root.updateMatrixWorld(true);
+      const tp = new THREE.Vector3().setFromMatrixPosition(tip.matrixWorld);
+      minY = Math.min(minY, tp.y);
+      maxZ = Math.max(maxZ, tp.z);
+      minX = Math.min(minX, tp.x);
+      maxX = Math.max(maxX, tp.x);
+    }
+
+    assert.ok(minY > 1.5, `${heroId} blade tip must stay off the floor (minY=${minY.toFixed(2)})`);
+    assert.ok(maxZ > 6.5, `${heroId} blade tip must strike well forward (maxZ=${maxZ.toFixed(2)})`);
+    assert.ok(minX < -2.0 && maxX > 1.5, `${heroId} blade must sweep horizontally across front (x=${minX.toFixed(2)}..${maxX.toFixed(2)})`);
+  }
+});
+
+test('BasicCharacterController._ApplyHeroAttackMotion applies slash during attack and restores resting mount afterward', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const source = main.match(/class BasicCharacterController extends[\s\S]*?(?=\nclass BasicCharacterControllerInput)/)[0];
+  const Controller = runInNewContext(source + '\nBasicCharacterController;', {
+    player_entity: { BasicCharacterController: class {} },
+    THREE,
+    computeAnimalAttackSlash,
+    findMovementBlockers: () => [],
+    clearShot: () => true,
+  });
+
+  const c = Object.create(Controller.prototype);
+  const head = new THREE.Bone();
+  head.name = 'Head';
+  const weapon = new THREE.Object3D();
+  weapon.position.set(...HEROES.shiba.weaponMount.position);
+  weapon.rotation.set(...HEROES.shiba.weaponMount.rotation);
+  head.add(weapon);
+
+  c._heroProfile = HEROES.shiba;
+  c._bones = { Head: head };
+  c._stateMachine = { _currentState: { Name: 'attack' } };
+  c._animations = { attack: { action: { time: 0.7, getClip: () => ({ duration: 1.33 }) } } };
+  c.GetComponent = () => ({ _target: weapon, _params: {} });
+
+  c._ApplyHeroAttackMotion();
+  assert.equal(c._animalSlashActive, true);
+  assert.ok(weapon.position.y > HEROES.shiba.weaponMount.position[1], 'weapon lunges forward during strike');
+  assert.ok(Math.abs(head.quaternion.z) > 0.1, 'head turns horizontally into forward slash');
+
+  c._stateMachine._currentState.Name = 'idle';
+  c._ApplyHeroAttackMotion();
+  assert.equal(c._animalSlashActive, false);
+  assert.ok(Math.abs(weapon.position.y - HEROES.shiba.weaponMount.position[1]) < 1e-9);
+  assert.ok(Math.abs(weapon.rotation.z - HEROES.shiba.weaponMount.rotation[2]) < 1e-6);
 });

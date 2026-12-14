@@ -64,6 +64,84 @@ export function comboArtFor(ids) {
     combo.requires.every(id => ids.includes(id))) || null;
 }
 
+export function canonicalSpellKey(ids) {
+  return Array.isArray(ids) ? [...ids].filter(Boolean).sort().join("+") : "";
+}
+
+export function buildCloudArtCatalog() {
+  const sumCost = ids => ids.reduce((sum, id) => sum + (SPELLS[id]?.cost || 0), 0);
+  const maxCooldown = ids => ids.reduce((max, id) => Math.max(max, SPELLS[id]?.cooldown || 0), 0);
+
+  const baseArts = Object.entries(SPELLS).map(([id, spell]) => ({
+    id,
+    tier: "base",
+    tierLabel: "Base",
+    label: spell.label,
+    englishLabel: spell.englishLabel,
+    service: spell.service,
+    color: spell.color,
+    spells: [id],
+    cost: spell.cost,
+    cooldown: spell.cooldown,
+  })).sort((a, b) => a.cost - b.cost || a.cooldown - b.cooldown);
+
+  const cheapestCombos = new Map();
+  for (const combo of COMBO_ARTS) {
+    const spells = [...combo.requires];
+    const cost = sumCost(spells);
+    const cooldown = maxCooldown(spells);
+    const candidate = {
+      id: combo.id,
+      tier: "combo",
+      tierLabel: `${spells.length}-Art`,
+      label: combo.label,
+      englishLabel: combo.englishLabel,
+      service: combo.service,
+      color: combo.color,
+      spells,
+      cost,
+      cooldown,
+    };
+    const prev = cheapestCombos.get(combo.id);
+    if (!prev ||
+        candidate.cost < prev.cost ||
+        (candidate.cost === prev.cost && candidate.cooldown < prev.cooldown) ||
+        (candidate.cost === prev.cost && candidate.cooldown === prev.cooldown &&
+          candidate.spells.length < prev.spells.length)) {
+      cheapestCombos.set(combo.id, candidate);
+    }
+  }
+  const comboArts = [...cheapestCombos.values()].sort(
+    (a, b) => a.cost - b.cost || a.cooldown - b.cooldown || a.id.localeCompare(b.id),
+  );
+
+  const allSpells = Object.keys(SPELLS);
+  const ultimateArt = {
+    id: "global-deployment",
+    tier: "ultimate",
+    tierLabel: "Ultimate",
+    label: "全域部署 / 地鳴",
+    englishLabel: "Global Deployment / Rumbling",
+    service: "AWS Global Infrastructure",
+    color: SPELLS.storm.color,
+    spells: allSpells,
+    cost: sumCost(allSpells),
+    cooldown: maxCooldown(allSpells),
+  };
+
+  return [...baseArts, ...comboArts, ultimateArt];
+}
+
+export const CLOUD_ART_CATALOG = buildCloudArtCatalog();
+
+export function availableCloudArts(balance, infinitiveMagic = false, catalog = CLOUD_ART_CATALOG) {
+  const list = Array.isArray(catalog) ? catalog : CLOUD_ART_CATALOG;
+  const filtered = infinitiveMagic === true
+    ? [...list]
+    : list.filter(art => Number(balance) >= art.cost);
+  return filtered.sort((a, b) => a.cost - b.cost || a.cooldown - b.cooldown);
+}
+
 export const FULL_RELEASE_RANGE = 128;
 
 export function validWallet(wallet) {

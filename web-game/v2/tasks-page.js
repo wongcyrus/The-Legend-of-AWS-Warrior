@@ -1,11 +1,11 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { GameApi } from "./api.js?v=20261214-daodun-hero-1";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-1";
+import { GameApi } from "./api.js?v=20261214-daodun-hero-2";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-2";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
   safeHttpUrl,
-} from "./account-api.js?v=20261214-daodun-hero-1";
+} from "./account-api.js?v=20261214-daodun-hero-2";
 
 export function initTasksPage() {
   const playLink = document.getElementById("tasks-play-link");

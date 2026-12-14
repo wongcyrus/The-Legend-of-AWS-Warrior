@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-1";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261214-daodun-hero-2";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -28,7 +28,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261214-daodun-hero-1";
+} from "./account-api.js?v=20261214-daodun-hero-2";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -47,11 +47,11 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip } from "./heroes.js?v=20261214-daodun-hero-1";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash } from "./heroes.js?v=20261214-daodun-hero-2";
 import { SoundEffects } from "./audio.js?v=20261211-sfx-fix-1";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261027-equipment-1";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-1";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261214-daodun-hero-2";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
@@ -61,8 +61,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat } from "./magic.js?v=20261122-fused-combos-1";
-import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-1";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey } from "./magic.js?v=20261214-daodun-hero-2";
+import { MagicEffects } from "./magic-effects.js?v=20261214-daodun-hero-2";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -236,6 +236,49 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     return true;
   }
 
+  _ApplyHeroAttackMotion() {
+    const profile = this._heroProfile;
+    const equipped = this.GetComponent?.("EquipWeapon");
+    const weapon = equipped?._target;
+    const head = this._bones?.Head;
+    const stateName = this._stateMachine?._currentState?.Name;
+    if (profile?.animalAttackSlash && stateName === "attack" &&
+        typeof computeAnimalAttackSlash === "function" &&
+        typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
+      const action = this._animations?.attack?.action;
+      const duration = action?.getClip?.()?.duration || 0;
+      if (action && duration > 0) {
+        const slash = computeAnimalAttackSlash(action.time / duration);
+        if (head?.quaternion?.multiply) {
+          const qHeadYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.headYaw);
+          const qHeadPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.headPitch);
+          head.quaternion.multiply(qHeadYaw).multiply(qHeadPitch);
+        }
+        if (weapon && !equipped._params?.shield && weapon.parent === head && profile.weaponMount &&
+            weapon.quaternion?.copy && typeof THREE?.Euler === "function") {
+          const basePos = profile.weaponMount.position || [0, 0, 0];
+          const baseRot = profile.weaponMount.rotation || [0, 0, 0];
+          const baseQuat = new THREE.Quaternion().setFromEuler(
+            new THREE.Euler(baseRot[0], baseRot[1], baseRot[2], "XYZ"),
+          );
+          const qWeaponYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.weaponYaw);
+          const qWeaponPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.weaponPitch);
+          weapon.quaternion.copy(qWeaponYaw).multiply(qWeaponPitch).multiply(baseQuat);
+          weapon.position?.set?.(basePos[0], basePos[1] + slash.weaponLunge, basePos[2]);
+          this._animalSlashActive = true;
+        }
+        return;
+      }
+    }
+    if (this._animalSlashActive) {
+      this._animalSlashActive = false;
+      if (weapon && !equipped?._params?.shield && weapon.parent === head && profile?.weaponMount) {
+        if (profile.weaponMount.position) weapon.position?.set?.(...profile.weaponMount.position);
+        if (profile.weaponMount.rotation) weapon.rotation?.set?.(...profile.weaponMount.rotation);
+      }
+    }
+  }
+
   Update(dt) {
     const game = this._params.game;
     if (this._target?.position) this._target.position.y = 0;
@@ -245,6 +288,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     if (game.dodge.active || game.progressChanging || game.traveling) {
       this._velocity.set(0, 0, 0);
       this._mixer?.update(dt);
+      this._ApplyHeroAttackMotion();
       return;
     }
     const keys = this.GetComponent("BasicCharacterControllerInput")._keys;
@@ -272,6 +316,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     }
     try { super.Update(dt); }
     finally {
+      this._ApplyHeroAttackMotion();
       if (this.tapAttack) { keys.space = false; this.tapAttack = false; }
       keys.shift = shift;
       this._acceleration.z = acceleration;
@@ -348,6 +393,15 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       const step = event.shiftKey ? -1 : 1;
       if (event.code === "KeyC") game.cycleWeapon?.(step);
       else game.cycleShield?.(step);
+      return;
+    }
+    if (!event.repeat && ["KeyZ", "BracketLeft", "BracketRight"].includes(event.code) &&
+        !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      const game = this._params.game;
+      if (game.progressChanging) return;
+      const step = event.code === "BracketLeft" || (event.code === "KeyZ" && event.shiftKey) ? -1 : 1;
+      game.cycleCloudArt?.(step);
       return;
     }
     if (event.target?.closest?.("button, a, summary")) return;
@@ -1185,6 +1239,8 @@ class Game {
     this.hero = readSavedHero();
     this.weapon = "Sword";
     this.infinitiveMagic = false;
+    this.magicTab = "ready";
+    this._magicCatalogKey = "";
     this.shield = "Shield_Round";
     this.feedback = new CombatFeedback(document.getElementById("combat-feedback"));
     this.npcBubbles = new NpcSpeechBubbles(document.getElementById("npc-bubbles"));
@@ -1372,6 +1428,11 @@ class Game {
     const summary = document.getElementById("magic-selection");
     if (summary) summary.textContent = `${ultimate ? "全域部署 · " : combo ? `${combo.label} (${combo.englishLabel}) · ` : ""}${selected.length} selected · ${cost} MP · ${
       selected.length ? Math.max(...selected.map(id => SPELLS[id].cooldown)) : 0}s cooldown`;
+    const readyCount = typeof availableCloudArts === "function"
+      ? availableCloudArts(balance, this.infinitiveMagic === true).length
+      : 0;
+    const readyTab = document.querySelector?.('[data-magic-tab="ready"]');
+    if (readyTab) readyTab.textContent = readyCount ? `Ready (${readyCount})` : "Ready";
     if (mpBar) mpBar.classList?.toggle("is-infinitive", this.infinitiveMagic === true);
     if (this.infinitiveMagic) {
       if (mpValue) mpValue.textContent = `∞ / ${max}`;
@@ -1385,6 +1446,7 @@ class Game {
       document.querySelectorAll("[data-spell]").forEach(button => {
         button.disabled = !this.ready || busy || Boolean(pending);
       });
+      this.renderMagicCatalog?.(balance, true, !this.ready || busy || Boolean(pending));
       return;
     }
     const cooldown = this.magic?.cooldown ?? 0;
@@ -1400,6 +1462,87 @@ class Game {
     document.querySelectorAll("[data-spell]").forEach(button => {
       button.disabled = busy || checking > 0 || Boolean(pending);
     });
+    this.renderMagicCatalog?.(balance, false, busy || checking > 0 || Boolean(pending));
+  }
+
+  setMagicTab(tab) {
+    if (!["ready", "base", "combo", "ultimate"].includes(tab)) return false;
+    this.magicTab = tab;
+    document.querySelectorAll?.("[data-magic-tab]")?.forEach(btn =>
+      btn.setAttribute?.("aria-selected", String(btn.dataset.magicTab === tab)));
+    this.updateMagicUI();
+    this.sound?.play?.("uiClick");
+    return true;
+  }
+
+  renderMagicCatalog(balance, isInfinitive, locked) {
+    const catalogBar = document.getElementById?.("magic-preset-bar");
+    const magicBar = document.getElementById?.("magic-bar");
+    if (!catalogBar || !magicBar || typeof document?.createElement !== "function") return;
+    const tab = this.magicTab || "ready";
+    const isBaseTab = tab === "base";
+    magicBar.hidden = !isBaseTab;
+    catalogBar.hidden = isBaseTab;
+    if (isBaseTab) return;
+
+    const cooldownActive = !isInfinitive && (this.magic?.cooldown ?? 0) > 0;
+    const selectedKey = typeof canonicalSpellKey === "function"
+      ? canonicalSpellKey(this.selectedSpells ?? [this.spell])
+      : "";
+    const renderKey = `${tab}|${balance}|${isInfinitive}|${selectedKey}|${locked}|${cooldownActive}`;
+    if (this._magicCatalogKey === renderKey) return;
+    this._magicCatalogKey = renderKey;
+
+    let items = [];
+    let emptyNote = "";
+    if (tab === "ready") {
+      items = typeof availableCloudArts === "function" ? availableCloudArts(balance, isInfinitive) : [];
+      if (!items.length) {
+        emptyNote = "0–11 MP: earn MP via AWS Labs (+20) or Voice Practice (5–30) to unlock arts:";
+        items = (typeof CLOUD_ART_CATALOG !== "undefined" ? CLOUD_ART_CATALOG : []).filter(art => art.tier === "base");
+      }
+    } else {
+      items = (typeof CLOUD_ART_CATALOG !== "undefined" ? CLOUD_ART_CATALOG : []).filter(art => art.tier === tab);
+    }
+
+    const nodes = [];
+    if (emptyNote) {
+      const tip = document.createElement("p");
+      tip.className = "magic-preset-empty";
+      tip.textContent = emptyNote;
+      nodes.push(tip);
+    }
+    for (const art of items) {
+      const affordable = isInfinitive || Number(balance) >= art.cost;
+      const active = canonicalSpellKey(art.spells) === selectedKey;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `art-preset-btn${isInfinitive ? " is-free" : ""}${affordable ? "" : " is-locked"}`;
+      button.dataset.artPreset = art.id;
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = Boolean(locked);
+      button.style.borderLeft = `4px solid #${art.color.toString(16).padStart(6, "0")}`;
+      button.title = `${art.service} · ${art.tierLabel} · ${art.cooldown}s cooldown. Click to arm; click again or press X to cast.`;
+
+      const en = document.createElement("span");
+      en.className = "art-preset-en";
+      en.textContent = art.englishLabel;
+      const zh = document.createElement("span");
+      zh.className = "art-preset-zh";
+      zh.textContent = art.label;
+      const badge = document.createElement("span");
+      badge.className = "art-preset-cost";
+      badge.textContent = isInfinitive ? "FREE" : `${art.cost} MP`;
+
+      button.replaceChildren?.(en, zh, badge);
+      if (!button.replaceChildren) button.textContent = `${art.englishLabel} · ${badge.textContent}\n${art.label}`;
+      button.onclick = () => {
+        this.selectCloudArt(art, { castIfSelected: affordable && !cooldownActive });
+        this.renderer?.domElement?.focus?.();
+      };
+      nodes.push(button);
+    }
+    catalogBar.replaceChildren?.(...nodes);
   }
 
   refreshVoiceWallet() {
@@ -1970,6 +2113,39 @@ class Game {
     return this.selectShield(nextWeapon(["None", ...Object.keys(SHIELDS)], this.shield, step));
   }
 
+  selectCloudArt(art, { castIfSelected = false } = {}) {
+    if (!art?.spells?.length || this.voiceWallet?.busy ||
+        (!this.infinitiveMagic && this.voiceWallet?.checking > 0) || this.voiceWallet?.pending) return false;
+    const currentKey = canonicalSpellKey(this.selectedSpells ?? [this.spell]);
+    const nextKey = canonicalSpellKey(art.spells);
+    if (castIfSelected && currentKey === nextKey) return this.castMagic();
+    this.selectedSpells = [...art.spells];
+    this.spell = this.selectedSpells[0];
+    document.querySelectorAll?.("[data-spell]")?.forEach(item =>
+      item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell))));
+    this.updateMagicUI();
+    this.sound?.play?.("uiClick");
+    this.status?.(`Cloud Art: ${art.englishLabel} · ${art.label} (${this.infinitiveMagic ? "Free" : `${art.cost} MP`})`);
+    this.saveCheckpoint?.();
+    return true;
+  }
+
+  cycleCloudArt(step = 1) {
+    if (this.voiceWallet?.busy || (!this.infinitiveMagic && this.voiceWallet?.checking > 0) ||
+        this.voiceWallet?.pending) return false;
+    const balance = this.voiceWallet?.wallet?.balance ?? 0;
+    const available = availableCloudArts(balance, this.infinitiveMagic === true);
+    const pool = available.length ? available : CLOUD_ART_CATALOG.filter(art => art.tier === "base");
+    if (!pool.length) return false;
+    const currentKey = canonicalSpellKey(this.selectedSpells ?? [this.spell]);
+    const currentIdx = pool.findIndex(art => canonicalSpellKey(art.spells) === currentKey);
+    const delta = step < 0 ? -1 : 1;
+    const nextIdx = currentIdx < 0
+      ? (delta > 0 ? 0 : pool.length - 1)
+      : (currentIdx + delta + pool.length) % pool.length;
+    return this.selectCloudArt(pool[nextIdx]);
+  }
+
   toggleSpell(id) {
     if (!Object.hasOwn(SPELLS, id) || this.voiceWallet?.busy ||
         (!this.infinitiveMagic && this.voiceWallet?.checking > 0) || this.voiceWallet?.pending) return false;
@@ -1997,6 +2173,7 @@ class Game {
       return true;
     }
     if (action === "magic") return Boolean(this.castMagic());
+    if (action === "cycle-art") return this.cycleCloudArt(1);
     if (action === "dodge") return this.tryDodge();
     if (action === "task") { this.talkToGuide(); return true; }
     if (action === "gate") return this.useGate();
@@ -2089,7 +2266,8 @@ class Game {
     };
     document.getElementById("manual-mode").textContent =
       "Each cloud art has a fixed MP cost, reserved on the server before casting. Misses still cost MP. " +
-      "Earn MP through graded voice activities, not by marking signs as read. MP is capped at 100. " +
+      "Earn MP through graded voice activities or passed AWS lab missions (+20 MP), not by marking signs as read. " +
+      "MP is capped at 100. Use the Ready tab (or press Z / [ ]) to pick from arts your MP can currently cast without memorizing key combos, or press Ctrl+Alt+M for practice Infinitive Magic Mode (all 18 arts unlocked). " +
       "Combat effects run locally; only the MP wallet and reservation cooldown are server-enforced.";
     document.getElementById("manual-strength").textContent =
       `Weapon damage below uses your current Power (${strength}). Damage = Power x weapon multiplier; speed is an animation multiplier, not attacks per second. Reach and spell ranges use world units.`;
@@ -2157,6 +2335,12 @@ class Game {
         this.renderer?.domElement.focus();
       };
       document.getElementById("magic-bar").appendChild(button);
+    });
+    document.querySelectorAll?.("[data-magic-tab]")?.forEach(button => {
+      button.onclick = () => {
+        this.setMagicTab(button.dataset.magicTab);
+        this.renderer?.domElement?.focus?.();
+      };
     });
     document.getElementById("magic-cast").onclick = () => {
       this.castMagic();
