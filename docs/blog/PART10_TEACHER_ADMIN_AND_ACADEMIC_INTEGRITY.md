@@ -110,6 +110,9 @@ Each workbook contains **7 linked worksheets**:
 
 ### Seven Deterministic Academic-Integrity Detectors
 
+![Teacher Admin 7 Deterministic Academic-Integrity Detectors and 7-Sheet OOXML Gradebook Coverage](../images/part10_chart_01_integrity_and_workbook_overview.jpg)
+*Visual summary of the 7 zero-LLM academic-integrity detectors (`HIGH` / `MEDIUM` / `LOW` severity thresholds) and the 7 structured worksheets generated in-memory by the stdlib-only OOXML `.xlsx` builder.*
+
 `_detect_integrity_flags()` in [`src/StatefulGrader/teacher_admin/app.py`](../../src/StatefulGrader/teacher_admin/app.py#L554-L798) correlates existing DynamoDB telemetry (`PassedTable`, `FailedTable`, `TaskStateTable`, `AwsAccountTable`) using zero LLM calls and reproducible math:
 
 | Flag Code | Default Severity | Exact Detection Rule | What It Surfaces |

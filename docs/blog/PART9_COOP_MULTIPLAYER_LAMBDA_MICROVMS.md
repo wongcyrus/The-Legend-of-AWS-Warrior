@@ -118,6 +118,9 @@ Every deployment guarantees Co-op never blocks lab grading through **5 independe
 
 ### Measured Monthly Cost Profile (`us-east-1` ARM64, `10 Hz` Snapshot Tick)
 
+![AWS Lambda MicroVMs Monthly FinOps Comparison and Official HTTP_INGRESS Scaling Tiers](../images/part9_chart_03_microvm_quotas_and_monthly_cost.jpg)
+*Left: Monthly classroom cost comparison (`$0.60–$1.11/mo` weekly class, `$0.08/mo` idle vs. `$20–$35+/mo` alternatives). Right: Official AWS Lambda MicroVM `HTTP_INGRESS` sustained bandwidth (`2 MB/s` per peak vCPU) and concurrent connection limits (`150` to `600`).*
+
 | Monthly Classroom Profile | Active VM Hrs / Mo | Compute (`1024 MiB`) | Compute (`512 MiB`) | Control Plane + Snapshots + Bedrock Guardrail | AWS Data Transfer Out (`100 GB/mo` Free Tier) | Total / Month (`1024 MiB`) | Total / Month (`512 MiB`) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Idle / Break Month** | `0 hrs` | `$0.00` | `$0.00` | `~$0.08` | `$0.00` (`0 GB`) | **`~$0.08 / mo`** | **`~$0.08 / mo`** |
@@ -154,6 +157,9 @@ Our initial 50-player load test on `AwsWarriorDev` (`v16.0`, `1024 MiB` -> **`4.
 
 ### 6.2 Option B Engineering: From 50-Player $O(N^2)$ to 150-Player $O(N)$ + Fill-First Overflow
 
+![Option B Client WebGL Draw Calls and Bounded Spatial AOI Snapshot Payload Scaling](../images/part9_chart_02_webgl_and_payload_scaling.jpg)
+*Left: Real Headless Chrome Three.js WebGL draw calls stay flat at `2,525–3,185` (with `541` flat geometries and `20` lazy-loaded models) all the way from `21` to `150` concurrent players. Right: Snapshot payload size flattens from `33.8 KB` ($O(N^2)$ naive) to `4.3 KB` (`-87%`) via compact serialization and nearest-`25` Spatial AOI.*
+
 To let an entire **100–150 student lecture cohort** share **one single `1024 MiB` MicroVM room** smoothly:
 
 1. **Server Backpressure Guard & Adaptive Crowding Cadence (`server.mjs`)**: Skips volatile periodic `snapshot` writes to any socket with `ws.bufferedAmount > 64 KiB` (never dropping combat, kill, `map_sync`, or `pong` frames) and automatically halves snapshot cadence from `10 Hz` to `5 Hz` when `> 20` players crowd one map (keeping `10 Hz` monster physics and `10 Hz` snapshots on normal maps).
@@ -163,6 +169,9 @@ To let an entire **100–150 student lecture cohort** share **one single `1024 M
 5. **Fill-First Bin-Packing Overflow (`multiplayer_handler/app.py`, `multiplayer-client.js`)**: When `MP_MAX_ACTIVE_MICROVMS >= 2`, students always pack into `cloudlands` first (`1` VM = minimal cost). If `cloudlands` reaches capacity (`4429 Room full`), the Control Plane records a `45s` `fullUntil` DynamoDB hint and seamlessly routes overflow arrivals to `cloudlands-2` (without overwriting their saved primary room in `localStorage`, so future sessions pack back into `cloudlands` first while `cloudlands-2` auto-suspends to `$0` when empty).
 
 ### 6.3 Measured Before vs. After Live AWS (`AwsWarriorDev`) & Chrome Benchmarks
+
+![Live AWS Lambda MicroVM Load Tests showing 61.2x Lower p99 RTT and Bandwidth Below AWS 4.0 MB/s HTTP_INGRESS Cap](../images/part9_chart_01_live_aws_loadtest_evolution.jpg)
+*Live `AwsWarriorDev` (`1024 MiB`, HK ↔ `us-east-1`) progression: `v16.0` (50 crowded) hit AWS's `4.0 MB/s` sustained `HTTP_INGRESS` throttle (`14.3s` p99 RTT); `v18.0` Option B runs **150 concurrent players in one room** at `3.29 MB/s` crowded (`2.54 MB/s` split) with **`234 ms` p99 RTT (`61.2x` faster)** and zero drops.*
 
 | Benchmark & Metric | Before (`v16.0`, 50 Players) | Mid-Step (`v17.0`, 50 Players) | **Option B (`v18.0`, 100 Live AWS)** | **Option B (`v18.0`, 150 Live AWS + Chrome)** |
 | --- | --- | --- | --- | --- |

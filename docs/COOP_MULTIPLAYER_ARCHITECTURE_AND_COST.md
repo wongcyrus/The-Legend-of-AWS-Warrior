@@ -144,6 +144,8 @@ All rates below reflect **US East (N. Virginia / `us-east-1`)** pricing with ARM
 
 ### 4.2.1 Official AWS Lambda MicroVMs `HTTP_INGRESS` Bandwidth & Connection Quotas
 
+![AWS Lambda MicroVMs FinOps and Official HTTP_INGRESS Scaling Tiers](images/part9_chart_03_microvm_quotas_and_monthly_cost.jpg)
+
 Per AWS Lambda MicroVMs documentation, `HTTP_INGRESS` enforces **`2 MB/s` sustained** (`10 MB` burst) **per peak vCPU** (inbound + outbound combined) and **`150 + 50/additional peak vCPU`** concurrent connections (up to **`600`** max):
 
 | `mpMinMemoryMiB` (Baseline) | Peak Memory / vCPU (`4x`) | `HTTP_INGRESS` Sustained Cap | Burst | Max Concurrent Connections | Option B Capacity (`v18.0` Compact + Spatial AOI) |
@@ -155,6 +157,10 @@ Per AWS Lambda MicroVMs documentation, `HTTP_INGRESS` enforces **`2 MB/s` sustai
 | **`8192 MiB`** (`4 vCPU`) | `32 GB` / `16 vCPU` | **`32 MB/s`** | `160 MB` | **`600`** *(hard ceiling)* | Up to **`550+`** |
 
 ### 4.3 Measured Wire Bandwidth & Data Transfer (Option B: Compact Snapshots + Nearest-25 Spatial AOI)
+
+![Live AWS Lambda MicroVM Load Test Latency and Bandwidth vs AWS 4.0 MB/s Cap](images/part9_chart_01_live_aws_loadtest_evolution.jpg)
+
+![Option B Client WebGL Draw Calls and Bounded Spatial AOI Snapshot Payload Scaling](images/part9_chart_02_webgl_and_payload_scaling.jpg)
 
 Measured directly against live `AwsWarriorDev` (`v18.0`, `1024 MiB`) and isolated local server runs:
 - **Client -> Server (`sendState`):** `176 B` per moving frame (suppressed automatically when stationary), max `1.76 KB/s` (~`6.34 MB/hr` per active player). **Inbound AWS data transfer is `$0.00`.**

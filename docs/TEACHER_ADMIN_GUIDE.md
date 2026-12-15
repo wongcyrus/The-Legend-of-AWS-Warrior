@@ -70,6 +70,8 @@ All string cells pass through `sanitize_spreadsheet_text()`, prefixing leading `
 
 #### 7 Academic-Integrity Detectors ([`_detect_integrity_flags`](../src/StatefulGrader/teacher_admin/app.py#L554-L798))
 
+![Teacher Admin 7 Integrity Detectors and 7-Sheet OOXML Workbook Overview](images/part10_chart_01_integrity_and_workbook_overview.jpg)
+
 | Detector | Severity | Trigger Threshold |
 | --- | --- | --- |
 | `SHARED_AWS_ACCOUNT` | `HIGH` | Same `AwsAccountNumber` observed under `>= 2` distinct student emails |
