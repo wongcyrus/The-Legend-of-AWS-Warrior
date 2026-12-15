@@ -104,14 +104,14 @@ All rates below reflect **US East (N. Virginia / `us-east-1`)** pricing with ARM
 | **AWS Data Transfer Out** | MicroVM -> Internet egress | **`$0.00`** (first 100 GB/mo account-wide free tier) · **`$0.09 / GB`** above 100 GB/mo | `10 Hz` WebSocket snapshots from `server.mjs`. **Dominant variable cost only if many players crowd one map simultaneously.** |
 | **EventBridge Scheduler / Rule** | Optional `mpShutdownCron` | `$0.00` (1 rule/day = ~30 invocations/mo) | Nightly termination sweep. |
 
-### 4.2 Per-Hour Compute Rates per Active Room
+### 4.2 Per-Hour & Monthly Compute Rates per Active Room
 
-| Baseline Tier (`mpMinMemoryMiB`) | Baseline Spec (2:1) | Hourly Compute Rate | 4x Theoretical Burst Ceiling | 4-Hour Session Cap (`14400s`) |
-|---|---|---|---|---|
-| **Default (`1024 MiB`)** | `0.5 vCPU + 1.0 GB RAM` | **`$0.06305 / hr`** (`~$0.063/hr`) | `$0.2522 / hr` (`2 vCPU + 4 GB`) | **`$0.252`** (burst max `$1.01`) |
-| **Economy (`512 MiB`)** | `0.25 vCPU + 0.5 GB RAM` | **`$0.03153 / hr`** (`~$0.032/hr`) | `$0.1261 / hr` (`1 vCPU + 2 GB`) | **`$0.126`** (burst max `$0.50`) |
+| Baseline Tier (`mpMinMemoryMiB`) | Baseline Spec (2:1) | Hourly Rate | Weekly Class (`16 hrs/mo`) | Daily 8h Lab (`160 hrs/mo`) | 24/7 Ceiling (`720 hrs/mo`) | 4x Burst Ceiling (`hr / 720h`) |
+|---|---|---|---|---|---|---|
+| **Default (`1024 MiB`)** | `0.5 vCPU + 1.0 GB RAM` | **`$0.06305 / hr`** | **`$1.01 / mo`** | **`$10.09 / mo`** | **`$45.40 / mo`** | `$0.2522 / hr` (`$181.58 / mo`) |
+| **Economy (`512 MiB`)** | `0.25 vCPU + 0.5 GB RAM` | **`$0.03153 / hr`** | **`$0.50 / mo`** | **`$5.04 / mo`** | **`$22.70 / mo`** | `$0.1261 / hr` (`$90.79 / mo`) |
 
-> **Why single-room Node.js stays near baseline:** `CoopWorldSim` is a single-threaded event loop processing JSON coordinates for at most `50` players in one map (`~100-150 MB` RSS in Node 22 Alpine). It cannot saturate 2 vCPUs or exceed 1 GB RAM, so real compute billing tracks the baseline rate closely.
+> **Why single-room Node.js stays near baseline:** `CoopWorldSim` is a single-threaded event loop processing JSON coordinates for at most `50` players in one map (`~100-150 MB` RSS in Node 22 Alpine). It cannot saturate 2 vCPUs or exceed 1 GB RAM, so real compute billing tracks the baseline rate closely. Each active session is also capped at `4 hours` (`MP_MAX_DURATION_SECONDS=14400` = **`$0.252`** @ `1024 MiB` / **`$0.126`** @ `512 MiB`).
 
 ### 4.3 Measured Wire Bandwidth & Data Transfer (`10 Hz` Tick)
 
@@ -130,26 +130,31 @@ Measured directly against `CoopWorldSim.getMapSnapshot()` and `MultiplayerClient
 
 ### 4.4 Full Classroom & Worst-Case Monthly Budget Table (`1024 MiB` vs. `512 MiB`)
 
-Includes compute + API Gateway + DynamoDB/Lambda + logs + snapshot lifecycle (with egress shown separately for transparency):
+Includes compute + API Gateway + DynamoDB/Lambda + logs + snapshot lifecycle (with AWS Data Transfer Out shown separately for transparency):
 
-| Usage Profile | Active Hours | Compute (`1024 MiB`) | Compute (`512 MiB`) | Control Plane + Snapshots + Logs | Data Transfer (`$0` inside 100 GB/mo free tier) | Total / Month (`1024` / `512 MiB`, within 100 GB) |
-|---|---|---|---|---|---|---|
-| **Single 2-hour live lab** (25 students, split maps) | `2 hrs` | `$0.13` | `$0.06` | `~$0.02` | `$0.00` (`~7 GB` total) | **`~$0.15`** / **`~$0.08`** |
-| **Full 14-week semester** (1 room × 4h/wk = 56 hrs, 30 students) | `16 hrs/mo` (`56 hrs/term`) | `$1.01/mo` (`$3.53/term`) | `$0.50/mo` (`$1.77/term`) | `~$0.10/mo` | `$0.00/mo` (`~65 GB/mo`) | **`~$1.11/mo`** / **`~$0.60/mo`** |
-| **Daily 8h Open Lab (`MP_ACTIVE_HOURS` + cron)**, 1 room | `160 hrs/mo` | `$10.09` | `$5.04` | `~$0.20` | Light use (`<100 GB`): `$0` · Heavy (`20/map` = `933 GB`): `~$75` above cap | **`$10.29`** (light) – **`$85`** (continuous heavy crowd) |
-| **Daily 8h Open Lab, 3 parallel rooms** (`section-a/b/c`) | `480 VM-hrs/mo` | `$30.26` | `$15.13` | `~$0.50` | Scales with total connected clients | **`$30.76`** + excess egress |
-| **Worst-case 24/7 unguarded (NO schedule/cron, active tabs)** | `720 hrs/mo` | `$45.40` *(up to `$181.58` theoretical 4x burst)* | `$22.70` *(up to `$90.79` 4x burst)* | `~$1.00` | Up to `18 TB` if 50 clients nonstop | Prevented by `MP_AFK_TIMEOUT_MS` + `mpShutdownCron` |
+| Monthly Usage Profile | Active Hours / Mo | Compute (`1024 MiB`) | Compute (`512 MiB`) | Control Plane + Snapshots + Logs | Data Transfer Out (`100 GB/mo` Free Tier) | Total / Month (`1024 MiB`) | Total / Month (`512 MiB`) |
+|---|---|---|---|---|---|---|---|
+| **Idle / Break Month** (no classes, image kept) | `0 hrs` | `$0.00` | `$0.00` | `~$0.08` | `$0.00` (`0 GB`) | **`~$0.08 / mo`** | **`~$0.08 / mo`** |
+| **Weekly Class** (1 room x 4h/wk, ~30 students split across maps) | `16 hrs` | `$1.01` | `$0.50` | `~$0.10` | `$0.00` (`~65 GB`) | **`~$1.11 / mo`** | **`~$0.60 / mo`** |
+| **Daily 8h Open Lab, 1 Room** (`MP_ACTIVE_HOURS` + cron, light traffic) | `160 hrs` | `$10.09` | `$5.04` | `~$0.20` | `$0.00` (`<100 GB`) | **`~$10.29 / mo`** | **`~$5.24 / mo`** |
+| **Daily 8h Open Lab, 1 Room** (heavy: 20 students on 1 map nonstop) | `160 hrs` | `$10.09` | `$5.04` | `~$0.20` | `~$74.97` (`933 GB`, `833 GB` billable) | **`~$85.26 / mo`** | **`~$80.21 / mo`** |
+| **Daily 8h Open Lab, 3 Rooms** (`section-a/b/c`, light traffic) | `480 VM-hrs` | `$30.26` | `$15.13` | `~$0.50` | `$0.00` (`<100 GB`) + `$0.09/GB` excess | **`~$30.76 / mo`** (+ excess egress) | **`~$15.63 / mo`** (+ excess egress) |
+| **Worst-Case 24/7 Unguarded, 1 Room** (no schedule/cron, active tabs) | `720 hrs` | `$45.40` *(4x burst cap `$181.58`)* | `$22.70` *(4x burst cap `$90.79`)* | `~$1.00` | Depends on active crowd | **`~$46.40 / mo`** *(compute + control)* | **`~$23.70 / mo`** *(compute + control)* |
+
+- **Single 2-hour live lab** (25 students, split maps, ~7 GB): **`~$0.15`** (`1024 MiB`) / **`~$0.08`** (`512 MiB`).
+- **Full 14-week weekly semester (`56 hrs`)**: **`~$3.90 / term`** (`$3.53` compute @ `1024 MiB`) / **`~$2.15 / term`** (`$1.77` compute @ `512 MiB`).
+- Worst-case 24/7 unguarded billing is prevented in practice by `MP_AFK_TIMEOUT_MS`, hidden-tab pause, `MP_MAX_IDLE_SECONDS=600`, and `mpShutdownCron`.
 
 ### 4.5 Architecture Comparison: Why Lambda MicroVMs Wins
 
-Compare running the exact **50-student × 10 Hz stateful co-op loop for 2 hours** across AWS options (`us-east-1`):
+Compare running the exact **50-student × 10 Hz stateful co-op loop for 2 hours** and a **weekly 16 hrs/mo semester course (30 students)** across AWS options (`us-east-1`):
 
-| Architecture | 2-Hour Heavy Class Cost (50 players, 10 Hz) | Idle Month Cost (No Class) | Operational Complexity |
-|---|---|---|---|
-| **Lambda MicroVMs (Implemented, `1024 MiB` / `512 MiB`)** | **`$0.13`** / **`$0.06`** compute (`+$0` egress in free tier) | **`~$0.08/mo`** (image storage only) | Control Lambda + single managed image; auto-suspend/terminate |
-| **API Gateway WebSocket + Lambda + DynamoDB** | **`$7.23+`** (`3.6M msgs/hr × 2h = 7.2M` WS msgs @ `$1/1M` + Lambda + DDB RCU/WCU) — **55x higher compute/msg cost** | `$0` | Needs external tick driver (`Step Functions`/`ECS`) — Lambdas cannot hold 10 Hz room memory |
-| **ECS Fargate (`0.5 vCPU, 1 GB`) + ALB (`24/7`)** | `$0.05` compute share | **`~$32/mo` fixed minimum** (`ALB $16.40/mo + Fargate $15.70/mo`) | Requires VPC, target group health checks, task scale-to-zero automation |
-| **Self-Managed EC2 (`t4g.small` `24/7` + ALB/TLS)** | `$0.03` compute share | **`~$12–$28/mo` fixed** | OS patching, cert renewal, systemd, manual idle stop/start |
+| Architecture | 2-Hour Heavy Class Cost (50 players, 10 Hz) | Monthly Cost (Weekly Course: 16 hrs/mo, 30 students) | Idle Month Cost (No Class) | Operational Complexity |
+|---|---|---|---|---|
+| **Lambda MicroVMs (Implemented, `1024 MiB` / `512 MiB`)** | **`$0.13`** / **`$0.06`** compute (`+$0` egress in free tier) | **`~$1.11 / mo`** / **`~$0.60 / mo`** | **`~$0.08/mo`** (image storage only) | Control Lambda + single managed image; auto-suspend/terminate |
+| **API Gateway WebSocket + Lambda + DynamoDB** | **`$7.23+`** (`3.6M msgs/hr × 2h = 7.2M` WS msgs @ `$1/1M` + Lambda + DDB RCU/WCU) — **55x higher compute/msg cost** | **`~$35+ / mo`** (`~34.6M` WS msgs @ `$1/1M` + Lambda + DDB) | `$0` | Needs external tick driver (`Step Functions`/`ECS`) — Lambdas cannot hold 10 Hz room memory |
+| **ECS Fargate (`0.5 vCPU, 1 GB`) + ALB (`24/7`)** | `$0.05` compute share | **`~$32 / mo`** fixed | **`~$32/mo` fixed minimum** (`ALB $16.40/mo + Fargate $15.70/mo`) | Requires VPC, target group health checks, task scale-to-zero automation |
+| **Self-Managed EC2 (`t4g.small` `24/7` + ALB/TLS)** | `$0.03` compute share | **`~$12–$28 / mo`** fixed | **`~$12–$28/mo` fixed** | OS patching, cert renewal, systemd, manual idle stop/start |
 
 ---
 
@@ -160,10 +165,10 @@ Compare running the exact **50-student × 10 Hz stateful co-op loop for 2 hours*
 cd cdk
 PYTHON_BIN=/path/to/venv/bin/python3 npm run build -- --voice --multiplayer
 
-# 1. Default Safe Classroom Mode (1 shared room 'cloudlands', max 1 VM, 1024 MiB = $0.063/hr)
+# 1. Default Safe Classroom Mode (1 shared room 'cloudlands', max 1 VM, 1024 MiB = $0.063/hr; ~$0.08/mo idle, ~$1.11/mo for 16h/mo weekly class)
 npx cdk deploy -c voice=true -c multiplayer=true --parameters SecretHash='<secret>'
 
-# 2. Economy + Scheduled Lab Hours + Nightly Shutdown Sweep (512 MiB = $0.032/hr, max cost ~$0.25/day)
+# 2. Economy + Scheduled Lab Hours + Nightly Shutdown Sweep (512 MiB = $0.032/hr; ~$0.60/mo weekly class, ~$5.24/mo daily 8h light lab)
 npx cdk deploy -c voice=true -c multiplayer=true \
   -c mpMinMemoryMiB=512 \
   -c mpAllowedRooms=cloudlands \
@@ -175,7 +180,7 @@ npx cdk deploy -c voice=true -c multiplayer=true \
   -c mpActiveHours=08:00-22:00+08:00 \
   -c 'mpShutdownCron=cron(0 15 * * ? *)'
 
-# 3. Curated Multi-Section Dropdown Picker (students pick from 3 rooms, capped at 3 MicroVMs)
+# 3. Curated Multi-Section Dropdown Picker (3 rooms, max 3 VMs; ~$30.76/mo @ 1024 MiB or ~$15.63/mo @ 512 MiB for daily 8h light use)
 npx cdk deploy -c voice=true -c multiplayer=true \
   -c mpAllowedRooms=cloudlands,section-a,section-b \
   -c mpMaxActiveMicrovms=3
