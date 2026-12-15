@@ -2285,12 +2285,17 @@ class Game {
     const state = this.resumeSave;
     this.restoringSave = true;
     try {
-      if (this.map.id !== state.checkpoint && !this.switchMap(state.checkpoint, true)) return;
+      const switchedMap = this.map.id !== state.checkpoint;
+      if (switchedMap && !this.switchMap(state.checkpoint, true)) return;
       const controller = this.player.GetComponent("BasicCharacterController");
-      const spawnCoords = this.remotePlayers?.players?.size > 0
-        ? this.findClearLocalSpawn(this.map.spawn)
+      const anchor = !switchedMap && this._coopSpawnApplied?.mapId === this.map.id
+        ? [this._coopSpawnApplied.x, this._coopSpawnApplied.z]
         : this.map.spawn;
+      const spawnCoords = this.remotePlayers?.players?.size > 0
+        ? this.findClearLocalSpawn(anchor)
+        : anchor;
       controller._target.position.set(spawnCoords[0], 0, spawnCoords[1]);
+      controller._position?.set?.(spawnCoords[0], 0, spawnCoords[1]);
       controller._velocity.set(0, 0, 0);
       controller._stateMachine.SetState("idle");
       this.player.SetPosition(controller._target.position);
@@ -2311,6 +2316,7 @@ class Game {
       this.updateAdventure();
       this.updateMagicUI();
       this.resumeSave = null;
+      this.syncMultiplayerEquipState?.(true);
     } finally { this.restoringSave = false; }
   }
 
@@ -3464,6 +3470,8 @@ class Game {
     const arrival = arrivalGate ? [arrivalGate.x, arrivalGate.z] : map.spawn;
     const previous = this.worldRoot;
     this.map = map;
+    this._coopSpawnApplied = null;
+    this._pendingCoopSpawn = null;
     this.enteredGate = arrivalGate;
     this.worldRoot = root;
     this.world = world;
@@ -6923,7 +6931,9 @@ class Game {
       return false;
     }
     this._pendingCoopSpawn = null;
+    this._coopSpawnApplied = { x: sx, z: sz, mapId: mapId || this.map?.id || "village" };
     controller._target.position.set(sx, 0, sz);
+    controller._position?.set?.(sx, 0, sz);
     controller._velocity?.set?.(0, 0, 0);
     this.player.SetPosition(controller._target.position);
     const gate = nearbyGate(this.map, this.player._position);

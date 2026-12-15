@@ -584,7 +584,7 @@ export class MultiplayerClient {
       this.connecting = false;
       this._backoffIndex = 0;
       const latest = this.callbacks.getLocalState?.() || initialState || {};
-      this._send({
+      const helloPayload = {
         type: "hello",
         joinTicket: joinData.joinTicket,
         mapId: latest.mapId || "village",
@@ -592,12 +592,19 @@ export class MultiplayerClient {
         weapon: latest.weapon || "Sword",
         shield: latest.shield || "Shield_Round",
         finish: latest.finish || "plain",
-        x: Number(latest.x) || 0,
-        z: Number(latest.z) || 0,
         yaw: Number(latest.yaw) || 0,
         hp: Number.isFinite(Number(latest.hp)) ? Number(latest.hp) : 100,
         maxHp: Number.isFinite(Number(latest.maxHp)) ? Number(latest.maxHp) : 100,
-      });
+      };
+      if (
+        latest.x !== undefined && latest.x !== null &&
+        latest.z !== undefined && latest.z !== null &&
+        Number.isFinite(Number(latest.x)) && Number.isFinite(Number(latest.z))
+      ) {
+        helloPayload.x = Number(latest.x);
+        helloPayload.z = Number(latest.z);
+      }
+      this._send(helloPayload);
       this._pingTimer = setInterval(() => {
         if (this.socket === socket && socket.readyState === 1) {
           this._send({ type: "ping" });

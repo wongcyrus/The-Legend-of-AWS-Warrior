@@ -1319,3 +1319,75 @@ test("MultiplayerClient rehydrates compact AOI snapshots, player_meta updates, m
   assert.equal(joins.at(-1).weapon, "Claymore");
   assert.equal(client.onlinePlayers.get("p1").hero, "fox");
 });
+
+test("MultiplayerClient omits x/z from hello when local player has not spawned yet so server resolves separated map spawn", async () => {
+  const storage = memStorage();
+  const sockets = [];
+  class MockWs {
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 1;
+      this.sent = [];
+      this.listeners = new Map();
+      sockets.push(this);
+      setTimeout(() => this.emit("open", {}), 0);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, evt) {
+      for (const fn of this.listeners.get(type) || []) fn(evt);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  let localState = null;
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage,
+    getToken: () => "test-token",
+    WebSocketImpl: MockWs,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        roomId: "cloudlands",
+        wsUrl: "wss://vm1.example/mp",
+        protocols: ["lambda-microvms"],
+        joinTicket: "t-spawn",
+        playerId: "p-spawn",
+        displayName: "SpawnHero",
+      }),
+    }),
+    callbacks: {
+      getLocalState: () => localState,
+    },
+  });
+
+  // 1. Connecting before player entity exists: hello must omit x and z (never fake 0, 0).
+  assert.equal(await client.connect({}), true);
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].sent[0].type, "hello");
+  assert.equal("x" in sockets[0].sent[0], false);
+  assert.equal("z" in sockets[0].sent[0], false);
+  client.disconnect();
+
+  // 2. Connecting after player spawns: hello includes numeric x and z.
+  localState = { mapId: "village", x: 0, z: 20, yaw: Math.PI };
+  assert.equal(await client.connect(localState), true);
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1].sent[0].type, "hello");
+  assert.equal(sockets[1].sent[0].x, 0);
+  assert.equal(sockets[1].sent[0].z, 20);
+  client.disconnect();
+});
