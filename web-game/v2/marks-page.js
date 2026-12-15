@@ -1,4 +1,5 @@
 import { baseUrl, examMode, statefulGameId } from "../src/constant.js";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261215-cognito-1";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
@@ -9,7 +10,7 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261215-mp-sync-13";
+} from "./account-api.js?v=20261215-cognito-1";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");
@@ -20,7 +21,10 @@ export function initMarksPage() {
   }
 
   const keyForm = document.getElementById("portal-key-form");
-  const keyInput = document.getElementById("portal-api-key");
+  const authUserEl = document.getElementById("portal-auth-user");
+  const signInBtn = document.getElementById("portal-signin-btn");
+  const signOutBtn = document.getElementById("portal-signout-btn");
+  const reloadBtn = document.getElementById("portal-save-key");
   const credsInput = document.getElementById("portal-aws-creds");
   const saveCredsBtn = document.getElementById("portal-save-creds");
   const credStatus = document.getElementById("portal-cred-status");
@@ -115,21 +119,33 @@ export function initMarksPage() {
     }
   };
 
+  const syncAuthUi = () => {
+    const user = getCurrentUser();
+    const signedIn = Boolean(user?.email);
+    if (authUserEl) authUserEl.textContent = signedIn ? `Signed in as ${user.email}` : "Not signed in";
+    if (signInBtn) signInBtn.hidden = signedIn;
+    if (signOutBtn) signOutBtn.hidden = !signedIn;
+    if (reloadBtn) reloadBtn.hidden = !signedIn;
+    return signedIn;
+  };
+  signInBtn?.addEventListener("click", () => { void signIn(); });
+  signOutBtn?.addEventListener("click", () => { void signOut({ returnTo: "/marks.html" }); });
+
   const loadAll = async () => {
-    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
-    if (!key) {
-      setStatus("Enter your API key above to check your AWS marks.");
+    syncAuthUi();
+    const idToken = await getValidIdToken();
+    if (!idToken) {
+      setStatus("Sign in above to check your AWS marks.");
       if (resultsEl) resultsEl.hidden = true;
       return;
     }
-    localStorage.setItem("api_key", key);
     if (refreshBtn) refreshBtn.disabled = true;
     if (resetBtn) resetBtn.disabled = true;
     setStatus("Loading your marks...");
     try {
       const [opts, marks] = await Promise.all([
-        fetchGraderSources({ baseUrl, apiKey: key }),
-        fetchMarksData({ baseUrl, apiKey: key }),
+        fetchGraderSources({ baseUrl, idToken }),
+        fetchMarksData({ baseUrl, idToken }),
       ]);
       const sources = opts.sources || [];
       let selected = state.selectedSource;
@@ -173,18 +189,17 @@ export function initMarksPage() {
   });
 
   saveCredsBtn?.addEventListener("click", async () => {
-    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
-    if (!key) {
-      if (credStatus) credStatus.textContent = "Enter and save your API key first.";
+    const idToken = await getValidIdToken();
+    if (!idToken) {
+      if (credStatus) credStatus.textContent = "Sign in first before saving AWS credentials.";
       return;
     }
-    localStorage.setItem("api_key", key);
     saveCredsBtn.disabled = true;
     if (credStatus) credStatus.textContent = "Saving AWS credentials...";
     try {
       const res = await saveAwsCredentials({
         baseUrl,
-        apiKey: key,
+        idToken,
         rawCredentials: credsInput?.value || "",
       });
       if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS credentials saved.");
@@ -208,11 +223,11 @@ export function initMarksPage() {
   refreshBtn?.addEventListener("click", () => loadAll());
 
   resetBtn?.addEventListener("click", async () => {
-    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
-    if (!key) return;
+    const idToken = await getValidIdToken();
+    if (!idToken) return;
     if (typeof window.prompt === "function") {
       const reply = window.prompt(
-        "Type RESET to permanently erase all of your AWS marks and failed-test history (your API key and AWS account link will be kept):",
+        "Type RESET to permanently erase all of your AWS marks and failed-test history (your account and AWS account link will be kept):",
         "",
       );
       if ((reply || "").trim().toUpperCase() !== "RESET") {
@@ -221,14 +236,14 @@ export function initMarksPage() {
       }
     } else if (!window.confirm(
       "Permanently reset all of your marks and failed-test history? " +
-      "Your API key and AWS account link will be kept.",
+      "Your account and AWS account link will be kept.",
     )) {
       return;
     }
     resetBtn.disabled = true;
     setStatus("Resetting marks...");
     try {
-      await resetStudentMarks({ baseUrl, apiKey: key });
+      await resetStudentMarks({ baseUrl, idToken });
       state.passed = [];
       state.lastFailed = null;
       renderMarks();
@@ -240,10 +255,10 @@ export function initMarksPage() {
     }
   });
 
-  const savedKey = localStorage.getItem("api_key")?.trim() || "";
-  if (keyInput && savedKey) {
-    keyInput.value = savedKey;
-    loadAll();
+  if (syncAuthUi()) {
+    void loadAll();
+  } else {
+    setStatus("Sign in above to check your AWS marks.");
   }
 }
 

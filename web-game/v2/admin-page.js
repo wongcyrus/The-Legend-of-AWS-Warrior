@@ -1,3 +1,5 @@
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261215-cognito-1";
+
 const ADMIN_BASE = "/Admin";
 const CSRF_HEADER = "AWSWarriorAdmin";
 
@@ -159,7 +161,13 @@ function parseDownloadFilename(contentDisposition, fallback) {
 
 async function apiFetch(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
-  const headers = { ...(options.headers || {}) };
+  const idToken = await getValidIdToken();
+  if (!idToken) {
+    const err = new Error("Sign in with an instructor account to access Teacher Admin.");
+    err.status = 401;
+    throw err;
+  }
+  const headers = authHeaders(idToken, { ...(options.headers || {}) });
   if (method !== "GET" && method !== "HEAD") {
     headers["X-Requested-With"] = CSRF_HEADER;
   }
@@ -168,7 +176,6 @@ async function apiFetch(path, options = {}) {
   }
   const resp = await fetch(`${ADMIN_BASE}${path}`, {
     method,
-    credentials: "same-origin",
     headers,
     body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : options.body,
   });
@@ -194,14 +201,14 @@ async function apiFetch(path, options = {}) {
 
 function initAdminApp() {
   const state = {
-    sessionExpiresAt: 0,
+    teacherEmail: "",
     maskEmails: true,
     auditEntries: [],
     activeDrilldownEmail: "",
     overview: null,
     gradebook: null,
-    keys: [],
-    batchResults: [],
+    users: [],
+    generatedCredentials: [],
     graderConfig: null,
     mpStatus: null,
     voiceData: null,
@@ -283,29 +290,22 @@ function initAdminApp() {
     });
   }
 
-  function updateSessionCountdown() {
-    if (!sessionTimer || !state.sessionExpiresAt) return;
-    const left = Math.max(0, state.sessionExpiresAt - Math.floor(Date.now() / 1000));
-    const mins = Math.floor(left / 60);
-    const secs = left % 60;
-    sessionTimer.textContent = left > 0 ? `Session ${mins}m ${String(secs).padStart(2, "0")}s` : "Session expired";
-    if (left === 0 && !appView.hidden) {
-      showLogin("Session expired. Please sign in again.");
-    }
-  }
-
   function showLogin(msg = "", isError = false) {
     loginView.hidden = false;
     appView.hidden = true;
+    const signOutBtn = document.getElementById("admin-login-signout");
+    if (signOutBtn) signOutBtn.hidden = !Boolean(getCurrentUser()?.email);
     setStatus(loginStatus, msg, isError);
   }
 
   function showWorkspace(sessionData) {
     loginView.hidden = true;
     appView.hidden = false;
-    state.sessionExpiresAt = Number(sessionData.expiresAt || 0);
+    state.teacherEmail = String(sessionData.email || getCurrentUser()?.email || "");
     document.getElementById("admin-stack-heading").textContent = `${sessionData.stackName || "AWS Warrior"} — Teacher Admin`;
-    updateSessionCountdown();
+    if (sessionTimer) {
+      sessionTimer.textContent = state.teacherEmail ? `Teacher: ${displayEmail(state.teacherEmail)}` : "Cognito session active";
+    }
     void loadAllInitial();
   }
 
@@ -321,7 +321,7 @@ function initAdminApp() {
       if (panel) panel.hidden = !selected;
     }
     if (state.activeTab === "gradebook" && !state.gradebook) void loadGradebook();
-    if (state.activeTab === "keys" && !state.keys.length) void loadKeys();
+    if (state.activeTab === "keys" && !state.users.length) void loadUsers();
     if (state.activeTab === "packs" && !state.graderConfig) void loadPacks();
     if (state.activeTab === "coop" && !state.mpStatus) void loadMultiplayer();
     if (state.activeTab === "voice" && !state.voiceData) void loadVoice();
@@ -406,10 +406,14 @@ function initAdminApp() {
   }
 
   async function downloadBinaryExport(path, acceptMime, fallbackFilename) {
+    const idToken = await getValidIdToken();
+    if (!idToken) {
+      showLogin("Session expired. Please sign in again.", true);
+      return;
+    }
     const resp = await fetch(`${ADMIN_BASE}${path}`, {
       method: "GET",
-      credentials: "same-origin",
-      headers: { Accept: acceptMime },
+      headers: authHeaders(idToken, { Accept: acceptMime }),
     });
     if (resp.status === 401) {
       showLogin("Session expired. Please sign in again.", true);
@@ -763,52 +767,137 @@ function initAdminApp() {
   document.getElementById("sd-close-x").onclick = () => document.getElementById("student-drilldown-dialog").close();
   document.getElementById("sd-close-btn").onclick = () => document.getElementById("student-drilldown-dialog").close();
 
-  // Tab 3: Keys & Roster
-  async function loadKeys() {
-    const { data } = await apiFetch("/keys");
-    state.keys = data.keys || [];
-    renderKeys();
+  // Tab 3: Instructor-Provisioned Cognito User Accounts (No Public Self-Registration)
+  async function loadUsers() {
+    const { data: uData } = await apiFetch("/users");
+    state.users = uData.users || [];
+    renderUsers();
   }
 
-  function renderKeys() {
-    const q = document.getElementById("key-search").value.trim().toLowerCase();
-    const list = state.keys.filter(
-      k => !q || k.email.toLowerCase().includes(q) || maskEmail(k.email).toLowerCase().includes(q),
-    );
-    const tbody = document.getElementById("key-tbody");
-    const rows = list.map(k => {
+  function renderGeneratedCredentials() {
+    const card = document.getElementById("provision-results-card");
+    const tbody = document.getElementById("prov-creds-tbody");
+    if (!card || !tbody) return;
+    const creds = state.generatedCredentials || [];
+    card.hidden = creds.length === 0;
+    const rows = creds.map(item => {
       const tr = el("tr");
-      const shownEmail = displayEmail(k.email);
-      const keySpan = el("code", {}, k.maskedKey);
-      let revealed = false;
-      const revealBtn = el("button", { type: "button", className: "admin-btn-secondary" }, "Reveal");
-      revealBtn.onclick = () => {
-        revealed = !revealed;
-        keySpan.textContent = revealed ? k.apiKey : k.maskedKey;
-        revealBtn.textContent = revealed ? "Hide" : "Reveal";
-      };
-      const copyBtn = el("button", { type: "button" }, "Copy");
-      copyBtn.onclick = () => void navigator.clipboard?.writeText(k.apiKey);
-      const revokeBtn = el("button", { type: "button", className: "admin-btn-danger" }, "Revoke");
-      revokeBtn.onclick = async () => {
-        const ok = await openConfirmDialog({
-          title: `Revoke Key for ${shownEmail}`,
-          message: "This immediately deletes the API key from API Gateway and ApiKeyLookupTable.",
-          keyword: "REVOKE",
-        });
-        if (!ok) return;
-        await apiFetch(`/keys/${encodeURIComponent(k.email)}?confirm=REVOKE`, { method: "DELETE" });
-        showBanner(`Revoked API key for ${shownEmail}.`);
-        await loadKeys();
-      };
-      const keyCell = el("td");
-      keyCell.append(keySpan, " ", revealBtn, " ", copyBtn);
+      tr.append(
+        el("th", { scope: "row" }, item.email),
+        el("td", {}, el("code", {}, item.password)),
+        el("td", {}, pill(item.role === "teacher" ? "TEACHER" : "STUDENT", item.role === "teacher" ? "is-ok" : "")),
+        el("td", {}, item.temporary ? "Must change password (+ optional Passkey)" : "Permanent password"),
+      );
+      return tr;
+    });
+    tbody.replaceChildren(...rows);
+  }
+
+  function downloadCredentialsCsv() {
+    const creds = state.generatedCredentials || [];
+    if (!creds.length) return;
+    const lines = [
+      ["Login", "Password", "Role", "FirstSignIn"].map(csvCell).join(","),
+      ...creds.map(c => [
+        c.email,
+        c.password,
+        c.role || "student",
+        c.temporary ? "Must change password" : "Permanent",
+      ].map(csvCell).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aws-warrior-credentials-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function renderUsers() {
+    const q = document.getElementById("key-search").value.trim().toLowerCase();
+    const list = state.users.filter(
+      u => !q || u.email.toLowerCase().includes(q) || maskEmail(u.email).toLowerCase().includes(q),
+    );
+    const statusNote = document.getElementById("key-orphan-status");
+    if (statusNote) {
+      statusNote.textContent = `Showing ${list.length} of ${state.users.length} Cognito users · Admin-provisioned only (Passkeys enabled)`;
+    }
+    const tbody = document.getElementById("key-tbody");
+    const rows = list.map(u => {
+      const tr = el("tr");
+      const shownEmail = displayEmail(u.email);
+      const isSelf = u.email.toLowerCase() === state.teacherEmail.toLowerCase();
+
+      const roleCell = el("td");
+      roleCell.append(
+        pill(u.isTeacher ? "TEACHER" : "STUDENT", u.isTeacher ? "is-ok" : ""),
+        " ",
+        pill(u.enabled ? (u.status || "ACTIVE") : "DISABLED", u.enabled ? "" : "is-warn"),
+      );
+
       const actCell = el("td");
-      actCell.appendChild(revokeBtn);
+      const runAct = async (action, extra = {}) => {
+        const { data } = await apiFetch("/users/action", {
+          method: "POST",
+          jsonBody: { username: u.username, email: u.email, action, ...extra },
+        });
+        if (action === "reset_password" && data?.temporaryPassword) {
+          state.generatedCredentials = [
+            {
+              email: data.email || u.email,
+              password: data.temporaryPassword,
+              role: u.isTeacher ? "teacher" : "student",
+              temporary: data.temporary !== false,
+            },
+            ...(state.generatedCredentials || []).filter(c => c.email !== (data.email || u.email)),
+          ];
+          renderGeneratedCredentials();
+          showBanner(`Temporary password issued for ${shownEmail} (shown in One-Time Generated Credentials above).`);
+        } else {
+          showBanner(`Applied "${action}" to ${shownEmail}.`);
+        }
+        await loadUsers();
+      };
+      if (!isSelf) {
+        const resetPwBtn = el("button", { type: "button", className: "admin-btn-secondary" }, "Reset Password");
+        resetPwBtn.onclick = async () => {
+          const ok = await openConfirmDialog({
+            title: `Reset Password for ${shownEmail}`,
+            message: "Generates a new one-time temporary password (forces password change on next sign-in) and signs out existing sessions.",
+            keyword: "RESET",
+          });
+          if (!ok) return;
+          await runAct("reset_password");
+        };
+        const toggleBtn = el("button", { type: "button", className: "admin-btn-secondary" }, u.enabled ? "Disable" : "Enable");
+        toggleBtn.onclick = () => void runAct(u.enabled ? "disable" : "enable");
+        const roleBtn = el("button", { type: "button", className: "admin-btn-secondary" }, u.isTeacher ? "Demote" : "Make Teacher");
+        roleBtn.onclick = () => void runAct(u.isTeacher ? "demote" : "promote");
+        const signOutBtn = el("button", { type: "button", className: "admin-btn-secondary" }, "Sign Out");
+        signOutBtn.onclick = () => void runAct("signout");
+        const delBtn = el("button", { type: "button", className: "admin-btn-danger" }, "Delete");
+        delBtn.onclick = async () => {
+          const ok = await openConfirmDialog({
+            title: `Delete Cognito User ${shownEmail}`,
+            message: "Permanently deletes this Cognito user account (historical DynamoDB gradebook rows are preserved).",
+            keyword: "DELETE",
+          });
+          if (!ok) return;
+          await runAct("delete", { confirm: "DELETE" });
+        };
+        actCell.append(resetPwBtn, " ", toggleBtn, " ", roleBtn, " ", signOutBtn, " ", delBtn);
+      } else {
+        actCell.append(el("span", { className: "admin-muted" }, "Current teacher"));
+      }
+
       tr.append(
         el("th", { scope: "row" }, shownEmail),
-        keyCell,
-        el("td", {}, k.activeSessionAt ? new Date(k.activeSessionAt * 1000).toISOString() : "None"),
+        roleCell,
+        el("td", {}, `AWS: ${u.awsAccountStatus || "missing"} · ${u.passedCount ?? 0} passed`),
+        el("td", {}, u.activeSessionAt ? new Date(u.activeSessionAt * 1000).toISOString() : "None"),
         actCell,
       );
       return tr;
@@ -816,57 +905,60 @@ function initAdminApp() {
     tbody.replaceChildren(...rows);
   }
 
-  document.getElementById("key-search").oninput = () => renderKeys();
-  document.getElementById("key-refresh-btn").onclick = () => void loadKeys();
-  document.getElementById("key-single-form").onsubmit = async evt => {
+  document.getElementById("key-search").oninput = () => renderUsers();
+  document.getElementById("key-refresh-btn").onclick = () => void loadUsers();
+  document.getElementById("prov-download-csv-btn").onclick = () => downloadCredentialsCsv();
+  document.getElementById("prov-clear-creds-btn").onclick = () => {
+    state.generatedCredentials = [];
+    renderGeneratedCredentials();
+  };
+  document.getElementById("provision-ids-form").onsubmit = async evt => {
     evt.preventDefault();
-    const resEl = document.getElementById("key-single-result");
+    const resEl = document.getElementById("prov-ids-status");
     try {
-      const email = document.getElementById("key-single-email").value.trim();
-      const force = document.getElementById("key-single-force").checked;
-      const { data } = await apiFetch("/keys/generate", { method: "POST", jsonBody: { email, force } });
-      setStatus(resEl, `${data.createdNew ? "Created" : "Loaded"} key for ${displayEmail(data.email)}: ${data.apiKey}`);
-      await loadKeys();
+      const raw = document.getElementById("prov-ids").value;
+      const identifiers = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
+      const emailDomain = document.getElementById("prov-domain").value.trim();
+      const role = document.getElementById("prov-role").value;
+      const permanentPassword = !document.getElementById("prov-force-change").checked;
+      const { data } = await apiFetch("/users/provision", {
+        method: "POST",
+        jsonBody: { identifiers, emailDomain, role, permanentPassword },
+      });
+      document.getElementById("prov-ids").value = "";
+      if (data.credentials?.length) {
+        state.generatedCredentials = [...data.credentials, ...(state.generatedCredentials || [])];
+        renderGeneratedCredentials();
+      }
+      setStatus(resEl, `Created: ${data.createdCount}, Skipped existing: ${data.skippedCount}, Failed: ${data.failedCount}`);
+      await loadUsers();
     } catch (err) {
       setStatus(resEl, err.message, true);
     }
   };
-  document.getElementById("key-batch-form").onsubmit = async evt => {
+  document.getElementById("provision-batch-form").onsubmit = async evt => {
     evt.preventDefault();
-    const resEl = document.getElementById("key-batch-result");
+    const resEl = document.getElementById("prov-batch-status");
     try {
-      const raw = document.getElementById("key-batch-emails").value;
-      const emails = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
-      const force = document.getElementById("key-batch-force").checked;
-      const { data } = await apiFetch("/keys/batch", { method: "POST", jsonBody: { emails, force } });
-      state.batchResults = data.results || [];
-      document.getElementById("key-batch-csv-btn").hidden = !state.batchResults.length;
-      setStatus(resEl, `Created: ${data.created}, Existing: ${data.existing}, Failed: ${data.failed}`);
-      await loadKeys();
+      const prefix = document.getElementById("batch-prefix").value.trim();
+      const startNumber = Number(document.getElementById("batch-start").value);
+      const count = Number(document.getElementById("batch-count").value);
+      const emailDomain = document.getElementById("batch-domain").value.trim();
+      const role = document.getElementById("batch-role").value;
+      const permanentPassword = !document.getElementById("batch-force-change").checked;
+      const { data } = await apiFetch("/users/provision", {
+        method: "POST",
+        jsonBody: { prefix, startNumber, count, emailDomain, role, permanentPassword },
+      });
+      if (data.credentials?.length) {
+        state.generatedCredentials = [...data.credentials, ...(state.generatedCredentials || [])];
+        renderGeneratedCredentials();
+      }
+      setStatus(resEl, `Created: ${data.createdCount}, Skipped existing: ${data.skippedCount}, Failed: ${data.failedCount}`);
+      await loadUsers();
     } catch (err) {
       setStatus(resEl, err.message, true);
     }
-  };
-  document.getElementById("key-batch-csv-btn").onclick = () => {
-    const lines = ["Email,Status,ApiKey,Error"];
-    for (const r of state.batchResults) {
-      lines.push([r.email, r.status, r.apiKey || "", r.error || ""].map(csvCell).join(","));
-    }
-    downloadBlob("aws-warrior-student-keys.csv", `${lines.join("\n")}\n`, "text/csv;charset=utf-8");
-  };
-  document.getElementById("key-orphan-dryrun-btn").onclick = async () => {
-    const { data } = await apiFetch("/keys/orphans", { method: "POST", jsonBody: { dryRun: true } });
-    document.getElementById("key-orphan-status").textContent = `Dry-run: found ${data.count} orphan Usage Plan key(s).`;
-  };
-  document.getElementById("key-orphan-delete-btn").onclick = async () => {
-    const ok = await openConfirmDialog({
-      title: "Delete Orphan API Keys",
-      message: "Deletes any API Gateway Usage Plan keys missing from ApiKeyLookupTable.",
-      keyword: "DELETE",
-    });
-    if (!ok) return;
-    const { data } = await apiFetch("/keys/orphans", { method: "POST", jsonBody: { dryRun: false } });
-    document.getElementById("key-orphan-status").textContent = `Deleted ${data.count} orphan Usage Plan key(s).`;
   };
 
   // Tab 4: Lab Packs
@@ -1286,7 +1378,7 @@ function initAdminApp() {
   document.getElementById("voice-gaps-only").onchange = () => renderVoice();
   document.getElementById("voice-new-btn").onclick = () => openVoiceEditor(null);
   document.getElementById("voice-export-btn").onclick = () => {
-    window.location.assign(`${ADMIN_BASE}/voice/export`);
+    void downloadBinaryExport("/voice/export", "application/json", "aws-warrior-voice-questions.json");
   };
 
   async function loadAllInitial() {
@@ -1296,33 +1388,35 @@ function initAdminApp() {
 
   loginForm.onsubmit = async evt => {
     evt.preventDefault();
-    const passInput = document.getElementById("admin-passphrase");
     try {
-      setStatus(loginStatus, "Signing in...");
-      const { data } = await apiFetch("/login", {
-        method: "POST",
-        jsonBody: { passphrase: passInput.value },
-      });
-      passInput.value = "";
-      const sess = await apiFetch("/session");
-      showWorkspace(sess.data || data);
+      setStatus(loginStatus, "Redirecting to Amazon Cognito...");
+      await signIn({ returnTo: "/admin.html" });
     } catch (err) {
       setStatus(loginStatus, err.message, true);
     }
   };
 
-  document.getElementById("admin-logout-btn").onclick = async () => {
-    await apiFetch("/logout", { method: "POST" }).catch(() => {});
-    showLogin("Signed out.");
+  const loginSignOutBtn = document.getElementById("admin-login-signout");
+  if (loginSignOutBtn) {
+    loginSignOutBtn.onclick = () => {
+      void signOut({ returnTo: "/admin.html" });
+    };
+  }
+
+  document.getElementById("admin-logout-btn").onclick = () => {
+    void signOut({ returnTo: "/admin.html" });
   };
   const maskEmailsBtn = document.getElementById("admin-mask-emails-btn");
   if (maskEmailsBtn) {
     maskEmailsBtn.onclick = () => {
       state.maskEmails = !state.maskEmails;
       syncMaskToggleBtn();
+      if (sessionTimer && state.teacherEmail) {
+        sessionTimer.textContent = `Teacher: ${displayEmail(state.teacherEmail)}`;
+      }
       renderAudit();
       renderGradebook();
-      renderKeys();
+      renderUsers();
       const dd = document.getElementById("student-drilldown-dialog");
       if (dd?.open && state.activeDrilldownEmail) {
         void openStudentDrilldown(state.activeDrilldownEmail);
@@ -1332,7 +1426,7 @@ function initAdminApp() {
   syncMaskToggleBtn();
   document.getElementById("admin-refresh-all").onclick = () => {
     state.gradebook = null;
-    state.keys = [];
+    state.users = [];
     state.graderConfig = null;
     state.mpStatus = null;
     state.voiceData = null;
@@ -1340,12 +1434,11 @@ function initAdminApp() {
     selectTab(`tab-${state.activeTab}`);
   };
 
-  setInterval(updateSessionCountdown, 1000);
-  apiFetch("/session")
+  apiFetch("/auth/me")
     .then(({ data }) => showWorkspace(data))
     .catch(err => {
-      if (err.status === 503) {
-        showLogin(err.message, true);
+      if (err.status === 403) {
+        showLogin(err.message || "Your account is signed in but is not in the Cognito 'teachers' group.", true);
       } else {
         showLogin("");
       }

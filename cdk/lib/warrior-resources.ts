@@ -22,7 +22,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
         "why": "Isolate oral attempts, approved question banks and unique completion from task marks.",
         "must": [
           "Enforce expiry in application code; TTL is delayed cleanup",
-          "Never store raw API keys"
+          "Never store raw Cognito tokens or secrets"
         ]
       }
     },
@@ -367,9 +367,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
           "VOICE_MODEL_ID": {
             "Ref": "VoiceModelId"
           },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
-          },
           "PASSED_TEST_TABLE": {
             "Ref": "PassedTestTable"
           },
@@ -393,16 +390,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               "Resource": {
                 "Fn::GetAtt": [
                   "VoicePracticeTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": "dynamodb:GetItem",
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
                   "Arn"
                 ]
               }
@@ -525,7 +512,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               "Ref": "ApiGatewayApi"
             },
             "Auth": {
-              "ApiKeyRequired": false
+              "CognitoRequired": false
             }
           }
         },
@@ -538,7 +525,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               "Ref": "ApiGatewayApi"
             },
             "Auth": {
-              "ApiKeyRequired": false
+              "CognitoRequired": false
             }
           }
         }
@@ -816,166 +803,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
       ]
     }
   },
-  "ApiKeyLookupTable": {
-    "Type": "AWS::DynamoDB::Table",
-    "Properties": {
-      "BillingMode": "PAY_PER_REQUEST",
-      "AttributeDefinitions": [
-        {
-          "AttributeName": "ApiKey",
-          "AttributeType": "S"
-        }
-      ],
-      "KeySchema": [
-        {
-          "AttributeName": "ApiKey",
-          "KeyType": "HASH"
-        }
-      ]
-    }
-  },
-  "KeyGenFunction": {
-    "Type": "AWS::Serverless::Function",
-    "Properties": {
-      "CodeUri": "./src/StatefulGrader",
-      "Handler": "platform_api.app.keygen_handler",
-      "Environment": {
-        "Variables": {
-          "RestApiId": {
-            "Ref": "ApiGatewayApi"
-          },
-          "SECRET_HASH": {
-            "Ref": "SecretHash"
-          },
-          "UsagePlanId": {
-            "Ref": "APIUsagePlan"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
-          }
-        }
-      },
-      "Policies": [
-        {
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Action": [
-                "dynamodb:GetItem",
-                "dynamodb:PutItem"
-              ],
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:POST",
-                "apigateway:GET",
-                "apigateway:DELETE"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
-                },
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys/*"
-                },
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/usageplans/${APIUsagePlan}/keys"
-                },
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/usageplans/${APIUsagePlan}/keys/*"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "Events": {
-        "ApiEvent": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "KeyGenApiGatewayApi"
-            },
-            "Path": "/keygen",
-            "Method": "get"
-          }
-        },
-        "ApiEventPost": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "KeyGenApiGatewayApi"
-            },
-            "Path": "/keygen",
-            "Method": "post"
-          }
-        }
-      }
-    }
-  },
-  "KeyTestFunction": {
-    "Type": "AWS::Serverless::Function",
-    "Properties": {
-      "CodeUri": "./src/StatefulGrader",
-      "Handler": "platform_api.app.keytest_handler",
-      "Policies": [
-        {
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Action": [
-                "dynamodb:GetItem",
-                "dynamodb:PutItem"
-              ],
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:GET"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "Environment": {
-        "Variables": {
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
-          }
-        }
-      },
-      "Events": {
-        "ApiEvent": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/keytest",
-            "Method": "get"
-          }
-        }
-      }
-    }
-  },
   "AwsAccountFunction": {
     "Type": "AWS::Serverless::Function",
     "Properties": {
@@ -1002,30 +829,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
                   "Fn::Sub": "${AwsAccountTable.Arn}/index/AwsAccountNumberIndex"
                 }
               ]
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "dynamodb:GetItem",
-                "dynamodb:PutItem"
-              ],
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:GET"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
-                }
-              ]
             }
           ]
         }
@@ -1034,9 +837,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
         "Variables": {
           "AWS_ACCOUNT_TABLE": {
             "Ref": "AwsAccountTable"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
           }
         }
       },
@@ -1048,9 +848,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
             "Method": "GET",
             "RestApiId": {
               "Ref": "ApiGatewayApi"
-            },
-            "Auth": {
-              "ApiKeyRequired": true
             }
           }
         },
@@ -1061,22 +858,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
             "Method": "POST",
             "RestApiId": {
               "Ref": "ApiGatewayApi"
-            },
-            "Auth": {
-              "ApiKeyRequired": true
-            }
-          }
-        },
-        "ProxyApiCors": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/awsaccount",
-            "Method": "options",
-            "Auth": {
-              "ApiKeyRequired": false
             }
           }
         }
@@ -1102,30 +883,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
                   "Arn"
                 ]
               }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "dynamodb:GetItem",
-                "dynamodb:PutItem"
-              ],
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:GET"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
-                }
-              ]
             }
           ]
         }
@@ -1134,9 +891,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
         "Variables": {
           "PASSED_TEST_TABLE": {
             "Ref": "PassedTestTable"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
           }
         }
       },
@@ -1148,22 +902,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
             "Method": "GET",
             "RestApiId": {
               "Ref": "ApiGatewayApi"
-            },
-            "Auth": {
-              "ApiKeyRequired": true
-            }
-          }
-        },
-        "ProxyApiCors": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/getpassedtest",
-            "Method": "options",
-            "Auth": {
-              "ApiKeyRequired": false
             }
           }
         }
@@ -1189,30 +927,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
                   "Arn"
                 ]
               }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "dynamodb:GetItem",
-                "dynamodb:PutItem"
-              ],
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "apigateway:GET"
-              ],
-              "Resource": [
-                {
-                  "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
-                }
-              ]
             }
           ]
         }
@@ -1221,9 +935,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
         "Variables": {
           "FAILED_TEST_TABLE": {
             "Ref": "FailedTestTable"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
           }
         }
       },
@@ -1235,22 +946,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
             "Method": "GET",
             "RestApiId": {
               "Ref": "ApiGatewayApi"
-            },
-            "Auth": {
-              "ApiKeyRequired": true
-            }
-          }
-        },
-        "ProxyApiCors": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/getthelastfailedtest",
-            "Method": "options",
-            "Auth": {
-              "ApiKeyRequired": false
             }
           }
         }
@@ -1261,9 +956,9 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
     "Type": "AWS::Serverless::Function",
     "Metadata": {
       "com.aws.cloudformation.Context": {
-        "why": "Students restart their own grading progress without replacing keys or account links.",
+        "why": "Students restart their own grading progress without replacing accounts or Learner Lab links.",
         "must": [
-          "Derive the student exclusively from the validated API key; never accept a target user.",
+          "Derive the student exclusively from the verified Cognito JWT; never accept a target user.",
           "Delete only that student's passed and failed records; never scan or delete tables."
         ]
       }
@@ -1295,26 +990,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
                   ]
                 }
               ]
-            },
-            {
-              "Effect": "Allow",
-              "Action": [
-                "dynamodb:GetItem",
-                "dynamodb:PutItem"
-              ],
-              "Resource": {
-                "Fn::GetAtt": [
-                  "ApiKeyLookupTable",
-                  "Arn"
-                ]
-              }
-            },
-            {
-              "Effect": "Allow",
-              "Action": "apigateway:GET",
-              "Resource": {
-                "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apikeys"
-              }
             }
           ]
         }
@@ -1326,9 +1001,6 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
           },
           "FAILED_TEST_TABLE": {
             "Ref": "FailedTestTable"
-          },
-          "API_KEY_LOOKUP_TABLE": {
-            "Ref": "ApiKeyLookupTable"
           }
         }
       },
@@ -1340,23 +1012,7 @@ export const WARRIOR_RESOURCES: Record<string, WarriorResourceDefinition> = {
               "Ref": "ApiGatewayApi"
             },
             "Path": "/resetmarks",
-            "Method": "POST",
-            "Auth": {
-              "ApiKeyRequired": true
-            }
-          }
-        },
-        "ProxyApiCors": {
-          "Type": "Api",
-          "Properties": {
-            "RestApiId": {
-              "Ref": "ApiGatewayApi"
-            },
-            "Path": "/resetmarks",
-            "Method": "options",
-            "Auth": {
-              "ApiKeyRequired": false
-            }
+            "Method": "POST"
           }
         }
       }

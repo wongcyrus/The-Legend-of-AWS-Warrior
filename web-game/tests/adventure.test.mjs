@@ -226,15 +226,17 @@ test('floating damage feedback is capped and expires without accumulating DOM no
 test('only successful current-account grading awards AWS progression', async () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const source = main.match(/  async grade\(batch\)[\s\S]*?(?=\n  returnHome\()/)[0];
-  const entries = new Map([['api_key', 'a']]);
+  const entries = new Map();
+  let currentIdentity = 'alice@example.edu';
   const { progress } = fixture();
-  await progress.selectAccount('a');
+  await progress.selectAccount('alice@example.edu');
   let result = { isSuccess: false };
   const grade = runInNewContext('({' + source + '}).grade', {
     localStorage: { getItem: key => entries.get(key) ?? null }, MARKS_RESET_KEY: 'reset',
     document: { getElementById: () => ({}) }, URL,
   });
   const game = {
+    getAuthIdentity: () => currentIdentity,
     api: { quest: { filter: 'Vpc' }, grading: false, gradeQuest: async () => result },
     progress, progressChanging: false, status() {}, sound: { play() {} }, showQuest() {}, updateAdventure() {},
   };
@@ -246,7 +248,7 @@ test('only successful current-account grading awards AWS progression', async () 
   await grade.call(game);
   assert.deepEqual(progress.data.passed, ['Vpc']);
   assert.equal(progress.data.finish, 'crystal');
-  game.api.gradeQuest = async () => { entries.set('api_key', 'b'); return result; };
+  game.api.gradeQuest = async () => { currentIdentity = 'bob@example.edu'; return result; };
   game.api.quest.filter = 'S3';
   await grade.call(game);
   assert.deepEqual(progress.data.passed, ['Vpc']);

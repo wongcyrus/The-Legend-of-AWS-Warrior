@@ -8,6 +8,7 @@
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-sync-13">
+  <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -39,14 +40,14 @@
         </svg>
         <span>Combat Guide</span>
       </button>
-      <button id="key-button" type="button" title="Set your API key, Lab Pack, and AWS Academy credentials">Account &amp; Keys</button>
+      <button id="key-button" type="button" title="Sign in, select Lab Pack, and manage AWS Academy credentials">Sign In</button>
       <button id="mp-button" type="button" class="mp-nav-pill" aria-haspopup="dialog" hidden title="Switch between Co-op Multiplayer and Single-Player (Solo) mode">Solo Mode</button>
       <button id="aws-session-pill" type="button" class="aws-session-pill" hidden title="AWS Academy Learner Lab credential status"></button>
       <button id="sound-button" type="button" aria-pressed="false" title="Toggle game sound effects on or off">Sound: On</button>
       <button id="settings-button" type="button" aria-haspopup="dialog" title="Audio volume, voice, and graphics quality settings">Settings</button>
     </nav>
   </div>
-  <section class="v2-ui location"><span id="cloud-region" class="eyebrow">AWS Learning Hub</span><h2 id="region">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status">Local play - set a key to save</p><button id="game-save-retry" type="button" hidden>Retry save</button></section>
+  <section class="v2-ui location"><span id="cloud-region" class="eyebrow">AWS Learning Hub</span><h2 id="region">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status">Local play - sign in to save</p><button id="game-save-retry" type="button" hidden>Retry save</button></section>
   <div id="combat-feedback" aria-hidden="true"></div>
   <div id="npc-bubbles" aria-hidden="true"></div>
   <div id="mp-toasts" class="mp-toasts" role="region" aria-label="Co-op notifications" aria-live="polite"></div>
@@ -96,7 +97,7 @@
       <button id="conversation-button" type="button" aria-haspopup="dialog" hidden>Read conversation</button>
       <button id="last-result-pill" type="button" class="last-result-pill" hidden></button>
     </div>
-    <p id="status" role="status" aria-live="polite">Set your API key to connect chat and quest grading. You can explore without a key.</p>
+    <p id="status" role="status" aria-live="polite">Sign in to connect chat and quest grading. You can explore without signing in.</p>
     <a id="result-link" hidden>View test log</a>
   </aside>
   <aside class="v2-ui minimap"><canvas id="map" width="200" height="200" aria-label="Map of the village, forest, lake and ruins"></canvas><span id="map-label">THE CLOUDLANDS &middot; N &uarr;</span></aside>
@@ -183,21 +184,30 @@
   </dialog>
   <dialog id="key-dialog" class="v2-ui key-dialog" aria-describedby="key-help">
     <form id="key-form">
-      <span class="eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2>Set your key &amp; AWS credentials</h2>
-      <p id="key-help">Your key and marks are shared across AWS Warrior V2, Tasks, and Marks. Your active quest is saved in this browser tab.</p>
-      <label for="api-key">API key</label><input id="api-key" type="password" autocomplete="off" required>
+      <span class="eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2>Account &amp; AWS Credentials</h2>
+      <p id="key-help">Sign in with your instructor-issued account (password or passkey) to sync marks, cloud saves, co-op multiplayer, and AWS lab grading.</p>
+      <div id="auth-account-box" class="auth-account-box">
+        <div class="auth-account-row">
+          <strong id="auth-account-email">Not signed in</strong>
+          <a id="auth-admin-link" href="./admin.html" hidden>Teacher Admin</a>
+        </div>
+        <div class="dialog-actions" style="margin-top: 8px; justify-content: flex-start;">
+          <button type="button" id="auth-signin-btn">Sign In</button>
+          <button type="button" id="auth-signout-btn" hidden>Sign Out</button>
+        </div>
+      </div>
       <div id="grader-mode-picker" hidden>
         <div id="grader-source-group" hidden>
           <label for="grader-source">Stateful Lab Pack</label>
           <select id="grader-source"></select>
         </div>
       </div>
-      <div class="key-cred-section">
+      <div id="key-cred-section" class="key-cred-section">
         <label for="aws-credentials">AWS Academy Learner Lab credentials (optional &mdash; paste when starting or refreshing a 4-hour lab)</label>
         <textarea id="aws-credentials" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
         <p id="aws-credentials-status" class="key-cred-status" role="status" aria-live="polite" hidden></p>
       </div>
-      <div class="dialog-actions"><button type="button" id="cancel-key">Explore without key</button><button type="submit" id="save-key-submit">Save</button></div>
+      <div class="dialog-actions"><button type="button" id="cancel-key">Explore without signing in</button><button type="submit" id="save-key-submit">Save</button></div>
     </form>
   </dialog>
   <dialog id="mp-dialog" class="v2-ui key-dialog mp-dialog" closedby="any" aria-labelledby="mp-dialog-title">
@@ -209,7 +219,7 @@
         </div>
         <button id="mp-close-x" type="button" class="dialog-close-x" aria-label="Close Play Mode settings">&times;</button>
       </div>
-      <p id="mp-dialog-status" class="key-cred-status" role="status" aria-live="polite">Co-op Multiplayer is selected. Connect your API key to join classmates in the shared 3D world.</p>
+      <p id="mp-dialog-status" class="key-cred-status" role="status" aria-live="polite">Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.</p>
       <fieldset class="mp-mode-fieldset">
         <legend>Choose how you want to play</legend>
         <label class="mp-mode-option is-selected" for="mp-mode-coop">
@@ -255,10 +265,10 @@
     <div class="session-lock-content">
       <span class="eyebrow">SINGLE ACTIVE SESSION</span>
       <h2 id="session-lock-title">Session Active Elsewhere</h2>
-      <p id="session-lock-message">This API key is now active in another browser tab or device. Only one active game session is allowed per key.</p>
+      <p id="session-lock-message">Your account is now active in another browser tab or device. Only one active game session is allowed per account.</p>
       <p class="mp-standalone-note">Want to check results or manage tasks without interrupting your active run? Open <a href="./marks.html">Marks</a> or the <a href="./tasks.html">Standalone Tasks Portal</a>.</p>
       <div class="dialog-actions">
-        <button type="button" id="session-switch-key-btn">Switch API Key</button>
+        <button type="button" id="session-switch-key-btn">Sign Out</button>
         <button type="button" id="session-takeover-btn" class="primary-close-btn">Take Over Here</button>
       </div>
     </div>
@@ -428,7 +438,7 @@
     <div id="manual-content" class="combat-manual-content" tabindex="0" role="region" aria-label="Combat instructions and power tables">
       <p>The game pauses while this manual is open. Complete AWS tasks in your account, then defeat a monster to grade your work. Magic kills use the same grading rules as melee kills.</p>
       <h3>How to play &amp; quest loop</h3>
-      <p>1. Set your API key and AWS Academy credentials using Account &amp; Keys in the top bar (or explore freely without a key). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
+      <p>1. Sign in with your approved account and save your AWS Academy credentials using Account in the top bar (or explore freely without signing in). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
       <h3>Controls &amp; Playable Heroes</h3>
       <p>WASD: move and turn. Shift: run. Space: melee attack (Shiba Inu, Husky, and Fox leap forward with a horizontal blade slash). X or Cast: unleash your selected Cloud Art. Z / [ ] (or Shift + Z): cycle through currently available Cloud Arts based on your MP (or all 18 arts in Infinitive Magic Mode). Cloud Arts tabs (Ready / Base / Combos / Ult): use Ready to see every art your current MP can cast with 1 click (click once to arm, click again or press X to cast — no combo memorization required), or open Base / press 3-7 to toggle individual runes manually. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. E / Shift + E: switch camera views (Default, Close, Wide, Overhead, Front) or reset custom drag/zoom; double-click also resets to Default. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Use the Hero bar in the left HUD to switch anytime between 6 playable heroes: 我的刀盾 (default, auto-wields Chef&apos;s Knife for Sword), Shiba Inu, Husky, Fox, Robot Mecha, and Cloud Knight. G near a guide: get a task. Walk into a glowing gate at a road end to travel automatically.</p>
       <h3>All weapons</h3>
@@ -527,7 +537,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus>Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261215-mp-sync-13" type="module"></script>
+  <script src="./v2/main.js?v=20261215-cognito-1" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

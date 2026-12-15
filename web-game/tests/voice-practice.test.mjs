@@ -6,6 +6,7 @@ import {
   bindVoicePractice, unavailableMessage, voiceOwnerFingerprint, voiceResultPassed, voiceStatusMessage,
   appendQuestionSources,
 } from '../v2/voice-practice.js';
+import { AUTH_TOKENS_KEY } from '../v2/auth.js';
 import { qrcode } from '../v2/vendor/qrcode-generator.mjs';
 
 const response = (body, status = 200) => ({
@@ -689,13 +690,13 @@ test('HTTP 429 distinguishes daily budget, session attempts and temporary gatewa
   }
 });
 
-test('desktop ownership fingerprints do not persist API keys and session checks are explicit', () => {
+test('desktop ownership fingerprints do not persist tokens and session checks are explicit', () => {
   assert.notEqual(voiceOwnerFingerprint('key-for-alice'), voiceOwnerFingerprint('key-for-bob'));
   assert.equal(voiceOwnerFingerprint('key-for-alice').includes('key-for-alice'), false);
   const source = readFileSync(new URL('../v2/voice-practice.js', import.meta.url), 'utf8');
   const desktopSource = source.slice(0, source.indexOf('function mobileStatus'));
   assert.doesNotMatch(desktopSource, /setInterval|setTimeout/);
-  assert.match(source, /window\.addEventListener\("storage", event => \{\s*if \(event\.key === "api_key"/);
+  assert.match(source, /window\.addEventListener\("voice-owner-changed"/);
   assert.match(source, /saveDesktopState\(storage, state\)/);
 });
 
@@ -745,7 +746,14 @@ function desktopFixture({ apiKey = 'desktop-key', failStart = false, getStatus =
     location: { ...globalThis.location, hash: '' }, localStorage: globalThis.localStorage,
     sessionStorage: globalThis.sessionStorage, SpeechRecognition: unsupported ? undefined : FakeRecognition,
   };
-  values.set('api_key', apiKey);
+  const setToken = token => {
+    if (token) {
+      saved.set(AUTH_TOKENS_KEY, JSON.stringify({ idToken: token, expiresAtMs: Date.now() + 3600_000 }));
+    } else {
+      saved.delete(AUTH_TOKENS_KEY);
+    }
+  };
+  setToken(apiKey);
   const requests = [];
   let activeSession;
   globalThis.fetch = async (url, options) => {
@@ -792,6 +800,7 @@ function desktopFixture({ apiKey = 'desktop-key', failStart = false, getStatus =
   const controller = bindVoicePractice(game);
   return {
     previous, documentRef, elements, windowEvents, values, saved, created, requests, game, controller, recognition,
+    setToken,
     async openReading(serviceId) {
       controller.open(serviceId);
       await tick();
@@ -831,15 +840,14 @@ test('desktop defaults to PC speech without QR and refreshes authoritative walle
   const app = desktopFixture();
   try {
     app.controller.open('s3');
-    assert.equal(app.requests.length, 1);
     assert.equal(app.elements.get('voice-start').disabled, true);
     await tick();
     assert.equal(app.requests.length, 1, 'opening checks availability without creating a session');
     await app.elements.get('voice-start').click();
     assert.equal(app.requests.length, 2);
     assert.match(app.requests[1].url, /voice\/sessions$/);
-    assert.equal(app.requests[1].options.headers['x-api-key'], 'desktop-key');
-    assert.equal(app.requests[1].options.headers.Authorization, undefined);
+    assert.equal(app.requests[1].options.headers.Authorization, 'Bearer desktop-key');
+    assert.equal(app.requests[1].options.headers['x-api-key'], undefined);
     assert.equal(app.requests.some(request => /voice\/sessions\/desktop-session$/.test(request.url)), false);
     const saved = JSON.parse(app.saved.get('aws-warrior:voice:desktop'));
     assert.equal(saved.owner, voiceOwnerFingerprint('desktop-key'));
@@ -1072,8 +1080,8 @@ test('PC uses authenticated submission, then shows grade and refreshes MP', asyn
     assert.equal(app.elements.get('pc-send-answer').disabled, false);
     await app.controller.speech.submitTranscript();
     const sent = app.requests.find(request => request.url.endsWith('/answer'));
-    assert.equal(sent.options.headers['x-api-key'], 'desktop-key');
-    assert.equal(sent.options.headers.Authorization, undefined);
+    assert.equal(sent.options.headers.Authorization, 'Bearer desktop-key');
+    assert.equal(sent.options.headers['x-api-key'], undefined);
     assert.deepEqual(JSON.parse(sent.options.body),
       { transcript: EN_PASSAGE, source: 'browser', speechCompleted: true, language: 'en-US' });
     assert.match(app.elements.get('pc-voice-result').textContent, /85\/100.*MP earned: 10/);
@@ -1113,15 +1121,15 @@ test('PC without speech recognition offers phone transfer without claiming QR au
   } finally { app.restore(); }
 });
 
-test('desktop API key changes clear owned session data and disabled endpoints explain unavailability in-dialog', async () => {
+test('desktop account changes clear owned session data and disabled endpoints explain unavailability in-dialog', async () => {
   const app = desktopFixture();
   try {
     await app.openReading('s3');
     assert.ok(app.saved.has('aws-warrior:voice:desktop'));
-    app.values.set('api_key', 'different-account-key');
-    app.windowEvents.get('storage')({ key: 'api_key' });
+    app.setToken('different-account-key');
+    app.windowEvents.get('voice-owner-changed')();
     assert.equal(app.saved.has('aws-warrior:voice:desktop'), false);
-    assert.match(app.elements.get('voice-desktop-panel').children[0].textContent, /API key changed/i);
+    assert.match(app.elements.get('voice-desktop-panel').children[0].textContent, /signed-in account changed/i);
   } finally { app.restore(); }
   const disabled = desktopFixture({ failStart: true });
   try {
@@ -1260,8 +1268,8 @@ test('missing, retired or other-service questions cannot enable Q&A, and stale a
   const stale = desktopFixture({ questions: [approvedQuestion], availabilityGate: new Promise(done => { resolve = done; }) });
   try {
     stale.controller.open('s3');
-    stale.values.set('api_key', 'another-owner');
-    stale.windowEvents.get('storage')({ key: 'api_key' });
+    stale.setToken('another-owner');
+    stale.windowEvents.get('voice-owner-changed')();
     resolve();
     await tick();
     assert.equal(stale.elements.get('voice-question-option').disabled, true);

@@ -62,7 +62,8 @@ test("guest never sends requests; keyed changes are event-driven and credentials
   assert.equal(f.backend.revision, 1);
   assert.equal(f.save.status, "saved");
   assert.ok([...f.storage.values()].every(value => !value.includes("secret-key")));
-  assert.equal(f.calls[1].headers["x-api-key"], "secret-key");
+  assert.equal(f.calls[1].headers.Authorization, "Bearer secret-key");
+  assert.equal(f.calls[1].headers["x-api-key"], undefined);
   assert.equal(f.calls[1].url, "https://game.example/Prod/game/save");
 });
 test("offline retries keep one idempotent payload even when the response is lost", async () => {

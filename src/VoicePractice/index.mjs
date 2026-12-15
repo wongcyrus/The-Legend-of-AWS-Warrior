@@ -10,7 +10,7 @@ export function createHandler(dependencies, env = process.env) {
       "Pragma": "no-cache", "X-Content-Type-Options": "nosniff", "Vary": "Origin",
       ...(origin && origin === env.VOICE_WEB_ORIGIN ? {
         "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-        "Access-Control-Allow-Headers": "content-type,authorization,x-api-key",
+        "Access-Control-Allow-Headers": "content-type,authorization",
       } : {}),
     };
     try {

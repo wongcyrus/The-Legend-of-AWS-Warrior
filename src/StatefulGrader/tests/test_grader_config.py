@@ -1,8 +1,9 @@
-"""Unit tests for GraderConfigRepository, /grader-options, /admin/grader-config, and WS toggle enforcement."""
+"""Unit tests for GraderConfigRepository, Cognito-authenticated /grader-options, and WS toggle enforcement."""
 from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List
 
+from auth.jwt_verify import AuthError
 from common.database.repositories import GraderConfigRepository
 from game_ws_handler.app import handle_event
 from grader_config_handler.app import handle_request
@@ -48,14 +49,29 @@ class _InMemoryGraderConfigRepo(GraderConfigRepository):
         return _T()
 
 
-class _FakeKeyRepo:
-    def __init__(self, mapping: Dict[str, str]) -> None:
-        self.mapping = mapping
+def _make_verifier(mapping: Dict[str, str]):
+    def _verify(token: str) -> Dict[str, Any]:
+        if token not in mapping:
+            raise AuthError("Invalid token")
+        return {"email": mapping[token], "groups": ["students"]}
 
-    def get_email(self, key: str) -> str:
-        if key not in self.mapping:
-            raise ValueError("Invalid API key")
-        return self.mapping[key]
+    return _verify
+
+
+def _cognito_claims_event(email: str, *, path: str = "/Prod/grader-options") -> Dict[str, Any]:
+    return {
+        "httpMethod": "GET",
+        "path": path,
+        "requestContext": {
+            "authorizer": {
+                "claims": {
+                    "email": email,
+                    "email_verified": "true",
+                    "cognito:groups": "[students]",
+                }
+            }
+        },
+    }
 
 
 def test_independent_backend_toggles_and_source_access_rules():
@@ -98,62 +114,60 @@ def test_independent_backend_toggles_and_source_access_rules():
     assert opts_none["backends"] == []
 
 
-def test_admin_endpoint_and_grader_options_handler():
+def test_grader_options_cognito_auth_and_removed_legacy_admin_route():
     repo = _InMemoryGraderConfigRepo()
-    keys = _FakeKeyRepo({"k-alice": "alice@example.com"})
+    verifier = _make_verifier({"tok-alice": "alice@example.com"})
 
-    # Reject wrong admin secret
-    denied = handle_request(
-        {"httpMethod": "GET", "path": "/Prod/admin/grader-config", "headers": {"x-admin-secret": "wrong"}},
+    # Legacy /admin/grader-config route is removed (managed via Teacher Admin Portal)
+    removed = handle_request(
+        {"httpMethod": "GET", "path": "/Prod/admin/grader-config"},
         config_repo=repo,
-        secret_hash="topsecret",
     )
-    assert denied["statusCode"] == 403
+    assert removed["statusCode"] == 404
 
-    # Update backend & source via POST /admin/grader-config
-    res_b = handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/admin/grader-config",
-            "headers": {"x-admin-secret": "topsecret"},
-            "body": json.dumps({"kind": "BACKEND", "id": "csharp", "enabled": False}),
-        },
+    # Configure backend & source
+    repo.set_backend("csharp", enabled=False)
+    repo.set_backend("python", enabled=True)
+    repo.set_source(
+        "game01",
+        enabled=True,
+        source="s3://bucket/sources/game01.zip",
+        label="Lab 1",
+    )
+
+    # Unauthenticated GET /grader-options rejected with 401
+    unauth = handle_request(
+        {"httpMethod": "GET", "path": "/Prod/grader-options"},
         config_repo=repo,
-        secret_hash="topsecret",
+        verify_jwt=verifier,
     )
-    assert res_b["statusCode"] == 200
-    assert repo.is_backend_enabled("csharp") is False
+    assert unauth["statusCode"] == 401
 
-    res_s = handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/admin/grader-config",
-            "headers": {"x-admin-secret": "topsecret"},
-            "body": json.dumps(
-                {
-                    "kind": "PYTHON_SOURCE",
-                    "id": "game01",
-                    "enabled": True,
-                    "source": "s3://bucket/sources/game01.zip",
-                    "label": "Lab 1",
-                }
-            ),
-        },
+    # Invalid bearer token rejected with 401
+    bad_tok = handle_request(
+        {"httpMethod": "GET", "path": "/Prod/grader-options", "headers": {"Authorization": "Bearer wrong"}},
         config_repo=repo,
-        secret_hash="topsecret",
+        verify_jwt=verifier,
     )
-    assert res_s["statusCode"] == 200
+    assert bad_tok["statusCode"] == 401
 
-    # Student GET /grader-options sees only python + game01
+    # Student GET /grader-options via Cognito authorizer claims sees only python + game01
     student = handle_request(
-        {"httpMethod": "GET", "path": "/Prod/grader-options", "headers": {"x-api-key": "k-alice"}},
+        _cognito_claims_event("alice@example.com"),
         config_repo=repo,
-        api_key_repo=keys,
     )
     assert student["statusCode"] == 200
     payload = json.loads(student["body"])
     assert [b["id"] for b in payload["backends"]] == ["python"]
     assert payload["backends"][0]["sources"][0]["id"] == "game01"
+
+    # Also works via Authorization: Bearer <token> + verify_jwt hook
+    student_bearer = handle_request(
+        {"httpMethod": "GET", "path": "/Prod/grader-options", "headers": {"Authorization": "Bearer tok-alice"}},
+        config_repo=repo,
+        verify_jwt=verifier,
+    )
+    assert student_bearer["statusCode"] == 200
 
 
 def test_ws_handler_enforces_python_toggle_but_allows_reset_cleanup():
@@ -168,15 +182,16 @@ def test_ws_handler_enforces_python_toggle_but_allows_reset_cleanup():
 
     pushed = []
     invoked = []
+    verifier = _make_verifier({"tok-alice": "alice@example.com"})
     base = {
         "requestContext": {"routeKey": "$default", "connectionId": "c1", "domainName": "ws", "stage": "ws"},
-        "body": json.dumps({"action": "talk", "apiKey": "k1", "game": "game01"}),
+        "body": json.dumps({"action": "talk", "token": "tok-alice", "game": "game01"}),
     }
 
     # talk blocked when game01 disabled
     blocked = handle_event(
         base,
-        api_key_repo=_FakeKeyRepo({"k1": "alice@example.com"}),
+        token_verifier=verifier,
         throttle_repo=_AllowAll(),
         guard_repo=_AllowAll(),
         config_repo=repo,
@@ -191,11 +206,11 @@ def test_ws_handler_enforces_python_toggle_but_allows_reset_cleanup():
     # reset still allowed for cleanup even when source is disabled
     reset_ev = {
         "requestContext": {"routeKey": "$default", "connectionId": "c1", "domainName": "ws", "stage": "ws"},
-        "body": json.dumps({"action": "reset", "apiKey": "k1", "game": "game01"}),
+        "body": json.dumps({"action": "reset", "token": "tok-alice", "game": "game01"}),
     }
     allowed = handle_event(
         reset_ev,
-        api_key_repo=_FakeKeyRepo({"k1": "alice@example.com"}),
+        token_verifier=verifier,
         throttle_repo=_AllowAll(),
         guard_repo=_AllowAll(),
         config_repo=repo,
@@ -240,9 +255,8 @@ def test_grader_options_avoids_duplicate_source_query_and_n_plus_one_get_item():
     repo.list_calls.clear()
 
     resp = handle_request(
-        {"httpMethod": "GET", "path": "/Prod/grader-options", "headers": {"x-api-key": "k-alice"}},
+        _cognito_claims_event("alice@example.com"),
         config_repo=repo,
-        api_key_repo=_FakeKeyRepo({"k-alice": "alice@example.com"}),
     )
     assert resp["statusCode"] == 200
     payload = json.loads(resp["body"])

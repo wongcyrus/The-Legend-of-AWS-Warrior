@@ -1297,16 +1297,19 @@ test("AgentCore consumes byte streams including split UTF-8, strict JSON/SSE and
   await assert.rejects(parseAgentResponse({ response: Readable.from(["not json"]) }));
 });
 
-test("canonical ownership requires gateway validation and maps actual key value, not key ID", async () => {
-  let lookups = 0;
-  const lookup = async key => { lookups++; assert.equal(key, "actual-key-value"); return { Email: "canonical@example.com" }; };
-  await assert.rejects(resolveOwner({ headers: { "x-api-key": "actual-key-value" } }, lookup), { status: 401 });
-  assert.equal(lookups, 0);
-  const owner = await resolveOwner({ requestContext: { identity: { apiKeyId: "gateway-key-id" } },
-    headers: { "X-Api-Key": "actual-key-value" }, body: { owner: "attacker" } }, lookup);
+test("canonical ownership requires verified Cognito authorizer claims and ignores untrusted body", async () => {
+  await assert.rejects(resolveOwner({ headers: { authorization: "Bearer raw-unverified" } }), { status: 401 });
+  const owner = await resolveOwner({
+    requestContext: { authorizer: { claims: { email: "Canonical@Example.com", email_verified: "true" } } },
+    body: { owner: "attacker" },
+  });
   assert.equal(owner, digest("canonical@example.com"));
-  await assert.rejects(resolveOwner({ requestContext: { identity: { apiKeyId: "id", apiKey: "unknown" } } },
-    async () => undefined), { status: 403 });
+  await assert.rejects(resolveOwner({
+    requestContext: { authorizer: { claims: { email: "unverified@example.com", email_verified: "false" } } },
+  }), { status: 403 });
+  await assert.rejects(resolveOwner({
+    requestContext: { authorizer: { claims: { sub: "only-sub" } } },
+  }), { status: 403 });
 });
 
 test("AgentCore invocation forwards only server-owned history, language and the selected rubric", async () => {

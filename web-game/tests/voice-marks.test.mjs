@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bindVoiceMarks } from "../v2/voice-marks.js";
 
-function fixture(fetcher, saved = "") {
+function fixture(fetcher, { idToken = "", email = "" } = {}) {
   const element = () => ({
     value: "", hidden: false, disabled: false, textContent: "", children: [], events: {},
     addEventListener(name, handler) { this.events[name] = handler; },
@@ -11,22 +11,36 @@ function fixture(fetcher, saved = "") {
     replaceChildren(...children) { this.children = children; },
     append(child) { this.children.push(child); },
   });
-  const nodes = Object.fromEntries(["key", "refresh", "status", "results", "rows", "summary", "form", "activities", "wallet",
+  const nodes = Object.fromEntries(["user", "signin", "refresh", "status", "results", "rows", "summary", "form", "activities", "wallet",
     "search", "filter", "type", "count", "empty"]
     .map(id => [`voice-marks-${id}`, element()]));
-  const events = {};
+  let token = idToken;
+  let user = email ? { email } : null;
+  let signInCalls = 0;
   bindVoiceMarks({
     document: { getElementById: id => nodes[id], createElement: element },
-    storage: { getItem: () => saved }, fetcher,
-    eventTarget: { addEventListener: (name, callback) => { events[name] = callback; } },
+    getToken: async () => token,
+    getUser: () => user,
+    onSignIn: () => { signInCalls++; },
+    fetcher,
   });
-  return { get: id => nodes[`voice-marks-${id}`],
-    storageKey(value) { saved = value; events.storage({ key: "api_key" }); },
-    clearStorage() { saved = ""; events.storage({ key: null }); },
+  return {
+    get: id => nodes[`voice-marks-${id}`],
+    setSession(nextToken, nextEmail = "") {
+      token = nextToken;
+      user = nextEmail ? { email: nextEmail } : (nextToken ? { email: `${nextToken}@example.edu` } : null);
+    },
+    clearSession() {
+      token = "";
+      user = null;
+    },
+    clickSignIn() { nodes["voice-marks-signin"].events.click?.(); },
+    get signInCalls() { return signInCalls; },
     search(value) { nodes["voice-marks-search"].value = value; nodes["voice-marks-search"].events.input(); },
     filter(value) { nodes["voice-marks-filter"].value = value; nodes["voice-marks-filter"].events.change(); },
     type(value) { nodes["voice-marks-type"].value = value; nodes["voice-marks-type"].events.change(); },
-    submit: () => nodes["voice-marks-form"].events.submit({ preventDefault() {} }) };
+    submit: () => nodes["voice-marks-form"].events.submit({ preventDefault() {} }),
+  };
 }
 const services = () => ["S3", "EC2", "IAM", "VPC", "Lambda", "DynamoDB"].map((label, index) => ({
   label, completed: index === 1, completedAt: index === 1 ? 1793191336 : null,
@@ -47,12 +61,12 @@ const marks = () => ({
 
 test("voice scores open inside the in-game My Marks modal tab while standalone voice-marks.html remains intact", () => {
   const game = readFileSync(new URL("../game-v2.html", import.meta.url), "utf8");
-  const marks = readFileSync(new URL("../voice-marks.html", import.meta.url), "utf8");
+  const marksHtml = readFileSync(new URL("../voice-marks.html", import.meta.url), "utf8");
   assert.doesNotMatch(game, /href="\.\/voice-marks\.html"/);
   assert.match(game, /id="marks-dialog"[^>]*closedby="any"/);
   assert.match(game, /id="marks-tab-voice"[^>]*role="tab"[^>]*>Voice Scores<\/button>/);
   assert.match(game, /id="marks-panel-voice"[^>]*role="tabpanel"/);
-  assert.match(marks, /close this tab or switch back to your game tab/);
+  assert.match(marksHtml, /close this tab or switch back to your game tab/);
 });
 
 test("marks distinguish multiple Q&A questions and combine task-type, status and title filters", async () => {
@@ -63,7 +77,7 @@ test("marks distinguish multiple Q&A questions and combine task-type, status and
   data.activities.push({ ...data.activities[1], activityId: "qa:s3:assets", type: "question_answer",
     title: "Store assets", available: true });
   const f = fixture(async () => { calls++; return { ok: true, json: async () => data }; });
-  f.get("key").value = "key";
+  f.setSession("jwt-token", "student@example.edu");
   await f.submit();
   f.type("question_answer");
   assert.equal(f.get("activities").children.length, 2);
@@ -77,7 +91,8 @@ test("marks distinguish multiple Q&A questions and combine task-type, status and
   assert.equal(f.get("activities").children.length, 1);
   assert.match(f.get("activities").children[0].children[0].textContent, /Store assets/);
   assert.equal(calls, 1);
-  f.storageKey("other");
+  f.clearSession();
+  await f.submit();
   assert.equal(f.get("type").disabled, true);
   assert.equal(f.get("type").value, "all");
 });
@@ -96,7 +111,7 @@ test("marks render service-level unattempted Q&A and service Q&A exhaustion stat
       feedback: "Solid.", mpAwarded: 20, completedAt: 1793191336, available: true, exhausted: true },
   );
   const f = fixture(async () => ({ ok: true, json: async () => data }));
-  f.get("key").value = "key";
+  f.setSession("jwt-token", "student@example.edu");
   await f.submit();
   f.type("question_answer");
   const rows = f.get("activities").children;
@@ -109,20 +124,25 @@ test("marks render service-level unattempted Q&A and service Q&A exhaustion stat
   assert.equal(rows[2].children[2].textContent, "Completed (service Q&A exhausted)");
 });
 
-test("marks require a key and show grades, feedback, MP and ungraded history without transcripts", async () => {
+test("marks require Cognito sign-in and show grades, feedback, MP and ungraded history without transcripts", async () => {
   let url, options;
   const f = fixture(async (target, request) => {
     url = target; options = request;
     return { ok: true, json: async () => ({ ...marks(), transcript: "PRIVATE TRANSCRIPT" }) };
   });
   await f.submit();
-  assert.match(f.get("status").textContent, /Enter your game API key/);
-  f.get("key").value = "student-key";
+  assert.match(f.get("status").textContent, /Sign in with your Cognito account/);
+  f.clickSignIn();
+  assert.equal(f.signInCalls, 1);
+  f.setSession("student-jwt", "alice@example.edu");
   await f.submit();
   assert.equal(url.pathname, "/Prod/voice/completions");
   assert.equal(url.search, "");
-  assert.equal(options.headers["x-api-key"], "student-key");
+  assert.equal(options.headers.Authorization, "Bearer student-jwt");
+  assert.equal(options.headers["x-api-key"], undefined);
   assert.equal(options.cache, "no-store");
+  assert.equal(f.get("user").textContent, "Signed in as alice@example.edu");
+  assert.equal(f.get("signin").hidden, true);
   assert.equal(f.get("results").hidden, false);
   assert.equal(f.get("summary").textContent, "2 of 3 voice activities completed");
   assert.equal(f.get("wallet").textContent, "MP: 12 / 100 · Total earned: 18 MP · Total spent: 6 MP");
@@ -143,8 +163,9 @@ test("marks require a key and show grades, feedback, MP and ungraded history wit
   assert.equal(f.get("refresh").disabled, false);
 });
 
-test("rejected keys, network failures and malformed responses never display invented marks", async () => {
+test("rejected tokens, network failures and malformed responses never display invented marks", async () => {
   for (const fetcher of [
+    async () => ({ ok: false, status: 401 }),
     async () => ({ ok: false, status: 403 }),
     async () => { throw new TypeError("fetch failed"); },
     async () => ({ ok: true, json: async () => ({ services: [] }) }),
@@ -154,7 +175,7 @@ test("rejected keys, network failures and malformed responses never display inve
     }) }),
   ]) {
     const f = fixture(fetcher);
-    f.get("key").value = "key";
+    f.setSession("jwt-token", "student@example.edu");
     await f.submit();
     assert.equal(f.get("results").hidden, true);
     assert.ok(f.get("status").textContent.length > 10);
@@ -162,72 +183,76 @@ test("rejected keys, network failures and malformed responses never display inve
   }
 });
 
-test("changing keys clears old marks and ignores an in-flight result", async () => {
+test("signing out clears old marks and ignores an in-flight result", async () => {
   let resolve;
   const f = fixture(() => new Promise(done => { resolve = done; }));
-  f.get("key").value = "first";
+  f.setSession("first-jwt", "first@example.edu");
   const pending = f.submit();
-  f.get("key").value = "second";
-  f.get("key").events.input();
+  await new Promise(r => setImmediate(r));
+  f.clearSession();
+  await f.submit();
   resolve({ ok: true, json: async () => marks() });
   await pending;
   assert.equal(f.get("results").hidden, true);
   assert.equal(f.get("rows").children.length, 0);
   assert.equal(f.get("activities").children.length, 0);
   assert.equal(f.get("wallet").textContent, "");
-  assert.equal(f.get("status").textContent, "");
+  assert.match(f.get("status").textContent, /Sign in/);
 });
 
-test("saved game keys load automatically and service labels render as text only", async () => {
+test("signed-in sessions load automatically and service labels render as text only", async () => {
   const data = marks();
   data.services[0].label = "<img src=x onerror=alert(1)>";
   data.activities[0].feedback = "<script>unsafe()</script>";
-  const f = fixture(async () => ({ ok: true, json: async () => data }), "saved-key");
+  const f = fixture(async () => ({ ok: true, json: async () => data }), {
+    idToken: "saved-jwt",
+    email: "alice@example.edu",
+  });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.get("key").value, "saved-key");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.get("user").textContent, "Signed in as alice@example.edu");
   assert.equal(f.get("rows").children[0].children[0].textContent, data.services[0].label);
   assert.equal(f.get("activities").children[0].children[4].textContent, data.activities[0].feedback);
 });
 
-test("storage key changes clear prior wallet and grades, and stale errors cannot replace a newer result", async () => {
+test("re-submitting after session change clears prior wallet and grades, and stale errors cannot replace a newer result", async () => {
   let reject;
   let request = 0;
   const f = fixture(async () => {
     if (++request === 2) return new Promise((resolve, fail) => { reject = fail; });
     return { ok: true, json: async () => marks() };
   });
-  f.get("key").value = "first";
+  f.setSession("first-jwt", "first@example.edu");
   await f.submit();
   assert.equal(f.get("results").hidden, false);
   const stale = f.submit();
-  f.storageKey("second");
-  assert.equal(f.get("key").value, "second");
-  assert.equal(f.get("results").hidden, true);
-  assert.equal(f.get("wallet").textContent, "");
-  assert.equal(f.get("activities").children.length, 0);
+  await new Promise(r => setImmediate(r));
+  f.setSession("second-jwt", "second@example.edu");
   await f.submit();
   const status = f.get("status").textContent;
-  reject(new TypeError("old key failed"));
+  reject(new TypeError("old session failed"));
   await stale;
   assert.equal(f.get("results").hidden, false);
   assert.equal(f.get("status").textContent, status);
+  assert.equal(f.get("user").textContent, "Signed in as second@example.edu");
 });
 
 test("capped zero MP rewards display as recorded and marks never persist or expose credentials", async () => {
   const data = marks();
   data.activities[0].mpAwarded = 0;
   const f = fixture(async () => ({ ok: true, json: async () => data }));
-  f.get("key").value = "key";
+  f.setSession("jwt-token", "student@example.edu");
   await f.submit();
   assert.equal(f.get("activities").children[0].children[5].textContent, "0 MP");
   const html = readFileSync(new URL("../voice-marks.html", import.meta.url), "utf8");
   const source = readFileSync(new URL("../v2/voice-marks.js", import.meta.url), "utf8");
-  assert.match(html, /id="voice-marks-key" type="password" autocomplete="off"/);
+  assert.match(html, /id="voice-marks-signin"/);
+  assert.doesNotMatch(html, /id="voice-marks-key"/);
   assert.doesNotMatch(source, /setItem|URLSearchParams|location\.search|innerHTML/);
 });
 
 test("search and status controls are labelled, unavailable before results, and default to All", () => {
-  const f = fixture(() => assert.fail("No request without a key"));
+  const f = fixture(() => assert.fail("No request without a signed-in session"));
   assert.equal(f.get("results").hidden, true);
   assert.equal(f.get("search").disabled, true);
   assert.equal(f.get("filter").disabled, true);
@@ -256,7 +281,7 @@ test("all completion/score combinations have deterministic categories, intersect
     requests++;
     return { ok: true, json: async () => data };
   });
-  f.get("key").value = "student";
+  f.setSession("student-jwt", "student@example.edu");
   await f.submit();
   const history = f.get("rows").children;
   const summary = f.get("summary").textContent, wallet = f.get("wallet").textContent;
@@ -304,7 +329,7 @@ test("308 activities filter locally without losing rows, order, feedback or glob
     requests++;
     return { ok: true, json: async () => data };
   });
-  f.get("key").value = "student";
+  f.setSession("student-jwt", "student@example.edu");
   await f.submit();
   const original = [...f.get("activities").children];
   assert.equal(original.length, 308);
@@ -329,7 +354,7 @@ test("308 activities filter locally without losing rows, order, feedback or glob
 
 test("empty datasets have a distinct empty state and zero shown/global totals", async () => {
   const f = fixture(async () => ({ ok: true, json: async () => ({ ...marks(), activities: [] }) }));
-  f.get("key").value = "student";
+  f.setSession("student-jwt", "student@example.edu");
   await f.submit();
   for (const category of ["all", "attempted", "passed", "needs-retry", "not-started"]) {
     f.filter(category);
@@ -342,42 +367,36 @@ test("empty datasets have a distinct empty state and zero shown/global totals", 
   }
 });
 
-test("key changes erase cached activities and queries; filtering cannot restore another account's data", async () => {
-  for (const change of [
-    f => { f.get("key").value = "second"; f.get("key").events.input(); },
-    f => f.storageKey("second"),
-    f => f.clearStorage(),
-    f => { f.get("key").value = "second"; f.search("s3"); },
-  ]) {
-    let requests = 0;
-    const f = fixture(async () => {
-      requests++;
-      return { ok: true, json: async () => marks() };
-    });
-    f.get("key").value = "first";
-    await f.submit();
-    f.search("S3");
-    f.filter("passed");
-    change(f);
-    assert.equal(f.get("search").value, "");
-    assert.equal(f.get("filter").value, "all");
-    for (const filter of ["all", "attempted", "passed", "needs-retry", "not-started"]) {
-      f.search("");
-      f.filter(filter);
-      assert.equal(f.get("activities").children.length, 0);
-      assert.equal(f.get("rows").children.length, 0);
-      assert.equal(f.get("summary").textContent, "");
-      assert.equal(f.get("wallet").textContent, "");
-      assert.equal(f.get("count").textContent, "");
-      assert.equal(f.get("results").hidden, true);
-      assert.equal(f.get("search").disabled, true);
-      assert.equal(f.get("filter").disabled, true);
-    }
-    assert.equal(requests, 1);
+test("session sign-out erases cached activities and queries; filtering cannot restore another account's data", async () => {
+  let requests = 0;
+  const f = fixture(async () => {
+    requests++;
+    return { ok: true, json: async () => marks() };
+  });
+  f.setSession("first-jwt", "first@example.edu");
+  await f.submit();
+  f.search("S3");
+  f.filter("passed");
+  f.clearSession();
+  await f.submit();
+  assert.equal(f.get("search").value, "");
+  assert.equal(f.get("filter").value, "all");
+  for (const filter of ["all", "attempted", "passed", "needs-retry", "not-started"]) {
+    f.search("");
+    f.filter(filter);
+    assert.equal(f.get("activities").children.length, 0);
+    assert.equal(f.get("rows").children.length, 0);
+    assert.equal(f.get("summary").textContent, "");
+    assert.equal(f.get("wallet").textContent, "");
+    assert.equal(f.get("count").textContent, "");
+    assert.equal(f.get("results").hidden, true);
+    assert.equal(f.get("search").disabled, true);
+    assert.equal(f.get("filter").disabled, true);
   }
+  assert.equal(requests, 1);
 });
 
-test("late JSON cannot replace cached results after switching accounts, even back to the same key", async () => {
+test("late JSON cannot replace cached results after refreshing for a newer session", async () => {
   let resolveJson, startedJson;
   const jsonStarted = new Promise(resolve => { startedJson = resolve; });
   let requests = 0;
@@ -389,11 +408,10 @@ test("late JSON cannot replace cached results after switching accounts, even bac
       ? () => { startedJson(); return new Promise(resolve => { resolveJson = resolve; }); }
       : async () => data };
   });
-  f.get("key").value = "first";
+  f.setSession("first-jwt", "first@example.edu");
   const pending = f.submit();
   await jsonStarted;
-  f.storageKey("second");
-  f.storageKey("first");
+  f.setSession("second-jwt", "second@example.edu");
   await f.submit();
   resolveJson(marks());
   await pending;

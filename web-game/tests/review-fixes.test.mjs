@@ -81,6 +81,10 @@ function loadGameClass(sandboxOverrides = {}) {
     URL,
     Event: class {},
     window: { dispatchEvent() {} },
+    getStoredTokens: () => ({ idToken: 'default-jwt' }),
+    getValidIdToken: async () => 'default-jwt',
+    getCurrentUser: () => ({ email: 'student@example.edu', isTeacher: false }),
+    getTokenIdentity: t => (t ? 'student@example.edu' : ''),
     ...sandboxOverrides,
   });
 }
@@ -89,7 +93,7 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
   let captured = null;
   const res = await saveAwsCredentials({
     baseUrl: 'https://example.invalid/Prod/',
-    apiKey: 'secret-student-key',
+    idToken: 'secret-student-jwt',
     rawCredentials: '[default]\naws_access_key_id=AKIAEXAMPLE\naws_secret_access_key=SECRETEXAMPLE\naws_session_token=TOKENEXAMPLE',
     fetcher: async (url, init) => {
       captured = { url: String(url), init };
@@ -102,7 +106,8 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
   assert.equal(u.search, '');
   assert.equal(captured.init.method, 'POST');
   assert.equal(captured.init.headers['Content-Type'], 'application/json');
-  assert.equal(captured.init.headers['x-api-key'], 'secret-student-key');
+  assert.equal(captured.init.headers.Authorization, 'Bearer secret-student-jwt');
+  assert.equal(captured.init.headers['x-api-key'], undefined);
   assert.deepEqual(JSON.parse(captured.init.body), {
     aws_access_key: 'AKIAEXAMPLE',
     aws_secret_access_key: 'SECRETEXAMPLE',
@@ -111,17 +116,20 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const tag = '20261215-mp-sync-13';
+  const cognitoTag = '20261215-cognito-1';
+  const mpTag = '20261215-mp-sync-13';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
-    ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
-    ['../tasks.html', [`v2/style.css?v=${tag}`, `v2/tasks-page.js?v=${tag}`]],
-    ['../v2/main.js', [`./api.js?v=${tag}`, `./multiplayer-client.js?v=${tag}`, `./remote-players.js?v=${tag}`, `./game-session.js?v=${tag}`, `./minimap.js?v=${tag}`, `./account-api.js?v=${tag}`, `./audio.js?v=${tag}`, `./markdown.js?v=${tag}`, `./heroes.js?v=${tag}`, `./adventure.js?v=${tag}`, `./shields.js?v=${tag}`, `./magic.js?v=${tag}`, `./magic-effects.js?v=${tag}`]],
-    ['../v2/remote-players.js', [`./heroes.js?v=${tag}`, `./magic.js?v=${tag}`, `./magic-effects.js?v=${tag}`, `./adventure.js?v=${tag}`, `./shields.js?v=${tag}`, `./multiplayer-client.js?v=${tag}`]],
-    ['../v2/magic-effects.js', [`./magic.js?v=${tag}`]],
-    ['../v2/heroes.js', [`./daodun-model.js?v=${tag}`]],
-    ['../v2/marks-page.js', [`./account-api.js?v=${tag}`]],
-    ['../v2/tasks-page.js', [`./api.js?v=${tag}`, `./markdown.js?v=${tag}`, `./account-api.js?v=${tag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${mpTag}`, `v2/main.js?v=${cognitoTag}`]],
+    ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
+    ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
+    ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
+    ['../admin.html', ['v2/admin-page.js?v=20261215-cognito-2']],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${cognitoTag}`, `./remote-players.js?v=${mpTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${mpTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${cognitoTag}`, `./magic-effects.js?v=${mpTag}`]],
+    ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${mpTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
+    ['../v2/magic-effects.js', [`./magic.js?v=${mpTag}`]],
+    ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
+    ['../v2/marks-page.js', [`./auth.js?v=${cognitoTag}`, `./account-api.js?v=${cognitoTag}`]],
+    ['../v2/tasks-page.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./markdown.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`]],
   ];
   for (const [rel, needles] of filesAndExpected) {
     const content = readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -130,48 +138,56 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261215-21/);
+  assert.match(sw, /aws-warrior-assets-v20261215-22/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
-test('#153-3: switching API key in submitKeyDialog clears per-pack quest storage and closes WS socket', async () => {
-  const local = memStorage({ api_key: 'student-a-key', [SOURCE_STORAGE_KEY]: 'game01' });
+test('#153-3: switching signed-in account clears per-pack quest storage and closes WS socket', async () => {
+  const local = memStorage({ [SOURCE_STORAGE_KEY]: 'game01' });
   const sess = memStorage({
     [QUEST_KEY]: '{"name":"legacy"}',
     [`${QUEST_KEY}:python:game01`]: '{"name":"101_cw","lastLogUrl":"https://s3.example/a.html"}',
     [`${QUEST_KEY}:python:sample`]: '{"name":"001_sqs"}',
   });
+  let currentToken = 'jwt-student-b';
+  let currentEmail = 'student-b@example.edu';
   const els = new Map([
-    ['key-dialog', makeEl('key-dialog', { open: true })],
-    ['api-key', makeEl('api-key', { value: 'student-b-key' })],
-    ['aws-credentials', makeEl('aws-credentials', { value: '' })],
-    ['aws-credentials-status', makeEl('aws-credentials-status')],
-    ['save-key-submit', makeEl('save-key-submit')],
-    ['grader-mode-picker', makeEl('grader-mode-picker', { hidden: false })],
-    ['grader-source', makeEl('grader-source', { value: '', options: [{ value: 'game01' }] })],
-    ['conversation-button', makeEl('conversation-button')],
     ['task-dialog', makeEl('task-dialog', { open: true })],
+    ['village-progress', makeEl('village-progress')],
   ]);
   const doc = { getElementById: id => els.get(id) || null };
-  const Game = loadGameClass({ localStorage: local, sessionStorage: sess, document: doc });
+  const Game = loadGameClass({
+    localStorage: local,
+    sessionStorage: sess,
+    document: doc,
+    initialGameSave: () => ({ schemaVersion: 2, checkpoint: 'village', equipment: { weapon: 'Sword', shield: 'Shield_Round', finish: 'plain', spell: 'lightning', level: 1 }, adventure: { chests: [], boss: false }, missions: [] }),
+    getStoredTokens: () => ({ idToken: currentToken }),
+    getValidIdToken: async () => currentToken,
+    getCurrentUser: () => ({ email: currentEmail, isTeacher: false }),
+    getTokenIdentity: t => (t === 'jwt-student-b' ? 'student-b@example.edu' : 'student-a@example.edu'),
+  });
   let closedSocket = false;
   const game = Object.create(Game.prototype);
+  game.progressKey = 'student-a@example.edu';
+  game.progressReset = null;
   game.api = {
     baseUrl: 'https://example.invalid/Prod/',
     closeSocket() { closedSocket = true; },
   };
+  game.guard = { release() {} };
+  game.progress = {
+    data: { chests: [], boss: false, finish: 'plain', passed: [] },
+    selectAccount: async () => true,
+  };
+  game.gameSave = { selectAccount: async () => {} };
+  game.map = { id: 'village' };
   game.lastGradeOutcome = { isSuccess: false };
   game.activeGuideInfo = { mapId: 'village', name: 'Elder' };
   game.failedTaskId = '101_cw';
-  game.refreshVoiceWallet = () => {};
-  game.updateKeyButtonState = () => {};
-  game.syncProgress = () => {};
-  game.showQuest = () => {};
-  game.status = () => {};
-  game.checkAwsCredentialStatus = () => {};
+  game.updateAdventure = () => {};
   game.updateLastResultPill = () => {};
 
-  await game.submitKeyDialog({ preventDefault() {} });
+  await game.syncProgress({ skipClaim: true });
   assert.equal(sess.getItem(QUEST_KEY), null);
   assert.equal(sess.getItem(`${QUEST_KEY}:python:game01`), null);
   assert.equal(sess.getItem(`${QUEST_KEY}:python:sample`), null);
@@ -179,6 +195,7 @@ test('#153-3: switching API key in submitKeyDialog clears per-pack quest storage
   assert.equal(game.lastGradeOutcome, null);
   assert.equal(game.activeGuideInfo, null);
   assert.equal(game.failedTaskId, '');
+  assert.equal(els.get('task-dialog').open, false);
 });
 
 test('#153-4: GameApi deduplicates _ensureSocket, cleans timeout socket, and isolates concurrent WS commands', async () => {
@@ -199,13 +216,14 @@ test('#153-4: GameApi deduplicates _ensureSocket, cleans timeout socket, and iso
     close() { this.closed = true; }
     emit(ev, payload = {}) { for (const fn of [...this.listeners[ev]]) fn(payload); }
   }
-  const keys = memStorage({ api_key: 'test-key-123' });
+  const keys = memStorage();
   const api = new GameApi({
     baseUrl: 'https://example.invalid/Prod/',
     wsUrl: 'wss://example.invalid/ws',
     game: 'game01',
     storage: memStorage(),
     keys,
+    getToken: () => 'test-jwt-123',
     WebSocketCtor: FakeWs,
   });
 
@@ -221,8 +239,10 @@ test('#153-4: GameApi deduplicates _ensureSocket, cleans timeout socket, and iso
   // 2. Concurrent sendWsCommand: ERROR for req2 must NOT reject req1; request_id-less frames ignored while >1 pending
   const p1 = api.sendWsCommand({ action: 'talk', intent: 'grade' }, { timeoutMs: 5000 });
   const p2 = api.sendWsCommand({ action: 'unlock_instruction' }, { timeoutMs: 5000 });
-  await Promise.resolve();
+  await new Promise(r => setTimeout(r, 0));
   const [f1, f2] = s1.sent;
+  assert.equal(f1.token, 'test-jwt-123');
+  assert.equal(f1.api_key, undefined);
   // Uncorrelated ERROR frame with >1 pending must be ignored
   s1.emit('message', { data: JSON.stringify({ status: 'ERROR', message: 'ambiguous' }) });
   // Targeted ERROR for p2 rejects ONLY p2
@@ -333,9 +353,14 @@ test('#153-6: tasks.html and tasks-page.js expose Challenge/Guide unlock UI and 
 });
 
 test('#153-7: grade() clears banner, tab title, and grading timer when account changes mid-grade and rejects', async () => {
-  const local = memStorage({ api_key: 'acct-a' });
+  const local = memStorage();
+  let currentEmail = 'acct-a@example.edu';
   const doc = { title: '⏳ Checking... | AWS Warrior - V2', getElementById: () => null };
-  const Game = loadGameClass({ localStorage: local, document: doc });
+  const Game = loadGameClass({
+    localStorage: local,
+    document: doc,
+    getCurrentUser: () => ({ email: currentEmail }),
+  });
   let bannerCleared = false;
   let clockStopped = false;
   const g = Object.create(Game.prototype);
@@ -343,7 +368,7 @@ test('#153-7: grade() clears banner, tab title, and grading timer when account c
     quest: { name: '101_cw', filter: 'stateful:game01:101_cw' },
     grading: null,
     gradeQuest: async () => {
-      local.setItem('api_key', 'acct-b');
+      currentEmail = 'acct-b@example.edu';
       throw new Error('Your marks were reset');
     },
   };
@@ -472,7 +497,8 @@ test('#153-11: loadInGameMarks fetches graderOptions and marks concurrently and 
   g.renderInGameMarks = () => { rendered++; };
 
   const pending = g.loadInGameMarks();
-  // Both fetches start in the same tick before either resolves.
+  await new Promise(r => setTimeout(r, 0));
+  // Both fetches start concurrently before either resolves.
   assert.deepEqual(events, ['options-start', 'marks-start']);
   resolveMarks({ passed: [{ test: 'stateful:sample:001_s3', mark: 20 }], lastFailed: null });
   resolveOptions({ backends: [{ id: 'python', sources: [{ id: 'sample', label: 'Sample Pack' }] }] });
@@ -524,13 +550,14 @@ test('#153-12: setSource keeps socket when wsUrl unchanged, idle close clears st
     emit(ev, payload = {}) { for (const fn of [...this.listeners[ev]]) fn(payload); }
   }
 
-  const keys = memStorage({ api_key: 'k-ws-test' });
+  const keys = memStorage();
   const api = new GameApi({
     baseUrl: 'https://example.invalid/Prod/',
     wsUrl: 'wss://example.invalid/ws',
     game: 'sample',
     storage: memStorage(),
     keys,
+    getToken: () => 'jwt-ws-test',
     WebSocketCtor: FakeWs,
     wsHeartbeatMs: 25,
     fetcher: async () => ({

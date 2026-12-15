@@ -8,6 +8,7 @@
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="stylesheet" href="./v2/style.css?v=20261028-marks-layout-1">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
+  <script src="./src/auth-config.js"></script>
 </head>
 <body class="voice-mobile-page voice-marks-page">
   <main class="voice-mobile-card voice-marks-layout" aria-labelledby="marks-title">
@@ -15,10 +16,12 @@
     <h1 id="marks-title">My voice-practice marks</h1>
     <p>Check your voice grades, feedback and MP rewards. These are separate from project assessment marks.</p>
     <form id="voice-marks-form">
-      <label for="voice-marks-key">Your API key</label>
-      <input id="voice-marks-key" type="password" autocomplete="off" required>
-      <p>Use the same key as the game. Your key is sent securely, never in the page URL.</p>
-      <button id="voice-marks-refresh" type="submit">Check my voice marks</button>
+      <p id="voice-marks-user" style="margin: 0 0 10px; font-weight: 700;">Not signed in</p>
+      <p>Sign in with your approved account to load your voice scores and MP wallet.</p>
+      <div class="portal-actions">
+        <button id="voice-marks-signin" type="button">Sign In</button>
+        <button id="voice-marks-refresh" type="submit">Check my voice marks</button>
+      </div>
     </form>
     <p id="voice-marks-status" role="status" aria-live="polite"></p>
     <section id="voice-marks-results" aria-label="Saved voice completions" hidden>
@@ -67,6 +70,6 @@
     <p>If you opened marks from the game, close this tab or switch back to your game tab to continue playing.</p>
     <a href="./">Open AWS Warrior</a>
   </main>
-  <script type="module" src="./v2/voice-marks.js?v=20261029-qa-1"></script>
+  <script type="module" src="./v2/voice-marks.js?v=20261215-cognito-1"></script>
 </body>
 </html>

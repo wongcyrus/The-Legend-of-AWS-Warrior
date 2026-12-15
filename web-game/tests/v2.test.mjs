@@ -61,36 +61,45 @@ function makeWsCtor(handler) {
   };
 }
 
-function api(wsHandler, initial = {}, fetcher = undefined) {
-  return new GameApi({
+function api(wsHandler, initial = {}, fetcher = undefined, token = 'example-jwt') {
+  let currentToken = token;
+  const client = new GameApi({
     baseUrl: 'https://example.com/Prod/',
     wsUrl: 'wss://example.com/ws',
     game: 'sample',
     storage: storage(initial),
-    keys: storage({ api_key: 'example-key' }),
+    keys: storage(),
+    getToken: () => currentToken,
     fetcher,
     WebSocketCtor: makeWsCtor(wsHandler),
   });
+  client.setToken = next => { currentToken = next; };
+  return client;
 }
 
 const task = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create SQS queue.' };
 const response = body => ({ ok: true, json: async () => body });
 
-test('talking without a key opens a clear reminder instead of contacting the NPC or reopening a saved task', () => {
+test('talking without signing in opens a clear reminder instead of contacting the NPC or reopening a saved task', () => {
   const keys = storage();
+  let currentToken = null;
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
-  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', { localStorage: keys });
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: keys,
+    getStoredTokens: () => (currentToken ? { idToken: currentToken } : null),
+  });
   let reminders = 0, requests = 0, instructions = 0, status;
   const guide = { Broadcast: () => { requests++; } };
   const game = {
+    getAuthToken: Game.prototype.getAuthToken,
     api: { quest: null }, nearbyGuide: () => guide, renderer: { domElement: { focus() {} } },
     status: message => { status = message; }, showKeyDialog: message => {
       reminders++;
-      assert.match(message, /Set your API key first/);
+      assert.match(message, /Sign in first/);
     }, showInstructions: () => { instructions++; },
   };
-  for (const key of [null, '', '   ']) {
-    if (key === null) keys.removeItem('api_key'); else keys.setItem('api_key', key);
+  for (const tok of [null, '', '   ']) {
+    currentToken = tok;
     Game.prototype.talkToGuide.call(game);
   }
   assert.equal(reminders, 3);
@@ -110,7 +119,7 @@ test('talking without a key opens a clear reminder instead of contacting the NPC
   Game.prototype.talkToGuide.call(game);
   assert.match(status, /Walk closer/);
   assert.equal(reminders, 4);
-  keys.setItem('api_key', 'example-key');
+  currentToken = 'example-jwt';
   game.nearbyGuide = () => guide;
   Game.prototype.talkToGuide.call(game);
   assert.equal(requests, 1);
@@ -119,30 +128,64 @@ test('talking without a key opens a clear reminder instead of contacting the NPC
   assert.equal(instructions, 1);
 });
 
-test('the key reminder focuses the key input, clears held movement and dodge, and safely reuses an open dialog', () => {
+test('the account dialog focuses Sign In or AWS credentials, clears held movement and dodge, and safely reuses an open dialog', () => {
   const keys = storage();
-  let opened = 0, focused = 0;
+  let currentToken = '';
+  let currentUser = null;
+  let opened = 0, signInFocused = 0, credFocused = 0;
   const dialog = { open: false, showModal() { this.open = true; opened++; } };
-  const input = { value: 'stale', focus: () => { focused++; } }, help = {};
-  const document = { getElementById: id => ({ 'key-dialog': dialog, 'api-key': input, 'key-help': help })[id] };
+  const signInBtn = { hidden: false, focus: () => { signInFocused++; } };
+  const signOutBtn = { hidden: true };
+  const credInput = { value: '', focus: () => { credFocused++; } };
+  const emailEl = { textContent: '' };
+  const submitBtn = { hidden: true };
+  const help = {};
+  const document = {
+    getElementById: id => ({
+      'key-dialog': dialog,
+      'auth-signin-btn': signInBtn,
+      'auth-signout-btn': signOutBtn,
+      'auth-account-email': emailEl,
+      'aws-credentials': credInput,
+      'save-key-submit': submitBtn,
+      'key-help': help,
+    })[id],
+  };
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
-  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', { localStorage: keys, document });
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: keys,
+    document,
+    getStoredTokens: () => (currentToken ? { idToken: currentToken } : null),
+    getCurrentUser: () => currentUser,
+  });
   const held = { forward: true, backward: false, space: true };
-  const game = { dodge: { remaining: 0.2 }, guard: { held: true, release() { this.held = false; } },
-    player: { GetComponent: () => ({ _keys: held }) } };
-  Game.prototype.showKeyDialog.call(game, 'Set your API key first.');
-  assert.equal(help.textContent, 'Set your API key first.');
-  assert.equal(input.value, '');
+  const game = {
+    getAuthToken: Game.prototype.getAuthToken,
+    dodge: { remaining: 0.2 }, guard: { held: true, release() { this.held = false; } },
+    player: { GetComponent: () => ({ _keys: held }) },
+  };
+  Game.prototype.showKeyDialog.call(game, 'Sign in first.');
+  assert.equal(help.textContent, 'Sign in first.');
+  assert.equal(emailEl.textContent, 'Not signed in');
+  assert.equal(signInBtn.hidden, false);
+  assert.equal(signOutBtn.hidden, true);
+  assert.equal(submitBtn.hidden, true);
   assert.equal(game.dodge.remaining, 0);
   assert.equal(game.guard.held, false);
   assert.ok(Object.values(held).every(value => value === false));
   assert.equal(opened, 1);
-  keys.setItem('api_key', 'example-key');
+  assert.equal(signInFocused, 1);
+
+  currentToken = 'example-jwt';
+  currentUser = { email: 'alice@example.edu', isTeacher: false };
   Game.prototype.showKeyDialog.call(game);
-  assert.match(help.textContent, /Classic and V2 share/);
-  assert.equal(input.value, 'example-key');
+  assert.match(help.textContent, /Sign in with your approved account/);
+  assert.equal(emailEl.textContent, 'Signed in as alice@example.edu');
+  assert.equal(signInBtn.hidden, true);
+  assert.equal(signOutBtn.hidden, false);
+  assert.equal(submitBtn.hidden, false);
   assert.equal(opened, 1);
-  assert.equal(focused, 2);
+  assert.equal(credFocused, 1);
 });
 
 test('V2 displays both supplied logos from the shared branding directory with accessible image labels', () => {
@@ -628,24 +671,26 @@ test('default fetch uses the global receiver required by browsers for REST reque
   const fetch = t.mock.method(globalThis, 'fetch', async function (url, options) {
     assert.equal(this, globalThis);
     assert.equal(url.pathname, '/Prod/grader-options');
-    assert.equal(options.headers['x-api-key'], 'example-key');
+    assert.equal(options.headers.Authorization, 'Bearer example-jwt');
+    assert.equal(options.headers['x-api-key'], undefined);
     return response({ backends: [{ id: 'python', sources: [{ id: 'sample' }] }], defaultSource: 'sample' });
   });
   const client = new GameApi({
     baseUrl: 'https://example.com/Prod/',
     wsUrl: 'wss://example.com/ws',
     storage: storage(),
-    keys: storage({ api_key: 'example-key' }),
+    keys: storage(),
+    getToken: () => 'example-jwt',
   });
   const opts = await client.fetchGraderOptions();
   assert.equal(opts.backends[0].id, 'python');
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('missing keys never trigger a WebSocket request', async () => {
+test('missing tokens never trigger a WebSocket request', async () => {
   const client = api(() => assert.fail('Unexpected WS request'));
-  client.keys.removeItem('api_key');
-  await assert.rejects(client.requestQuest(), /Set your API key/);
+  client.setToken('');
+  await assert.rejects(client.requestQuest(), /Sign in/);
 });
 
 test('passing a quest clears V2 quest state', async () => {
@@ -687,12 +732,12 @@ test('completing every task clears V2 quest state without suggesting another tas
   assert.equal(client.quest, null);
 });
 
-test('a marks reset clears the old quest in another V2 tab on its next access', () => {
+test('a marks reset clears the old quest in another V2 tab on its next access', async () => {
   const client = api(() => assert.fail('Unexpected request'), { [PY_QUEST_KEY]: JSON.stringify(task) });
   client.keys.setItem(MARKS_RESET_KEY, 'reset-1');
   assert.equal(client.quest, null);
   assert.equal(client.storage.getItem(PY_QUEST_KEY), null);
-  assert.equal(client.keys.getItem('api_key'), 'example-key');
+  assert.equal(await client._resolveToken(), 'example-jwt');
 });
 
 test('quests accepted after a marks reset remain active', async () => {
@@ -709,9 +754,9 @@ test('a pending guide response cannot restore a quest after changing accounts', 
   const client = api((frame, reply) => { finish = () => reply({ type: 'game_status', request_id: frame.requestId, data: { status: 'OK', task_id: task.name, filter: task.filter, task_description: task.instruction } }); });
   const pending = client.requestQuest();
   await new Promise(r => setTimeout(r, 5));
-  client.keys.setItem('api_key', 'another-example-key');
+  client.setToken('another-example-jwt');
   finish();
-  await assert.rejects(pending, /API key changed/);
+  await assert.rejects(pending, /signed-in account changed/);
   assert.equal(client.quest, null);
 });
 
@@ -772,7 +817,7 @@ test('a grading response cannot clear the quest after changing accounts', async 
     { [PY_QUEST_KEY]: JSON.stringify(task) });
   const pending = client.gradeQuest();
   await new Promise(r => setTimeout(r, 5));
-  client.keys.setItem('api_key', 'another-example-key');
+  client.setToken('another-example-jwt');
   finish();
   await pending;
   assert.deepEqual(client.quest, task);
@@ -934,7 +979,8 @@ test('GameApi WebSocket mode handles RUNNING updates, Turn 1 OK, and auto-reconn
     game: 'game01',
     onStatus: msg => statusUpdates.push(msg),
     storage: storage(),
-    keys: storage({ api_key: 'test-key' }),
+    keys: storage(),
+    getToken: () => 'test-jwt',
     fetcher: () => assert.fail('Should not use REST in WS mode'),
     WebSocketCtor: FakeWebSocket,
   });
@@ -955,7 +1001,6 @@ test('GameApi WebSocket mode handles RUNNING updates, Turn 1 OK, and auto-reconn
 
 test('GameApi switches between multiple Python lab packs and reconciles disabled sources', async () => {
   const keys = storage({
-    api_key: 'test-key',
     'aws-warrior:python-source': 'game99',
   });
   const sess = storage();
@@ -964,6 +1009,7 @@ test('GameApi switches between multiple Python lab packs and reconciles disabled
     wsUrl: 'wss://example.com/ws',
     storage: sess,
     keys,
+    getToken: () => 'test-jwt',
     fetcher: async url => {
       assert.match(String(url), /\/Prod\/grader-options$/);
       return response({
@@ -1043,10 +1089,13 @@ test('GameApi surfaces WS setup failure without saving a broken quest and suppor
     backend: 'python',
     storage: sess,
     keys,
+    getToken: () => 'jwt-1',
     WebSocketCtor: FakeSocket,
   });
 
   const setupFail = await client.requestQuest();
+  assert.equal(sent[0].token, 'jwt-1');
+  assert.equal(sent[0].api_key, undefined);
   assert.equal(setupFail.failed, true);
   assert.equal(setupFail.taskId, '101_rds');
   assert.match(setupFail.message, /ROLLBACK_COMPLETE/);
@@ -1150,6 +1199,7 @@ test('GameApi sends talk intent for start vs grade and resumes failed check-phas
     backend: 'python',
     storage: sess,
     keys,
+    getToken: () => 'jwt-1',
     WebSocketCtor: FakeSocket,
   });
 
@@ -1225,6 +1275,7 @@ test('GameApi persists lastLogUrl and lastCheckMessage on failed check and resum
     backend: 'python',
     storage: sess,
     keys,
+    getToken: () => 'jwt-1',
     WebSocketCtor: FakeSocket,
   });
 
@@ -1319,6 +1370,7 @@ test('Game.prototype.grade re-opens question dialog with safe S3 unit test error
 
   const quest = { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue q-1' };
   const game = {
+    getAuthIdentity: () => 'student@example.edu',
     api: {
       quest,
       activeWsUrl: 'wss://example.com/ws',
@@ -1452,6 +1504,7 @@ test('Game.prototype.grade opens Mission Passed dialog, marks link, banner, and 
   const passedFilters = [];
   const quest = { name: '104_secretsmanager_beginner', filter: 'stateful:sample:104_secretsmanager_beginner', instruction: 'Create secret' };
   const game = {
+    getAuthIdentity: () => 'student@example.edu',
     api: {
       quest,
       activeWsUrl: 'wss://example.com/ws',
@@ -1793,6 +1846,8 @@ test('mission pass grants HP/Power/XP/MP rewards, persists banner, updates tab t
   let walletRefreshed = 0;
   const passedList = [];
   const game = {
+    getAuthToken: () => 'jwt-pass',
+    getAuthIdentity: () => 'student@example.edu',
     api: {
       quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' },
       grading: null,
@@ -2201,6 +2256,7 @@ test('GameApi forwards RUNNING WS frames to onProgress during setup, grade, rese
     wsUrl: 'wss://example.com/ws',
     game: 'sample',
     keys,
+    getToken: () => 'jwt-progress',
     storage: session,
     onStatus: msg => statuses.push(msg),
     WebSocketCtor: MockSocket,
@@ -2367,6 +2423,7 @@ test('talkToGuide opens nearby AWS service voice dialog with G even when a quest
   let currentLandmark = null;
   let lastStatus = '';
   const game = {
+    getAuthToken: () => 'jwt-1',
     player: { _position: { x: 0, y: 0, z: 0 } },
     api: { quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic', instruction: 'Create queue' }, grading: null },
     talking: false,
@@ -2642,6 +2699,7 @@ test('per-phase wait-time estimates render in live banner timer, Task Modal, Que
     wsUrl: 'wss://example.com/ws',
     game: 'sample',
     keys,
+    getToken: () => 'jwt-wait',
     storage: session,
     WebSocketCtor: WaitMockSocket,
   });
@@ -2739,6 +2797,7 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
     wsUrl: 'wss://example.com/ws',
     game: 'sample',
     keys,
+    getToken: () => 'jwt-demo',
     storage: session,
     WebSocketCtor: GuideMockSocket,
   });
@@ -2767,13 +2826,13 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
   assert.match(html, /v2\/style\.css\?v=20261215-mp-sync-13/);
-  assert.match(html, /v2\/main\.js\?v=20261215-mp-sync-13/);
+  assert.match(html, /v2\/main\.js\?v=20261215-cognito-1/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261215-21/);
+  assert.match(sw, /aws-warrior-assets-v20261215-22/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
@@ -2842,6 +2901,9 @@ test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My M
     resolveActiveLastFailed,
     formatTaskLabel,
     _accountSafeHttpUrl: safeHttpUrl,
+    getStoredTokens: () => ({ idToken: 'jwt-1' }),
+    getCurrentUser: () => ({ email: 'student@example.edu' }),
+    getTokenIdentity: () => 'student@example.edu',
     URL,
   });
 
@@ -2942,8 +3004,11 @@ test('G interaction enforces strict 12u guide and 7.5u front-of-sign AWS landmar
     '#explore-hint landmark prompt stays synced to the strict front-of-sign G radius');
 
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
-    localStorage: storage({ api_key: 'k1' }),
+    localStorage: storage(),
     document: { getElementById: () => null },
+    getStoredTokens: () => ({ idToken: 'jwt-1' }),
+    getCurrentUser: () => ({ email: 'student@example.edu' }),
+    getTokenIdentity: () => 'student@example.edu',
     AWS_LANDMARKS: {
       forest: [
         { service: 's3', x: 6, z: 0, label: 'Amazon S3' },

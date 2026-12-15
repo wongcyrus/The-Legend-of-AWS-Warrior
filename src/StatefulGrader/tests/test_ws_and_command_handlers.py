@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
+from auth.jwt_verify import AuthError
 from common.aws_credentials import StudentAwsCredentials
 from common.models.task_state import TaskState, TaskStatus
 from common.services.task_service import TaskService
@@ -11,14 +12,13 @@ from game_command_handler.app import execute_game_command
 from game_ws_handler.app import handle_event
 
 
-class _MemoryKeyRepo:
-    def __init__(self, mapping):
-        self.mapping = mapping
+def _make_token_verifier(mapping):
+    def _verify(token: str) -> Dict[str, Any]:
+        if token not in mapping:
+            raise AuthError("Invalid token")
+        return {"email": mapping[token], "groups": ["students"]}
 
-    def get_email(self, key: str) -> str:
-        if key not in self.mapping:
-            raise ValueError("Invalid API key")
-        return self.mapping[key]
+    return _verify
 
 
 class _MemoryThrottleRepo:
@@ -63,12 +63,12 @@ def test_ws_handler_auth_throttle_guard_and_async_queue():
             "domainName": "ws.example.com",
             "stage": "ws",
         },
-        "body": json.dumps({"action": "talk", "apiKey": "k-valid", "game": "game01"}),
+        "body": json.dumps({"action": "talk", "token": "tok-valid", "game": "game01"}),
     }
 
     res = handle_event(
         base_event,
-        api_key_repo=_MemoryKeyRepo({"k-valid": "alice@example.com"}),
+        token_verifier=_make_token_verifier({"tok-valid": "alice@example.com"}),
         throttle_repo=_MemoryThrottleRepo(True),
         guard_repo=_MemoryGuardRepo(True),
         invoker=fake_invoke,
@@ -84,7 +84,7 @@ def test_ws_handler_auth_throttle_guard_and_async_queue():
     # Guard conflict returns 409 and pushes inline error to WS connection.
     conflict = handle_event(
         base_event,
-        api_key_repo=_MemoryKeyRepo({"k-valid": "alice@example.com"}),
+        token_verifier=_make_token_verifier({"tok-valid": "alice@example.com"}),
         throttle_repo=_MemoryThrottleRepo(True),
         guard_repo=_MemoryGuardRepo(False),
         invoker=fake_invoke,
@@ -283,9 +283,9 @@ def test_ws_handler_forwards_intent_and_start_talk_resumes_check_phase(tmp_path:
                 "domainName": "ws.example.com",
                 "stage": "ws",
             },
-            "body": json.dumps({"action": "talk", "apiKey": "k-valid", "game": "game01", "intent": "start"}),
+            "body": json.dumps({"action": "talk", "token": "tok-valid", "game": "game01", "intent": "start"}),
         },
-        api_key_repo=_MemoryKeyRepo({"k-valid": "alice@example.com"}),
+        token_verifier=_make_token_verifier({"tok-valid": "alice@example.com"}),
         throttle_repo=_MemoryThrottleRepo(True),
         guard_repo=_MemoryGuardRepo(True),
         invoker=lambda arn, payload: invoked.append(payload) or "req-456",
@@ -766,9 +766,9 @@ def test_challenge_vs_detailed_guide_zero_leakage_sticky_reset_and_half_marks(tm
                 "domainName": "ws.example.com",
                 "stage": "ws",
             },
-            "body": json.dumps({"action": "unlock_instruction", "apiKey": "k-valid", "game": "sample"}),
+            "body": json.dumps({"action": "unlock_instruction", "token": "tok-valid", "game": "sample"}),
         },
-        api_key_repo=_MemoryKeyRepo({"k-valid": "alice@example.com"}),
+        token_verifier=_make_token_verifier({"tok-valid": "alice@example.com"}),
         throttle_repo=_MemoryThrottleRepo(True),
         guard_repo=guard,
         invoker=lambda arn, payload: (invoked.append((arn, payload)), "req-u")[1],
@@ -881,7 +881,7 @@ def test_ws_handler_ping_returns_pong_without_db_or_async_invoke():
             },
             "body": json.dumps({"action": "ping"}),
         },
-        api_key_repo=_FailIfCalled(),
+        token_verifier=lambda _t: (_ for _ in ()).throw(AssertionError("ping must not verify token")),
         throttle_repo=_FailIfCalled(),
         guard_repo=_FailIfCalled(),
         config_repo=_FailIfCalled(),

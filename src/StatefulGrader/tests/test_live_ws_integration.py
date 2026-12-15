@@ -1,12 +1,15 @@
 """Live end-to-end integration test against a deployed WarriorStack (--stateful).
 
-Skipped automatically during offline unit test runs unless both
-STATEFUL_STACK_NAME and STATEFUL_SECRET_HASH are set in the environment.
+Skipped automatically during offline unit test runs unless STATEFUL_STACK_NAME
+is set in the environment. Never prints Cognito passwords or ID tokens.
 """
+from __future__ import annotations
+
 import asyncio
 import json
 import os
 from pathlib import Path
+import secrets
 import time
 from typing import Any, Dict, List
 import urllib.parse
@@ -16,8 +19,6 @@ import pytest
 import requests
 
 _STACK_NAME = os.getenv("STATEFUL_STACK_NAME", "").strip()
-_SECRET_HASH = os.getenv("STATEFUL_SECRET_HASH", "").strip()
-_API_KEY = os.getenv("STATEFUL_API_KEY", "").strip()
 _GAME = os.getenv("STATEFUL_GAME", "sample").strip() or "sample"
 _RULE_REPO = Path(
     os.getenv(
@@ -29,13 +30,20 @@ _AWS_TEST_CONFIG = os.getenv(
     "AWS_TEST_CONFIG_PATH",
     "/home/developer/Documents/aws-game-rule-builder/awsTestConfig.json",
 )
-_TEST_EMAIL = os.getenv("STATEFUL_TEST_EMAIL", "stateful-e2e@example.com")
+_TEST_EMAIL = (os.getenv("STATEFUL_TEST_EMAIL", "stateful-e2e@example.com").strip() or "stateful-e2e@example.com").lower()
+_TEACHER_EMAIL = (
+    os.getenv("STATEFUL_TEACHER_EMAIL", "stateful-e2e-teacher@example.edu").strip()
+    or "stateful-e2e-teacher@example.edu"
+).lower()
 _REGION = os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1"))
 
 pytestmark = pytest.mark.skipif(
-    not (_STACK_NAME and (_SECRET_HASH or _API_KEY)),
-    reason="Set STATEFUL_STACK_NAME and STATEFUL_SECRET_HASH (or STATEFUL_API_KEY) to run live WS integration tests.",
+    not _STACK_NAME,
+    reason="Set STATEFUL_STACK_NAME=<stack> (e.g. AwsWarriorDev) to run live WS integration tests.",
 )
+
+_TOKEN_CACHE: Dict[str, str] = {}
+_CREATED_COGNITO_USERS: set[str] = set()
 
 
 def _get_stack_outputs(stack_name: str, region: str) -> Dict[str, str]:
@@ -209,86 +217,220 @@ def _delete_stack_if_exists(stack_name: str, acct_b: Dict[str, str]) -> None:
             pass
 
 
-def _wait_for_api_key_ready(website_url: str, api_key: str, *, max_attempts: int = 20) -> None:
-    """Wait for brand-new API Gateway Usage Plan key propagation (avoids 403 race right after /keygen)."""
-    consecutive_ok = 0
-    for _ in range(max_attempts):
-        resp = requests.get(
-            f"{website_url}/Prod/keytest",
-            headers={"x-api-key": api_key},
-            timeout=20,
+def _bearer_headers(token: str, *, json_body: bool = False) -> Dict[str, str]:
+    headers = {"Authorization": f"Bearer {token}"}
+    if json_body:
+        headers["Content-Type"] = "application/json"
+    return headers
+
+
+def _create_ephemeral_cognito_user(
+    cognito: Any,
+    *,
+    pool_id: str,
+    client_id: str,
+    email: str,
+    groups: List[str],
+) -> str:
+    """Create (or reset) a confirmed temporary Cognito user and return a real ID token via SRP."""
+    from botocore.exceptions import ClientError
+    from pycognito.aws_srp import AWSSRP
+
+    email_norm = email.strip().lower()
+    password = f"SfIt!9aZ{secrets.token_hex(6)}"
+    try:
+        cognito.admin_create_user(
+            UserPoolId=pool_id,
+            Username=email_norm,
+            UserAttributes=[
+                {"Name": "email", "Value": email_norm},
+                {"Name": "email_verified", "Value": "true"},
+            ],
+            MessageAction="SUPPRESS",
         )
-        if resp.status_code == 200:
-            consecutive_ok += 1
-            if consecutive_ok >= 2:
-                return
-            time.sleep(1)
-            continue
-        consecutive_ok = 0
-        if resp.status_code == 403:
-            time.sleep(2)
-            continue
-        break
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "UsernameExistsException":
+            raise
+    cognito.admin_set_user_password(
+        UserPoolId=pool_id,
+        Username=email_norm,
+        Password=password,
+        Permanent=True,
+    )
+    for group in groups:
+        cognito.admin_add_user_to_group(
+            UserPoolId=pool_id,
+            Username=email_norm,
+            GroupName=group,
+        )
+    srp = AWSSRP(
+        username=email_norm,
+        password=password,
+        pool_id=pool_id,
+        client_id=client_id,
+        client=cognito,
+    )
+    auth = srp.authenticate_user()
+    return str(auth["AuthenticationResult"]["IdToken"])
 
 
-def _cleanup_test_user_identity(stack_name: str, region: str, email: str) -> None:
-    """Tear down ephemeral test user API key, ApiKeyLookupTable, AwsAccountTable, and marks/states."""
+def _get_student_token(outputs: Dict[str, str]) -> str:
+    if "student" not in _TOKEN_CACHE:
+        cognito = boto3.client("cognito-idp", region_name=_REGION)
+        _TOKEN_CACHE["student"] = _create_ephemeral_cognito_user(
+            cognito,
+            pool_id=outputs["CognitoUserPoolId"],
+            client_id=outputs["CognitoClientId"],
+            email=_TEST_EMAIL,
+            groups=["students"],
+        )
+        _CREATED_COGNITO_USERS.add(_TEST_EMAIL)
+    return _TOKEN_CACHE["student"]
+
+
+def _get_teacher_token(outputs: Dict[str, str]) -> str:
+    if "teacher" not in _TOKEN_CACHE:
+        cognito = boto3.client("cognito-idp", region_name=_REGION)
+        _TOKEN_CACHE["teacher"] = _create_ephemeral_cognito_user(
+            cognito,
+            pool_id=outputs["CognitoUserPoolId"],
+            client_id=outputs["CognitoClientId"],
+            email=_TEACHER_EMAIL,
+            groups=["teachers", "students"],
+        )
+        _CREATED_COGNITO_USERS.add(_TEACHER_EMAIL)
+    return _TOKEN_CACHE["teacher"]
+
+
+def _delete_ddb_partition(ddb: Any, table_name: str, pk_name: str, pk_val: str, sk_name: str) -> None:
+    if not table_name:
+        return
+    table = ddb.Table(table_name)
+    kwargs: Dict[str, Any] = {
+        "KeyConditionExpression": boto3.dynamodb.conditions.Key(pk_name).eq(pk_val)
+    }
+    while True:
+        resp = table.query(**kwargs)
+        for item in resp.get("Items") or []:
+            if sk_name in item:
+                table.delete_item(Key={pk_name: pk_val, sk_name: item[sk_name]})
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        kwargs["ExclusiveStartKey"] = last_key
+
+
+def _scan_all_ddb(table: Any) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    kwargs: Dict[str, Any] = {}
+    while True:
+        resp = table.scan(**kwargs)
+        items.extend(resp.get("Items") or [])
+        last_key = resp.get("LastEvaluatedKey")
+        if not last_key:
+            break
+        kwargs["ExclusiveStartKey"] = last_key
+    return items
+
+
+def _register_account_b(website_url: str, token: str, acct_b: Dict[str, str]) -> requests.Response:
+    resp = requests.post(
+        f"{website_url}/Prod/awsaccount",
+        headers=_bearer_headers(token, json_body=True),
+        json={
+            "aws_access_key": acct_b["AccessKeyId"],
+            "aws_secret_access_key": acct_b["SecretAccessKey"],
+            "aws_session_token": acct_b["SessionToken"],
+        },
+        timeout=30,
+    )
+    assert resp.status_code == 200, f"POST /Prod/awsaccount failed: {resp.status_code} {resp.text}"
+    body_lower = resp.text.lower()
+    assert "expired" not in body_lower, f"Account B credentials rejected: {resp.text}"
+    assert "not allowed" not in body_lower, f"Account B binding blocked: {resp.text}"
+    return resp
+
+
+def _cleanup_test_user_identity(stack_name: str, region: str) -> None:
+    """Tear down ephemeral Cognito student/teacher users, marks, TaskStateTable, and AwsAccountTable rows."""
+    import hashlib
+
     outputs = _get_stack_outputs(stack_name, region)
     website_url = outputs["WebsiteUrl"].rstrip("/")
-    lookup_table_name = outputs["ApiKeyLookupTable"]
-    usage_plan_id = outputs.get("UsagePlanId", "")
+    pool_id = outputs["CognitoUserPoolId"]
+    passed_table = outputs.get("PassedTestTable", "")
+    failed_table = outputs.get("FailedTestTable", "")
+    task_state_table = outputs.get("TaskStateTableName", "")
+    voice_table = outputs.get("VoicePracticeTableName", "")
 
-    apigw = boto3.client("apigateway", region_name=region)
+    cognito = boto3.client("cognito-idp", region_name=region)
     ddb = boto3.resource("dynamodb", region_name=region)
     cfn = boto3.client("cloudformation", region_name=region)
 
-    matched_keys = [
-        k
-        for k in apigw.get_api_keys(nameQuery=email, includeValues=True).get("items", [])
-        if k.get("name") == email
-    ]
-    # Keep cleanup scoped strictly to keys on this stack's usage plan (if UsagePlanId is present).
-    scoped_keys = []
-    for k in matched_keys:
-        if not usage_plan_id:
-            scoped_keys.append(k)
-            continue
+    student_token = _TOKEN_CACHE.get("student")
+    if student_token:
         try:
-            apigw.get_usage_plan_key(usagePlanId=usage_plan_id, keyId=k["id"])
-            scoped_keys.append(k)
+            requests.post(
+                f"{website_url}/Prod/resetmarks",
+                headers=_bearer_headers(student_token),
+                timeout=20,
+            )
         except Exception:
             pass
 
-    for k in scoped_keys:
-        val = k.get("value")
-        if val:
-            try:
-                requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": val}, timeout=20)
-            except Exception:
-                pass
-            try:
-                ddb.Table(lookup_table_name).delete_item(Key={"ApiKey": val})
-            except Exception:
-                pass
-        try:
-            apigw.delete_api_key(apiKey=k["id"])
-        except Exception:
-            pass
-
+    emails_to_clean = set(_CREATED_COGNITO_USERS) | {_TEST_EMAIL, _TEACHER_EMAIL}
+    aws_acct_table_name = ""
     try:
         res = cfn.describe_stack_resource(StackName=stack_name, LogicalResourceId="AwsAccountTable")
-        aws_acct_table = res["StackResourceDetail"]["PhysicalResourceId"]
-        ddb.Table(aws_acct_table).delete_item(Key={"User": email})
+        aws_acct_table_name = res["StackResourceDetail"]["PhysicalResourceId"]
     except Exception:
         pass
+
+    for email in emails_to_clean:
+        for tbl_name, pk_n, sk_n in (
+            (passed_table, "User", "Test"),
+            (failed_table, "User", "TestTime"),
+            (task_state_table, "email", "gameTask"),
+        ):
+            try:
+                _delete_ddb_partition(ddb, tbl_name, pk_n, email, sk_n)
+            except Exception:
+                pass
+        if voice_table:
+            try:
+                owner_hash = hashlib.sha256(email.encode("utf-8")).hexdigest()
+                _delete_ddb_partition(ddb, voice_table, "PK", f"PLAYER#{owner_hash}", "SK")
+            except Exception:
+                pass
+        if aws_acct_table_name:
+            try:
+                acct_tbl = ddb.Table(aws_acct_table_name)
+                existing = acct_tbl.get_item(Key={"User": email}).get("Item") or {}
+                acct_num = str(existing.get("AwsAccountNumber") or "").strip()
+                acct_tbl.delete_item(Key={"User": email})
+                if acct_num:
+                    lock_item = acct_tbl.get_item(Key={"User": f"ACCOUNT#{acct_num}"}).get("Item") or {}
+                    if str(lock_item.get("OwnerEmail") or "").strip().lower() == email:
+                        acct_tbl.delete_item(Key={"User": f"ACCOUNT#{acct_num}"})
+            except Exception:
+                pass
+
+    for email in list(_CREATED_COGNITO_USERS):
+        try:
+            cognito.admin_delete_user(UserPoolId=pool_id, Username=email)
+        except Exception:
+            pass
+
+    _TOKEN_CACHE.clear()
+    _CREATED_COGNITO_USERS.clear()
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _cleanup_ephemeral_test_identity():
-    """Ensure live integration tests clean up generated API key and DynamoDB rows after the module runs."""
+    """Ensure live integration tests clean up ephemeral Cognito users and DynamoDB rows after the module runs."""
     yield
-    if _STACK_NAME and _SECRET_HASH and not _API_KEY:
-        _cleanup_test_user_identity(_STACK_NAME, _REGION, _TEST_EMAIL)
+    if _STACK_NAME and (_CREATED_COGNITO_USERS or _TOKEN_CACHE):
+        _cleanup_test_user_identity(_STACK_NAME, _REGION)
 
 
 def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
@@ -296,26 +438,24 @@ def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
     outputs = _get_stack_outputs(_STACK_NAME, _REGION)
     website_url = outputs["WebsiteUrl"].rstrip("/")
     cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
-    keygen_url = outputs["KeygenApiEndpoint"]
     task_state_table_name = outputs["TaskStateTableName"]
 
-    if _API_KEY:
-        api_key = _API_KEY
-    else:
-        kg = requests.get(keygen_url, params={"hash": _SECRET_HASH, "email": _TEST_EMAIL}, timeout=30)
-        assert kg.status_code == 200
-        api_key = kg.text.strip().strip('"')
-        _wait_for_api_key_ready(website_url, api_key)
+    student_token = _get_student_token(outputs)
+    auth_headers = _bearer_headers(student_token)
+    owner_email = _TEST_EMAIL
 
-    # 1. /Prod/grader-options exposes enabled Python backend without leaking s3:// URIs.
-    opts_resp = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30)
+    # 1. /Prod/grader-options rejects unauthenticated callers (401) and exposes Python backend without leaking s3:// URIs.
+    unauth_opts = requests.get(f"{website_url}/Prod/grader-options", timeout=30)
+    assert unauth_opts.status_code == 401, f"Expected 401 without Bearer token, got {unauth_opts.status_code}"
+
+    opts_resp = requests.get(f"{website_url}/Prod/grader-options", headers=auth_headers, timeout=30)
     assert opts_resp.status_code == 200, opts_resp.text
     assert "s3://" not in opts_resp.text
     assert [b["id"] for b in opts_resp.json().get("backends", [])] == ["python"]
 
     # 2. CloudFront WebSocket accessible-list lists all 3 sample tasks.
     lst, _ = asyncio.run(
-        _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": _GAME}, timeout_seconds=60)
+        _ws_command(cf_ws_url, {"action": "accessible-list", "token": student_token, "game": _GAME}, timeout_seconds=60)
     )
     assert lst["status"] == "TASK_LIST"
     task_ids = [t["task_id"] for t in lst.get("tasks", [])]
@@ -325,7 +465,7 @@ def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
     sk, _ = asyncio.run(
         _ws_command(
             cf_ws_url,
-            {"action": "skip", "apiKey": api_key, "game": _GAME, "task_id": "001_sqs_queue_basic"},
+            {"action": "skip", "token": student_token, "game": _GAME, "task_id": "001_sqs_queue_basic"},
             timeout_seconds=60,
         )
     )
@@ -336,30 +476,34 @@ def test_live_account_a_ws_skip_reset_and_resetmarks_sync():
     rst, _ = asyncio.run(
         _ws_command(
             cf_ws_url,
-            {"action": "reset", "apiKey": api_key, "game": _GAME, "task_id": "001_sqs_queue_basic"},
+            {"action": "reset", "token": student_token, "game": _GAME, "task_id": "001_sqs_queue_basic"},
             timeout_seconds=60,
         )
     )
     assert rst["status"] == "RESET"
 
-    # 5. POST /Prod/resetmarks clears TaskStateTable for this student too.
-    rm = requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+    # 5. POST /Prod/resetmarks resets TaskStateTable rows in-place (preserving reset_count & HINT_USED#).
+    rm = requests.post(f"{website_url}/Prod/resetmarks", headers=auth_headers, timeout=30)
     assert rm.status_code == 200, rm.text
     ddb = boto3.resource("dynamodb", region_name=_REGION)
-    key_lookup_table = outputs["ApiKeyLookupTable"]
-    lookup = ddb.Table(key_lookup_table).get_item(Key={"ApiKey": api_key}).get("Item") or {}
-    owner_email = lookup.get("Email") or _TEST_EMAIL
     rows = ddb.Table(task_state_table_name).query(
         KeyConditionExpression=boto3.dynamodb.conditions.Key("email").eq(owner_email)
     ).get("Items", [])
-    assert rows == [], f"Expected TaskStateTable cleared by /Prod/resetmarks, found: {rows}"
+    non_hint_rows = [r for r in rows if not str(r.get("gameTask", "")).startswith("HINT_USED#")]
+    assert all(
+        r.get("status") == "not_started"
+        and not r.get("skipped")
+        and int(r.get("total_points", 0)) == 0
+        and not r.get("phase_states")
+        and not r.get("session_data")
+        for r in non_hint_rows
+    ), f"Expected TaskStateTable rows reset by /Prod/resetmarks, found: {non_hint_rows}"
 
 
 def test_live_stateful_ws_end_to_end():
     outputs = _get_stack_outputs(_STACK_NAME, _REGION)
     acct_b = _load_account_b_config()
 
-    keygen_url = outputs["KeygenApiEndpoint"]
     website_url = outputs["WebsiteUrl"].rstrip("/")
     cf_domain = outputs["WebAppDomain"]
     direct_ws_url = outputs["GameWebSocketUrl"]
@@ -369,69 +513,41 @@ def test_live_stateful_ws_end_to_end():
     failed_table_name = outputs["FailedTestTable"]
     source_bucket = outputs["GameSourceBucketName"]
 
-    # 1. Mint student API key via KeyGen REST endpoint (or use supplied STATEFUL_API_KEY).
-    if _SECRET_HASH:
-        keygen_resp = requests.get(
-            keygen_url,
-            params={"hash": _SECRET_HASH, "email": _TEST_EMAIL},
-            timeout=30,
-        )
-        assert keygen_resp.status_code == 200, f"Keygen failed: {keygen_resp.status_code} {keygen_resp.text}"
-        api_key = keygen_resp.text.strip().strip('"')
-        assert api_key, "Empty API key returned from /keygen"
-    else:
-        api_key = _API_KEY
+    # 1. Authenticate ephemeral Cognito student via SRP.
+    student_token = _get_student_token(outputs)
+    auth_headers = _bearer_headers(student_token)
+    owner_email = _TEST_EMAIL
 
-    # 2. Register Account B 4-hour AWS Academy credentials via CloudFront -> REST /Prod/awsaccount.
-    # Retry handles first-time API Gateway UsagePlan key propagation (~30-60s).
-    acct_resp = None
-    for _ in range(15):
-        acct_resp = requests.get(
-            f"{website_url}/Prod/awsaccount",
-            params={
-                "aws_access_key": acct_b["AccessKeyId"],
-                "aws_secret_access_key": acct_b["SecretAccessKey"],
-                "aws_session_token": acct_b["SessionToken"],
-            },
-            headers={"x-api-key": api_key},
-            timeout=30,
-        )
-        if acct_resp.status_code == 200:
-            break
-        time.sleep(5)
-    assert acct_resp is not None and acct_resp.status_code == 200, (
-        f"/Prod/awsaccount failed: {acct_resp.status_code if acct_resp is not None else None} "
-        f"{acct_resp.text if acct_resp is not None else ''}"
-    )
-    assert "expired" not in acct_resp.text.lower(), f"Account B credentials rejected: {acct_resp.text}"
+    # 2. Register Account B 4-hour AWS Academy credentials via CloudFront -> REST POST /Prod/awsaccount.
+    _register_account_b(website_url, student_token, acct_b)
 
     # Clear any prior marks for a deterministic mark assertion.
     reset_marks_resp = requests.post(
         f"{website_url}/Prod/resetmarks",
-        headers={"x-api-key": api_key},
+        headers=auth_headers,
         timeout=30,
     )
     assert reset_marks_resp.status_code == 200
 
     # 3. Verify direct API Gateway WebSocket AND CloudFront /ws WebSocket proxy.
     direct_sub, _ = asyncio.run(
-        _ws_command(direct_ws_url, {"action": "subscribe", "apiKey": api_key, "game": _GAME}, timeout_seconds=30)
+        _ws_command(direct_ws_url, {"action": "subscribe", "token": student_token, "game": _GAME}, timeout_seconds=30)
     )
     assert direct_sub["status"] == "SUBSCRIBED"
 
     cf_sub, _ = asyncio.run(
-        _ws_command(cf_ws_url, {"action": "subscribe", "apiKey": api_key, "game": _GAME}, timeout_seconds=30)
+        _ws_command(cf_ws_url, {"action": "subscribe", "token": student_token, "game": _GAME}, timeout_seconds=30)
     )
     assert cf_sub["status"] == "SUBSCRIBED"
 
     # 4. Reset any prior state & list tasks over CloudFront WebSocket.
     reset_all, _ = asyncio.run(
-        _ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120)
+        _ws_command(cf_ws_url, {"action": "reset-all", "token": student_token, "game": _GAME}, timeout_seconds=120)
     )
     assert reset_all["status"] == "RESET_ALL"
 
     task_list, _ = asyncio.run(
-        _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": _GAME}, timeout_seconds=60)
+        _ws_command(cf_ws_url, {"action": "accessible-list", "token": student_token, "game": _GAME}, timeout_seconds=60)
     )
     assert task_list["status"] == "TASK_LIST"
     task_ids = [t["task_id"] for t in task_list.get("tasks", [])]
@@ -443,7 +559,7 @@ def test_live_stateful_ws_end_to_end():
     turn1, running1 = asyncio.run(
         _ws_command(
             cf_ws_url,
-            {"action": "talk", "apiKey": api_key, "game": _GAME, "npc": "warrior"},
+            {"action": "talk", "token": student_token, "game": _GAME, "npc": "warrior"},
             timeout_seconds=300,
         )
     )
@@ -457,7 +573,7 @@ def test_live_stateful_ws_end_to_end():
     # Verify DynamoDB TaskStateTable stores zero AWS secret keys or session tokens.
     ddb = boto3.resource("dynamodb", region_name=_REGION)
     st_item = ddb.Table(task_state_table_name).get_item(
-        Key={"email": _TEST_EMAIL, "gameTask": f"{_GAME}#{task_id}"}
+        Key={"email": owner_email, "gameTask": f"{_GAME}#{task_id}"}
     ).get("Item")
     assert st_item is not None, "TaskStateTable missing item after Turn 1"
     st_dump = json.dumps(st_item, default=str)
@@ -473,7 +589,7 @@ def test_live_stateful_ws_end_to_end():
         turn2_fail, running2_fail = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "apiKey": api_key, "game": _GAME, "npc": "warrior"},
+                {"action": "talk", "token": student_token, "game": _GAME, "npc": "warrior"},
                 timeout_seconds=180,
             )
         )
@@ -488,7 +604,7 @@ def test_live_stateful_ws_end_to_end():
 
         # Verify FailedTestTable captured the failure.
         failed_items = ddb.Table(failed_table_name).query(
-            KeyConditionExpression=boto3.dynamodb.conditions.Key("User").eq(_TEST_EMAIL),
+            KeyConditionExpression=boto3.dynamodb.conditions.Key("User").eq(owner_email),
             ScanIndexForward=False,
             Limit=1,
         ).get("Items", [])
@@ -508,7 +624,7 @@ def test_live_stateful_ws_end_to_end():
         turn2_pass, running2_pass = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "apiKey": api_key, "game": _GAME, "npc": "warrior"},
+                {"action": "talk", "token": student_token, "game": _GAME, "npc": "warrior"},
                 timeout_seconds=360,
             )
         )
@@ -521,15 +637,15 @@ def test_live_stateful_ws_end_to_end():
         # Verify PassedTestTable recorded the stateful mark.
         expected_test_key = f"stateful:{_GAME}:{task_id}"
         passed_item = ddb.Table(passed_table_name).get_item(
-            Key={"User": _TEST_EMAIL, "Test": expected_test_key}
+            Key={"User": owner_email, "Test": expected_test_key}
         ).get("Item")
         assert passed_item is not None, f"PassedTestTable missing {expected_test_key}"
         assert int(passed_item["Marks"]) > 0
 
-        # Verify Warrior's C# REST endpoint GET /Prod/getpassedtest returns the earned stateful mark.
+        # Verify REST endpoint GET /Prod/getpassedtest returns the earned stateful mark.
         marks_resp = requests.get(
             f"{website_url}/Prod/getpassedtest",
-            headers={"x-api-key": api_key},
+            headers=auth_headers,
             timeout=30,
         )
         assert marks_resp.status_code == 200, f"/Prod/getpassedtest failed: {marks_resp.status_code} {marks_resp.text}"
@@ -551,55 +667,104 @@ def test_live_stateful_ws_end_to_end():
             _delete_stack_if_exists(deployed_answer_stack, acct_b)
         requests.post(
             f"{website_url}/Prod/resetmarks",
-            headers={"x-api-key": api_key},
+            headers=auth_headers,
             timeout=30,
         )
         asyncio.run(
-            _ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120)
+            _ws_command(cf_ws_url, {"action": "reset-all", "token": student_token, "game": _GAME}, timeout_seconds=120)
         )
 
     assert _list_account_b_game_stacks(acct_b) == []
 
 
 def test_live_multi_backend_and_source_toggles():
-    if not _SECRET_HASH:
-        pytest.skip("STATEFUL_SECRET_HASH is required to test admin backend/source toggles")
-
     outputs = _get_stack_outputs(_STACK_NAME, _REGION)
     website_url = outputs["WebsiteUrl"].rstrip("/")
     cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
-    admin_url = outputs["AdminGraderConfigEndpoint"]
-    keygen_url = outputs["KeygenApiEndpoint"]
+    admin_url = f"{website_url}/Admin/grader-config"
     source_bucket = outputs["GameSourceBucketName"]
-    admin_headers = {"x-admin-secret": _SECRET_HASH, "Content-Type": "application/json"}
+    grader_config_table_name = outputs["GraderConfigTableName"]
 
-    # Ensure we have a valid API key for _TEST_EMAIL
-    if _API_KEY:
-        api_key = _API_KEY
-    else:
-        kg = requests.get(keygen_url, params={"hash": _SECRET_HASH, "email": _TEST_EMAIL}, timeout=30)
-        assert kg.status_code == 200
-        api_key = kg.text.strip().strip('"')
+    student_token = _get_student_token(outputs)
+    teacher_token = _get_teacher_token(outputs)
+    student_headers = _bearer_headers(student_token)
+    teacher_get_headers = {
+        "Authorization": f"Bearer {teacher_token}",
+        "Origin": website_url,
+    }
+    teacher_post_headers = {
+        "Authorization": f"Bearer {teacher_token}",
+        "X-Requested-With": "AWSWarriorAdmin",
+        "Origin": website_url,
+        "Content-Type": "application/json",
+    }
 
-    # 1. Wrong admin secret must be rejected (403)
-    bad = requests.get(admin_url, headers={"x-admin-secret": "wrong-secret"}, timeout=30)
-    assert bad.status_code == 403
+    # 1. Auth & CSRF boundary checks on /Admin/grader-config:
+    # - Unauthenticated caller -> 401
+    unauth = requests.get(admin_url, timeout=30)
+    assert unauth.status_code == 401, f"Expected 401 unauthenticated, got {unauth.status_code}: {unauth.text}"
+
+    # - Student Cognito token -> 403 (must belong to Cognito 'teachers' group)
+    student_get = requests.get(
+        admin_url,
+        headers={"Authorization": f"Bearer {student_token}", "Origin": website_url},
+        timeout=30,
+    )
+    assert student_get.status_code == 403, f"Expected 403 for student GET, got {student_get.status_code}: {student_get.text}"
+
+    student_post = requests.post(
+        admin_url,
+        headers={
+            "Authorization": f"Bearer {student_token}",
+            "X-Requested-With": "AWSWarriorAdmin",
+            "Origin": website_url,
+            "Content-Type": "application/json",
+        },
+        json={"kind": "BACKEND", "id": "python", "enabled": True},
+        timeout=30,
+    )
+    assert student_post.status_code == 403, f"Expected 403 for student POST, got {student_post.status_code}: {student_post.text}"
+
+    # - Teacher POST missing X-Requested-With CSRF header -> 403
+    missing_csrf = requests.post(
+        admin_url,
+        headers={"Authorization": f"Bearer {teacher_token}", "Origin": website_url, "Content-Type": "application/json"},
+        json={"kind": "BACKEND", "id": "python", "enabled": True},
+        timeout=30,
+    )
+    assert missing_csrf.status_code == 403, f"Expected 403 without CSRF header, got {missing_csrf.status_code}: {missing_csrf.text}"
+
+    # - Teacher GET succeeds (200) and exposes backends + sources
+    teacher_get = requests.get(admin_url, headers=teacher_get_headers, timeout=30)
+    assert teacher_get.status_code == 200, f"Teacher GET /Admin/grader-config failed: {teacher_get.status_code} {teacher_get.text}"
+    cfg_payload = teacher_get.json()
+    assert "backends" in cfg_payload and "sources" in cfg_payload
 
     def _admin_post(payload: Dict[str, Any]) -> Dict[str, Any]:
-        r = requests.post(admin_url, headers=admin_headers, json=payload, timeout=30)
+        r = requests.post(admin_url, headers=teacher_post_headers, json=payload, timeout=30)
         assert r.status_code == 200, f"Admin POST failed: {r.status_code} {r.text}"
         return r.json()
 
+    # Snapshot exact prior GraderConfigTable items so finally restores them verbatim.
+    ddb = boto3.resource("dynamodb", region_name=_REGION)
+    grader_cfg_tbl = ddb.Table(grader_config_table_name)
+    original_items = _scan_all_ddb(grader_cfg_tbl)
+    original_keys = {(item["kind"], item["id"]) for item in original_items}
+
+    primary_game = _GAME
+    restricted_game = "e2e_restricted"
+    primary_source_uri = f"s3://{source_bucket}/sources/{primary_game}.zip"
+
     try:
-        # 2. Configure Python backend enabled + game01 enabled + game02 restricted by allowedEmails
+        # 2. Configure Python backend enabled + primary pack enabled + restricted pack filtered by allowedEmails
         _admin_post({"kind": "BACKEND", "id": "python", "enabled": True})
         _admin_post(
             {
                 "kind": "PYTHON_SOURCE",
-                "id": "game01",
+                "id": primary_game,
                 "enabled": True,
-                "source": f"s3://{source_bucket}/sources/game01.zip",
-                "label": "AWS Fundamentals (game01)",
+                "source": primary_source_uri,
+                "label": f"Primary Pack ({primary_game})",
                 "order": 10,
                 "startsAt": "",
                 "endsAt": "",
@@ -609,10 +774,10 @@ def test_live_multi_backend_and_source_toggles():
         _admin_post(
             {
                 "kind": "PYTHON_SOURCE",
-                "id": "game02",
+                "id": restricted_game,
                 "enabled": True,
-                "source": f"s3://{source_bucket}/sources/game02.zip",
-                "label": "Restricted Pack (game02)",
+                "source": primary_source_uri,
+                "label": f"Restricted Pack ({restricted_game})",
                 "order": 20,
                 "startsAt": "2020-01-01T00:00:00Z",
                 "endsAt": "2035-01-01T00:00:00Z",
@@ -620,10 +785,10 @@ def test_live_multi_backend_and_source_toggles():
             }
         )
 
-        # Student /Prod/grader-options sees Python backend only, includes game01 (not restricted game02), no s3://
+        # Student /Prod/grader-options sees Python backend only, includes primary pack (not restricted pack), no s3://
         opt_resp = requests.get(
             f"{website_url}/Prod/grader-options",
-            headers={"x-api-key": api_key},
+            headers=student_headers,
             timeout=30,
         )
         assert opt_resp.status_code == 200, f"/grader-options failed: {opt_resp.status_code} {opt_resp.text}"
@@ -631,50 +796,63 @@ def test_live_multi_backend_and_source_toggles():
         assert "s3://" not in opt_resp.text
         assert [b["id"] for b in opts["backends"]] == ["python"]
         py_sources = [s["id"] for s in opts["backends"][0]["sources"]]
-        assert "game01" in py_sources
-        assert "game02" not in py_sources
+        assert primary_game in py_sources
+        assert restricted_game not in py_sources
 
-        # 3. Python WS accessible-list works on game01
+        # 3. Python WS accessible-list works on primary pack
+        time.sleep(2)  # respect accessible-list cooldown from earlier smoke test
         py_list, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": "game01"}, timeout_seconds=60)
+            _ws_command(cf_ws_url, {"action": "accessible-list", "token": student_token, "game": primary_game}, timeout_seconds=60)
         )
         assert py_list["status"] == "TASK_LIST"
 
-        # 4. Independently disable game01 -> WS talk blocked (ERROR), but reset-all still succeeds for cleanup
-        _admin_post({"kind": "PYTHON_SOURCE", "id": "game01", "enabled": False})
+        # 4. Independently disable primary pack -> WS talk blocked (ERROR), but reset-all still succeeds for cleanup
+        _admin_post({"kind": "PYTHON_SOURCE", "id": primary_game, "enabled": False})
         talk_blocked, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "apiKey": api_key, "game": "game01", "npc": "warrior"}, timeout_seconds=30)
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "token": student_token, "game": primary_game, "npc": "warrior"},
+                timeout_seconds=30,
+            )
         )
         assert talk_blocked["status"] == "ERROR"
         assert "disabled" in talk_blocked["message"].lower()
 
         reset_ok, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": "game01"}, timeout_seconds=60)
+            _ws_command(cf_ws_url, {"action": "reset-all", "token": student_token, "game": primary_game}, timeout_seconds=60)
         )
         assert reset_ok["status"] == "RESET_ALL"
 
-        # 5. Allow _TEST_EMAIL on game02 -> appears in /Prod/grader-options and hides disabled game01
-        _admin_post({"kind": "PYTHON_SOURCE", "id": "game02", "allowedEmails": [_TEST_EMAIL]})
-        opt2 = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30).json()
+        # 5. Allow _TEST_EMAIL on restricted pack -> appears in /Prod/grader-options and hides disabled primary pack
+        _admin_post({"kind": "PYTHON_SOURCE", "id": restricted_game, "allowedEmails": [_TEST_EMAIL]})
+        opt2 = requests.get(f"{website_url}/Prod/grader-options", headers=student_headers, timeout=30).json()
         py2 = next(b for b in opt2["backends"] if b["id"] == "python")
         py2_sources = [s["id"] for s in py2["sources"]]
-        assert "game02" in py2_sources
-        assert "game01" not in py2_sources
+        assert restricted_game in py2_sources
+        assert primary_game not in py2_sources
 
         # 6. Independently disable Python master toggle -> /grader-options returns [] & WS talk blocked
         _admin_post({"kind": "BACKEND", "id": "python", "enabled": False})
-        opt3 = requests.get(f"{website_url}/Prod/grader-options", headers={"x-api-key": api_key}, timeout=30).json()
+        opt3 = requests.get(f"{website_url}/Prod/grader-options", headers=student_headers, timeout=30).json()
         assert opt3["backends"] == []
         py_blocked, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "apiKey": api_key, "game": "game02", "npc": "warrior"}, timeout_seconds=30)
+            _ws_command(
+                cf_ws_url,
+                {"action": "talk", "token": student_token, "game": restricted_game, "npc": "warrior"},
+                timeout_seconds=30,
+            )
         )
         assert py_blocked["status"] == "ERROR"
         assert "disabled" in py_blocked["message"].lower()
     finally:
-        # Restore Python backend and game01 enabled cleanly
-        _admin_post({"kind": "BACKEND", "id": "python", "enabled": True})
-        _admin_post({"kind": "PYTHON_SOURCE", "id": "game01", "enabled": True})
-        _admin_post({"kind": "PYTHON_SOURCE", "id": "game02", "enabled": False, "allowedEmails": []})
+        # Restore exact prior GraderConfigTable snapshot verbatim.
+        current_items = _scan_all_ddb(grader_cfg_tbl)
+        for cur in current_items:
+            key = (cur["kind"], cur["id"])
+            if key not in original_keys:
+                grader_cfg_tbl.delete_item(Key={"kind": cur["kind"], "id": cur["id"]})
+        for orig in original_items:
+            grader_cfg_tbl.put_item(Item=orig)
 
 
 def _upload_temp_livecheck_pack(
@@ -868,7 +1046,6 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
 
     website_url = outputs["WebsiteUrl"].rstrip("/")
     cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
-    keygen_url = outputs["KeygenApiEndpoint"]
     source_bucket = outputs["GameSourceBucketName"]
     game_source_table = outputs["GameSourceTableName"]
     grader_config_table = outputs["GraderConfigTableName"]
@@ -876,30 +1053,13 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
     passed_table = outputs["PassedTestTable"]
     game = "livecheck"
 
-    if _API_KEY:
-        api_key = _API_KEY
-    else:
-        kg = requests.get(keygen_url, params={"hash": _SECRET_HASH, "email": _TEST_EMAIL}, timeout=30)
-        assert kg.status_code == 200
-        api_key = kg.text.strip().strip('"')
-
-    # Resolve canonical owner email from ApiKeyLookupTable
+    student_token = _get_student_token(outputs)
+    auth_headers = _bearer_headers(student_token)
+    owner_email = _TEST_EMAIL
     ddb = boto3.resource("dynamodb", region_name=_REGION)
-    lookup = ddb.Table(outputs["ApiKeyLookupTable"]).get_item(Key={"ApiKey": api_key}).get("Item") or {}
-    owner_email = lookup.get("Email") or _TEST_EMAIL
 
-    # Register fresh Account B credentials
-    acct_resp = requests.get(
-        f"{website_url}/Prod/awsaccount",
-        params={
-            "aws_access_key": acct_b["AccessKeyId"],
-            "aws_secret_access_key": acct_b["SecretAccessKey"],
-            "aws_session_token": acct_b["SessionToken"],
-        },
-        headers={"x-api-key": api_key},
-        timeout=30,
-    )
-    assert acct_resp.status_code == 200, acct_resp.text
+    # Register fresh Account B credentials via POST /Prod/awsaccount
+    _register_account_b(website_url, student_token, acct_b)
 
     _upload_temp_livecheck_pack(
         source_bucket=source_bucket,
@@ -920,13 +1080,13 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
     created_buckets: List[str] = []
 
     try:
-        requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        requests.post(f"{website_url}/Prod/resetmarks", headers=auth_headers, timeout=30)
 
         # 1. LIVE DURABLE context.wait() TEST: setup.cfn.yaml creates a real S3 bucket in Account B!
         turn1, running1 = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "token": student_token, "game": game, "npc": "warrior"},
                 timeout_seconds=300,
             )
         )
@@ -949,7 +1109,7 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
         reset_res, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "reset", "apiKey": api_key, "game": game, "task_id": "010_s3_prereq_live"},
+                {"action": "reset", "token": student_token, "game": game, "task_id": "010_s3_prereq_live"},
                 timeout_seconds=60,
             )
         )
@@ -959,7 +1119,7 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
         turn1_r2, _running_r2 = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "token": student_token, "game": game, "npc": "warrior"},
                 timeout_seconds=300,
             )
         )
@@ -998,7 +1158,7 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
         pass_res, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "token": student_token, "game": game, "npc": "warrior"},
                 timeout_seconds=180,
             )
         )
@@ -1052,7 +1212,7 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
         t2_turn1, t2_running = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "token": student_token, "game": game, "npc": "warrior"},
                 timeout_seconds=300,
             )
         )
@@ -1061,25 +1221,31 @@ def test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing():
         assert t2_turn1["current_phase"] == "check"
         assert any("ROLLBACK_COMPLETE" in str(r.get("message", "")) or "Deleting" in str(r.get("message", "")) for r in t2_running)
 
-        # Skip Task 2 -> all tasks complete -> POST /Prod/resetmarks clears everything back to Task 1!
+        # Skip Task 2 -> all tasks complete -> POST /Prod/resetmarks resets everything back to Task 1!
         t2_skip, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "skip", "apiKey": api_key, "game": game, "task_id": "020_sqs_second_live"},
+                {"action": "skip", "token": student_token, "game": game, "task_id": "020_sqs_second_live"},
                 timeout_seconds=60,
             )
         )
         assert t2_skip["status"] == "OK"
         assert "020_sqs_second_live" in t2_skip.get("skipped_tasks", [])
 
-        rm_resp = requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        rm_resp = requests.post(f"{website_url}/Prod/resetmarks", headers=auth_headers, timeout=30)
         assert rm_resp.status_code == 200
         remaining_ts = ddb.Table(task_state_table).query(
             KeyConditionExpression=boto3.dynamodb.conditions.Key("email").eq(owner_email)
         ).get("Items", [])
-        assert remaining_ts == []
+        non_hint_ts = [r for r in remaining_ts if not str(r.get("gameTask", "")).startswith("HINT_USED#")]
+        assert all(
+            r.get("status") == "not_started"
+            and not r.get("skipped")
+            and int(r.get("total_points", 0)) == 0
+            for r in non_hint_ts
+        ), f"Expected TaskStateTable rows reset by /Prod/resetmarks, found: {non_hint_ts}"
     finally:
-        requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        requests.post(f"{website_url}/Prod/resetmarks", headers=auth_headers, timeout=30)
         _empty_and_delete_account_b_bucket_and_stacks(acct_b, created_buckets)
         _cleanup_temp_livecheck_pack(
             source_bucket=source_bucket,
@@ -1100,47 +1266,19 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
     acct_b = _load_account_b_config()
     region_b = acct_b.get("Region") or "us-east-1"
 
-    keygen_url = outputs["KeygenApiEndpoint"]
     website_url = outputs["WebsiteUrl"].rstrip("/")
     cf_domain = outputs["WebAppDomain"]
     cf_ws_url = f"wss://{cf_domain}/ws"
     task_state_table_name = outputs["TaskStateTableName"]
     passed_table_name = outputs["PassedTestTable"]
     failed_table_name = outputs["FailedTestTable"]
-    key_lookup_table = outputs["ApiKeyLookupTable"]
 
-    if _SECRET_HASH:
-        keygen_resp = requests.get(
-            keygen_url,
-            params={"hash": _SECRET_HASH, "email": _TEST_EMAIL},
-            timeout=30,
-        )
-        assert keygen_resp.status_code == 200, keygen_resp.text
-        api_key = keygen_resp.text.strip().strip('"')
-    else:
-        api_key = _API_KEY
-
+    student_token = _get_student_token(outputs)
+    auth_headers = _bearer_headers(student_token)
+    owner_email = _TEST_EMAIL
     ddb = boto3.resource("dynamodb", region_name=_REGION)
-    lookup = ddb.Table(key_lookup_table).get_item(Key={"ApiKey": api_key}).get("Item") or {}
-    owner_email = lookup.get("Email") or _TEST_EMAIL
 
-    acct_resp = None
-    for _ in range(15):
-        acct_resp = requests.get(
-            f"{website_url}/Prod/awsaccount",
-            params={
-                "aws_access_key": acct_b["AccessKeyId"],
-                "aws_secret_access_key": acct_b["SecretAccessKey"],
-                "aws_session_token": acct_b["SessionToken"],
-            },
-            headers={"x-api-key": api_key},
-            timeout=30,
-        )
-        if acct_resp.status_code == 200:
-            break
-        time.sleep(5)
-    assert acct_resp is not None and acct_resp.status_code == 200
-    assert "expired" not in acct_resp.text.lower()
+    _register_account_b(website_url, student_token, acct_b)
 
     sess_b = boto3.Session(
         aws_access_key_id=acct_b["AccessKeyId"],
@@ -1173,15 +1311,15 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
     created_queue_urls: List[str] = []
     created_stacks: List[str] = []
     try:
-        assert requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30).status_code == 200
+        assert requests.post(f"{website_url}/Prod/resetmarks", headers=auth_headers, timeout=30).status_code == 200
         rst_init, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120)
+            _ws_command(cf_ws_url, {"action": "reset-all", "token": student_token, "game": _GAME}, timeout_seconds=120)
         )
         assert rst_init["status"] == "RESET_ALL"
         _wait_stacks_clear()
 
         task_list, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "accessible-list", "apiKey": api_key, "game": _GAME}, timeout_seconds=60)
+            _ws_command(cf_ws_url, {"action": "accessible-list", "token": student_token, "game": _GAME}, timeout_seconds=60)
         )
         assert task_list["status"] == "TASK_LIST"
         task_ids = [t["task_id"] for t in task_list.get("tasks", [])]
@@ -1193,7 +1331,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
 
         # === ARCHETYPE 1: create (001_sqs_queue_basic) ===
         t1, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t1["status"] == "OK" and t1["task_id"] == "001_sqs_queue_basic"
         assert t1["current_phase"] == "check"
@@ -1210,7 +1348,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # Unhappy 1a: missing queue -> FAILED + HTML report + FailedTestTable
         time.sleep(3)
         t1_fail, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t1_fail["status"] == "FAILED" and t1_fail.get("test_result") == "TESTS_FAILED"
         t1_report = t1_fail.get("report_url", "")
@@ -1225,7 +1363,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # Unhappy 1b: NPC resume preserves failed report_url without re-running check
         time.sleep(3)
         t1_resume, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=120)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=120)
         )
         assert t1_resume["status"] == "OK" and t1_resume["current_phase"] == "check"
         assert t1_resume.get("report_url") == t1_report
@@ -1235,7 +1373,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         created_queue_urls.append(q1_url)
         time.sleep(3)
         t1_pass, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t1_pass["status"] == "COMPLETED"
         assert int(t1_pass.get("points_earned", 0)) > 0
@@ -1248,7 +1386,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # === ARCHETYPE 2: modify (002_sqs_fix_visibility_timeout) ===
         time.sleep(3)
         t2, t2_running = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=360)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=360)
         )
         assert t2["status"] == "OK" and t2["task_id"] == "002_sqs_fix_visibility_timeout"
         assert t2["current_phase"] == "check"
@@ -1263,7 +1401,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # Unhappy 2a: unchanged (10s) -> FAILED
         time.sleep(3)
         t2_fail1, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t2_fail1["status"] == "FAILED"
         _assert_s3_html_report(t2_fail1.get("report_url", ""))
@@ -1272,7 +1410,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         sqs_b.set_queue_attributes(QueueUrl=q2_url, Attributes={"VisibilityTimeout": "30"})
         time.sleep(3)
         t2_fail2, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t2_fail2["status"] == "FAILED"
         _assert_s3_html_report(t2_fail2.get("report_url", ""))
@@ -1281,7 +1419,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         sqs_b.set_queue_attributes(QueueUrl=q2_url, Attributes={"VisibilityTimeout": "60"})
         time.sleep(3)
         t2_pass, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
         )
         assert t2_pass["status"] == "COMPLETED"
         assert ddb.Table(passed_table_name).get_item(
@@ -1292,7 +1430,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # === ARCHETYPE 3: debug + test_04_challenge (003_lambda_dynamodb_debug) ===
         time.sleep(3)
         t3, t3_running = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=360)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=360)
         )
         assert t3["status"] == "OK" and t3["task_id"] == "003_lambda_dynamodb_debug"
         assert t3["current_phase"] == "challenge"
@@ -1308,7 +1446,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # Unhappy 3a: challenge fails when Lambda still points to wrong-table-name
         time.sleep(3)
         t3_fail_ch, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t3_fail_ch["status"] == "FAILED"
         assert t3_fail_ch["current_phase"] == "challenge"
@@ -1327,7 +1465,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
 
         time.sleep(3)
         t3_fail_chk, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=180)
         )
         assert t3_fail_chk["status"] == "FAILED"
         assert t3_fail_chk["current_phase"] == "challenge", f"Expected rewind to challenge, got: {t3_fail_chk}"
@@ -1337,12 +1475,12 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         # Resume via NPC after rewind must still surface the failed check S3 report URL
         time.sleep(3)
         t3_resume, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=120)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "start", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=120)
         )
         assert t3_resume["status"] == "OK" and t3_resume["current_phase"] == "challenge"
         assert t3_resume.get("report_url") == t3_chk_report
 
-        # Happy 3: restore working Lambda code + set TABLE_NAME -> re-runs challenge -> check -> COMPLETED (40 pts)
+        # Happy 3: restore working Lambda code + set TABLE_NAME -> re-runs challenge -> check -> COMPLETED
         good_buf = io.BytesIO()
         with zipfile.ZipFile(good_buf, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(
@@ -1365,7 +1503,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
 
         time.sleep(3)
         t3_pass, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
+            _ws_command(cf_ws_url, {"action": "talk", "intent": "grade", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=240)
         )
         assert t3_pass["status"] == "COMPLETED"
         assert int(t3_pass["points_earned"]) == 20
@@ -1375,7 +1513,7 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         _wait_stacks_clear([st3["stack_name"]])
 
         # Verify GET /Prod/getpassedtest recorded all 3 tasks
-        marks_resp = requests.get(f"{website_url}/Prod/getpassedtest", headers={"x-api-key": api_key}, timeout=30)
+        marks_resp = requests.get(f"{website_url}/Prod/getpassedtest", headers=auth_headers, timeout=30)
         assert marks_resp.status_code == 200
         passed_keys = {r.get("test") for r in marks_resp.json()}
         assert {
@@ -1385,11 +1523,11 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
         } <= passed_keys
 
         # Unhappy recovery: reset-all -> start 001 -> skip -> reset-all
-        asyncio.run(_ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120))
+        asyncio.run(_ws_command(cf_ws_url, {"action": "reset-all", "token": student_token, "game": _GAME}, timeout_seconds=120))
         time.sleep(3)
-        asyncio.run(_ws_command(cf_ws_url, {"action": "talk", "intent": "start", "apiKey": api_key, "game": _GAME, "npc": "warrior"}, timeout_seconds=120))
+        asyncio.run(_ws_command(cf_ws_url, {"action": "talk", "intent": "start", "token": student_token, "game": _GAME, "npc": "warrior"}, timeout_seconds=120))
         skip_res, _ = asyncio.run(
-            _ws_command(cf_ws_url, {"action": "skip", "apiKey": api_key, "game": _GAME, "task_id": "001_sqs_queue_basic"}, timeout_seconds=60)
+            _ws_command(cf_ws_url, {"action": "skip", "token": student_token, "game": _GAME, "task_id": "001_sqs_queue_basic"}, timeout_seconds=60)
         )
         assert skip_res["status"] == "OK" and skip_res.get("skipped_task_id") == "001_sqs_queue_basic"
     finally:
@@ -1399,30 +1537,12 @@ def test_live_sample_pack_three_archetypes_happy_and_unhappy_paths():
             except Exception:
                 pass
         try:
-            asyncio.run(_ws_command(cf_ws_url, {"action": "reset-all", "apiKey": api_key, "game": _GAME}, timeout_seconds=120))
+            asyncio.run(_ws_command(cf_ws_url, {"action": "reset-all", "token": student_token, "game": _GAME}, timeout_seconds=120))
         except Exception:
             pass
-        requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        requests.post(f"{website_url}/Prod/resetmarks", headers=auth_headers, timeout=30)
 
     _wait_stacks_clear(created_stacks)
-
-
-def _delete_ddb_partition(ddb: Any, table_name: str, pk_name: str, pk_val: str, sk_name: str) -> None:
-    if not table_name:
-        return
-    table = ddb.Table(table_name)
-    kwargs: Dict[str, Any] = {
-        "KeyConditionExpression": boto3.dynamodb.conditions.Key(pk_name).eq(pk_val)
-    }
-    while True:
-        resp = table.query(**kwargs)
-        for item in resp.get("Items") or []:
-            if sk_name in item:
-                table.delete_item(Key={pk_name: pk_val, sk_name: item[sk_name]})
-        last_key = resp.get("LastEvaluatedKey")
-        if not last_key:
-            break
-        kwargs["ExclusiveStartKey"] = last_key
 
 
 def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
@@ -1432,25 +1552,21 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
     from botocore.exceptions import ClientError
     from scripts import clear_hint_used
 
-    if not _SECRET_HASH:
-        pytest.skip("STATEFUL_SECRET_HASH is required to mint an ephemeral test student API key.")
-
     outputs = _get_stack_outputs(_STACK_NAME, _REGION)
     acct_b = _load_account_b_config()
     region_b = acct_b.get("Region") or "us-east-1"
 
     website_url = outputs["WebsiteUrl"].rstrip("/")
     cf_ws_url = f"wss://{outputs['WebAppDomain']}/ws"
-    keygen_url = outputs["KeygenApiEndpoint"]
+    pool_id = outputs["CognitoUserPoolId"]
+    client_id = outputs["CognitoClientId"]
     task_state_table_name = outputs["TaskStateTableName"]
     passed_table_name = outputs["PassedTestTable"]
     failed_table_name = outputs["FailedTestTable"]
-    lookup_table_name = outputs["ApiKeyLookupTable"]
-    usage_plan_id = outputs.get("UsagePlanId", "")
     voice_table_name = outputs.get("VoicePracticeTableName", "")
 
     cfn_a = boto3.client("cloudformation", region_name=_REGION)
-    apigw_a = boto3.client("apigateway", region_name=_REGION)
+    cognito_a = boto3.client("cognito-idp", region_name=_REGION)
     ddb_a = boto3.resource("dynamodb", region_name=_REGION)
 
     aws_acct_table_name = cfn_a.describe_stack_resource(
@@ -1476,7 +1592,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
     # test POST /Prod/awsaccount cleanly with our ephemeral user and restore it verbatim in finally.
     aws_acct_tbl = ddb_a.Table(aws_acct_table_name)
     stashed_acct_items: List[Dict[str, Any]] = []
-    api_key = ""
+    ephemeral_created = False
     created_queue_name = ""
     created_queue_url = ""
     pre_existing_stacks = set(_list_account_b_game_stacks(acct_b))
@@ -1497,91 +1613,51 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         if stashed_acct_items:
             time.sleep(2)  # allow GSI delete propagation
 
-        # 1. Provision ephemeral API key via POST /keygen with x-secret-hash header
-        kg = requests.post(
-            keygen_url,
-            headers={"x-secret-hash": _SECRET_HASH, "Content-Type": "application/json"},
-            json={"email": ephemeral_email},
+        # 1. Provision ephemeral confirmed Cognito student user and mint real ID token via SRP
+        ephemeral_token = _create_ephemeral_cognito_user(
+            cognito_a,
+            pool_id=pool_id,
+            client_id=client_id,
+            email=ephemeral_email,
+            groups=["students"],
+        )
+        ephemeral_created = True
+        ephemeral_headers = _bearer_headers(ephemeral_token)
+
+        # Verify GET /Prod/awsaccount?action=status succeeds with Bearer token
+        status_resp = requests.get(
+            f"{website_url}/Prod/awsaccount",
+            params={"action": "status"},
+            headers=ephemeral_headers,
             timeout=30,
         )
-        assert kg.status_code == 200, f"POST /keygen failed: {kg.status_code}"
-        api_key = kg.text.strip().strip('"')
-        assert api_key, "Empty API key returned from POST /keygen"
-        _wait_for_api_key_ready(website_url, api_key)
-
-        # Wait for API Gateway Usage Plan propagation on ApiKeyRequired=true /Prod/awsaccount
-        status_resp = None
-        consecutive_ok = 0
-        for _ in range(30):
-            status_resp = requests.get(
-                f"{website_url}/Prod/awsaccount",
-                params={"action": "status"},
-                headers={"x-api-key": api_key},
-                timeout=30,
-            )
-            if status_resp.status_code == 200:
-                consecutive_ok += 1
-                if consecutive_ok >= 3:
-                    break
-                time.sleep(2)
-                continue
-            consecutive_ok = 0
-            time.sleep(3)
-        assert status_resp is not None and status_resp.status_code == 200, (
-            f"GET /Prod/awsaccount?action=status failed after usage plan wait: "
-            f"{status_resp.status_code if status_resp else None} {status_resp.text if status_resp else ''}"
+        assert status_resp.status_code == 200, (
+            f"GET /Prod/awsaccount?action=status failed: {status_resp.status_code} {status_resp.text}"
         )
 
-        # Verify credential-carrying GET /Prod/awsaccount is rejected with HTTP 400 (retry on 403 POP lag)
-        bad_get = None
-        for _ in range(10):
-            bad_get = requests.get(
-                f"{website_url}/Prod/awsaccount",
-                params={
-                    "aws_access_key": "AKIAEXAMPLE",
-                    "aws_secret_access_key": "secret-example",
-                    "aws_session_token": "token-example",
-                },
-                headers={"x-api-key": api_key},
-                timeout=30,
-            )
-            if bad_get.status_code != 403:
-                break
-            time.sleep(3)
-        assert bad_get is not None and bad_get.status_code == 400, (
-            f"Expected 400 for credential-carrying GET /Prod/awsaccount, got "
-            f"{bad_get.status_code if bad_get else None}: {bad_get.text if bad_get else ''}"
+        # Verify credential-carrying GET /Prod/awsaccount is rejected with HTTP 400
+        bad_get = requests.get(
+            f"{website_url}/Prod/awsaccount",
+            params={
+                "aws_access_key": "AKIAEXAMPLE",
+                "aws_secret_access_key": "secret-example",
+                "aws_session_token": "token-example",
+            },
+            headers=ephemeral_headers,
+            timeout=30,
+        )
+        assert bad_get.status_code == 400, (
+            f"Expected 400 for credential-carrying GET /Prod/awsaccount, got {bad_get.status_code}: {bad_get.text}"
         )
 
         # Register Account B credentials via POST /Prod/awsaccount with JSON body
-        acct_resp = None
-        for _ in range(15):
-            acct_resp = requests.post(
-                f"{website_url}/Prod/awsaccount",
-                headers={"x-api-key": api_key, "Content-Type": "application/json"},
-                json={
-                    "aws_access_key": acct_b["AccessKeyId"],
-                    "aws_secret_access_key": acct_b["SecretAccessKey"],
-                    "aws_session_token": acct_b["SessionToken"],
-                },
-                timeout=30,
-            )
-            if acct_resp.status_code == 200:
-                break
-            time.sleep(3)
-        assert acct_resp is not None and acct_resp.status_code == 200, (
-            f"POST /Prod/awsaccount failed: {acct_resp.status_code if acct_resp else None} "
-            f"{acct_resp.text if acct_resp else ''}"
-        )
-        acct_body_lower = acct_resp.text.lower()
-        assert "expired" not in acct_body_lower, f"Account B credentials expired: {acct_resp.text}"
-        assert "not allowed" not in acct_body_lower, f"Account B binding blocked: {acct_resp.text}"
+        _register_account_b(website_url, ephemeral_token, acct_b)
 
         # 2. Start sample/001_sqs_queue_basic over live WS -> assert zero early leakage
         turn1, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "intent": "start", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "intent": "start", "token": ephemeral_token, "game": game, "npc": "warrior"},
                 timeout_seconds=180,
             )
         )
@@ -1600,7 +1676,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         unlocked, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "unlock_instruction", "apiKey": api_key, "game": game, "task_id": task_id},
+                {"action": "unlock_instruction", "token": ephemeral_token, "game": game, "task_id": task_id},
                 timeout_seconds=60,
             )
         )
@@ -1619,7 +1695,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         rst1, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "reset", "apiKey": api_key, "game": game, "task_id": task_id},
+                {"action": "reset", "token": ephemeral_token, "game": game, "task_id": task_id},
                 timeout_seconds=120,
             )
         )
@@ -1629,7 +1705,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         after_rst1, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "intent": "start", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "intent": "start", "token": ephemeral_token, "game": game, "npc": "warrior"},
                 timeout_seconds=180,
             )
         )
@@ -1639,7 +1715,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         assert str(after_rst1.get("detailed_instruction_text") or "").strip() != ""
 
         # 5. Anti-cheat Reset #2: POST /Prod/resetmarks must preserve HINT_USED# & 50% cap
-        rm = requests.post(f"{website_url}/Prod/resetmarks", headers={"x-api-key": api_key}, timeout=30)
+        rm = requests.post(f"{website_url}/Prod/resetmarks", headers=ephemeral_headers, timeout=30)
         assert rm.status_code == 200 and rm.json().get("isSuccess") is True, f"resetmarks failed: {rm.status_code} {rm.text}"
         hint_after_rm = task_tbl.get_item(Key={"email": ephemeral_email, "gameTask": hint_sk}).get("Item")
         assert hint_after_rm is not None, f"POST /Prod/resetmarks deleted {hint_sk}!"
@@ -1648,7 +1724,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         after_rm, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "talk", "intent": "start", "apiKey": api_key, "game": game, "npc": "warrior"},
+                {"action": "talk", "intent": "start", "token": ephemeral_token, "game": game, "npc": "warrior"},
                 timeout_seconds=180,
             )
         )
@@ -1670,7 +1746,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         graded, _ = asyncio.run(
             _ws_command(
                 cf_ws_url,
-                {"action": "accessible-run", "apiKey": api_key, "game": game, "task_id": task_id},
+                {"action": "accessible-run", "token": ephemeral_token, "game": game, "task_id": task_id},
                 timeout_seconds=240,
             )
         )
@@ -1682,7 +1758,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         # Verify GET /Prod/getpassedtest reports mark=10, full_marks=20, hint_used=True
         marks_resp = requests.get(
             f"{website_url}/Prod/getpassedtest",
-            headers={"x-api-key": api_key},
+            headers=ephemeral_headers,
             timeout=30,
         )
         assert marks_resp.status_code == 200, f"/Prod/getpassedtest failed: {marks_resp.status_code} {marks_resp.text}"
@@ -1717,7 +1793,7 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         assert len(cleared) == 1
         assert task_tbl.get_item(Key={"email": ephemeral_email, "gameTask": hint_sk}).get("Item") is None
     finally:
-        # 7b. Full teardown: SQS queue, clear_hint_used fallback, API key, all DDB tables, restore stashed Dev row
+        # 7b. Full teardown: SQS queue, clear_hint_used fallback, ephemeral Cognito user, all DDB tables, restore stashed Dev row
         if created_queue_url:
             try:
                 sqs_b.delete_queue(QueueUrl=created_queue_url)
@@ -1740,34 +1816,9 @@ def test_live_ws_hint_penalty_persists_across_reset_and_resetmarks():
         except Exception:
             pass
 
-        # Remove ephemeral API key from API Gateway and ApiKeyLookupTable
-        try:
-            matched_keys = [
-                k
-                for k in apigw_a.get_api_keys(nameQuery=ephemeral_email, includeValues=True).get("items", [])
-                if k.get("name") == ephemeral_email
-            ]
-            for k in matched_keys:
-                if usage_plan_id:
-                    try:
-                        apigw_a.get_usage_plan_key(usagePlanId=usage_plan_id, keyId=k["id"])
-                    except Exception:
-                        continue
-                val = k.get("value")
-                if val:
-                    try:
-                        ddb_a.Table(lookup_table_name).delete_item(Key={"ApiKey": val})
-                    except Exception:
-                        pass
-                try:
-                    apigw_a.delete_api_key(apiKey=k["id"])
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        if api_key:
+        if ephemeral_created:
             try:
-                ddb_a.Table(lookup_table_name).delete_item(Key={"ApiKey": api_key})
+                cognito_a.admin_delete_user(UserPoolId=pool_id, Username=ephemeral_email)
             except Exception:
                 pass
 

@@ -68,4 +68,5 @@ new WarriorStack(app, stackName, {
   mpNameGuardrail: mpNameGuardrail === 'true',
   mpNameBlocklist: strCtx('mpNameBlocklist'),
   mpNameMaxChangesPerDay: intCtx('mpNameMaxChangesPerDay'),
+  cognitoDomainPrefix: strCtx('cognitoDomainPrefix'),
 });

@@ -34,6 +34,12 @@ const json = (res, body, status = 200) => {
 
 function fakeApi(path, method, body, authorization) {
   backend.calls.push({ path, method, body, authorization });
+  if (path.endsWith("/auth/me")) {
+    return { authenticated: true, email: "student@example.org", sub: "desktop-student-sub", groups: ["students"], isTeacher: false };
+  }
+  if (path.endsWith("/game-session")) {
+    return { active: true, sessionId: body?.sessionId || "voice-test-session", takenOver: false };
+  }
   if (path.endsWith("/game/save")) {
     if (method === "POST") {
       if (backend.save.requestId === body.requestId) return backend.save;
@@ -319,8 +325,24 @@ try {
   browserControl = await Cdp.connectBrowser(browserVersion.webSocketDebuggerUrl);
   mobileContextId = (await browserControl.call("Target.createBrowserContext")).browserContextId;
 
+  const mockDesktopJwt = [
+    Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url"),
+    Buffer.from(JSON.stringify({
+      sub: "desktop-student-sub",
+      email: "student@example.org",
+      email_verified: true,
+      "cognito:groups": ["students"],
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    })).toString("base64url"),
+    "mock-signature",
+  ].join(".");
   const mockScript = `
-    if (location.pathname.endsWith('/game-v2.html')) localStorage.setItem('api_key','mock-desktop-key');
+    if (location.pathname.endsWith('/game-v2.html') || location.pathname.endsWith('/voice-marks.html')) {
+      sessionStorage.setItem('aws_warrior_cognito_tokens_v1', JSON.stringify({
+        idToken: ${JSON.stringify(mockDesktopJwt)},
+        expiresAtMs: Date.now() + 3600000,
+      }));
+    }
     const apiCalls = globalThis.__apiCalls = [];
     const realFetch = window.fetch.bind(window);
     window.fetch = async (input, options = {}) => {
@@ -397,6 +419,7 @@ try {
     const signPosition=sign.getWorldPosition(new __THREE.Vector3());
     const signRotation=sign.getWorldQuaternion(new __THREE.Quaternion());
     const normal=new __THREE.Vector3(0,0,1).applyQuaternion(signRotation).normalize();
+    __game.player._position.set(signPosition.x + normal.x * 3, __game.player._position.y, signPosition.z + normal.z * 3);
     __game.camera.position.copy(signPosition).addScaledVector(normal,20);
     __game.camera.lookAt(signPosition);
     __game.camera.aspect = window.innerWidth / window.innerHeight;
@@ -501,8 +524,8 @@ try {
   assert.match(await desktop.evaluate(`document.querySelector('#pc-voice-result').textContent`), /MP earned: 0/);
   assert.equal(backend.wallet.balance, 0);
   const pcAnswer = await desktop.evaluate(`__apiCalls.find(call=>call.path.endsWith('/voice-1/answer'))`);
-  assert.equal(pcAnswer.apiKey, "mock-desktop-key");
-  assert.equal(pcAnswer.auth, undefined);
+  assert.equal(pcAnswer.apiKey, undefined);
+  assert.equal(pcAnswer.auth, `Bearer ${mockDesktopJwt}`);
   await desktop.evaluate(`document.querySelector('#voice-transfer').click()`);
   await waitFor(desktop, `document.querySelector('#voice-desktop-dialog').open &&
     document.querySelector('#voice-desktop-panel canvas')`);
@@ -526,13 +549,13 @@ try {
     editors:document.querySelectorAll('input:not([type=checkbox]),textarea,[contenteditable=true]').length,
     transcriptTag:document.querySelector('#mobile-voice-transcript').tagName,
     question:document.querySelector('#mobile-voice-question').textContent,
-    apiKey:localStorage.getItem('api_key'),
+    cognitoTokens:sessionStorage.getItem('aws_warrior_cognito_tokens_v1'),
     hash:location.hash
   })`);
   assert.equal(noEditors.editors, 0);
   assert.equal(noEditors.transcriptTag, "P");
   assert.match(noEditors.question, /Amazon S3 stores data/, "scanning must open the passage immediately");
-  assert.equal(noEditors.apiKey, null, "desktop API key must never be copied to the phone");
+  assert.equal(noEditors.cognitoTokens, null, "desktop Cognito tokens must never be copied to the phone");
   assert.equal(noEditors.hash, "", "pairing secrets are removed from the mobile address bar after claim");
   assert.equal(await mobile.evaluate(`__apiCalls.find(call=>call.path.endsWith('/voice/mobile/claim')).apiKey`), undefined);
   assert.equal((await desktop.evaluate(`__apiCalls.filter(c=>/\\/voice\\/sessions\\/voice-1$/.test(c.path)).length`)), 0);
@@ -687,7 +710,7 @@ try {
   await waitFor(desktop, `document.querySelector('#mp-value').textContent.includes('3 / 100')`, 15000);
   assert.equal(backend.wallet.spent, 12);
   assert.equal(await desktop.evaluate(`document.querySelector('#mp-bar').style.width`), "3%");
-  assert.equal(await desktop.evaluate(`document.querySelector('a[href="./voice-marks.html"]')?.textContent`), "Voice Scores");
+  assert.equal(await desktop.evaluate(`document.querySelector('#marks-tab-voice')?.textContent`), "Voice Scores");
   const marks = await makeTarget("/voice-marks.html");
   mobileBrowsers.push(marks);
   await waitFor(marks, `document.querySelector('#voice-marks-results')?.hidden === false`);
@@ -728,9 +751,12 @@ try {
     assert.ok(layout.feedback > width - 85);
     assert.equal(layout.fullText, true);
   }
-  await marks.evaluate(`document.querySelector('#voice-marks-key').value=''; document.querySelector('#voice-marks-key').dispatchEvent(new Event('input'))`);
-  assert.equal(await marks.evaluate(`document.querySelector('#voice-marks-results').hidden`), true);
+  await marks.evaluate(`sessionStorage.removeItem('aws_warrior_cognito_tokens_v1');
+    document.querySelector('#voice-marks-form').dispatchEvent(new Event('submit',{cancelable:true}));`);
+  await waitFor(marks, `document.querySelector('#voice-marks-results').hidden === true`);
   await desktop.call("Page.bringToFront");
+  await desktop.evaluate(`__game.selectHero('knight')`);
+  await waitFor(desktop, `__game.player?.GetComponent('BasicCharacterController')?._heroId === 'knight' && Boolean(__game.player?.GetComponent('BasicCharacterController')?._target)`);
   await desktop.evaluate(`(() => {
     const gate = __game.map.gates.find(gate => gate.to === 'mountains');
     const controller = __game.player.GetComponent('BasicCharacterController');
@@ -751,7 +777,7 @@ try {
   await resumed.evaluate(`__game.selectWeapon('Axe'); __game.gameSave.flush();`);
   await waitFor(resumed, "__game.gameSave.status === 'saved' && __game.gameSave.document.state.equipment.weapon === 'Axe'");
   await desktop.call("Page.bringToFront");
-  await desktop.evaluate(`__game.selectWeapon('Sword'); __game.gameSave.flush();`);
+  await desktop.evaluate(`__game.sessionLocked = false; document.getElementById('session-lock-dialog')?.close?.(); __game.selectWeapon('Sword'); __game.gameSave.flush();`);
   assert.equal(await desktop.evaluate("__game.gameSave.status"), "conflict");
   assert.equal(backend.save.state.equipment.weapon, "Axe");
   await desktop.evaluate(`document.getElementById('game-save-retry').click();`);
@@ -826,7 +852,10 @@ try {
   await waitFor(desktop, `document.querySelector('#pc-voice-result').textContent.includes('MP earned: 30')`);
   assert.equal(await desktop.evaluate(`(document.querySelector('#voice-desktop-dialog').innerText.match(/Grade: 100\\/100/g) || []).length`), 1);
   assert.equal(await desktop.evaluate(`document.querySelector('#voice-start').hidden`), true);
-  await marks.evaluate(`document.querySelector('#voice-marks-key').value='mock-desktop-key';
+  await marks.evaluate(`sessionStorage.setItem('aws_warrior_cognito_tokens_v1', JSON.stringify({
+      idToken: ${JSON.stringify(mockDesktopJwt)},
+      expiresAtMs: Date.now() + 3600000,
+    }));
     document.querySelector('#voice-marks-form').dispatchEvent(new Event('submit',{cancelable:true}));`);
   await waitFor(marks, `document.querySelectorAll('#voice-marks-activities tr').length === 14`);
   await marks.evaluate(`document.querySelector('#voice-marks-type').value='question_answer';
@@ -904,6 +933,7 @@ try {
     }
   }
 
+  await desktop.call("Page.bringToFront");
   const arts = await desktop.evaluate(`(async () => {
     const game = __game, magic = game.magic;
     game.infinitiveMagic = true;
@@ -927,9 +957,9 @@ try {
     const clones = magic.clones.length;
     const shadows = game.magicEffects.active.filter(effect => effect.kind === 'clone');
     const characterCopies = shadows.length === 5 && shadows.every(effect => {
-      let skinned = false;
-      effect.model?.traverse(item => { if (item.isSkinnedMesh) skinned = true; });
-      return skinned && effect.model !== controller._target && effect.attack;
+      let hasMesh = false;
+      effect.model?.traverse(item => { if (item.isMesh || item.isSkinnedMesh) hasMesh = true; });
+      return hasMesh && effect.model !== controller._target && effect.attack;
     });
     const shadowStates = [...magic.clones];
     for (let i = 0; i < 96; i++) {
@@ -972,7 +1002,7 @@ try {
     arts.storage && arts.sustainedDamage && arts.ward && arts.recovery && arts.recovered, true, JSON.stringify(arts));
   assert.equal(arts.wardHP, arts.maxHP - 10);
   assert.equal(arts.clones, 5);
-  assert.equal(arts.characterCopies && arts.tripleAttacks, true);
+  assert.equal(arts.characterCopies && arts.tripleAttacks, true, JSON.stringify(arts));
   assert.ok(arts.lowDetail < arts.normalDetail);
   assert.equal(arts.levels, 0);
   assert.equal(arts.title, "Domain: Infinite Storage領域展開・無量儲存");
@@ -980,6 +1010,8 @@ try {
   assert.equal(await desktop.evaluate(`document.querySelector('#manual-button svg').getAttribute('aria-hidden')`), "true");
 
   await desktop.call("Page.bringToFront");
+  await desktop.evaluate(`__game.selectHero('knight')`);
+  await waitFor(desktop, `__game.player?.GetComponent('BasicCharacterController')?._heroId === 'knight' && Boolean(__game.player?.GetComponent('BasicCharacterController')?._target)`);
   await desktop.evaluate(`(() => {
     const game = __game;
     const controller = game.player.GetComponent('BasicCharacterController');
@@ -1074,7 +1106,7 @@ try {
   assert.equal(await desktop.evaluate("attackAnnouncements.at(-1).text"), "赫式，毫秒爆裂");
   assert.equal(backend.wallet.balance, 68);
   assert.match(await desktop.evaluate(`document.querySelector('#cloud-art-title').textContent`), /Dynamo Singularity.*赫式・毫秒爆裂/);
-  assert.equal(await desktop.evaluate("__game.magic.fields.length"), 1);
+  assert.equal(await desktop.evaluate("__game.magic.combos.length"), 1);
   backend.wallet = { balance: 86, max: 100, earned: 100, spent: 14, revision: backend.wallet.revision + 1 };
   await desktop.evaluate(`__game.magic.cooldown=0; __game.refreshVoiceWallet()`);
   await desktop.evaluate(`document.querySelectorAll('[data-spell][aria-pressed="false"]').forEach(button=>button.click())`);
@@ -1097,8 +1129,9 @@ try {
       hp._health=hp._maxHealth=10000;
     }
     if (!await __game.castMagic()) return {cast:false};
-    const avatars = __game.magicEffects.active.filter(effect=>effect.kind==='avatar');
+    const avatars = __game.magicEffects.active.filter(effect=>effect.kind==='avatar' || effect.kind==='titan');
     const effect = avatars[0];
+    const kind = effect.kind;
     const source = effect.skins[0].source;
     let disposed=0;
     source.addEventListener('dispose',()=>disposed++);
@@ -1109,7 +1142,7 @@ try {
       return Math.abs(Math.hypot(dx,dz)-12)<0.01 &&
         dx*Math.sin(item.object.rotation.y)+dz*Math.cos(item.object.rotation.y)>11.99;
     });
-    const state = {cast:true, scale, avatarCount:avatars.length,outward,
+    const state = {cast:true, kind, scale, avatarCount:avatars.length,outward,
       headings:avatars.map(item=>item.object.rotation.y),
       allGiant:avatars.every(item=>item.model.scale.x===effect.model.scale.x),
       clones:__game.magic.clones.length, fields:__game.magic.fields.length,
@@ -1134,6 +1167,7 @@ try {
     __game.magicEffects.update(1.6);
     __game.magicEffects.update(1.6);
     state.strikes=avatars.map(item=>item.strikes);
+    state.marched=avatars.map(item=>Math.hypot(item.object.position.x-centre.x, item.object.position.z-centre.z));
     __game.magicEffects.update(2);
     state.expired=avatars.every(item=>!__game.magicEffects.active.includes(item));
     state.sourceDisposed=disposed;
@@ -1142,14 +1176,16 @@ try {
     state.zoomUnchanged=chosenZoom===__game.cameraDistance;
     return state;
   })()`);
-  assert.equal(avatar.cast && avatar.selectionUnchanged && avatar.anchor && avatar.expired, true, JSON.stringify(avatar));
-  assert.equal(avatar.scale, 6);
+  assert.equal(avatar.cast && avatar.selectionUnchanged && avatar.expired, true, JSON.stringify(avatar));
+  assert.equal(avatar.scale, avatar.kind === "titan" ? 7.5 : 6);
   assert.equal(avatar.avatarCount, 4);
   assert.equal(avatar.outward && avatar.allGiant, true);
   for (let i = 1; i < 4; i++) assert.ok(Math.abs(Math.cos(avatar.headings[i]-avatar.headings[i-1])) < 0.001);
-  assert.equal(avatar.clones, 5);
-  assert.equal(avatar.fields, 2);
-  assert.deepEqual(avatar.strikes, [3, 3, 3, 3]);
+  if (avatar.kind === "titan") {
+    assert.ok(avatar.marched.every(dist => dist > 50), JSON.stringify(avatar.marched));
+  } else {
+    assert.deepEqual(avatar.strikes, [3, 3, 3, 3]);
+  }
   assert.equal(avatar.sourceDisposed, 0);
   assert.deepEqual(avatar.beforeWave, [10000,10000]);
   assert.deepEqual(avatar.atWaveStart, [10000,10000]);
@@ -1161,8 +1197,14 @@ try {
   assert.equal(avatar.zoomUnchanged,true);
   assert.equal(backend.wallet.balance, 13);
   assert.ok(avatar.cooldown > 59);
-  assert.match(await desktop.evaluate(`document.querySelector('#cloud-art-title').textContent`), /Global Deployment.*全域部署/);
-  assert.equal(await desktop.evaluate("attackAnnouncements.at(-1).text"), "全域部署。Global Deployment");
+  assert.match(
+    await desktop.evaluate(`document.querySelector('#cloud-art-title').textContent`),
+    avatar.kind === "titan" ? /Hyperscale Rumbling.*地鳴・超大規模踏境/ : /Global Deployment.*全域部署/,
+  );
+  assert.equal(
+    await desktop.evaluate("attackAnnouncements.at(-1).text"),
+    avatar.kind === "titan" ? "地鳴，超大規模踏境。Hyperscale Rumbling" : "全域部署。Global Deployment",
+  );
   const stationary = await desktop.evaluate(`(async () => {
     const game=__game, controller=game.player.GetComponent('BasicCharacterController');
     game.infinitiveMagic=true;

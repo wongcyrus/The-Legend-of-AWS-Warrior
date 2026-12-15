@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 - 10-Part Technical Blog Series
+## The Legend of AWS Warrior V2 - 11-Part Technical Blog Series
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -7,12 +7,13 @@
 
 ## Series Overview
 
-Welcome to the **10-part technical deep dive** into **The Legend of AWS Warrior V2**—an open-source 3D Action RPG, cloud engineering mission platform, and Generative AI oral training system built with **Three.js (`r118.1`)**, **AWS CDK**, **Python 3.14 AWS Lambda Durable Execution**, **AWS Lambda MicroVMs**, **Amazon Bedrock AgentCore Runtime**, **Amazon Bedrock Guardrails**, **Amazon Nova 2 Lite**, **Qwen3 Coder Next**, **Moonshot Kimi K3**, **`aws-strands` (Python)**, and **`@strands-agents/sdk` + `@strands-agents/harness` (TypeScript/JS)**:
+Welcome to the **11-part technical deep dive** into **The Legend of AWS Warrior V2**—an open-source 3D Action RPG, cloud engineering mission platform, and Generative AI oral training system built with **Three.js (`r118.1`)**, **AWS CDK**, **Amazon Cognito User Pools (Managed Login v2 & Passkeys)**, **Python 3.14 AWS Lambda Durable Execution**, **AWS Lambda MicroVMs**, **Amazon Bedrock AgentCore Runtime**, **Amazon Bedrock Guardrails**, **Amazon Nova 2 Lite**, **Qwen3 Coder Next**, **Moonshot Kimi K3**, **`aws-strands` (Python)**, and **`@strands-agents/sdk` + `@strands-agents/harness` (TypeScript/JS)**:
 
 - **Arc 1 (Parts 1–4 — Oral Training RPG & Question Generation)**: Gamified Three.js world & QR mobile speech handoff, Zero-Trust AgentCore voice grader, and autonomous question generation & source-backed quality calibration.
 - **Arc 2 (Parts 5–8 — Hands-On AWS Missions, Durable Grader & Autonomous Rule Builder)**: Walkable NPC mission loop inside the 3D world, Python 3.14 Durable Stateful Grader, 12-file mission supply chain, and 4-loop Bedrock cost engineering.
 - **Arc 3 (Part 9 — Real-Time Co-op Multiplayer)**: Direct TLS WebSockets on AWS Lambda MicroVMs, 5-layer classroom safety net, Option C display-name XSS + Bedrock Guardrail moderation, and monthly FinOps analysis.
-- **Arc 4 (Part 10 — Teacher Admin Portal & Academic Integrity)**: Fail-closed `AdminPassword` auth (never `SecretHash`, `5/15m` IP lockout), default-ON PII email masking, stdlib 7-sheet OOXML `.xlsx` grading export, 7 deterministic cheating detectors, Co-op/Voice governance, and private Voice Q&A backups.
+- **Arc 4 (Part 10 — Teacher Admin Portal & Academic Integrity)**: Zero-SSH Teacher Admin Portal (`/admin.html`), default-ON PII email masking, stdlib 7-sheet OOXML `.xlsx` grading export, 7 deterministic cheating detectors, Co-op/Voice governance, and private Voice Q&A backups.
+- **Arc 5 (Part 11 — Zero-PII Amazon Cognito Auth, Passkeys & Admin-Provisioned Classrooms)**: Clean cutover off legacy API keys, `SecretHash`, and `AdminPassword` to Amazon Cognito Managed Login v2 + zero-framework OAuth 2.0 PKCE `S256` + Refresh Token Rotation, WebAuthn Passkeys (`WEB_AUTHN`), strictly admin-provisioned synthetic accounts (no public self-signup, `admin_only` recovery, zero stored real emails), bulk CSV provisioning, and 1-click password reset.
 
 ### 1. [Part 1 - The Game: Gamifying Cloud Architecture, Oral Interview Prep and 19 Anime x AWS Cloud Arts in a 3D Action RPG](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART1_THE_GAME.md)
 
@@ -91,3 +92,11 @@ Welcome to the **10-part technical deep dive** into **The Legend of AWS Warrior 
 - **Zero-Secret Auth & Cache Isolation**: Dedicated `AdminPassword` (`>= 12` chars, explicitly rejecting `SecretHash`), signed `HttpOnly; Secure; SameSite=Strict` cookies scoped to `/Admin`, `X-Requested-With: AWSWarriorAdmin` CSRF checks, `5/15m` IP lockout (`429`), CloudFront `CACHING_DISABLED`, and `sw.js` `/Admin/` bypass.
 - **Instructor Portal (`/admin.html`) & Default-ON PII Masking**: Six live tabs (`Overview & Audit Log`, `Gradebook & Integrity`, `Keys & Roster`, `Lab Packs`, `Co-op Governance`, `Voice Q&A Bank`) with classroom-safe email masking (`cy***@v***.hk`) ON by default and zero `AccessKeyId`/`SecretAccessKey` projection from DynamoDB.
 - **7-Sheet OOXML `.xlsx` & 7 Cheating Detectors**: Stdlib-only ECMA-376 workbook builder (`Ranking_Summary`, `Task_Submissions`, `Failure_Logs`, `Integrity_Flags`, `Task_Analytics`, `Marks_Matrix`, `Times_Matrix`) with formula-injection neutralization (`sanitize_spreadsheet_text`), 7 deterministic integrity detectors (`SHARED_AWS_ACCOUNT`, `SCOUT_FOLLOWER_HINT_SHARE`, `SYNC_PASS_CLUSTER`, `ULTRA_FAST_SOLVE`, `HINT_RESET_ATTEMPT`, `FAILURE_SPAM`, `ZERO_FAIL_CLEAN_SWEEP`), and consolidated private Voice Q&A backup repo (`aws-warrior-voice-questions-private`).
+
+### 11. [Part 11 - Zero-PII Amazon Cognito Auth, Passkeys & Admin-Provisioned Classrooms: Replacing API Keys Without a Frontend Framework, Eliminating Stored Real Emails & Passing 610 Unit + 5 E2E Suites](PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md)
+
+- **Cover Image**: `docs/images/aws_warrior_v2_blog_part11_cover.jpg`
+- **Architecture Diagram**: `docs/images/aws_warrior_v2_part11_cognito_architecture.jpg`
+- **Zero-Framework OAuth 2.0 PKCE `S256` & Managed Login v2**: Clean cutover removing API Gateway `UsagePlan`, `x-api-key`, `KeyGenFunction`, `KeyTestFunction`, `ApiKeyLookupTable`, `SecretHash`, and `AdminPassword` in favor of ~260 lines of vanilla ES modules (`web-game/v2/auth.js`, `auth-callback.html`, deploy-time `src/auth-config.js`) with `sessionStorage` JWTs, Refresh Token Rotation, API Gateway Cognito authorizers (`/Prod/*`, `/Admin/*`), and RS256 JWKS verification on `/ws`.
+- **Zero Public Self-Registration, Zero Stored Real Emails & Passkeys**: Cognito Essentials tier (`$0/mo` up to `10,000` MAU) configured with `AllowAdminCreateUserOnly: true`, `AccountRecovery: admin_only`, `TemporaryPasswordValidityDays: 90`, and Passkeys (`WEB_AUTHN` + `PASSWORD` coexistence). Instructors bulk-provision synthetic `.invalid` accounts in `/admin.html` (`MessageAction=SUPPRESS`), download a one-time CSV (never persisted to DynamoDB/audit logs), and reset forgotten passwords in 1 click.
+- **5 Production AWS Gotchas & Full Verification**: Documents the `ALLOW_REFRESH_TOKEN_AUTH` rotation conflict, reserved Cognito domain words, `WebAuthnRelyingPartyID` 63-char limit, lazy `cryptography` imports for layer-free Lambdas, and legacy UsagePlan key detachment—verified across `610` unit tests, `3` headless Chrome browser suites, and live `AwsWarriorDev` MicroVM + WebSocket integration tests.

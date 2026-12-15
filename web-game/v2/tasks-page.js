@@ -1,11 +1,12 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { GameApi } from "./api.js?v=20261215-mp-sync-13";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261215-cognito-1";
+import { GameApi } from "./api.js?v=20261215-cognito-1";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-13";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
   safeHttpUrl,
-} from "./account-api.js?v=20261215-mp-sync-13";
+} from "./account-api.js?v=20261215-cognito-1";
 
 export function initTasksPage() {
   const playLink = document.getElementById("tasks-play-link");
@@ -16,7 +17,10 @@ export function initTasksPage() {
   }
 
   const keyForm = document.getElementById("tasks-key-form");
-  const keyInput = document.getElementById("tasks-api-key");
+  const authUserEl = document.getElementById("tasks-auth-user");
+  const signInBtn = document.getElementById("tasks-signin-btn");
+  const signOutBtn = document.getElementById("tasks-signout-btn");
+  const reloadBtn = document.getElementById("tasks-save-key");
   const credsInput = document.getElementById("tasks-aws-creds");
   const saveCredsBtn = document.getElementById("tasks-save-creds");
   const credStatus = document.getElementById("tasks-cred-status");
@@ -246,18 +250,30 @@ export function initTasksPage() {
     renderDetail();
   };
 
+  const syncAuthUi = () => {
+    const user = getCurrentUser();
+    const signedIn = Boolean(user?.email);
+    if (authUserEl) authUserEl.textContent = signedIn ? `Signed in as ${user.email}` : "Not signed in";
+    if (signInBtn) signInBtn.hidden = signedIn;
+    if (signOutBtn) signOutBtn.hidden = !signedIn;
+    if (reloadBtn) reloadBtn.hidden = !signedIn;
+    return signedIn;
+  };
+  signInBtn?.addEventListener("click", () => { void signIn(); });
+  signOutBtn?.addEventListener("click", () => { void signOut({ returnTo: "/tasks.html" }); });
+
   const loadTasks = async (keepStatus = "") => {
-    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
-    if (!key) {
-      setStatus("Enter your API key above to load AWS lab tasks.");
+    syncAuthUi();
+    const idToken = await getValidIdToken();
+    if (!idToken) {
+      setStatus("Sign in above to load AWS lab tasks.");
       if (controlsEl) controlsEl.hidden = true;
       return;
     }
-    localStorage.setItem("api_key", key);
     setBusy(true);
     setStatus(keepStatus || `Loading stateful tasks (${api.game})...`);
     try {
-      const opts = await api.fetchGraderOptions();
+      const opts = await api.fetchGraderOptions(idToken);
       const py = opts?.backends?.find(b => b.id === "python");
       const sources = Array.isArray(py?.sources) ? py.sources : [];
       if (sourceSelect && sourceWrap) {
@@ -289,18 +305,17 @@ export function initTasksPage() {
   });
 
   saveCredsBtn?.addEventListener("click", async () => {
-    const key = keyInput?.value?.trim() || localStorage.getItem("api_key")?.trim() || "";
-    if (!key) {
-      if (credStatus) credStatus.textContent = "Enter and save your API key first.";
+    const idToken = await getValidIdToken();
+    if (!idToken) {
+      if (credStatus) credStatus.textContent = "Sign in first before saving AWS credentials.";
       return;
     }
-    localStorage.setItem("api_key", key);
     saveCredsBtn.disabled = true;
     if (credStatus) credStatus.textContent = "Saving AWS credentials...";
     try {
       const res = await saveAwsCredentials({
         baseUrl,
-        apiKey: key,
+        idToken,
         rawCredentials: credsInput?.value || "",
       });
       if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS credentials saved.");
@@ -471,10 +486,10 @@ export function initTasksPage() {
     }
   });
 
-  const savedKey = localStorage.getItem("api_key")?.trim() || "";
-  if (keyInput && savedKey) {
-    keyInput.value = savedKey;
-    loadTasks();
+  if (syncAuthUi()) {
+    void loadTasks();
+  } else {
+    setStatus("Sign in above to load AWS lab tasks.");
   }
 }
 

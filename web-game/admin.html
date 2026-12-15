@@ -9,6 +9,7 @@
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-sync-13">
   <link rel="stylesheet" href="./v2/admin.css?v=20261215-mp-sync-13">
+  <script src="./src/auth-config.js"></script>
 </head>
 <body class="admin-body">
   <main class="admin-shell">
@@ -21,14 +22,13 @@
           <h1 id="admin-login-title">Teacher Admin Portal</h1>
         </div>
       </div>
-      <p class="admin-subtitle">Sign in with your stack <strong>AdminPassword</strong> passphrase (distinct from student <code>SecretHash</code>). Sessions use an in-browser <code>HttpOnly</code> cookie scoped to <code>/Admin</code> and expire after 2 hours.</p>
+      <p class="admin-subtitle">Sign in with your approved instructor account via <strong>Amazon Cognito</strong>. Access is enforced by Cognito User Pools and requires membership in the <code>teachers</code> group.</p>
       <form id="admin-login-form" class="admin-login-form">
-        <label for="admin-passphrase">Teacher Passphrase</label>
-        <input id="admin-passphrase" name="passphrase" type="password" autocomplete="current-password" minlength="12" required placeholder="Enter instructor passphrase">
         <p id="admin-login-status" class="admin-status" role="status" aria-live="polite"></p>
         <div class="admin-login-actions">
           <a class="admin-btn-link" href="./">Back to Game</a>
-          <button id="admin-login-submit" type="submit">Sign In</button>
+          <button id="admin-login-signout" type="button" class="admin-btn-secondary" hidden>Sign Out</button>
+          <button id="admin-login-submit" type="submit">Sign In with Cognito</button>
         </div>
       </form>
     </section>
@@ -54,7 +54,7 @@
       <div class="admin-tablist" role="tablist" aria-label="Teacher Admin sections">
         <button type="button" role="tab" id="tab-overview" aria-selected="true" tabindex="0">Overview</button>
         <button type="button" role="tab" id="tab-gradebook" aria-selected="false" tabindex="-1">Gradebook</button>
-        <button type="button" role="tab" id="tab-keys" aria-selected="false" tabindex="-1">Keys &amp; Roster</button>
+        <button type="button" role="tab" id="tab-keys" aria-selected="false" tabindex="-1">User Accounts</button>
         <button type="button" role="tab" id="tab-packs" aria-selected="false" tabindex="-1">Lab Packs</button>
         <button type="button" role="tab" id="tab-coop" aria-selected="false" tabindex="-1">Co-op &amp; Names</button>
         <button type="button" role="tab" id="tab-voice" aria-selected="false" tabindex="-1">Voice Q&amp;A</button>
@@ -158,58 +158,106 @@
         </div>
       </section>
 
-      <!-- Tab 3: Keys & Roster -->
+      <!-- Tab 3: Instructor-Provisioned Cognito User Accounts (No Public Self-Registration) -->
       <section id="panel-keys" role="tabpanel" aria-labelledby="tab-keys" class="admin-panel" hidden>
         <div class="admin-grid-2">
-          <form id="key-single-form" class="admin-card">
-            <h2>Generate Single Student Key</h2>
-            <label for="key-single-email">Student Email</label>
-            <input id="key-single-email" type="email" required placeholder="student@stu.example.com">
-            <label class="admin-check-row" for="key-single-force">
-              <input id="key-single-force" type="checkbox">
-              <span>Force regenerate (revokes existing key first)</span>
+          <form id="provision-ids-form" class="admin-card">
+            <h2>Provision Accounts from Student IDs</h2>
+            <p class="admin-muted">Public self-registration is disabled. Create accounts with synthetic non-routable logins (e.g. <code>240123456@example.org</code> or <code>student.invalid</code>) — zero real emails are stored or sent. Existing users are skipped safely.</p>
+            <label for="prov-ids">Student IDs or Logins (one per line or comma-separated, max 200)</label>
+            <textarea id="prov-ids" rows="4" placeholder="240123456&#10;240123457&#10;warrior01@example.org"></textarea>
+            <label for="prov-domain">Synthetic Email Domain (appended when entry has no <code>@</code>)</label>
+            <input id="prov-domain" type="text" value="student.invalid" placeholder="student.invalid">
+            <label for="prov-role">Assigned Role</label>
+            <select id="prov-role">
+              <option value="student">Student</option>
+              <option value="teacher">Teacher (Admin access)</option>
+            </select>
+            <label class="admin-check-row" for="prov-force-change">
+              <input id="prov-force-change" type="checkbox" checked>
+              <span>Force user to set a private password on first sign-in (recommended; valid 90 days + Passkey supported)</span>
             </label>
             <div class="admin-action-row">
-              <button type="submit">Generate Key</button>
+              <button type="submit">Create Accounts &amp; Generate Passwords</button>
             </div>
-            <p id="key-single-result" class="admin-status" role="status"></p>
+            <p id="prov-ids-status" class="admin-status" role="status"></p>
           </form>
 
-          <form id="key-batch-form" class="admin-card">
-            <h2>Batch Provision Keys</h2>
-            <label for="key-batch-emails">Emails (one per line or comma-separated, max 200)</label>
-            <textarea id="key-batch-emails" rows="4" placeholder="s1@stu.example.com&#10;s2@stu.example.com"></textarea>
-            <label class="admin-check-row" for="key-batch-force">
-              <input id="key-batch-force" type="checkbox">
-              <span>Force regenerate existing keys</span>
+          <form id="provision-batch-form" class="admin-card">
+            <h2>Quick Sequential Batch Generator</h2>
+            <p class="admin-muted">Generate numbered anonymous class accounts (e.g. <code>stu001@example.org</code> … <code>stu030@example.org</code> or <code>student.invalid</code>) and export a one-time CSV for Moodle/LMS distribution.</p>
+            <label for="batch-prefix">Login Prefix (<code>a-z, 0-9, ., _, -</code>)</label>
+            <input id="batch-prefix" type="text" value="stu" required pattern="[A-Za-z0-9._-]{1,32}">
+            <div class="admin-grid-2">
+              <div>
+                <label for="batch-start">Start Number</label>
+                <input id="batch-start" type="number" min="0" max="999999" value="1" required>
+              </div>
+              <div>
+                <label for="batch-count">Count (1–200)</label>
+                <input id="batch-count" type="number" min="1" max="200" value="10" required>
+              </div>
+            </div>
+            <label for="batch-domain">Synthetic Email Domain</label>
+            <input id="batch-domain" type="text" value="student.invalid" placeholder="student.invalid">
+            <label for="batch-role">Assigned Role</label>
+            <select id="batch-role">
+              <option value="student">Student</option>
+              <option value="teacher">Teacher (Admin access)</option>
+            </select>
+            <label class="admin-check-row" for="batch-force-change">
+              <input id="batch-force-change" type="checkbox" checked>
+              <span>Force password change on first sign-in</span>
             </label>
             <div class="admin-action-row">
-              <button type="submit">Provision Batch</button>
-              <button id="key-batch-csv-btn" type="button" hidden>Download Keys CSV</button>
+              <button type="submit">Generate Batch Accounts</button>
             </div>
-            <p id="key-batch-result" class="admin-status" role="status"></p>
+            <p id="prov-batch-status" class="admin-status" role="status"></p>
           </form>
+        </div>
+
+        <div id="provision-results-card" class="admin-card" hidden>
+          <div class="admin-card-head">
+            <h2>One-Time Generated Credentials</h2>
+            <div class="admin-toolbar-actions">
+              <button id="prov-download-csv-btn" type="button">Download Credentials CSV</button>
+              <button id="prov-clear-creds-btn" type="button" class="admin-btn-secondary">Clear Credentials</button>
+            </div>
+          </div>
+          <p class="admin-muted">These passwords exist only in this browser tab and are never stored in DynamoDB or audit logs. Download the CSV now, distribute via your LMS, and clear when finished.</p>
+          <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Generated credentials">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">Login (Synthetic Email)</th>
+                  <th scope="col">Password</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">First Sign-In</th>
+                </tr>
+              </thead>
+              <tbody id="prov-creds-tbody"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="admin-card">
           <div class="admin-toolbar">
             <div class="admin-field-inline">
-              <label for="key-search">Search roster</label>
-              <input id="key-search" type="search" placeholder="Filter email...">
+              <label for="key-search">Search Cognito users</label>
+              <input id="key-search" type="search" placeholder="Filter login ID...">
             </div>
             <div class="admin-toolbar-actions">
-              <button id="key-refresh-btn" type="button">Reload Keys</button>
-              <button id="key-orphan-dryrun-btn" type="button">Check Orphan Keys</button>
-              <button id="key-orphan-delete-btn" type="button" class="admin-btn-danger">Clean Orphan Keys</button>
+              <button id="key-refresh-btn" type="button">Reload Users</button>
             </div>
           </div>
           <p id="key-orphan-status" class="admin-muted" role="status"></p>
-          <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Registered API keys">
+          <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Provisioned Cognito users">
             <table class="admin-table">
               <thead>
                 <tr>
-                  <th scope="col">Email</th>
-                  <th scope="col">API Key</th>
+                  <th scope="col">Login</th>
+                  <th scope="col">Role / Status</th>
+                  <th scope="col">AWS / Labs</th>
                   <th scope="col">Active Game Session</th>
                   <th scope="col">Actions</th>
                 </tr>
@@ -501,6 +549,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="./v2/admin-page.js?v=20261215-mp-sync-13"></script>
+  <script type="module" src="./v2/admin-page.js?v=20261215-cognito-2"></script>
 </body>
 </html>

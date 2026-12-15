@@ -7,8 +7,8 @@ import uuid
 
 import boto3
 
+from auth.jwt_verify import AuthError, verify_cognito_jwt
 from common.database.repositories import (
-    ApiKeyLookupRepository,
     ExecutionGuardRepository,
     GraderConfigRepository,
     RequestThrottleRepository,
@@ -121,7 +121,7 @@ def _release_guard(guards: Any, scope_key: str, lease_id: str) -> None:
 def handle_event(
     event: Dict[str, Any],
     *,
-    api_key_repo: Optional[ApiKeyLookupRepository] = None,
+    token_verifier: Optional[Callable[[str], Dict[str, Any]]] = None,
     throttle_repo: Optional[RequestThrottleRepository] = None,
     guard_repo: Optional[ExecutionGuardRepository] = None,
     config_repo: Optional[GraderConfigRepository] = None,
@@ -147,7 +147,7 @@ def handle_event(
     action = str(body.get("action", "")).strip()
     if action == "ping":
         return _response(200, {"status": "PONG"})
-    api_key = str(body.get("apiKey", "")).strip()
+    token = str(body.get("token", "")).strip()
     game = str(body.get("game", "game01")).strip() or "game01"
     npc = str(body.get("npc", "warrior")).strip() or "warrior"
     task_id = str(body.get("task_id", "")).strip()
@@ -156,14 +156,14 @@ def handle_event(
 
     ws_sender = send_ws or _default_send_ws
     endpoint = _ws_endpoint(event)
-    key_lookup = api_key_repo or ApiKeyLookupRepository()
+    verify_fn = token_verifier or verify_cognito_jwt
 
     if action == "subscribe":
-        if not api_key:
-            return _error_response(401, "Missing API key")
+        if not token:
+            return _error_response(401, "Missing authentication token")
         try:
-            key_lookup.get_email(api_key)
-        except ValueError as err:
+            verify_fn(token)
+        except (AuthError, ValueError) as err:
             _push_inline_error(ws_sender, endpoint, connection_id, action, str(err))
             return _error_response(401, str(err))
         try:
@@ -184,14 +184,17 @@ def handle_event(
     if action not in SUPPORTED_ACTIONS:
         return _response(200, {"status": "OK"})
 
-    if not api_key:
-        msg = "Set your API key before starting a stateful task."
+    if not token:
+        msg = "Sign in before starting a stateful task."
         _push_inline_error(ws_sender, endpoint, connection_id, action, msg)
         return _error_response(401, msg)
 
     try:
-        email = key_lookup.get_email(api_key)
-    except ValueError as err:
+        verified = verify_fn(token)
+        email = str(verified.get("email") or "").strip().lower()
+        if not email:
+            raise AuthError("Token missing verified email claim.")
+    except (AuthError, ValueError) as err:
         _push_inline_error(ws_sender, endpoint, connection_id, action, str(err))
         return _error_response(401, str(err))
 

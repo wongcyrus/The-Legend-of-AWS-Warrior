@@ -9,7 +9,9 @@ import {
   aws_apigatewayv2_integrations as apigatewayv2Integrations,
   aws_bedrock as bedrock,
   aws_cloudfront as cloudfront,
-  aws_cloudfront_origins as origins, aws_dynamodb as dynamodb,
+  aws_cloudfront_origins as origins,
+  aws_cognito as cognito,
+  aws_dynamodb as dynamodb,
   aws_events as events, aws_events_targets as targets,
   aws_iam as iam, aws_lambda as lambda, aws_logs as logs, aws_s3 as s3,
   aws_s3_assets as assets, aws_s3_deployment as deployment,
@@ -32,7 +34,7 @@ interface FunctionDefinition {
       Path: string;
       Method: string;
       RestApiId: { Ref: string };
-      Auth?: { ApiKeyRequired: boolean };
+      Auth?: { ApiKeyRequired?: boolean; CognitoRequired?: boolean };
     };
   }>;
 }
@@ -57,6 +59,36 @@ export interface WarriorStackProps extends StackProps {
   readonly mpNameGuardrail?: boolean;
   readonly mpNameBlocklist?: string;
   readonly mpNameMaxChangesPerDay?: number;
+  readonly cognitoDomainPrefix?: string;
+}
+
+const RESERVED_COGNITO_WORDS = ['aws', 'amazon', 'cognito'] as const;
+
+export function buildCognitoDomainPrefix(
+  stackName: string,
+  account: string,
+  override?: string,
+): string {
+  if (override && override.trim()) {
+    const cleaned = override.trim().toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(cleaned)) {
+      throw new Error(`Invalid cognitoDomainPrefix '${override}': must match lowercase [a-z0-9-] (1-63 chars).`);
+    }
+    for (const word of RESERVED_COGNITO_WORDS) {
+      if (cleaned.includes(word)) {
+        throw new Error(`Invalid cognitoDomainPrefix '${override}': Cognito forbids reserved word '${word}'.`);
+      }
+    }
+    return cleaned;
+  }
+  let slug = stackName.toLowerCase();
+  for (const word of RESERVED_COGNITO_WORDS) {
+    slug = slug.split(word).join('');
+  }
+  slug = slug.replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
+  const hash = createHash('sha256').update(stackName.toLowerCase()).digest('hex').slice(0, 6);
+  const base = slug ? `warrior-${slug}-${hash}` : `warrior-${hash}`;
+  return `${base}-${account}`;
 }
 
 const REQUIRED_TIMING_KEYS = [
@@ -369,16 +401,6 @@ export class WarriorStack extends Stack {
       throw new Error('Asset build does not match mode/voice/multiplayer/deploySample context. Re-run npm run build with matching flags.');
     }
     const template = { Resources: WARRIOR_RESOURCES };
-    new CfnParameter(this, 'SecretHash', {
-      type: 'String', noEcho: true, minLength: 1,
-      description: 'Stable encryption secret for student API keys. Required on initial deployment.',
-    });
-    const adminPasswordParam = new CfnParameter(this, 'AdminPassword', {
-      type: 'String',
-      noEcho: true,
-      default: '',
-      description: 'Teacher Admin passphrase (>= 12 chars, distinct from SecretHash). Omit on later deploys to keep existing passphrase.',
-    });
     const tables: Record<string, dynamodb.ITable> = {};
     for (const [name, definition] of Object.entries(template.Resources)) {
       if (definition.Type !== 'AWS::DynamoDB::Table' || definition.Condition) continue;
@@ -391,6 +413,7 @@ export class WarriorStack extends Stack {
         globalIndexes: name === 'AwsAccountTable' ? ['AwsAccountNumberIndex'] : undefined,
       });
     }
+
     const reports = new s3.Bucket(this, 'TestResultBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED, enforceSSL: true,
@@ -408,6 +431,65 @@ export class WarriorStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY, autoDeleteObjects: true,
     });
     logicalId(website, 'WebAppS3Bucket');
+    const statefulLayer = new lambda.LayerVersion(this, 'StatefulGraderLayer', {
+      code: lambda.Code.fromAsset(join(assetRoot, 'stateful-grader-layer')),
+      compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
+      description: 'Python dependencies for AWS Warrior stateful WebSocket grader and platform APIs',
+    });
+    const statefulCode = lambda.Code.fromAsset(join(assetRoot, 'stateful-grader'));
+
+    const domainPrefix = buildCognitoDomainPrefix(this.stackName, this.account, props.cognitoDomainPrefix);
+
+    // Admin-provisioned accounts only (no public self-registration, no outbound emails).
+    // Supports synthetic/non-routable logins (e.g. student01@example.org) + Passkeys (WebAuthn).
+    const userPool = new cognito.UserPool(this, 'WarriorUserPool', {
+      userPoolName: `${this.stackName}-users`,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      standardAttributes: {
+        email: { required: true, mutable: true },
+      },
+      passwordPolicy: {
+        minLength: 10,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: false,
+        tempPasswordValidity: Duration.days(90),
+      },
+      accountRecovery: cognito.AccountRecovery.NONE,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    logicalId(userPool, 'WarriorUserPool');
+    const cfnUserPool = userPool.node.defaultChild as cognito.CfnUserPool;
+    cfnUserPool.userPoolTier = 'ESSENTIALS';
+    cfnUserPool.webAuthnUserVerification = 'preferred';
+    cfnUserPool.addPropertyOverride('Policies.SignInPolicy', {
+      AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN'],
+    });
+    cfnUserPool.addPropertyOverride('AccountRecoverySetting', {
+      RecoveryMechanisms: [{ Name: 'admin_only', Priority: 1 }],
+    });
+
+    new cognito.CfnUserPoolGroup(this, 'CognitoTeachersGroup', {
+      userPoolId: userPool.userPoolId,
+      groupName: 'teachers',
+      description: 'Course instructors with Teacher Admin Console access',
+      precedence: 1,
+    });
+    new cognito.CfnUserPoolGroup(this, 'CognitoStudentsGroup', {
+      userPoolId: userPool.userPoolId,
+      groupName: 'students',
+      description: 'Instructor-provisioned course participants',
+      precedence: 10,
+    });
+
+    const userPoolDomain = userPool.addDomain('CognitoDomain', {
+      cognitoDomain: { domainPrefix },
+      managedLoginVersion: cognito.ManagedLoginVersion.NEWER_MANAGED_LOGIN,
+    });
+    const cognitoHostedBaseUrl = `https://${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`;
+
     const api = new apigateway.RestApi(this, 'ApiGatewayApi', {
       restApiName: `${this.stackName}-api`,
       cloudWatchRole: false,
@@ -419,52 +501,36 @@ export class WarriorStack extends Stack {
       },
       defaultCorsPreflightOptions: {
         allowOrigins: apigateway.Cors.ALL_ORIGINS,
-        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, 'x-api-key'],
+        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, 'Authorization'],
         allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
         maxAge: Duration.minutes(10),
       },
     });
     logicalId(api, 'ApiGatewayApi');
-    const keyApi = new apigateway.RestApi(this, 'KeyGenApiGatewayApi', {
-      restApiName: `${this.stackName}-key-api`,
-      cloudWatchRole: false,
-      deployOptions: {
-        stageName: 'Prod',
-        throttlingRateLimit: 5,
-        throttlingBurstLimit: 10,
-      },
+    const apiAuthorizer = new apigateway.CognitoUserPoolsAuthorizer(this, 'ApiCognitoAuthorizer', {
+      cognitoUserPools: [userPool],
+      identitySource: 'method.request.header.Authorization',
     });
-    logicalId(keyApi, 'KeyGenApiGatewayApi');
+    const cognitoMethodAuth: apigateway.MethodOptions = {
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+      authorizer: apiAuthorizer,
+    };
     for (const [name, type] of Object.entries({
       Default4xx: apigateway.ResponseType.DEFAULT_4XX,
       Default5xx: apigateway.ResponseType.DEFAULT_5XX,
       Unauthorized: apigateway.ResponseType.UNAUTHORIZED,
       MissingAuth: apigateway.ResponseType.MISSING_AUTHENTICATION_TOKEN,
       AccessDenied: apigateway.ResponseType.ACCESS_DENIED,
-      InvalidKey: apigateway.ResponseType.INVALID_API_KEY,
     })) {
       api.addGatewayResponse(name, {
         type,
         responseHeaders: {
           'Access-Control-Allow-Origin': "'*'",
-          'Access-Control-Allow-Headers': "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token,x-api-key'",
+          'Access-Control-Allow-Headers': "'Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token'",
           'Access-Control-Allow-Methods': "'GET,POST,PUT,DELETE,OPTIONS'",
         },
       });
     }
-    const usage = api.addUsagePlan('APIUsagePlan', {
-      name: `${this.stackName}-grader-usage-plan`,
-      quota: { limit: 2880, period: apigateway.Period.DAY },
-      throttle: { burstLimit: 60, rateLimit: 60 },
-      apiStages: [{ api, stage: api.deploymentStage }],
-    });
-    logicalId(usage, 'APIUsagePlan');
-    const statefulLayer = new lambda.LayerVersion(this, 'StatefulGraderLayer', {
-      code: lambda.Code.fromAsset(join(assetRoot, 'stateful-grader-layer')),
-      compatibleRuntimes: [lambda.Runtime.PYTHON_3_14],
-      description: 'Python dependencies for AWS Warrior stateful WebSocket grader and platform APIs',
-    });
-    const statefulCode = lambda.Code.fromAsset(join(assetRoot, 'stateful-grader'));
     const functions: Record<string, lambda.Function> = {};
     for (const [name, definition] of Object.entries(template.Resources)) {
       if (definition.Type !== 'AWS::Serverless::Function' || definition.Condition) continue;
@@ -479,7 +545,6 @@ export class WarriorStack extends Stack {
         memorySize: 512,
         timeout: Duration.seconds(config.Timeout ?? 29),
         tracing: lambda.Tracing.ACTIVE,
-        ...(name === 'KeyGenFunction' ? { layers: [statefulLayer] } : {}),
         environment,
       });
       logicalId(fn, name);
@@ -498,11 +563,10 @@ export class WarriorStack extends Stack {
       for (const event of Object.values(config.Events ?? {})) {
         const route = event.Properties;
         if (route.Method.toUpperCase() === 'OPTIONS') continue;
-        const target = route.RestApiId.Ref === 'KeyGenApiGatewayApi' ? keyApi : api;
-        target.root.resourceForPath(route.Path).addMethod(route.Method.toUpperCase(),
-          new apigateway.LambdaIntegration(fn), {
-            apiKeyRequired: route.Auth?.ApiKeyRequired ?? target === api,
-          });
+        const requireCognito = route.Auth?.CognitoRequired ?? true;
+        api.root.resourceForPath(route.Path).addMethod(route.Method.toUpperCase(),
+          new apigateway.LambdaIntegration(fn),
+          requireCognito ? cognitoMethodAuth : { authorizationType: apigateway.AuthorizationType.NONE });
       }
     }
     const sampleRulePackRoot = props.sampleRulePackRoot
@@ -514,7 +578,7 @@ export class WarriorStack extends Stack {
       tables,
       reports,
       api,
-      keyApi,
+      cognitoMethodAuth,
       functions,
       deploySampleRules,
       props.enableFaultInjection ?? false,
@@ -576,11 +640,64 @@ export class WarriorStack extends Stack {
       },
     });
     logicalId(distribution, 'CloudFrontDistribution');
+
+    const cloudFrontOrigin = `https://${distribution.distributionDomainName}`;
+    const userPoolClient = userPool.addClient('WarriorWebClient', {
+      userPoolClientName: `${this.stackName}-web-spa`,
+      generateSecret: false,
+      authFlows: { userSrp: true },
+      preventUserExistenceErrors: true,
+      enableTokenRevocation: true,
+      idTokenValidity: Duration.hours(1),
+      accessTokenValidity: Duration.hours(1),
+      refreshTokenValidity: Duration.days(7),
+      supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.COGNITO],
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
+        callbackUrls: [
+          `${cloudFrontOrigin}/auth-callback.html`,
+          'http://localhost:8080/auth-callback.html',
+        ],
+        logoutUrls: [
+          `${cloudFrontOrigin}/`,
+          `${cloudFrontOrigin}/admin.html`,
+          'http://localhost:8080/',
+          'http://localhost:8080/admin.html',
+        ],
+      },
+    });
+    logicalId(userPoolClient, 'WarriorWebClient');
+    const cfnUserPoolClient = userPoolClient.node.defaultChild as cognito.CfnUserPoolClient;
+    // Enable ALLOW_USER_AUTH for Passkeys (WebAuthn) alongside ALLOW_USER_SRP_AUTH.
+    // Omit ALLOW_REFRESH_TOKEN_AUTH (incompatible with refresh token rotation; SPA refreshes via /oauth2/token).
+    cfnUserPoolClient.addPropertyOverride('ExplicitAuthFlows', ['ALLOW_USER_AUTH', 'ALLOW_USER_SRP_AUTH']);
+    cfnUserPoolClient.addPropertyOverride('RefreshTokenRotation', {
+      Feature: 'ENABLED',
+      RetryGracePeriodSeconds: 10,
+    });
+    const managedBranding = new cognito.CfnManagedLoginBranding(this, 'WarriorManagedLoginBranding', {
+      userPoolId: userPool.userPoolId,
+      clientId: userPoolClient.userPoolClientId,
+      useCognitoProvidedValues: true,
+    });
+    managedBranding.node.addDependency(userPoolDomain);
+
+    statefulResources.wsFn.addEnvironment('COGNITO_USER_POOL_ID', userPool.userPoolId);
+    statefulResources.wsFn.addEnvironment('COGNITO_CLIENT_ID', userPoolClient.userPoolClientId);
+
     if (props.voiceEnabled) {
-      this.addVoice(template.Resources, assetRoot, api);
+      this.addVoice(
+        template.Resources,
+        assetRoot,
+        api,
+        cognitoMethodAuth,
+        userPool.userPoolId,
+        userPoolClient.userPoolClientId,
+      );
     }
     const mpResources = (props.multiplayerEnabled && !props.examMode)
-      ? this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, props)
+      ? this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, cognitoMethodAuth, props)
       : undefined;
     this.addTeacherAdmin({
       statefulCode,
@@ -588,9 +705,9 @@ export class WarriorStack extends Stack {
       tables,
       reports,
       api,
-      usage,
       distribution,
-      adminPasswordParam,
+      userPool,
+      userPoolClient,
       voiceEnabled: Boolean(props.voiceEnabled),
       statefulResources,
       mpResources,
@@ -605,9 +722,22 @@ export class WarriorStack extends Stack {
       });
       resource.overrideLogicalId(name);
     }
-    this.templateOptions.description = 'AWS Warrior V2: native CDK stack powered by Python 3.14 Durable Stateful Grader.';
+    this.templateOptions.description = 'AWS Warrior V2: native CDK stack powered by Cognito User Pools and Python 3.14 Durable Stateful Grader.';
+    const authConfigJs = [
+      '// Generated at deploy time by AWS CDK WarriorStack.',
+      'window.__AWS_WARRIOR_AUTH__ = {',
+      `  region: "${this.region}",`,
+      `  userPoolId: "${userPool.userPoolId}",`,
+      `  clientId: "${userPoolClient.userPoolClientId}",`,
+      `  domain: "${cognitoHostedBaseUrl}",`,
+      '};',
+      '',
+    ].join('\n');
     const upload = new deployment.BucketDeployment(this, 'WebsiteAssets', {
-      sources: [deployment.Source.asset(join(assetRoot, 'website'))],
+      sources: [
+        deployment.Source.asset(join(assetRoot, 'website')),
+        deployment.Source.data('src/auth-config.js', authConfigJs),
+      ],
       destinationBucket: website,
       distribution, distributionPaths: ['/*'],
       memoryLimit: 1024,
@@ -615,15 +745,12 @@ export class WarriorStack extends Stack {
     upload.node.addDependency(api.deploymentStage);
     const outputs = {
       WebApiEndpoint: `https://${api.restApiId}.execute-api.${this.region}.${this.urlSuffix}/`,
-      // Do not publish SecretHash in CloudFormation outputs.
-      KeygenApiEndpoint: `${keyApi.url}keygen`,
-      KeyTestApiEndpoint: `${api.url}keytest?email=`,
-      UsagePlanId: usage.usagePlanId,
-      UsagePlanName: `${this.stackName}-grader-usage-plan`,
+      CognitoUserPoolId: userPool.userPoolId,
+      CognitoClientId: userPoolClient.userPoolClientId,
+      CognitoDomain: cognitoHostedBaseUrl,
       TestResultBucket: reports.bucketName,
       PassedTestTable: tables.PassedTestTable.tableName,
       FailedTestTable: tables.FailedTestTable.tableName,
-      ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
       WebAppDomain: distribution.distributionDomainName,
       CloudFrontDistributionId: distribution.distributionId,
       WebAppS3BucketName: website.bucketName,
@@ -634,7 +761,14 @@ export class WarriorStack extends Stack {
     }
   }
 
-  private addVoice(resources: Record<string, Resource>, assetRoot: string, api: apigateway.RestApi): void {
+  private addVoice(
+    resources: Record<string, Resource>,
+    assetRoot: string,
+    api: apigateway.RestApi,
+    cognitoMethodAuth: apigateway.MethodOptions,
+    cognitoUserPoolId: string,
+    cognitoClientId: string,
+  ): void {
     const agent = new assets.Asset(this, 'VoiceAgentCode', { path: join(assetRoot, 'voice-agent') });
     const backend = new assets.Asset(this, 'VoiceBackendCode', { path: join(assetRoot, 'voice') });
     new CfnParameter(this, 'VoiceModelId', {
@@ -717,6 +851,7 @@ export class WarriorStack extends Stack {
       },
     });
     role.overrideLogicalId('VoicePracticeRole');
+    const voiceEnv = (config.Environment as { Variables: Record<string, unknown> })?.Variables ?? {};
     const fn = new CfnResource(this, 'VoicePracticeFunction', {
       type: 'AWS::Lambda::Function',
       properties: {
@@ -724,7 +859,14 @@ export class WarriorStack extends Stack {
         Code: { S3Bucket: backend.s3BucketName, S3Key: backend.s3ObjectKey },
         Role: role.getAtt('Arn'), Timeout: config.Timeout, MemorySize: config.MemorySize,
         ReservedConcurrentExecutions: config.ReservedConcurrentExecutions,
-        Environment: config.Environment, TracingConfig: { Mode: 'Active' },
+        Environment: {
+          Variables: {
+            ...voiceEnv,
+            COGNITO_USER_POOL_ID: cognitoUserPoolId,
+            COGNITO_CLIENT_ID: cognitoClientId,
+          },
+        },
+        TracingConfig: { Mode: 'Active' },
       },
     });
     fn.overrideLogicalId('VoicePracticeFunction');
@@ -756,10 +898,10 @@ export class WarriorStack extends Stack {
     const events = config.Events as FunctionDefinition['Events'];
     for (const event of Object.values(events ?? {})) {
       const route = event.Properties;
+      const requireCognito = route.Auth?.CognitoRequired ?? true;
       api.root.resourceForPath(route.Path).addMethod(route.Method.toUpperCase(),
-        new apigateway.LambdaIntegration(imported), {
-          apiKeyRequired: route.Auth?.ApiKeyRequired ?? true,
-        });
+        new apigateway.LambdaIntegration(imported),
+        requireCognito ? cognitoMethodAuth : { authorizationType: apigateway.AuthorizationType.NONE });
     }
     for (const [name, value] of Object.entries({
       VoicePracticeTableName: Fn.ref('VoicePracticeTable'),
@@ -776,7 +918,7 @@ export class WarriorStack extends Stack {
     tables: Record<string, dynamodb.ITable>,
     reports: s3.IBucket,
     api: apigateway.RestApi,
-    keyApi: apigateway.RestApi,
+    cognitoMethodAuth: apigateway.MethodOptions,
     functions: Record<string, lambda.Function>,
     deploySampleRules = true,
     enableFaultInjection = false,
@@ -784,6 +926,7 @@ export class WarriorStack extends Stack {
     sampleRulePackRoot?: string,
   ): {
     wsOrigin: origins.HttpOrigin;
+    wsFn: lambda.Function;
     gameSourceBucket: s3.Bucket;
     graderConfigTable: dynamodb.Table;
     taskStateTable: dynamodb.Table;
@@ -855,16 +998,23 @@ export class WarriorStack extends Stack {
     logicalId(throttleTable, 'WebSocketThrottleTable');
     tables.WebSocketThrottleTable = throttleTable;
 
-    const keyTestFn = functions.KeyTestFunction;
-    if (keyTestFn) {
-      keyTestFn.addEnvironment('GAME_SESSION_TABLE', throttleTable.tableName);
-      throttleTable.grantReadWriteData(keyTestFn);
-      api.root.resourceForPath('/game-session').addMethod(
-        'POST',
-        new apigateway.LambdaIntegration(keyTestFn),
-        { apiKeyRequired: true },
-      );
-    }
+    const authSessionFn = new lambda.Function(this, 'AuthSessionFunction', {
+      code: statefulCode,
+      handler: 'platform_api.app.auth_session_handler',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 512,
+      timeout: Duration.seconds(29),
+      tracing: lambda.Tracing.ACTIVE,
+      environment: {
+        GAME_SESSION_TABLE: throttleTable.tableName,
+      },
+    });
+    logicalId(authSessionFn, 'AuthSessionFunction');
+    throttleTable.grantReadWriteData(authSessionFn);
+    const authSessionIntegration = new apigateway.LambdaIntegration(authSessionFn);
+    api.root.resourceForPath('/auth/me').addMethod('GET', authSessionIntegration, cognitoMethodAuth);
+    api.root.resourceForPath('/game-session').addMethod('POST', authSessionIntegration, cognitoMethodAuth);
 
     const executionGuardTable = new dynamodb.Table(this, 'WebSocketExecutionGuardTable', {
       partitionKey: { name: 'scope_key', type: dynamodb.AttributeType.STRING },
@@ -924,7 +1074,6 @@ export class WarriorStack extends Stack {
       tracing: lambda.Tracing.ACTIVE,
       layers: [statefulLayer],
       environment: {
-        ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
         GraderConfigTable: graderConfigTable.tableName,
         WebSocketThrottleTable: throttleTable.tableName,
         WebSocketExecutionGuardTable: executionGuardTable.tableName,
@@ -945,27 +1094,17 @@ export class WarriorStack extends Stack {
       environment: {
         GraderConfigTable: graderConfigTable.tableName,
         GameSourceTable: gameSourceTable.tableName,
-        ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
-        SecretHash: Fn.ref('SecretHash'),
       },
     });
     logicalId(configFn, 'GraderConfigFunction');
-    graderConfigTable.grantReadWriteData(configFn);
+    graderConfigTable.grantReadData(configFn);
     gameSourceTable.grantReadData(configFn);
-    tables.ApiKeyLookupTable.grantReadData(configFn);
 
     api.root.resourceForPath('/grader-options').addMethod(
       'GET',
       new apigateway.LambdaIntegration(configFn),
-      { apiKeyRequired: true },
+      cognitoMethodAuth,
     );
-    const adminConfigResource = keyApi.root.resourceForPath('/admin/grader-config');
-    adminConfigResource.addMethod('GET', new apigateway.LambdaIntegration(configFn), {
-      apiKeyRequired: false,
-    });
-    adminConfigResource.addMethod('POST', new apigateway.LambdaIntegration(configFn), {
-      apiKeyRequired: false,
-    });
 
     const wsApi = new apigatewayv2.WebSocketApi(this, 'GameWebSocketApi', {
       apiName: `${this.stackName}-game-ws`,
@@ -991,7 +1130,6 @@ export class WarriorStack extends Stack {
     commandFn.addEnvironment('WS_MANAGEMENT_ENDPOINT', wsManagementEndpoint);
     wsFn.addEnvironment('WS_MANAGEMENT_ENDPOINT', wsManagementEndpoint);
 
-    tables.ApiKeyLookupTable.grantReadData(wsFn);
     graderConfigTable.grantReadData(wsFn);
     throttleTable.grantReadWriteData(wsFn);
     executionGuardTable.grantReadWriteData(wsFn);
@@ -1131,13 +1269,13 @@ export class WarriorStack extends Stack {
       GameSourceTableName: gameSourceTable.tableName,
       GraderConfigTableName: graderConfigTable.tableName,
       GraderOptionsEndpoint: `${api.url}grader-options`,
-      AdminGraderConfigEndpoint: `${keyApi.url}admin/grader-config`,
     })) {
       new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
     }
 
     return {
       wsOrigin: new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`),
+      wsFn,
       gameSourceBucket,
       graderConfigTable,
       taskStateTable,
@@ -1153,6 +1291,7 @@ export class WarriorStack extends Stack {
     statefulLayer: lambda.ILayerVersion,
     tables: Record<string, dynamodb.ITable>,
     api: apigateway.RestApi,
+    cognitoMethodAuth: apigateway.MethodOptions,
     props: WarriorStackProps,
   ): {
     roomTable: dynamodb.Table;
@@ -1338,7 +1477,6 @@ export class WarriorStack extends Stack {
       environment: {
         EXAM_MODE: 'false',
         MP_ENABLED: 'true',
-        ApiKeyLookupTable: tables.ApiKeyLookupTable.tableName,
         MP_ROOM_TABLE: mpRoomTable.tableName,
         MP_MICROVM_IMAGE_ARN: mpImage.attrImageArn,
         MP_MICROVM_IMAGE_VERSION: mpImage.attrLatestActiveImageVersion,
@@ -1362,7 +1500,6 @@ export class WarriorStack extends Stack {
     });
     logicalId(mpControlFn, 'MultiplayerControlFunction');
 
-    tables.ApiKeyLookupTable.grantReadData(mpControlFn);
     mpRoomTable.grantReadWriteData(mpControlFn);
     tables.WebSocketThrottleTable?.grantReadWriteData(mpControlFn);
     if (mpGuardrail) {
@@ -1403,8 +1540,8 @@ export class WarriorStack extends Stack {
     }));
 
     const mpIntegration = new apigateway.LambdaIntegration(mpControlFn);
-    api.root.resourceForPath('/mp/join').addMethod('POST', mpIntegration, { apiKeyRequired: true });
-    api.root.resourceForPath('/mp/status').addMethod('GET', mpIntegration, { apiKeyRequired: true });
+    api.root.resourceForPath('/mp/join').addMethod('POST', mpIntegration, cognitoMethodAuth);
+    api.root.resourceForPath('/mp/status').addMethod('GET', mpIntegration, cognitoMethodAuth);
 
     const shutdownCron = props.mpShutdownCron?.trim();
     if (shutdownCron) {
@@ -1450,9 +1587,9 @@ export class WarriorStack extends Stack {
     tables: Record<string, dynamodb.ITable>;
     reports: s3.IBucket;
     api: apigateway.RestApi;
-    usage: apigateway.UsagePlan;
     distribution: cloudfront.Distribution;
-    adminPasswordParam: CfnParameter;
+    userPool: cognito.UserPool;
+    userPoolClient: cognito.UserPoolClient;
     voiceEnabled: boolean;
     statefulResources: {
       gameSourceBucket: s3.Bucket;
@@ -1492,13 +1629,11 @@ export class WarriorStack extends Stack {
       tracing: lambda.Tracing.ACTIVE,
       layers: [cfg.statefulLayer],
       environment: {
-        ADMIN_PASSWORD: cfg.adminPasswordParam.valueAsString,
-        SECRET_HASH: Fn.ref('SecretHash'),
         STACK_NAME: this.stackName,
         REST_API_ID: cfg.api.restApiId,
-        USAGE_PLAN_ID: cfg.usage.usagePlanId,
+        COGNITO_USER_POOL_ID: cfg.userPool.userPoolId,
+        COGNITO_CLIENT_ID: cfg.userPoolClient.userPoolClientId,
         ADMIN_AUDIT_TABLE: auditTable.tableName,
-        API_KEY_LOOKUP_TABLE: cfg.tables.ApiKeyLookupTable.tableName,
         AWS_ACCOUNT_TABLE: cfg.tables.AwsAccountTable.tableName,
         PASSED_TEST_TABLE: cfg.tables.PassedTestTable.tableName,
         FAILED_TEST_TABLE: cfg.tables.FailedTestTable.tableName,
@@ -1526,7 +1661,6 @@ export class WarriorStack extends Stack {
     cfg.tables.AwsAccountTable.grantReadData(adminFn);
     cfg.reports.grantRead(adminFn);
     auditTable.grantReadWriteData(adminFn);
-    cfg.tables.ApiKeyLookupTable.grantReadWriteData(adminFn);
     cfg.tables.PassedTestTable.grantReadWriteData(adminFn);
     cfg.tables.FailedTestTable.grantReadWriteData(adminFn);
     statefulResources.taskStateTable.grantReadWriteData(adminFn);
@@ -1538,16 +1672,20 @@ export class WarriorStack extends Stack {
 
     adminFn.addToRolePolicy(new iam.PolicyStatement({
       actions: [
-        'apigateway:GET',
-        'apigateway:POST',
-        'apigateway:DELETE',
+        'cognito-idp:ListUsers',
+        'cognito-idp:ListUsersInGroup',
+        'cognito-idp:AdminGetUser',
+        'cognito-idp:AdminCreateUser',
+        'cognito-idp:AdminSetUserPassword',
+        'cognito-idp:AdminDisableUser',
+        'cognito-idp:AdminEnableUser',
+        'cognito-idp:AdminDeleteUser',
+        'cognito-idp:AdminUserGlobalSignOut',
+        'cognito-idp:AdminAddUserToGroup',
+        'cognito-idp:AdminRemoveUserFromGroup',
+        'cognito-idp:AdminListGroupsForUser',
       ],
-      resources: [
-        `arn:${this.partition}:apigateway:${this.region}::/apikeys`,
-        `arn:${this.partition}:apigateway:${this.region}::/apikeys/*`,
-        `arn:${this.partition}:apigateway:${this.region}::/usageplans/${cfg.usage.usagePlanId}/keys`,
-        `arn:${this.partition}:apigateway:${this.region}::/usageplans/${cfg.usage.usagePlanId}/keys/*`,
-      ],
+      resources: [cfg.userPool.userPoolArn],
     }));
 
     if (cfg.voiceEnabled) {
@@ -1600,12 +1738,41 @@ export class WarriorStack extends Stack {
         throttlingRateLimit: 20,
         throttlingBurstLimit: 40,
       },
+      defaultCorsPreflightOptions: {
+        allowOrigins: apigateway.Cors.ALL_ORIGINS,
+        allowHeaders: [...apigateway.Cors.DEFAULT_HEADERS, 'Authorization'],
+        allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+        maxAge: Duration.minutes(10),
+      },
     });
     logicalId(adminApi, 'TeacherAdminApi');
+    for (const [name, type] of Object.entries({
+      Default4xx: apigateway.ResponseType.DEFAULT_4XX,
+      Default5xx: apigateway.ResponseType.DEFAULT_5XX,
+      Unauthorized: apigateway.ResponseType.UNAUTHORIZED,
+      AccessDenied: apigateway.ResponseType.ACCESS_DENIED,
+    })) {
+      adminApi.addGatewayResponse(name, {
+        type,
+        responseHeaders: {
+          'Access-Control-Allow-Origin': "'*'",
+          'Access-Control-Allow-Headers': "'Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token'",
+          'Access-Control-Allow-Methods': "'GET,POST,PUT,DELETE,OPTIONS'",
+        },
+      });
+    }
+    const adminAuthorizer = new apigateway.CognitoUserPoolsAuthorizer(this, 'AdminCognitoAuthorizer', {
+      cognitoUserPools: [cfg.userPool],
+      identitySource: 'method.request.header.Authorization',
+    });
+    const adminMethodAuth: apigateway.MethodOptions = {
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+      authorizer: adminAuthorizer,
+    };
 
     const adminIntegration = new apigateway.LambdaIntegration(adminFn);
-    adminApi.root.addMethod('ANY', adminIntegration, { apiKeyRequired: false });
-    adminApi.root.addResource('{proxy+}').addMethod('ANY', adminIntegration, { apiKeyRequired: false });
+    adminApi.root.addMethod('ANY', adminIntegration, adminMethodAuth);
+    adminApi.root.addResource('{proxy+}').addMethod('ANY', adminIntegration, adminMethodAuth);
 
     cfg.distribution.addBehavior(
       'Admin/*',

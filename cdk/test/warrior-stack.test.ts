@@ -7,7 +7,13 @@ import { test } from 'node:test';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { WARRIOR_RESOURCES } from '../lib/warrior-resources';
-import { WarriorStack, WarriorStackProps, validateRulePackMetadata, validateRulePackZip } from '../lib/warrior-stack';
+import {
+  WarriorStack,
+  WarriorStackProps,
+  buildCognitoDomainPrefix,
+  validateRulePackMetadata,
+  validateRulePackZip,
+} from '../lib/warrior-stack';
 
 function writeStoredZip(zipPath: string, entries: Record<string, string>): void {
   const localParts: Buffer[] = [];
@@ -175,18 +181,39 @@ function synth(
   }
 }
 
-test('deploys native Python backend and website together without SAM, .NET, or endpoint parameters', () => {
+test('deploys native Python backend, Cognito auth, and website without legacy API-key/SAM/.NET artifacts', () => {
   const template = synth(false, false);
   const json = template.toJSON();
+  const fullJson = JSON.stringify(json);
   assert.equal(json.Transform, undefined);
-  assert.equal(json.Parameters.SecretHash.NoEcho, true);
-  assert.equal(json.Parameters.SecretHash.Default, undefined);
-  assert.equal(json.Parameters.WebApiEndpoint, undefined);
-  assert.ok(!JSON.stringify(json).includes('dotnet8'));
+  assert.equal(json.Parameters?.SecretHash, undefined);
+  assert.equal(json.Parameters?.AdminPassword, undefined);
+  assert.equal(json.Parameters?.WebApiEndpoint, undefined);
+  assert.ok(!fullJson.includes('dotnet8'));
+
+  // Complete removal of legacy API-key / UsagePlan / SecretHash / AdminPassword / grader-config admin artifacts.
+  for (const forbidden of [
+    'SecretHash',
+    'SECRET_HASH',
+    'AdminPassword',
+    'ADMIN_PASSWORD',
+    'APIUsagePlan',
+    'KeyGenApiGatewayApi',
+    'KeyGenFunction',
+    'KeyTestFunction',
+    'ApiKeyLookupTable',
+    '/admin/grader-config',
+    'AdminGraderConfigEndpoint',
+  ]) {
+    assert.ok(!fullJson.includes(forbidden), `Legacy artifact '${forbidden}' must be completely removed`);
+  }
+  template.resourceCountIs('AWS::ApiGateway::UsagePlan', 0);
+  template.resourceCountIs('AWS::ApiGateway::UsagePlanKey', 0);
+  template.resourceCountIs('AWS::ApiGateway::ApiKey', 0);
   template.resourceCountIs('AWS::StepFunctions::StateMachine', 0);
   template.resourceCountIs('AWS::Scheduler::Schedule', 0);
   template.resourceCountIs('AWS::ApiGateway::Account', 0);
-  template.resourceCountIs('AWS::DynamoDB::Table', 11);
+  template.resourceCountIs('AWS::DynamoDB::Table', 10);
   template.hasResourceProperties('Custom::CDKBucketDeployment', {
     DestinationBucketName: { Ref: 'WebAppS3Bucket' },
     DistributionId: { Ref: 'CloudFrontDistribution' },
@@ -196,31 +223,201 @@ test('deploys native Python backend and website together without SAM, .NET, or e
     PathPattern: string;
   }[];
   assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws', 'Admin/*']);
-  assert.ok(!JSON.stringify(json.Outputs).includes('SecretHash'));
-  assert.ok(!JSON.stringify(json.Outputs).includes('AdminPassword'));
 });
 
-test('retains the route contracts, API-key requirements and function environment', () => {
-  const template = synth(true, false);
-  const methods = Object.values(template.findResources('AWS::ApiGateway::Method')) as {
-    Properties: { HttpMethod: string; ApiKeyRequired?: boolean; RestApiId: unknown;
-      ResourceId: { Ref?: string }; Integration: unknown };
-  }[];
+test('provisions admin-only Cognito User Pool, Managed Login v2, Passkeys, groups, and AuthSessionFunction', () => {
+  const template = synth(false, false, true, false, {
+    cognitoDomainPrefix: 'warrior-test-portal',
+  });
   const json = template.toJSON();
-  const routePath = (resourceId: { Ref?: string }): string => {
-    if (!resourceId.Ref) return '';
+
+  // User Pool: admin-provisioned only (no public self-signup, no outbound recovery emails, Passkeys enabled)
+  assert.ok(json.Resources.WarriorUserPool, 'Missing WarriorUserPool');
+  template.hasResourceProperties('AWS::Cognito::UserPool', {
+    UserPoolName: 'TestWarrior-users',
+    UserPoolTier: 'ESSENTIALS',
+    AdminCreateUserConfig: {
+      AllowAdminCreateUserOnly: true,
+    },
+    AccountRecoverySetting: {
+      RecoveryMechanisms: [{ Name: 'admin_only', Priority: 1 }],
+    },
+    UsernameAttributes: ['email'],
+    WebAuthnUserVerification: 'preferred',
+    Policies: {
+      PasswordPolicy: {
+        TemporaryPasswordValidityDays: 90,
+      },
+      SignInPolicy: {
+        AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN'],
+      },
+    },
+  });
+  assert.equal(json.Resources.WarriorUserPool.DeletionPolicy, 'Retain');
+  assert.equal(json.Resources.WarriorUserPool.Properties.LambdaConfig, undefined);
+
+  // No self-signup triggers or AuthWhitelistTable
+  assert.equal(json.Resources.AuthWhitelistTable, undefined);
+  assert.equal(json.Resources.CognitoPreSignUpFunction, undefined);
+  assert.equal(json.Resources.CognitoPostConfirmationFunction, undefined);
+
+  assert.ok(json.Resources.CognitoTeachersGroup, 'Missing CognitoTeachersGroup');
+  template.hasResourceProperties('AWS::Cognito::UserPoolGroup', {
+    UserPoolId: { Ref: 'WarriorUserPool' },
+    GroupName: 'teachers',
+    Precedence: 1,
+  });
+  assert.ok(json.Resources.CognitoStudentsGroup, 'Missing CognitoStudentsGroup');
+  template.hasResourceProperties('AWS::Cognito::UserPoolGroup', {
+    UserPoolId: { Ref: 'WarriorUserPool' },
+    GroupName: 'students',
+    Precedence: 10,
+  });
+
+  // CognitoDomain (Managed Login v2)
+  const domainEntries = Object.entries(template.findResources('AWS::Cognito::UserPoolDomain'));
+  assert.equal(domainEntries.length, 1);
+  assert.ok(domainEntries[0][0].includes('CognitoDomain'), 'Expected CognitoDomain logical ID');
+  template.hasResourceProperties('AWS::Cognito::UserPoolDomain', {
+    Domain: 'warrior-test-portal',
+    UserPoolId: { Ref: 'WarriorUserPool' },
+    ManagedLoginVersion: 2,
+  });
+
+  // WarriorWebClient (SPA public client + Passkeys ALLOW_USER_AUTH + RefreshTokenRotation without ALLOW_REFRESH_TOKEN_AUTH)
+  assert.ok(json.Resources.WarriorWebClient, 'Missing WarriorWebClient');
+  template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
+    UserPoolId: { Ref: 'WarriorUserPool' },
+    GenerateSecret: false,
+    EnableTokenRevocation: true,
+    PreventUserExistenceErrors: 'ENABLED',
+    ExplicitAuthFlows: ['ALLOW_USER_AUTH', 'ALLOW_USER_SRP_AUTH'],
+    RefreshTokenRotation: {
+      Feature: 'ENABLED',
+      RetryGracePeriodSeconds: 10,
+    },
+  });
+
+  // WarriorManagedLoginBranding
+  assert.ok(json.Resources.WarriorManagedLoginBranding, 'Missing WarriorManagedLoginBranding');
+  template.hasResourceProperties('AWS::Cognito::ManagedLoginBranding', {
+    UserPoolId: { Ref: 'WarriorUserPool' },
+    ClientId: { Ref: 'WarriorWebClient' },
+    UseCognitoProvidedValues: true,
+  });
+
+  // AuthSessionFunction (/auth/me, /game-session)
+  const authSessionFn = json.Resources.AuthSessionFunction;
+  assert.ok(authSessionFn, 'Missing AuthSessionFunction');
+  assert.equal(authSessionFn.Properties.Handler, 'platform_api.app.auth_session_handler');
+  assert.equal(authSessionFn.Properties.Runtime, 'python3.14');
+  assert.deepEqual(authSessionFn.Properties.Environment.Variables, {
+    GAME_SESSION_TABLE: { Ref: 'WebSocketThrottleTable' },
+  });
+
+  // Outputs
+  for (const outName of ['CognitoUserPoolId', 'CognitoClientId', 'CognitoDomain']) {
+    assert.ok(json.Outputs?.[outName], `Missing output ${outName}`);
+  }
+  assert.equal(json.Outputs?.AuthWhitelistTableName, undefined);
+});
+
+test('buildCognitoDomainPrefix strips reserved Cognito words and rejects invalid overrides', () => {
+  for (const stackName of [
+    'The-Legend-of-AWS-Warrior',
+    'AmazonCognitoAwsStack',
+    'aws-amazon-cognito',
+    'AWS_Warrior_2026',
+  ]) {
+    const prefix = buildCognitoDomainPrefix(stackName, '111111111111');
+    assert.match(prefix, /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
+    assert.ok(prefix.endsWith('-111111111111'), `Expected account suffix in ${prefix}`);
+    for (const reserved of ['aws', 'amazon', 'cognito']) {
+      assert.ok(!prefix.includes(reserved), `Prefix '${prefix}' must not contain reserved word '${reserved}'`);
+    }
+  }
+  assert.equal(
+    buildCognitoDomainPrefix('The-Legend-of-AWS-Warrior', '111111111111'),
+    buildCognitoDomainPrefix('the-legend-of-aws-warrior', '111111111111'),
+  );
+  assert.equal(
+    buildCognitoDomainPrefix('AnyStack', '111111111111', '  My-Course-Portal-2026  '),
+    'my-course-portal-2026',
+  );
+
+  for (const badOverride of [
+    'aws-warrior',
+    'MyAmazonPortal',
+    'warrior-cognito-auth',
+    'invalid_underscore',
+    'has.dot',
+    '-leading-hyphen',
+    'trailing-hyphen-',
+    'a'.repeat(64),
+  ]) {
+    assert.throws(
+      () => buildCognitoDomainPrefix('WarriorStack', '111111111111', badOverride),
+      /Invalid cognitoDomainPrefix/,
+      `Expected override '${badOverride}' to be rejected`,
+    );
+  }
+});
+
+test('attaches Cognito User Pools authorizers to authenticated routes and preserves function environments', () => {
+  const template = synth(true, false);
+  const json = template.toJSON();
+
+  const authorizers = Object.entries(template.findResources('AWS::ApiGateway::Authorizer')) as [string, {
+    Properties: {
+      Type: string;
+      IdentitySource: string;
+      RestApiId: { Ref?: string };
+      ProviderARNs: unknown[];
+    };
+  }][];
+  const apiAuth = authorizers.find(([id]) => id.startsWith('ApiCognitoAuthorizer'));
+  const adminAuth = authorizers.find(([id]) => id.startsWith('AdminCognitoAuthorizer'));
+  assert.ok(apiAuth, 'Missing ApiCognitoAuthorizer');
+  assert.ok(adminAuth, 'Missing AdminCognitoAuthorizer');
+  for (const [authId, authRes] of [apiAuth, adminAuth]) {
+    assert.equal(authRes.Properties.Type, 'COGNITO_USER_POOLS', `${authId} must be COGNITO_USER_POOLS`);
+    assert.equal(authRes.Properties.IdentitySource, 'method.request.header.Authorization');
+    assert.deepEqual(authRes.Properties.ProviderARNs, [{ 'Fn::GetAtt': ['WarriorUserPool', 'Arn'] }]);
+  }
+  assert.equal(apiAuth[1].Properties.RestApiId?.Ref, 'ApiGatewayApi');
+  assert.equal(adminAuth[1].Properties.RestApiId?.Ref, 'TeacherAdminApi');
+
+  const methods = Object.values(template.findResources('AWS::ApiGateway::Method')) as {
+    Properties: {
+      HttpMethod: string;
+      AuthorizationType?: string;
+      AuthorizerId?: { Ref?: string };
+      ApiKeyRequired?: boolean;
+      RestApiId: { Ref?: string };
+      ResourceId: { Ref?: string };
+      Integration: unknown;
+    };
+  }[];
+  const routePath = (resourceId?: { Ref?: string }): string => {
+    if (!resourceId?.Ref || !json.Resources[resourceId.Ref]) return '';
     const resource = json.Resources[resourceId.Ref].Properties;
     return `${routePath(resource.ParentId)}/${resource.PathPart}`;
   };
+
   for (const [id, resource] of Object.entries(WARRIOR_RESOURCES) as [string, {
     Type: string; Condition?: string; Properties: {
       Handler: string; Environment: unknown; Events?: Record<string, {
-        Properties: { Path: string; Method: string; RestApiId: { Ref: string }; Auth?: { ApiKeyRequired: boolean } };
+        Properties: {
+          Path: string;
+          Method: string;
+          RestApiId: { Ref: string };
+          Auth?: { CognitoRequired?: boolean };
+        };
       }>;
     };
   }][]) {
     if (resource.Type !== 'AWS::Serverless::Function' || resource.Condition) continue;
-    const fn = template.toJSON().Resources[id];
+    const fn = json.Resources[id];
     assert.equal(fn.Properties.Runtime, 'python3.14');
     assert.equal(fn.Properties.Handler, resource.Properties.Handler);
     if (id === 'ResetMarksFunction') {
@@ -229,26 +426,58 @@ test('retains the route contracts, API-key requirements and function environment
       assert.ok(fn.Properties.Environment.Variables.TEST_RESULT_BUCKET);
       const { TEST_RESULT_BUCKET: _ignored, ...restVars } = fn.Properties.Environment.Variables;
       assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
-    } else if (id === 'KeyTestFunction') {
-      assert.ok(fn.Properties.Environment.Variables.GAME_SESSION_TABLE);
-      const { GAME_SESSION_TABLE: _ignored, ...restVars } = fn.Properties.Environment.Variables;
-      assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
     } else {
       assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
     }
     for (const event of Object.values(resource.Properties.Events ?? {})) {
       if (event.Properties.Method.toUpperCase() === 'OPTIONS') continue;
-      const expectedKey = event.Properties.Auth?.ApiKeyRequired ??
-        event.Properties.RestApiId.Ref === 'ApiGatewayApi';
+      const requireCognito = event.Properties.Auth?.CognitoRequired ?? true;
       assert.ok(methods.some(method =>
         method.Properties.HttpMethod === event.Properties.Method.toUpperCase() &&
         routePath(method.Properties.ResourceId) === event.Properties.Path &&
-        JSON.stringify(method.Properties.RestApiId) === JSON.stringify(event.Properties.RestApiId) &&
-        method.Properties.ApiKeyRequired === expectedKey &&
+        method.Properties.RestApiId?.Ref === event.Properties.RestApiId.Ref &&
+        method.Properties.AuthorizationType === (requireCognito ? 'COGNITO_USER_POOLS' : 'NONE') &&
+        (requireCognito ? method.Properties.AuthorizerId?.Ref === apiAuth[0] : method.Properties.AuthorizerId === undefined) &&
+        method.Properties.ApiKeyRequired !== true &&
         JSON.stringify(method.Properties.Integration).includes(id)));
     }
   }
-    for (const table of Object.values(template.findResources('AWS::DynamoDB::Table')) as {
+
+  // Verify AuthSessionFunction (/auth/me, /game-session) and GraderConfigFunction (/grader-options) use ApiCognitoAuthorizer.
+  for (const [httpMethod, path, fnId] of [
+    ['GET', '/auth/me', 'AuthSessionFunction'],
+    ['POST', '/game-session', 'AuthSessionFunction'],
+    ['GET', '/grader-options', 'GraderConfigFunction'],
+  ]) {
+    assert.ok(
+      methods.some(m =>
+        m.Properties.RestApiId?.Ref === 'ApiGatewayApi' &&
+        m.Properties.HttpMethod === httpMethod &&
+        routePath(m.Properties.ResourceId) === path &&
+        m.Properties.AuthorizationType === 'COGNITO_USER_POOLS' &&
+        m.Properties.AuthorizerId?.Ref === apiAuth[0] &&
+        JSON.stringify(m.Properties.Integration).includes(fnId)),
+      `Expected ${httpMethod} ${path} -> ${fnId} protected by ApiCognitoAuthorizer`,
+    );
+  }
+
+  // Every OPTIONS method stays NONE; every non-OPTIONS method on ApiGatewayApi (voice=false) and TeacherAdminApi uses Cognito.
+  for (const method of methods) {
+    assert.notEqual(method.Properties.ApiKeyRequired, true, 'No API Gateway method may require legacy API keys');
+    if (method.Properties.HttpMethod === 'OPTIONS') {
+      assert.equal(method.Properties.AuthorizationType, 'NONE');
+      continue;
+    }
+    if (method.Properties.RestApiId?.Ref === 'ApiGatewayApi') {
+      assert.equal(method.Properties.AuthorizationType, 'COGNITO_USER_POOLS');
+      assert.equal(method.Properties.AuthorizerId?.Ref, apiAuth[0]);
+    } else if (method.Properties.RestApiId?.Ref === 'TeacherAdminApi') {
+      assert.equal(method.Properties.AuthorizationType, 'COGNITO_USER_POOLS');
+      assert.equal(method.Properties.AuthorizerId?.Ref, adminAuth[0]);
+    }
+  }
+
+  for (const table of Object.values(template.findResources('AWS::DynamoDB::Table')) as {
     DeletionPolicy: string; UpdateReplacePolicy: string; Properties?: { TimeToLiveSpecification?: unknown };
   }[]) {
     if (table.Properties?.TimeToLiveSpecification) continue;
@@ -274,12 +503,44 @@ test('voice deployment uses CDK assets and preserves encryption, async failures 
     assert.equal(json.Resources[name].Properties.KmsKeyId, undefined);
   }
   assert.ok(!JSON.stringify(json).includes('kms:'));
-  const methods = Object.values(template.findResources('AWS::ApiGateway::Method')) as {
-    Properties: { HttpMethod: string; ApiKeyRequired: boolean; Integration?: { Uri?: unknown } };
-  }[];
-  assert.equal(methods.filter(method => method.Properties.ApiKeyRequired === false &&
+  const apiAuthEntry = Object.entries(template.findResources('AWS::ApiGateway::Authorizer'))
+    .find(([id]) => id.startsWith('ApiCognitoAuthorizer'));
+  assert.ok(apiAuthEntry, 'Missing ApiCognitoAuthorizer');
+  const routePath = (resourceId?: { Ref?: string }): string => {
+    if (!resourceId?.Ref || !json.Resources[resourceId.Ref]) return '';
+    const resource = json.Resources[resourceId.Ref].Properties;
+    return `${routePath(resource.ParentId)}/${resource.PathPart}`;
+  };
+  const voiceMethods = (Object.values(template.findResources('AWS::ApiGateway::Method')) as {
+    Properties: {
+      HttpMethod: string;
+      AuthorizationType?: string;
+      AuthorizerId?: { Ref?: string };
+      ResourceId?: { Ref?: string };
+      Integration?: { Uri?: unknown };
+    };
+  }[]).filter(method =>
     method.Properties.HttpMethod !== 'OPTIONS' &&
-    JSON.stringify(method.Properties.Integration).includes('VoicePracticeFunction')).length, 2);
+    JSON.stringify(method.Properties.Integration).includes('VoicePracticeFunction'));
+  const mobileMethods = voiceMethods.filter(m => routePath(m.Properties.ResourceId) === '/voice/mobile/{action}');
+  assert.deepEqual(
+    mobileMethods.map(m => `${m.Properties.HttpMethod}:${m.Properties.AuthorizationType}`).sort(),
+    ['GET:NONE', 'POST:NONE'],
+  );
+  const desktopMethods = voiceMethods.filter(m => routePath(m.Properties.ResourceId) !== '/voice/mobile/{action}');
+  assert.equal(desktopMethods.length, 8);
+  for (const m of desktopMethods) {
+    assert.equal(m.Properties.AuthorizationType, 'COGNITO_USER_POOLS');
+    assert.equal(m.Properties.AuthorizerId?.Ref, apiAuthEntry[0]);
+  }
+  assert.deepEqual(
+    json.Resources.VoicePracticeFunction.Properties.Environment.Variables.COGNITO_USER_POOL_ID,
+    { Ref: 'WarriorUserPool' },
+  );
+  assert.deepEqual(
+    json.Resources.VoicePracticeFunction.Properties.Environment.Variables.COGNITO_CLIENT_ID,
+    { Ref: 'WarriorWebClient' },
+  );
   assert.ok(!JSON.stringify(json).includes('voice-agent-not-configured'));
   template.hasResourceProperties('AWS::IAM::Policy', {
     PolicyName: 'VoicePracticeSelfInvoke',
@@ -326,7 +587,7 @@ test('rejects assets built for a different deployment mode', () => {
 test('deploys Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws route', () => {
   const template = synth(false, false, true);
   const json = template.toJSON();
-  template.resourceCountIs('AWS::DynamoDB::Table', 11);
+  template.resourceCountIs('AWS::DynamoDB::Table', 10);
   template.resourceCountIs('AWS::ApiGatewayV2::Api', 1);
   template.hasResourceProperties('AWS::ApiGatewayV2::Api', {
     ProtocolType: 'WEBSOCKET',
@@ -368,7 +629,15 @@ test('deploys Python stateful WebSocket grader, DynamoDB tables, and CloudFront 
   assert.ok(json.Outputs.GameSourceBucketName);
   assert.ok(json.Outputs.GraderConfigTableName);
   assert.ok(json.Outputs.GraderOptionsEndpoint);
-  assert.ok(json.Outputs.AdminGraderConfigEndpoint);
+  assert.equal(json.Outputs.AdminGraderConfigEndpoint, undefined);
+  assert.deepEqual(
+    json.Resources.StatefulGameWebSocketHandlerFunction.Properties.Environment.Variables.COGNITO_USER_POOL_ID,
+    { Ref: 'WarriorUserPool' },
+  );
+  assert.deepEqual(
+    json.Resources.StatefulGameWebSocketHandlerFunction.Properties.Environment.Variables.COGNITO_CLIENT_ID,
+    { Ref: 'WarriorWebClient' },
+  );
   template.hasResourceProperties('Custom::CDKBucketDeployment', {
     DestinationBucketName: { Ref: 'GameSourceBucket' },
     DestinationBucketKeyPrefix: 'sources',
@@ -512,18 +781,19 @@ test('validateRulePackMetadata and WarriorStack enforce mandatory metadata.json 
   }
 });
 
-test('enforces least-privilege IAM, scoped SecretHash, POST /awsaccount, API throttling, CloudFront headers, and report expiry', () => {
+test('enforces least-privilege IAM, Cognito auth on /awsaccount, API throttling, CloudFront headers, and report expiry', () => {
   const template = synth(false, false, true);
   const json = template.toJSON();
 
-  // 1. SecretHash env var is ONLY on KeyGenFunction and GraderConfigFunction
-  for (const fnId of ['KeyTestFunction', 'AwsAccountFunction', 'GetPassedTestFunction', 'GetTheLastFailedTestFunction']) {
-    const vars = json.Resources[fnId].Properties.Environment?.Variables ?? {};
+  // 1. No legacy SecretHash / AdminPassword env vars on any Lambda function
+  for (const [fnId, fnRes] of Object.entries(template.findResources('AWS::Lambda::Function')) as [string, {
+    Properties: { Environment?: { Variables?: Record<string, unknown> } };
+  }][]) {
+    const vars = fnRes.Properties.Environment?.Variables ?? {};
     assert.equal(vars.SECRET_HASH, undefined, `${fnId} must not receive SECRET_HASH`);
     assert.equal(vars.SecretHash, undefined, `${fnId} must not receive SecretHash`);
+    assert.equal(vars.ADMIN_PASSWORD, undefined, `${fnId} must not receive ADMIN_PASSWORD`);
   }
-  assert.ok(json.Resources.KeyGenFunction.Properties.Environment.Variables.SECRET_HASH);
-  assert.ok(json.Resources.GraderConfigFunction.Properties.Environment.Variables.SecretHash);
 
   // 2. Read-only marks Lambdas must NOT access AwsAccountTable or have write actions on Passed/Failed tables
   for (const fnId of ['GetPassedTestFunction', 'GetTheLastFailedTestFunction']) {
@@ -537,18 +807,30 @@ test('enforces least-privilege IAM, scoped SecretHash, POST /awsaccount, API thr
     assert.ok(!policyText.includes('dynamodb:DeleteItem'), `${fnId} IAM policy must not grant dynamodb:DeleteItem`);
   }
 
-  // 3. Zero account-wide usageplans/* wildcards or hardcoded arn:aws:apigateway:
-  const allPoliciesText = JSON.stringify(template.findResources('AWS::IAM::Policy'));
-  assert.ok(!allPoliciesText.includes('/usageplans/*/keys'), 'IAM policies must scope usage plan keys to ${APIUsagePlan}');
+  // 3. Zero legacy API Gateway key/usage-plan IAM policies or hardcoded arn:aws:apigateway:
+  const allPoliciesText = JSON.stringify({
+    ...template.findResources('AWS::IAM::Policy'),
+    ...template.findResources('AWS::IAM::ManagedPolicy'),
+  });
+  assert.ok(!allPoliciesText.includes('/usageplans/'), 'IAM policies must not reference removed API Gateway usage plans');
+  assert.ok(!allPoliciesText.includes('/apikeys'), 'IAM policies must not reference removed API Gateway apikeys');
   assert.ok(!allPoliciesText.includes('arn:aws:apigateway:'), 'API Gateway ARNs must use ${AWS::Partition}');
-  assert.ok(allPoliciesText.includes('/usageplans/${APIUsagePlan}/keys'), 'KeyGenFunction must scope to ${APIUsagePlan}');
 
-  // 4. POST /awsaccount and GET /awsaccount both exist with ApiKeyRequired=true; POST /keygen exists on KeyGenApiGatewayApi
+  // 4. POST /awsaccount and GET /awsaccount both exist with Cognito authorizer; no /keygen or /admin/grader-config routes exist
+  const apiAuthEntry = Object.entries(template.findResources('AWS::ApiGateway::Authorizer'))
+    .find(([id]) => id.startsWith('ApiCognitoAuthorizer'));
+  assert.ok(apiAuthEntry, 'Missing ApiCognitoAuthorizer');
   const methods = Object.values(template.findResources('AWS::ApiGateway::Method')) as {
-    Properties: { HttpMethod: string; ApiKeyRequired?: boolean; RestApiId: { Ref?: string }; ResourceId: { Ref?: string } };
+    Properties: {
+      HttpMethod: string;
+      AuthorizationType?: string;
+      AuthorizerId?: { Ref?: string };
+      RestApiId: { Ref?: string };
+      ResourceId: { Ref?: string };
+    };
   }[];
   const routePath = (resourceId?: { Ref?: string }): string => {
-    if (!resourceId?.Ref) return '';
+    if (!resourceId?.Ref || !json.Resources[resourceId.Ref]) return '';
     const resource = json.Resources[resourceId.Ref].Properties;
     return `${routePath(resource.ParentId)}/${resource.PathPart}`;
   };
@@ -558,19 +840,15 @@ test('enforces least-privilege IAM, scoped SecretHash, POST /awsaccount, API thr
         m.Properties.RestApiId?.Ref === 'ApiGatewayApi' &&
         routePath(m.Properties.ResourceId) === '/awsaccount' &&
         m.Properties.HttpMethod === httpMethod &&
-        m.Properties.ApiKeyRequired === true),
-      `Expected ${httpMethod} /awsaccount with ApiKeyRequired=true`,
-    );
-    assert.ok(
-      methods.some(m =>
-        m.Properties.RestApiId?.Ref === 'KeyGenApiGatewayApi' &&
-        routePath(m.Properties.ResourceId) === '/keygen' &&
-        m.Properties.HttpMethod === httpMethod),
-      `Expected ${httpMethod} /keygen on KeyGenApiGatewayApi`,
+        m.Properties.AuthorizationType === 'COGNITO_USER_POOLS' &&
+        m.Properties.AuthorizerId?.Ref === apiAuthEntry[0]),
+      `Expected ${httpMethod} /awsaccount protected by ApiCognitoAuthorizer`,
     );
   }
+  assert.ok(!methods.some(m => routePath(m.Properties.ResourceId) === '/keygen'), '/keygen route must be removed');
+  assert.ok(!methods.some(m => routePath(m.Properties.ResourceId) === '/admin/grader-config'), '/admin/grader-config route must be removed');
 
-  // 5. Stage throttling configured on ApiGatewayApi, KeyGenApiGatewayApi, and GameWebSocketStage
+  // 5. Stage throttling configured on ApiGatewayApi, TeacherAdminApi, and GameWebSocketStage
   template.hasResourceProperties('AWS::ApiGateway::Stage', {
     RestApiId: { Ref: 'ApiGatewayApi' },
     StageName: 'Prod',
@@ -582,13 +860,13 @@ test('enforces least-privilege IAM, scoped SecretHash, POST /awsaccount, API thr
     }],
   });
   template.hasResourceProperties('AWS::ApiGateway::Stage', {
-    RestApiId: { Ref: 'KeyGenApiGatewayApi' },
-    StageName: 'Prod',
+    RestApiId: { Ref: 'TeacherAdminApi' },
+    StageName: 'Admin',
     MethodSettings: [{
       HttpMethod: '*',
       ResourcePath: '/*',
-      ThrottlingRateLimit: 5,
-      ThrottlingBurstLimit: 10,
+      ThrottlingRateLimit: 20,
+      ThrottlingBurstLimit: 40,
     }],
   });
   template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
@@ -691,7 +969,7 @@ test('detaches StatefulGraderLayer from lightweight platform REST Lambdas and bu
     'GetTheLastFailedTestFunction',
     'GraderConfigFunction',
     'AwsAccountFunction',
-    'KeyTestFunction',
+    'AuthSessionFunction',
     'ResetMarksFunction',
   ];
   for (const id of lightweightIds) {
@@ -701,7 +979,7 @@ test('detaches StatefulGraderLayer from lightweight platform REST Lambdas and bu
     assert.equal(fn.Properties.Layers, undefined, `${id} must not mount heavy StatefulGraderLayer`);
   }
 
-  for (const id of ['KeyGenFunction', 'StatefulGameWebSocketHandlerFunction', 'StatefulGameCommandFunction']) {
+  for (const id of ['TeacherAdminFunction', 'StatefulGameWebSocketHandlerFunction', 'StatefulGameCommandFunction']) {
     const fn = json.Resources[id];
     assert.ok(fn, `Missing resource ${id}`);
     assert.ok(Array.isArray(fn.Properties.Layers) && fn.Properties.Layers.length >= 1, `${id} must retain StatefulGraderLayer`);
@@ -752,7 +1030,7 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
     { Ref: 'WebSocketThrottleTable' },
   );
   assert.deepEqual(
-    json.Resources.KeyTestFunction.Properties.Environment?.Variables?.GAME_SESSION_TABLE,
+    json.Resources.AuthSessionFunction.Properties.Environment?.Variables?.GAME_SESSION_TABLE,
     { Ref: 'WebSocketThrottleTable' },
   );
   template.resourceCountIs('AWS::Events::Rule', 0);
@@ -764,25 +1042,41 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
     ],
   });
 
-  // Verify API Gateway /mp/join (POST), /mp/status (GET), and /game-session (POST) with apiKeyRequired.
+  // Verify API Gateway /mp/join (POST), /mp/status (GET), and /game-session (POST) use ApiCognitoAuthorizer.
+  const apiAuthEntry = Object.entries(template.findResources('AWS::ApiGateway::Authorizer'))
+    .find(([id]) => id.startsWith('ApiCognitoAuthorizer'));
+  assert.ok(apiAuthEntry, 'Missing ApiCognitoAuthorizer');
   const routePath = (resourceId: { Ref?: string }): string => {
     if (!resourceId?.Ref || !json.Resources[resourceId.Ref]) return '';
     const res = json.Resources[resourceId.Ref].Properties;
     return `${routePath(res.ParentId)}/${res.PathPart}`;
   };
   const mpMethods = Object.values(template.findResources('AWS::ApiGateway::Method'))
-    .map(m => m.Properties as { HttpMethod: string; ApiKeyRequired?: boolean; ResourceId: { Ref?: string } })
+    .map(m => m.Properties as {
+      HttpMethod: string;
+      AuthorizationType?: string;
+      AuthorizerId?: { Ref?: string };
+      ResourceId: { Ref?: string };
+    })
     .filter(m => routePath(m.ResourceId).startsWith('/mp/') && m.HttpMethod !== 'OPTIONS');
   assert.deepEqual(
-    mpMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${Boolean(m.ApiKeyRequired)}`).sort(),
-    ['GET:/mp/status:true', 'POST:/mp/join:true'],
+    mpMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${m.AuthorizationType}:${m.AuthorizerId?.Ref}`).sort(),
+    [
+      `GET:/mp/status:COGNITO_USER_POOLS:${apiAuthEntry[0]}`,
+      `POST:/mp/join:COGNITO_USER_POOLS:${apiAuthEntry[0]}`,
+    ],
   );
   const gameSessionMethods = Object.values(template.findResources('AWS::ApiGateway::Method'))
-    .map(m => m.Properties as { HttpMethod: string; ApiKeyRequired?: boolean; ResourceId: { Ref?: string } })
+    .map(m => m.Properties as {
+      HttpMethod: string;
+      AuthorizationType?: string;
+      AuthorizerId?: { Ref?: string };
+      ResourceId: { Ref?: string };
+    })
     .filter(m => routePath(m.ResourceId) === '/game-session' && m.HttpMethod !== 'OPTIONS');
   assert.deepEqual(
-    gameSessionMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${Boolean(m.ApiKeyRequired)}`),
-    ['POST:/game-session:true'],
+    gameSessionMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${m.AuthorizationType}:${m.AuthorizerId?.Ref}`),
+    [`POST:/game-session:COGNITO_USER_POOLS:${apiAuthEntry[0]}`],
   );
 
   // Verify IAM isolation for MultiplayerControlFunction and MultiplayerMicrovmExecRole.
@@ -795,7 +1089,8 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   assert.match(controlPolicyStr, /lambda:PassNetworkConnector/);
   assert.match(controlPolicyStr, /iam:PassRole/);
   assert.match(controlPolicyStr, /MultiplayerRoomTable/);
-  assert.match(controlPolicyStr, /ApiKeyLookupTable/);
+  assert.match(controlPolicyStr, /WebSocketThrottleTable/);
+  assert.ok(!controlPolicyStr.includes('ApiKeyLookupTable'), 'Control function must not reference removed ApiKeyLookupTable');
   assert.ok(!controlPolicyStr.includes('AwsAccountTable'), 'Control function must not access AwsAccountTable');
   assert.ok(!controlPolicyStr.includes('PassedTestTable'), 'Control function must not access PassedTestTable');
 
@@ -904,11 +1199,11 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   noGrTpl.resourceCountIs('AWS::Bedrock::GuardrailVersion', 0);
 });
 
-test('provisions Teacher Admin API, AdminAuditTable, AdminPassword parameter, and CloudFront Admin/* route', () => {
+test('provisions Teacher Admin API with Cognito authorizer, Cognito admin IAM, AdminAuditTable, and CloudFront Admin/* route', () => {
   const template = synth(false, true, true, true);
   const json = template.toJSON();
-  assert.equal(json.Parameters.AdminPassword.NoEcho, true);
-  assert.equal(json.Parameters.AdminPassword.Default, '');
+  assert.equal(json.Parameters?.AdminPassword, undefined);
+  assert.equal(json.Parameters?.SecretHash, undefined);
   assert.ok(!JSON.stringify(json.Outputs).includes('AdminPassword'));
 
   const auditTbl = json.Resources.AdminAuditTable;
@@ -920,8 +1215,11 @@ test('provisions Teacher Admin API, AdminAuditTable, AdminPassword parameter, an
   assert.ok(adminFn, 'Missing TeacherAdminFunction');
   assert.equal(adminFn.Properties.Runtime, 'python3.14');
   assert.equal(adminFn.Properties.Handler, 'teacher_admin.app.lambda_handler');
-  assert.deepEqual(adminFn.Properties.Environment?.Variables?.ADMIN_PASSWORD, { Ref: 'AdminPassword' });
-  assert.deepEqual(adminFn.Properties.Environment?.Variables?.SECRET_HASH, { Ref: 'SecretHash' });
+  assert.equal(adminFn.Properties.Environment?.Variables?.ADMIN_PASSWORD, undefined);
+  assert.equal(adminFn.Properties.Environment?.Variables?.SECRET_HASH, undefined);
+  assert.equal(adminFn.Properties.Environment?.Variables?.AUTH_WHITELIST_TABLE, undefined);
+  assert.deepEqual(adminFn.Properties.Environment?.Variables?.COGNITO_USER_POOL_ID, { Ref: 'WarriorUserPool' });
+  assert.deepEqual(adminFn.Properties.Environment?.Variables?.COGNITO_CLIENT_ID, { Ref: 'WarriorWebClient' });
 
   template.hasResourceProperties('AWS::ApiGateway::RestApi', {
     Name: 'TestWarrior-teacher-admin-api',
@@ -941,13 +1239,65 @@ test('provisions Teacher Admin API, AdminAuditTable, AdminPassword parameter, an
     }],
   });
 
-  // AwsAccountTable grant on TeacherAdminFunction must be read-only (no PutItem/UpdateItem/DeleteItem)
-  const adminPolicyEntry = Object.entries(template.findResources('AWS::IAM::Policy'))
-    .find(([id]) => id.startsWith('TeacherAdminFunctionServiceRole'));
-  assert.ok(adminPolicyEntry, 'Missing TeacherAdminFunction IAM policy');
-  const adminStmts = (adminPolicyEntry[1] as {
-    Properties: { PolicyDocument: { Statement: { Action: string[]; Resource: unknown }[] } };
-  }).Properties.PolicyDocument.Statement;
+  // TeacherAdminApi routes use AdminCognitoAuthorizer (COGNITO_USER_POOLS), while OPTIONS stays NONE.
+  const adminAuthEntry = Object.entries(template.findResources('AWS::ApiGateway::Authorizer'))
+    .find(([id]) => id.startsWith('AdminCognitoAuthorizer'));
+  assert.ok(adminAuthEntry, 'Missing AdminCognitoAuthorizer');
+  const adminMethods = Object.values(template.findResources('AWS::ApiGateway::Method'))
+    .map(m => m.Properties as {
+      HttpMethod: string;
+      AuthorizationType?: string;
+      AuthorizerId?: { Ref?: string };
+      RestApiId?: { Ref?: string };
+    })
+    .filter(m => m.RestApiId?.Ref === 'TeacherAdminApi');
+  const adminAnyMethods = adminMethods.filter(m => m.HttpMethod === 'ANY');
+  assert.equal(adminAnyMethods.length, 2);
+  for (const m of adminAnyMethods) {
+    assert.equal(m.AuthorizationType, 'COGNITO_USER_POOLS');
+    assert.equal(m.AuthorizerId?.Ref, adminAuthEntry[0]);
+  }
+  for (const m of adminMethods.filter(m => m.HttpMethod === 'OPTIONS')) {
+    assert.equal(m.AuthorizationType, 'NONE');
+  }
+
+  // TeacherAdminFunction has Cognito User Pool admin IAM + AuthWhitelistTable access, no apigateway:/apikeys, and read-only AwsAccountTable.
+  // Inspect both inline AWS::IAM::Policy and CDK overflow AWS::IAM::ManagedPolicy attached to TeacherAdminFunctionServiceRole.
+  const adminPolicies = [
+    ...Object.entries(template.findResources('AWS::IAM::Policy')),
+    ...Object.entries(template.findResources('AWS::IAM::ManagedPolicy')),
+  ].filter(([id]) => id.startsWith('TeacherAdminFunctionServiceRole'));
+  assert.ok(adminPolicies.length >= 1, 'Missing TeacherAdminFunction IAM policy');
+  const adminPolicyText = JSON.stringify(adminPolicies);
+  assert.ok(!adminPolicyText.includes('apigateway:'), 'TeacherAdminFunction must not have legacy apigateway IAM permissions');
+  assert.ok(!adminPolicyText.includes('/apikeys'), 'TeacherAdminFunction must not reference /apikeys');
+  assert.ok(!adminPolicyText.includes('AuthWhitelistTable'), 'TeacherAdminFunction must not reference removed AuthWhitelistTable');
+
+  const adminStmts = adminPolicies.flatMap(([, policy]) =>
+    (policy as {
+      Properties: { PolicyDocument: { Statement: { Action: string[] | string; Resource: unknown }[] } };
+    }).Properties.PolicyDocument.Statement,
+  );
+  const cognitoStmt = adminStmts.find(stmt => JSON.stringify(stmt.Resource).includes('WarriorUserPool'));
+  assert.ok(cognitoStmt, 'TeacherAdminFunction missing IAM statement scoped to WarriorUserPool');
+  const cognitoActions = Array.isArray(cognitoStmt.Action) ? cognitoStmt.Action : [cognitoStmt.Action];
+  for (const action of [
+    'cognito-idp:ListUsers',
+    'cognito-idp:ListUsersInGroup',
+    'cognito-idp:AdminGetUser',
+    'cognito-idp:AdminCreateUser',
+    'cognito-idp:AdminSetUserPassword',
+    'cognito-idp:AdminDisableUser',
+    'cognito-idp:AdminEnableUser',
+    'cognito-idp:AdminDeleteUser',
+    'cognito-idp:AdminUserGlobalSignOut',
+    'cognito-idp:AdminAddUserToGroup',
+    'cognito-idp:AdminRemoveUserFromGroup',
+    'cognito-idp:AdminListGroupsForUser',
+  ]) {
+    assert.ok(cognitoActions.includes(action), `TeacherAdminFunction missing Cognito permission ${action}`);
+  }
+
   for (const stmt of adminStmts) {
     if (JSON.stringify(stmt.Resource).includes('AwsAccountTable')) {
       const actions = Array.isArray(stmt.Action) ? stmt.Action : [stmt.Action];

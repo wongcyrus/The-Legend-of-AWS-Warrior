@@ -155,9 +155,8 @@ def test_path_traversal_blocked_across_ws_command_manifest_and_runner(tmp_path: 
         TaskManifest.load("sample", "../../../exam_secret/tests/exam_secret/999_secret", game_source_repo=_NoopSourceRepo())
 
     # WS handler rejects path-traversal task_id and game with 400
-    class _KeyRepo:
-        def get_email(self, _k: str) -> str:
-            return "alice@example.com"
+    def _verify_tok(_tok: str) -> Dict[str, Any]:
+        return {"email": "alice@example.com", "groups": ["students"]}
 
     bad_tid = handle_event(
         {
@@ -165,13 +164,13 @@ def test_path_traversal_blocked_across_ws_command_manifest_and_runner(tmp_path: 
             "body": json.dumps(
                 {
                     "action": "accessible-start",
-                    "apiKey": "k",
+                    "token": "tok-alice",
                     "game": "sample",
                     "task_id": "../../../exam_secret/tests/exam_secret/999_secret",
                 }
             ),
         },
-        api_key_repo=_KeyRepo(),
+        token_verifier=_verify_tok,
         send_ws=lambda *_: None,
     )
     assert bad_tid["statusCode"] == 400
@@ -179,9 +178,9 @@ def test_path_traversal_blocked_across_ws_command_manifest_and_runner(tmp_path: 
     bad_game = handle_event(
         {
             "requestContext": {"routeKey": "$default", "connectionId": "c1", "domainName": "ws.x", "stage": "ws"},
-            "body": json.dumps({"action": "talk", "apiKey": "k", "game": "../exam_secret"}),
+            "body": json.dumps({"action": "talk", "token": "tok-alice", "game": "../exam_secret"}),
         },
-        api_key_repo=_KeyRepo(),
+        token_verifier=_verify_tok,
         send_ws=lambda *_: None,
     )
     assert bad_game["statusCode"] == 400
@@ -598,9 +597,8 @@ def test_presigned_urls_refreshed_for_json_xml_and_resumed_talk(tmp_path: Path, 
             return f"https://fresh.example/{Params['Bucket']}/{Params['Key']}?exp={ExpiresIn}"
 
     old_url = "https://my-reports-bucket.s3.amazonaws.com/stateful/sample/alice/r.html?X-Amz-Security-Token=OLD"
-    from tests.test_platform_api import _FakeApiGw, _MemoryDynamo, _MemoryTable
+    from tests.test_platform_api import _MemoryDynamo, _MemoryTable, _cognito_event
 
-    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "alice@example.com"}], pk="ApiKey")
     passed = _MemoryTable(
         [{"User": "alice@example.com", "Test": "stateful:sample:t1", "Marks": 20, "Time": "20261212000000",
           "LogUrl": old_url, "JsonResultUrl": old_url, "XmlResultUrl": old_url}],
@@ -611,14 +609,14 @@ def test_presigned_urls_refreshed_for_json_xml_and_resumed_talk(tmp_path: Path, 
           "LogUrl": old_url, "JsonResultUrl": old_url, "XmlResultUrl": old_url}],
         pk="User", sk="TestTime",
     )
-    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup, "PassedTestTable": passed, "FailedTestTable": failed})
+    ddb = _MemoryDynamo({"PassedTestTable": passed, "FailedTestTable": failed})
     s3 = _FakeS3()
 
     rp = json.loads(
         handle_get_passed_test(
-            {"headers": {"x-api-key": "k-alice"}},
-            dynamodb=ddb, apigw_client=_FakeApiGw(), passed_table_name="PassedTestTable",
-            lookup_table_name="ApiKeyLookupTable", s3_client=s3, report_bucket_name="my-reports-bucket",
+            _cognito_event("alice@example.com"),
+            dynamodb=ddb, passed_table_name="PassedTestTable",
+            s3_client=s3, report_bucket_name="my-reports-bucket",
         )["body"]
     )[0]
     assert rp["logUrl"].startswith("https://fresh.example/")
@@ -627,9 +625,9 @@ def test_presigned_urls_refreshed_for_json_xml_and_resumed_talk(tmp_path: Path, 
 
     rf = json.loads(
         handle_get_last_failed_test(
-            {"headers": {"x-api-key": "k-alice"}},
-            dynamodb=ddb, apigw_client=_FakeApiGw(), failed_table_name="FailedTestTable",
-            lookup_table_name="ApiKeyLookupTable", s3_client=s3, report_bucket_name="my-reports-bucket",
+            _cognito_event("alice@example.com"),
+            dynamodb=ddb, failed_table_name="FailedTestTable",
+            s3_client=s3, report_bucket_name="my-reports-bucket",
         )["body"]
     )
     assert rf["logUrl"].startswith("https://fresh.example/")
@@ -728,12 +726,8 @@ def test_clear_hint_used_admin_cli_dry_run_single_and_all():
 
 
 def test_aws_account_post_json_and_conditional_uniqueness_lock():
-    from tests.test_platform_api import _FakeApiGw, _MemoryDynamo, _MemoryTable
+    from tests.test_platform_api import _MemoryDynamo, _MemoryTable, _cognito_event
 
-    lookup = _MemoryTable(
-        [{"ApiKey": "k-alice", "Email": "alice@example.com"}, {"ApiKey": "k-bob", "Email": "bob@example.com"}],
-        pk="ApiKey",
-    )
     accounts = _MemoryTable(pk="User")
 
     # Simulate real DynamoDB meta.client.transact_write_items uniqueness enforcement
@@ -761,23 +755,20 @@ def test_aws_account_post_json_and_conditional_uniqueness_lock():
         client = _FakeClient()
 
     accounts.meta = _Meta()  # type: ignore[attr-defined]
-    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup, "AwsAccountTable": accounts})
-    apigw = _FakeApiGw()
+    ddb = _MemoryDynamo({"AwsAccountTable": accounts})
 
     # Alice binds account 555566667777 via POST JSON (accepting aws_access_key_id alias too)
     r1 = handle_aws_account(
-        {
-            "httpMethod": "POST",
-            "headers": {"x-api-key": "k-alice"},
-            "body": json.dumps(
+        _cognito_event(
+            "alice@example.com",
+            method="POST",
+            body=json.dumps(
                 {"aws_access_key_id": "AK1", "aws_secret_access_key": "SK1", "aws_session_token": "ST1"}
             ),
-        },
+        ),
         dynamodb=ddb,
-        apigw_client=apigw,
         get_account_number=lambda *_: "555566667777",
         aws_account_table_name="AwsAccountTable",
-        lookup_table_name="ApiKeyLookupTable",
     )
     assert r1["statusCode"] == 200
     assert "newly registered" in json.loads(r1["body"])
@@ -785,70 +776,48 @@ def test_aws_account_post_json_and_conditional_uniqueness_lock():
     # Even if eventually-consistent GSI returns empty, Bob is blocked by atomic ACCOUNT# lock!
     accounts.query = lambda **_kw: {"Items": []}  # type: ignore[assignment]
     r2 = handle_aws_account(
-        {
-            "httpMethod": "POST",
-            "headers": {"x-api-key": "k-bob"},
-            "body": json.dumps(
+        _cognito_event(
+            "bob@example.com",
+            method="POST",
+            body=json.dumps(
                 {"aws_access_key": "AK2", "aws_secret_access_key": "SK2", "aws_session_token": "ST2"}
             ),
-        },
+        ),
         dynamodb=ddb,
-        apigw_client=apigw,
         get_account_number=lambda *_: "555566667777",
         aws_account_table_name="AwsAccountTable",
-        lookup_table_name="ApiKeyLookupTable",
     )
     assert r2["statusCode"] == 200
     assert "not allowed to share aws account" in json.loads(r2["body"])
 
     # Non-GET/POST method rejected with 405
     r_del = handle_aws_account(
-        {"httpMethod": "DELETE", "headers": {"x-api-key": "k-alice"}},
+        _cognito_event("alice@example.com", method="DELETE"),
         dynamodb=ddb,
-        apigw_client=apigw,
         aws_account_table_name="AwsAccountTable",
-        lookup_table_name="ApiKeyLookupTable",
     )
     assert r_del["statusCode"] == 405
 
 
-def test_keygen_accepts_post_json_and_x_secret_hash_header_alongside_query():
-    from platform_api.app import handle_keygen
-    from tests.test_platform_api import _FakeApiGw, _MemoryDynamo, _MemoryTable
+def test_legacy_keygen_removed_and_auth_session_enforces_cognito():
+    import platform_api.app as platform_app
+    from tests.test_platform_api import _cognito_event
 
-    lookup = _MemoryTable(pk="ApiKey")
-    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup})
-    apigw = _FakeApiGw()
+    assert not hasattr(platform_app, "handle_keygen")
+    assert not hasattr(platform_app, "keygen_handler")
+    assert not hasattr(platform_app, "handle_keytest")
+    assert not hasattr(platform_app, "keytest_handler")
 
-    # POST /keygen with JSON body
-    r_post = handle_keygen(
-        {
-            "httpMethod": "POST",
-            "body": json.dumps({"email": "student@example.com", "hash": "my-secret-hash"}),
-        },
-        apigw_client=apigw,
-        dynamodb=ddb,
-        secret_hash="my-secret-hash",
-        rest_api_id="api-1",
-        usage_plan_id="plan-1",
-        lookup_table_name="ApiKeyLookupTable",
+    # Unauthenticated request rejected with 401
+    r_unauth = platform_app.handle_auth_session({"httpMethod": "GET", "path": "/Prod/auth/me", "headers": {}})
+    assert r_unauth["statusCode"] == 401
+
+    # Verified Cognito claims return user identity and teacher flag
+    r_ok = platform_app.handle_auth_session(
+        _cognito_event("student@example.com", groups=["students"], path="/Prod/auth/me")
     )
-    assert r_post["statusCode"] == 200
-    assert r_post["body"]
-
-    # GET /keygen with x-secret-hash header (no ?hash= in URL)
-    r_hdr = handle_keygen(
-        {
-            "httpMethod": "GET",
-            "headers": {"x-secret-hash": "my-secret-hash"},
-            "queryStringParameters": {"email": "student@example.com"},
-        },
-        apigw_client=apigw,
-        dynamodb=ddb,
-        secret_hash="my-secret-hash",
-        rest_api_id="api-1",
-        usage_plan_id="plan-1",
-        lookup_table_name="ApiKeyLookupTable",
-    )
-    assert r_hdr["statusCode"] == 200
-    assert r_hdr["body"] == r_post["body"]
+    assert r_ok["statusCode"] == 200
+    body = json.loads(r_ok["body"])
+    assert body["authenticated"] is True
+    assert body["email"] == "student@example.com"
+    assert body["isTeacher"] is False

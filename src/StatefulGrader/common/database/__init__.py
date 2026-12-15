@@ -1,6 +1,5 @@
 """DynamoDB repository exports."""
 from .repositories import (
-    ApiKeyLookupRepository,
     AwsAccountRepository,
     ExecutionGuardRepository,
     FailedTestRepository,
@@ -12,7 +11,6 @@ from .repositories import (
 )
 
 __all__ = [
-    "ApiKeyLookupRepository",
     "AwsAccountRepository",
     "ExecutionGuardRepository",
     "FailedTestRepository",

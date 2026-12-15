@@ -54,6 +54,7 @@ if (!exam) {
 } else {
   for (const rel of [
     'index.html',
+    'auth-callback.html',
     'admin.html',
     'marks.html',
     'tasks.html',
@@ -63,6 +64,7 @@ if (!exam) {
     'logo512.png',
     'robots.txt',
     'resources/branding',
+    'v2/auth.js',
     'v2/admin-page.js',
     'v2/admin.css',
     'v2/api.js',

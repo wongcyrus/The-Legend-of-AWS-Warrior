@@ -1,3 +1,5 @@
+import { authHeaders, getTokenIdentity } from "./auth.js";
+
 // Keep persisted spell IDs so existing equipment saves remain valid.
 export const SPELLS = {
   lightning: { label: "瞬式・事件雷切", englishLabel: "Event-Driven λ", service: "AWS Lambda", color: 0xff9900, cost: 12,
@@ -465,9 +467,11 @@ export class MagicWallet {
   }
   syncKey() {
     let key = "";
-    try { key = this.readKey()?.trim() || ""; } catch { /* Fail closed without a key. */ }
-    if (key !== this.key) {
-      this.key = key;
+    try { key = this.readKey()?.trim() || ""; } catch { /* Fail closed without a token. */ }
+    const identity = getTokenIdentity(key);
+    this.key = key;
+    if (identity !== this.identity) {
+      this.identity = identity;
       this.reset();
       this.changed();
     }
@@ -484,14 +488,14 @@ export class MagicWallet {
   async request(path, body) {
     return this.fetcher(new URL(path, this.baseUrl), {
       method: body ? "POST" : "GET",
-      headers: { "x-api-key": this.key, ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: authHeaders(this.key, body ? { "Content-Type": "application/json" } : {}),
       cache: "no-store", signal: AbortSignal.timeout(20000),
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   }
   async refresh() {
     this.syncKey();
-    if (!this.key) { this.error = "Save your API key to load MP."; this.changed(); return false; }
+    if (!this.key) { this.error = "Sign in to load MP."; this.changed(); return false; }
     const epoch = this.epoch, before = this.wallet;
     this.checking++;
     this.error = "";
@@ -500,7 +504,7 @@ export class MagicWallet {
       const response = await this.request("voice/wallet");
       if (!this.current(epoch)) return false;
       if (!response.ok) throw new Error(response.status === 401 || response.status === 403
-        ? "Your API key was rejected. Check your key to load MP." : "Could not load MP. Please retry.");
+        ? "Your sign-in session expired. Sign in again to load MP." : "Could not load MP. Please retry.");
       const wallet = await response.json();
       if (!this.current(epoch)) return false;
       this.accept(wallet);

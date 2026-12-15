@@ -1,35 +1,55 @@
 # Teacher Admin Portal & Academic Integrity Guide (`/admin.html`)
 
-The **Teacher Admin Portal** gives instructors a zero-SSH browser console at `/admin.html` (backed by `/Admin/*` API Gateway routes and `src/StatefulGrader/teacher_admin/`) for grading moderation, academic-integrity triage, student key management, Lab Pack inspection, Co-op MicroVM governance, and Voice Q&A question-bank curation.
+The **Teacher Admin Portal** gives instructors a zero-SSH browser console at `/admin.html` (backed by `/Admin/*` API Gateway routes and `src/StatefulGrader/teacher_admin/`) for grading moderation, academic-integrity triage, admin-only Cognito user account provisioning & password resets, Lab Pack inspection, Co-op MicroVM governance, and Voice Q&A question-bank curation.
 
-![Teacher Admin Architecture Blueprint](images/aws_warrior_v2_part10_teacher_admin_architecture.jpg)
+![Zero-PII Cognito Auth, Passkeys and Admin Provisioning Architecture](images/aws_warrior_v2_part11_cognito_architecture.jpg)
 
 ---
 
-## 1. Deployment & Security Guarantees
+## 1. Deployment, First-Teacher Bootstrap & Security Guarantees
 
-Provide a dedicated `AdminPassword` parameter (minimum **12 characters**, strictly separate from `SecretHash`) during CDK deploy:
+Deploy with AWS CDK — no `SecretHash` or `AdminPassword` parameters are required:
 
 ```bash
 cd cdk
 npm run build -- --voice --multiplayer
-npm run deploy -- -c voice=true -c multiplayer=true \
-  --parameters SecretHash='<student-keygen-secret>' \
-  --parameters AdminPassword='<distinct-12plus-char-admin-password>'
+npm run deploy -- -c voice=true -c multiplayer=true -c mpMaxActiveMicrovms=2
+```
+
+Because **public self-registration is disabled** (`AllowAdminCreateUserOnly: true`), bootstrap your first instructor account via the AWS CLI (zero passwords in CloudFormation or git):
+
+```bash
+POOL_ID="<CognitoUserPoolId from CDK outputs>"
+TEACHER_LOGIN="instructor01@example.edu"   # or any synthetic non-routable login
+
+aws cognito-idp admin-create-user \
+  --user-pool-id "$POOL_ID" \
+  --username "$TEACHER_LOGIN" \
+  --user-attributes Name=email,Value="$TEACHER_LOGIN" Name=email_verified,Value=true \
+  --message-action SUPPRESS
+
+aws cognito-idp admin-set-user-password \
+  --user-pool-id "$POOL_ID" \
+  --username "$TEACHER_LOGIN" \
+  --password "<strong-initial-password>" \
+  --no-permanent
+
+aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$TEACHER_LOGIN" --group-name teachers
+aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$TEACHER_LOGIN" --group-name students
 ```
 
 ### Security Controls Enforced in Production
 
 | Control | Technical Mechanism | Source |
 | --- | --- | --- |
-| **Fail-Closed Password Auth** | Returns HTTP `503` if `ADMIN_PASSWORD` env var is unset or `< 12` characters. Explicitly refuses `SecretHash`. Constant-time comparison via `hmac.compare_digest`. | [`src/StatefulGrader/teacher_admin/auth.py`](../src/StatefulGrader/teacher_admin/auth.py) |
-| **Signed Cookie Sessions (`2h`)** | `POST /Admin/auth/login` issues cookie `aws_warrior_admin` with `HttpOnly; Secure; SameSite=Strict; Path=/Admin; Max-Age=7200` (`SESSION_TTL_SECONDS = 7200`). No browser `localStorage` tokens. | [`src/StatefulGrader/teacher_admin/auth.py`](../src/StatefulGrader/teacher_admin/auth.py) |
-| **CSRF Protection** | Mutating requests require header `X-Requested-With: AWSWarriorAdmin` paired with `SameSite=Strict` cookies. | [`web-game/v2/admin-page.js`](../web-game/v2/admin-page.js) |
-| **IP Brute-Force Lockout** | `5` failed logins from one IP within `900s` (`15m`) trigger HTTP `429` lockout tracked in `AdminAuditTable` (`365`-day TTL). | [`src/StatefulGrader/teacher_admin/auth.py`](../src/StatefulGrader/teacher_admin/auth.py) |
-| **Zero Secret / Credential Leaks** | `AwsAccountTable` scans use `ProjectionExpression="#u, #t, AwsAccountNumber"`, omitting `AccessKeyId`, `SecretAccessKey`, and `SessionToken`. Every `/Admin/*` response sets `Cache-Control: no-store`. | [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py) |
-| **Cache & Crawler Isolation** | `CloudFront` binds `Admin/*` to `CACHING_DISABLED` + `ALL_VIEWER_EXCEPT_HOST_HEADER`; `web-game/sw.js` bypasses `/Admin/`, `/admin`, and `/admin.html`; `admin.html` sets `noindex, nofollow`. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts), [`web-game/sw.js`](../web-game/sw.js) |
+| **Cognito `teachers` Group RBAC** | `TeacherAdminApi` attaches `AdminCognitoAuthorizer` (returns `401` if unauthenticated); `teacher_admin/app.py` verifies `teachers` group membership from Cognito JWT claims (`403` for any student token) with zero shared static passwords. | [`src/StatefulGrader/auth/jwt_verify.py`](../src/StatefulGrader/auth/jwt_verify.py), [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py) |
+| **No Public Self-Registration & Zero Outbound Emails** | `WarriorUserPool` sets `AllowAdminCreateUserOnly: true`, `AccountRecoverySetting: admin_only`, `TemporaryPasswordValidityDays: 90`, and `MessageAction="SUPPRESS"`. Supports synthetic `.invalid` logins so zero real emails ever enter AWS. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts) |
+| **OAuth 2.0 PKCE `S256` + Passkeys** | Zero-framework SPA client (`web-game/v2/auth.js`) authenticates via Cognito Managed Login v2 (Essentials tier) with Refresh Token Rotation (`sessionStorage` JWTs) and optional **FIDO2/WebAuthn Passkeys** (`PASSWORD` + `WEB_AUTHN`). | [`web-game/v2/auth.js`](../web-game/v2/auth.js), [`web-game/auth-callback.html`](../web-game/auth-callback.html) |
+| **CSRF & Origin Protection** | Every mutating request (`POST` / `PUT` / `DELETE`) requires `X-Requested-With: AWSWarriorAdmin` paired with Cognito Bearer JWT authentication. | [`web-game/v2/admin-page.js`](../web-game/v2/admin-page.js), [`src/StatefulGrader/teacher_admin/auth.py`](../src/StatefulGrader/teacher_admin/auth.py) |
+| **Zero Secret / Credential Leaks** | `AwsAccountTable` scans use `ProjectionExpression="#u, #t, AwsAccountNumber"`, omitting `AccessKeyId`, `SecretAccessKey`, and `SessionToken`. Generated onboarding/reset passwords are never written to DynamoDB or `AdminAuditTable`. Every `/Admin/*` response sets `Cache-Control: no-store`. | [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py) |
+| **Cache & Crawler Isolation** | `CloudFront` binds `Admin/*` to `CACHING_DISABLED` + `ALL_VIEWER_EXCEPT_HOST_HEADER`; `web-game/sw.js` bypasses `/Admin/`, `/admin`, `/admin.html`, `/auth-callback.html`, and `/src/auth-config.js`; `admin.html` sets `noindex, nofollow`. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts), [`web-game/sw.js`](../web-game/sw.js) |
 
-![Teacher Admin Sign-In dialog at /admin.html](images/part10_admin_01_login.jpg)
+![Cognito Managed Login v2 with self-signup disabled](images/part11_screen_01_cognito_managed_login.jpg)
 
 ---
 
@@ -37,7 +57,7 @@ npm run deploy -- -c voice=true -c multiplayer=true \
 
 When presenting marks or troubleshooting steps on a projector, Zoom share, or recorded walkthrough, click **`Mask Emails: ON`** (enabled by default in `web-game/v2/admin-page.js` via `maskEmail()` and `maskEmailsInText()`):
 
-- Student addresses display as masked forms (for example `cy***@v***.hk`) across **Overview Audit Logs**, **Gradebook Rows**, **Integrity Triage Evidence**, **Keys & Roster**, and **Co-op Moderation**.
+- Student logins display as masked forms (for example `st***@e***.org`) across **Overview Audit Logs**, **Gradebook Rows**, **Integrity Triage Evidence**, **User Accounts**, and **Co-op Moderation**.
 - Exporting the **`.xlsx` workbook** produces complete unmasked moderation sheets (`Email`, `AwsAccountId`, `Time_UTC`, `Time_HKT`) strictly within the downloaded local file for grading uploads.
 
 ---
@@ -82,11 +102,11 @@ All string cells pass through `sanitize_spreadsheet_text()`, prefixing leading `
 | `FAILURE_SPAM` | `LOW` | `>= 5` failed submissions on one task, OR `3+` failed attempts within `180s` |
 | `ZERO_FAIL_CLEAN_SWEEP` | `LOW` | `>= 4` Challenge passes with `0` failed attempts and `0` unlocked guides |
 
-### 3.3 Keys & Roster Governance
+### 3.3 User Accounts (Zero-PII Bulk Provisioning & 1-Click Password Reset)
 
-Issue single or bulk student API keys, audit masked Learner Lab credential freshness (`Valid`, `<15m`, `Expired`), reset per-task student state, or selectively clear `-50%` Detailed Guide penalties with audit logging.
+Provision single or bulk student/teacher Cognito accounts from Student IDs or sequential batches (using non-routable synthetic suffixes such as `student.invalid` with `MessageAction="SUPPRESS"` so zero real emails are stored or sent), download one-time credentials CSVs for Moodle/LMS distribution (passwords are never persisted to DynamoDB or audit logs; existing accounts are skipped safely), issue 1-click temporary **Reset Password** credentials (invalidating old sessions), disable/enable accounts, promote/demote teachers, or delete accounts (`DELETE` confirmation + self-protection).
 
-![Keys and Roster tab](images/part10_admin_04_keys_roster.jpg)
+![User Accounts tab with bulk synthetic provisioning and Reset Password](images/part11_screen_02_admin_user_accounts.jpg)
 
 ### 3.4 Lab Packs
 
@@ -110,9 +130,10 @@ Search and filter the `302`-service Voice Practice bank (`302` approved question
 
 ## 4. Verification & Related Documentation
 
-- **Technical Deep Dive:** [`docs/blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md`](blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
+- **Cognito Auth, Passkeys & Zero-PII Deep Dive:** [`docs/blog/PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md`](blog/PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md)
+- **Teacher Admin & Academic Integrity Deep Dive:** [`docs/blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md`](blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
 - **Co-op Architecture & Cost Guide:** [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md)
-- **Automated Verification (`15 December 2026`):**
-  - `pytest src/StatefulGrader/tests/ -q` (`86 passed, 7 skipped`)
-  - `cd web-game && node --test tests/*.test.mjs` (`366 passed, 0 failed`)
-  - `cd cdk && npm test` (`14 passed, 0 failed`)
+- **Automated Verification (`16 December 2026`):**
+  - `pytest src/StatefulGrader/tests/ -q` (`86 passed` offline; live `AwsWarriorDev` multiplayer & WS/Admin suites verified)
+  - `cd web-game && node --test tests/*.test.mjs` (`371 passed, 0 failed` + `3/3` headless Chrome browser integration suites)
+  - `cd cdk && npm run check && npm test` (`16 passed, 0 failed`)
