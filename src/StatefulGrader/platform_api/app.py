@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
@@ -87,6 +88,16 @@ def _method(event: Dict[str, Any]) -> str:
         or (event.get("requestContext") or {}).get("http", {}).get("method")
         or "GET"
     ).upper()
+
+
+def _path(event: Dict[str, Any]) -> str:
+    raw = str(
+        event.get("path")
+        or event.get("rawPath")
+        or (event.get("requestContext") or {}).get("resourcePath")
+        or ""
+    ).strip()
+    return raw.rstrip("/") or "/"
 
 
 def _is_valid_email(email: Optional[str]) -> bool:
@@ -326,14 +337,133 @@ def handle_keygen(
     }
 
 
+GAME_SESSION_TTL_SECONDS = 86400
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def handle_game_session(
+    event: Dict[str, Any],
+    *,
+    dynamodb: Any = None,
+    apigw_client: Any = None,
+    lookup_table_name: Optional[str] = None,
+    session_table_name: Optional[str] = None,
+    now_fn: Callable[[], float] = time.time,
+) -> Dict[str, Any]:
+    """POST /game-session -> claim, heartbeat, or release single-active-session lease per API key."""
+    method = _method(event)
+    if method == "OPTIONS":
+        return _json_response(200, {"ok": True})
+    if method != "POST":
+        return _json_response(
+            405,
+            {"error": "Use POST to manage game session."},
+            extra_headers={"Allow": "POST, OPTIONS"},
+        )
+
+    api_key = _header(event, "x-api-key").strip()
+    if not api_key:
+        return _json_response(401, {"error": "Invalid API key"})
+    email = _resolve_email_from_api_key(
+        api_key,
+        dynamodb=dynamodb,
+        apigw_client=apigw_client,
+        lookup_table_name=lookup_table_name,
+    )
+    if not email:
+        return _json_response(401, {"error": "Invalid API key"})
+
+    body = _parse_json_body(event)
+    if body is None:
+        return _json_response(400, {"error": "Invalid JSON body"})
+
+    action = str(body.get("action") or "").strip().lower()
+    session_id = str(body.get("sessionId") or "").strip()
+    if action not in ("claim", "heartbeat", "release") or not _SESSION_ID_RE.match(session_id):
+        return _json_response(400, {"error": "Valid action and sessionId are required."})
+
+    table_name = session_table_name if session_table_name is not None else os.getenv("GAME_SESSION_TABLE", "").strip()
+    if not table_name:
+        if action == "release":
+            return _json_response(200, {"released": True, "persisted": False})
+        return _json_response(200, {"active": True, "sessionId": session_id, "persisted": False})
+
+    ddb = _get_dynamodb_resource(dynamodb)
+    table = ddb.Table(table_name)
+    scope_key = f"GAME_SESSION#{email.strip().lower()}"
+    now_sec = int(now_fn())
+
+    if action == "claim":
+        existing = (table.get_item(Key={"scope_key": scope_key}).get("Item") or {})
+        prev = str(existing.get("sessionId") or "")
+        table.put_item(
+            Item={
+                "scope_key": scope_key,
+                "sessionId": session_id,
+                "updatedAt": now_sec,
+                "expires_at": now_sec + GAME_SESSION_TTL_SECONDS,
+            }
+        )
+        return _json_response(
+            200,
+            {
+                "active": True,
+                "sessionId": session_id,
+                "takenOver": bool(prev and prev != session_id),
+            },
+        )
+
+    if action == "heartbeat":
+        existing = (table.get_item(Key={"scope_key": scope_key}).get("Item") or {})
+        current = str(existing.get("sessionId") or "")
+        if current and current != session_id:
+            return _json_response(200, {"active": False, "replaced": True})
+        table.put_item(
+            Item={
+                "scope_key": scope_key,
+                "sessionId": session_id,
+                "updatedAt": now_sec,
+                "expires_at": now_sec + GAME_SESSION_TTL_SECONDS,
+            }
+        )
+        return _json_response(200, {"active": True, "sessionId": session_id})
+
+    # action == "release"
+    try:
+        table.delete_item(
+            Key={"scope_key": scope_key},
+            ConditionExpression="sessionId = :sid",
+            ExpressionAttributeValues={":sid": session_id},
+        )
+    except TypeError:
+        existing = (table.get_item(Key={"scope_key": scope_key}).get("Item") or {})
+        if str(existing.get("sessionId") or "") == session_id:
+            table.delete_item(Key={"scope_key": scope_key})
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+    return _json_response(200, {"released": True})
+
+
 def handle_keytest(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
     apigw_client: Any = None,
     lookup_table_name: Optional[str] = None,
+    session_table_name: Optional[str] = None,
+    now_fn: Callable[[], float] = time.time,
 ) -> Dict[str, Any]:
-    """GET /keytest -> validate student API key and optional email query parameter."""
+    """GET /keytest | POST /game-session -> validate key or manage single-session lease."""
+    if _path(event).endswith("/game-session"):
+        return handle_game_session(
+            event,
+            dynamodb=dynamodb,
+            apigw_client=apigw_client,
+            lookup_table_name=lookup_table_name,
+            session_table_name=session_table_name,
+            now_fn=now_fn,
+        )
     if _method(event) == "OPTIONS":
         return _json_response(200, "Options request")
     api_key = _header(event, "x-api-key").strip()

@@ -288,6 +288,10 @@ export function createMultiplayerServer({
           socketsByPlayerId.delete(verified.playerId);
           sim.removePlayer(verified.playerId);
           try {
+            sendWs(existingSocket, {
+              type: "session_replaced",
+              reason: "This API key was opened in another browser tab or device.",
+            });
             existingSocket.close(4409, "Replaced by new session");
           } catch {
             // Ignore close errors.
@@ -379,15 +383,19 @@ export function createMultiplayerServer({
             ? msg.spells.filter(s => typeof s === "string").slice(0, 5).map(s => s.slice(0, 24))
             : [];
           if (!spells.length) break;
+          const rawLevel = Math.round(Number(msg.level) || 1);
+          const level = Math.max(1, Math.min(3, rawLevel));
           broadcastToMap(
             player.mapId,
             {
               type: "player_magic",
               playerId,
               playerName: player.name,
+              hero: player.hero,
               spells,
               comboId: typeof msg.comboId === "string" ? msg.comboId.slice(0, 32) : null,
               rumbling: Boolean(msg.rumbling),
+              level,
               origin: {
                 x: Number.isFinite(Number(msg.x)) ? Number(msg.x) : player.x,
                 z: Number.isFinite(Number(msg.z)) ? Number(msg.z) : player.z,

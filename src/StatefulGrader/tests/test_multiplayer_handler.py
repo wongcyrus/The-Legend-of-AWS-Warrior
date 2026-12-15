@@ -70,13 +70,21 @@ class FakeTable:
 
 
 class FakeDdb:
-    def __init__(self, lookup_items: Dict[str, Dict[str, Any]] | None = None, room_items: Dict[str, Dict[str, Any]] | None = None):
+    def __init__(
+        self,
+        lookup_items: Dict[str, Dict[str, Any]] | None = None,
+        room_items: Dict[str, Dict[str, Any]] | None = None,
+        session_items: Dict[str, Dict[str, Any]] | None = None,
+    ):
         self.lookup = FakeTable(lookup_items, key_name="ApiKey")
         self.rooms = FakeTable(room_items, key_name="roomId")
+        self.sessions = FakeTable(session_items, key_name="scope_key")
 
     def Table(self, name: str) -> FakeTable:
         if "Lookup" in name:
             return self.lookup
+        if "Session" in name or "Throttle" in name:
+            return self.sessions
         return self.rooms
 
 
@@ -672,3 +680,63 @@ def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch
     assert ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]["enabled"] is False
     assert cli_mod.main(["--table", "t", "--image-arn", "arn:test", "enable", "--clear-overrides"]) == 0
     assert ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]["enabled"] is True
+
+
+def test_mp_join_single_session_id_conflict_and_takeover(monkeypatch):
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("GAME_SESSION_TABLE", "WebSocketThrottleTable")
+    ddb = FakeDdb(
+        {"k1": {"ApiKey": "k1", "Email": "Stu1@example.com"}},
+        session_items={
+            "GAME_SESSION#stu1@example.com": {"scope_key": "GAME_SESSION#stu1@example.com", "sessionId": "active-sid-1111"}
+        },
+    )
+    vm = FakeMicrovmClient()
+
+    # Different sessionId without takeOver=True -> 409 sessionReplaced
+    conflict = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "sessionId": "other-sid-2222"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_000.0,
+        sleep_fn=lambda _: None,
+    )
+    assert conflict["statusCode"] == 409
+    assert json.loads(conflict["body"])["sessionReplaced"] is True
+    assert len(vm.run_calls) == 0
+
+    # takeOver=True claims session and launches/joins room
+    takeover = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "sessionId": "other-sid-2222", "takeOver": True}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_010.0,
+        sleep_fn=lambda _: None,
+    )
+    assert takeover["statusCode"] == 200
+    assert ddb.sessions.get_item(Key={"scope_key": "GAME_SESSION#stu1@example.com"})["Item"]["sessionId"] == "other-sid-2222"
+
+    # Matching sessionId reconnect succeeds cleanly
+    rejoin = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "sessionId": "other-sid-2222"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_020.0,
+        sleep_fn=lambda _: None,
+    )
+    assert rejoin["statusCode"] == 200

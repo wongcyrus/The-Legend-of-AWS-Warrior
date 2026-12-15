@@ -182,7 +182,8 @@ Across the four maps, you will battle **16 animated creature species** from the 
 ## 7. Shared Co-op Multiplayer & Standalone Safe Solo Mode
 
 When Co-op Multiplayer is enabled on your environment:
-- **Co-op Pill (`Co-op: N Online`)**: Shows teammates in your realm, syncs emotes (`Wave`, `GG`, `Help`, `Boss`, `Cheer`), broadcasts passed missions, and credits shared monster and Cloudlands Guardian boss kills (`CO-OP KILL!`) to all contributors who dealt damage within 30 seconds.
+- **Co-op Pill (`Co-op: N Online`)**: Shows teammates in your realm with live 3D weapons, shields, and Cloud Arts visuals, broadcasts passed missions, and credits shared monster and Cloudlands Guardian boss kills (`CO-OP KILL!`) to all contributors who dealt damage within 30 seconds.
+- **Single Active Game Session per Key**: Opening the game with the same API key in a second browser tab or device transfers control to the newest window and locks the earlier window (**Session Active Elsewhere** with **Take Over Here** or **Switch API Key**). Standalone `/marks.html` and `/tasks.html` pages can still be opened alongside your active game.
 - **Room Settings & Idle Auto-Pause**: Click the Co-op pill to set your display name or choose a room (when your instructor enables multiple sections). Inactive background tabs pause after 2 minutes (`Co-op: Paused`) and automatically rejoin when you return or move.
 - **Switch to Standalone Solo Anytime**:
   1. Click the Co-op pill, uncheck **Enable Co-op Multiplayer**, and click **Save & Connect**.

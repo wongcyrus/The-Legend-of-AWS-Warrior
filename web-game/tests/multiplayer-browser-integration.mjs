@@ -8,10 +8,12 @@
  *   1. 3D boot & automatic Co-op join across 2 browsers ("Co-op: 2 Online", remote peer visible)
  *   2. Single-room lock UI (#mp-room-locked) & display name update ("ShibaAlpha") synced to peer
  *   3. Instructor-curated multi-room picker UI (#mp-room-select) rendered from /Prod/mp/status
- *   4. Emote "gg" -> toast & floating 3D emoteSprite on remote browser
+ *   4. No overlapping #mp-emotes bar + full 3D remote weapon & shield mounting across switches
  *   5. Shared monster #0 dual-contributor kill -> "#defeated === 1" & "CO-OP KILL!" on both browsers
- *   6. Portal travel to Frostpeak Highlands -> remote peer clears & 15 Highland monsters load
- *   7. Manual Co-op toggle Off -> falls back to solo ("Co-op: Off")
+ *   6. Remote real 3D Cloud Arts (base lightning, Susanoo combo, 5-Art Ultimate) rendered on peer
+ *   7. Portal travel to Frostpeak Highlands -> remote peer clears & 15 Highland monsters load
+ *   8. Co-op toggle Off -> 3-error Safe Solo circuit breaker -> ?solo=1 URL bypass
+ *   9. One Key = One Game Session: 3rd browser with key-alpha locks Browser A, then Take Over flips lock back
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -207,6 +209,7 @@ async function run() {
     mode: "locked",
     allowedRooms: ["cloudlands"],
     mpRequests: 0,
+    activeSessions: new Map(),
   };
 
   const mpSrv = createMultiplayerServer({ port: 0, hooksPort: 0, tickMs: 40 });
@@ -287,12 +290,41 @@ async function run() {
           })),
         });
       }
+      if (endpoint === "game-session" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const key = String(req.headers["x-api-key"] || "").trim();
+        if (!playersByKey[key]) return sendJson({ error: "Invalid API key" }, 401);
+        const action = String(body.action || "").trim();
+        const sid = String(body.sessionId || "").trim();
+        if (action === "claim") {
+          const prev = mpState.activeSessions.get(key);
+          mpState.activeSessions.set(key, sid);
+          return sendJson({ active: true, sessionId: sid, takenOver: Boolean(prev && prev !== sid) });
+        }
+        if (action === "heartbeat") {
+          const cur = mpState.activeSessions.get(key);
+          if (cur && cur !== sid) return sendJson({ active: false, replaced: true });
+          mpState.activeSessions.set(key, sid);
+          return sendJson({ active: true, sessionId: sid });
+        }
+        if (action === "release") {
+          if (mpState.activeSessions.get(key) === sid) mpState.activeSessions.delete(key);
+          return sendJson({ released: true });
+        }
+        return sendJson({ error: "Bad action" }, 400);
+      }
       if (endpoint === "mp/join" && req.method === "POST") {
         mpState.mpRequests += 1;
         const body = await readJsonBody(req);
         const key = String(req.headers["x-api-key"] || "").trim();
         const identity = playersByKey[key];
         if (!identity) return sendJson({ error: "Invalid API key" }, 401);
+        const sid = String(body.sessionId || "").trim();
+        const curSid = mpState.activeSessions.get(key);
+        if (sid && curSid && curSid !== sid && !body.takeOver) {
+          return sendJson({ error: "This API key is active in another game session.", sessionReplaced: true }, 409);
+        }
+        if (sid) mpState.activeSessions.set(key, sid);
         const requested = String(body.roomId || "").trim().toLowerCase();
         const valid = mpState.allowedRooms.includes(requested);
         const roomId = valid ? requested : mpState.allowedRooms[0];
@@ -483,30 +515,32 @@ async function run() {
     mpState.allowedRooms = ["cloudlands"];
     console.log("PASS Scenario 3: Multi-room picker dropdown renders approved room options cleanly");
 
-    // Scenario 4: Emote "gg" from Browser A -> toast + 3D emoteSprite on Browser B.
-    await chromeB.cdp.eval(`
-      if (!document.getElementById("mp-emotes").hidden) {
-        globalThis.__capturedToasts = [];
-        const obs = new MutationObserver(muts => {
-          for (const m of muts) {
-            for (const n of m.addedNodes) {
-              if (n.textContent) globalThis.__capturedToasts.push(n.textContent);
-            }
-          }
-        });
-        obs.observe(document.getElementById("mp-toasts"), { childList: true });
-      }
-    `);
-    await chromeA.cdp.waitFor(`document.getElementById("mp-emotes").hidden === false`, 8000);
-    await chromeA.cdp.eval(`document.querySelector('#mp-emotes [data-mp-emote="gg"]').click()`);
+    // Scenario 4: Overlapping #mp-emotes removed & remote 3D weapons/shields mount cleanly across swaps.
+    assert.equal(await chromeA.cdp.eval(`document.getElementById("mp-emotes") === null`), true);
     await chromeB.cdp.waitFor(
-      `((globalThis.__capturedToasts || []).some(t => t.includes("ShibaAlpha") && t.includes("GG!")) ||
-        [...document.querySelectorAll("#mp-toasts .mp-toast")].some(el => el.textContent.includes("ShibaAlpha") && el.textContent.includes("GG!"))) &&
-       [...globalThis.__game.remotePlayers.players.values()].some(r => Boolean(r.emoteSprite))`,
-      10000,
-      "Browser B receives ShibaAlpha GG emote toast and 3D sprite",
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => Boolean(r.weaponMesh) && Boolean(r.shieldMesh) && r.weaponMountedKey === "daodun|Sword" && r.shieldMountedKey === "daodun|Shield_Round")`,
+      12000,
+      "Browser B mounts Chef Knife & Shield_Round on remote daodun peer",
     );
-    console.log("PASS Scenario 4: Emote toast & 3D overhead emoteSprite replicated to remote browser");
+    await chromeA.cdp.eval(`globalThis.__game.selectWeapon("Axe", true)`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r.weaponMountedKey === "daodun|Axe" && Boolean(r.weaponMesh) && Boolean(r.model))`,
+      12000,
+      "Browser B updates remote peer weapon to Axe without dropping hero model",
+    );
+    await chromeA.cdp.eval(`globalThis.__game.selectHero("fox")`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r.weaponMountedKey === "fox|Axe" && r.weaponMesh?.parent?.name === "Head" && r.shieldMesh?.parent?.name === "Torso2")`,
+      15000,
+      "Browser B mounts Axe on Fox Head & Shield on Torso2",
+    );
+    await chromeA.cdp.eval(`globalThis.__game.selectHero("daodun"); globalThis.__game.selectWeapon("Sword", true);`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r.weaponMountedKey === "daodun|Sword" && Boolean(r.weaponMesh))`,
+      12000,
+      "Browser B restores remote daodun + Sword cleanly",
+    );
+    console.log("PASS Scenario 4: #mp-emotes removed & remote 3D weapons/shields synced across hero/weapon switches");
 
     // Scenario 5: Shared monster #0 dual-contributor kill -> #defeated === "1" & CO-OP KILL! on both browsers.
     const installFeedbackCapture = `
@@ -573,6 +607,47 @@ async function run() {
       chromeB.cdp.waitFor(killExpr, 12000, "Browser B receives dual-contributor CO-OP KILL!"),
     ]);
     console.log("PASS Scenario 5: Shared monster dual-contributor kill awards #defeated=1 & CO-OP KILL! on both browsers");
+
+    // Scenario 6a: Remote real 3D Cloud Arts (lightning, Susanoo combo, 5-Art Ultimate) appear on Browser B.
+    await chromeA.cdp.eval(`(() => {
+      const g = globalThis.__game;
+      g.infinitiveMagic = true;
+      g.selectedSpells = ["lightning"];
+      g.spell = "lightning";
+      g.castMagic();
+      return true;
+    })()`);
+    await chromeB.cdp.waitFor(
+      `globalThis.__game.remotePlayers.magicEffects.active.some(e => e.kind === "lightning")`,
+      10000,
+      "Browser B renders real 3D lightning bolt from Browser A",
+    );
+    await chromeA.cdp.eval(`(() => {
+      const g = globalThis.__game;
+      g.magic.cooldown = 0;
+      g.selectedSpells = ["lightning", "fireball", "frost"];
+      g.castMagic();
+      return true;
+    })()`);
+    await chromeB.cdp.waitFor(
+      `globalThis.__game.remotePlayers.magicEffects.active.some(e => e.kind === "susanoo-mecha" && Boolean(e.model))`,
+      10000,
+      "Browser B renders full 3D Susanoo Mecha combo from Browser A",
+    );
+    await chromeA.cdp.eval(`(() => {
+      const g = globalThis.__game;
+      g.magic.cooldown = 0;
+      g.selectedSpells = ["lightning", "fireball", "frost", "storm", "shockwave"];
+      g.castMagic();
+      return true;
+    })()`);
+    await chromeB.cdp.waitFor(
+      `globalThis.__game.remotePlayers.magicEffects.active.some(e => e.kind === "release-boundary") &&
+       globalThis.__game.remotePlayers.magicEffects.active.some(e => e.kind === "avatar" || e.kind === "titan")`,
+      10000,
+      "Browser B renders 5-Art Ultimate release-boundary & Avatar/Titan formation from Browser A",
+    );
+    console.log("PASS Scenario 6a: Real 3D remote Cloud Arts (base, Susanoo combo, 5-Art Ultimate) rendered on peer");
 
     // Scenario 6: Map travel on Browser B clears peer in Browser A and loads 15 Highland monsters.
     await chromeB.cdp.eval(`globalThis.__game.switchMap("mountains")`);
@@ -645,9 +720,12 @@ async function run() {
       coopMonsters: false,
       remoteCount: 0,
     });
-    await new Promise(r => setTimeout(r, 250));
-    const t1 = await chromeA.cdp.eval(`globalThis.__game.clock.elapsedTime`);
-    assert.ok(t1 > t0, `Expected game loop to continue running in Safe Solo (${t0} -> ${t1})`);
+    await chromeA.cdp.waitFor(
+      `globalThis.__game.clock.elapsedTime > ${t0}`,
+      5000,
+      `Expected game loop to continue running in Safe Solo (from ${t0})`,
+      `({ elapsed: globalThis.__game.clock.elapsedTime, locked: globalThis.__game.sessionLocked, mpSafeMode: globalThis.__game.mpSafeMode })`,
+    );
 
     const mpReqsBeforeSolo = mpState.mpRequests;
     await chromeB.cdp.call("Page.navigate", { url: `${gameUrl}?solo=1` });
@@ -671,9 +749,59 @@ async function run() {
     assert.equal(mpState.mpRequests, mpReqsBeforeSolo, "?solo=1 must make zero /Prod/mp/* calls");
     console.log("PASS Scenario 8: 3-error Safe Solo circuit breaker + ?solo=1 standalone URL bypass verified");
 
+    // Scenario 9: One Key = One Game Session across separate Chrome profiles (evict + Take Over Here).
+    await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
+    await chromeA.cdp.waitFor(`document.getElementById("mp-dialog")?.open`, 8000);
+    await chromeA.cdp.eval(`document.getElementById("mp-save").click()`);
+    await chromeA.cdp.waitFor(
+      `!document.getElementById("mp-dialog").open && globalThis.__game.multiplayer.isCoopActive()`,
+      12000,
+      "Browser A restores active Co-op before single-session test",
+    );
+
+    const profileC = mkdtempSync(join(tmpdir(), "mp-e2e-c-"));
+    let chromeC = null;
+    try {
+      const debugPortC = await getFreePort();
+      chromeC = await launchChrome(chromeBin, debugPortC, profileC);
+      await chromeC.cdp.call("Page.addScriptToEvaluateOnNewDocument", {
+        source: `localStorage.setItem('api_key', 'key-alpha'); window.confirm = () => true;`,
+      });
+      await chromeC.cdp.call("Page.navigate", { url: gameUrl });
+
+      await chromeA.cdp.waitFor(
+        `globalThis.__game.sessionLocked === true && document.getElementById("session-lock-dialog")?.open === true && !globalThis.__game.multiplayer.isCoopActive()`,
+        20000,
+        "Browser A locks immediately when Browser C claims key-alpha",
+      );
+      await chromeC.cdp.waitFor(
+        `document.body?.dataset?.ready === "true" && globalThis.__game?.multiplayer?.isCoopActive?.() && globalThis.__game?.sessionLocked === false`,
+        35000,
+        "Browser C takes over key-alpha session cleanly",
+      );
+
+      // Browser A clicks Take Over Here -> Browser A unlocks/reconnects and Browser C locks.
+      await chromeA.cdp.eval(`document.getElementById("session-takeover-btn").click()`);
+      await chromeA.cdp.waitFor(
+        `globalThis.__game.sessionLocked === false && !document.getElementById("session-lock-dialog").open && globalThis.__game.multiplayer.isCoopActive()`,
+        15000,
+        "Browser A unlocks and reconnects on Take Over Here",
+      );
+      await chromeC.cdp.waitFor(
+        `globalThis.__game.sessionLocked === true && document.getElementById("session-lock-dialog")?.open === true && !globalThis.__game.multiplayer.isCoopActive()`,
+        15000,
+        "Browser C locks when Browser A takes over key-alpha",
+      );
+      assert.deepEqual(chromeC.cdp.exceptions, [], `Browser C exceptions: ${chromeC.cdp.exceptions.join("; ")}`);
+      console.log("PASS Scenario 9: One-key-one-session locks earlier window & restores on Take Over Here");
+    } finally {
+      await killChrome(chromeC);
+      await rm(profileC, { recursive: true, force: true }).catch(() => {});
+    }
+
     assert.deepEqual(chromeA.cdp.exceptions, [], `Browser A exceptions: ${chromeA.cdp.exceptions.join("; ")}`);
     assert.deepEqual(chromeB.cdp.exceptions, [], `Browser B exceptions: ${chromeB.cdp.exceptions.join("; ")}`);
-    console.log("\nALL 8 OFFLINE 2-BROWSER CO-OP E2E SCENARIOS PASSED!");
+    console.log("\nALL 10 OFFLINE MULTI-BROWSER CO-OP E2E SCENARIOS PASSED!");
   } finally {
     await Promise.all([killChrome(chromeA), killChrome(chromeB)]);
     await new Promise(resolveClose => httpServer.close(() => resolveClose()));

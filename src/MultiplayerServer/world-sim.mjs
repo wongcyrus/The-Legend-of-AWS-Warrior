@@ -18,6 +18,7 @@ export const ALLOWED_FINISHES = new Set([
   "plain",
   "copper",
   "verdant",
+  "gold",
   "solar",
   "crystal",
   "frostpeak",

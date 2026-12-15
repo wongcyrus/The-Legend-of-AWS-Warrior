@@ -814,6 +814,18 @@ export class WarriorStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     logicalId(throttleTable, 'WebSocketThrottleTable');
+    tables.WebSocketThrottleTable = throttleTable;
+
+    const keyTestFn = functions.KeyTestFunction;
+    if (keyTestFn) {
+      keyTestFn.addEnvironment('GAME_SESSION_TABLE', throttleTable.tableName);
+      throttleTable.grantReadWriteData(keyTestFn);
+      api.root.resourceForPath('/game-session').addMethod(
+        'POST',
+        new apigateway.LambdaIntegration(keyTestFn),
+        { apiKeyRequired: true },
+      );
+    }
 
     const executionGuardTable = new dynamodb.Table(this, 'WebSocketExecutionGuardTable', {
       partitionKey: { name: 'scope_key', type: dynamodb.AttributeType.STRING },
@@ -1233,12 +1245,14 @@ export class WarriorStack extends Stack {
         MP_SUSPENDED_SECONDS: String(suspendedSec),
         MP_MAX_DURATION_SECONDS: String(maxDurationSec),
         MP_ACTIVE_HOURS: activeHours,
+        GAME_SESSION_TABLE: tables.WebSocketThrottleTable?.tableName ?? '',
       },
     });
     logicalId(mpControlFn, 'MultiplayerControlFunction');
 
     tables.ApiKeyLookupTable.grantReadData(mpControlFn);
     mpRoomTable.grantReadWriteData(mpControlFn);
+    tables.WebSocketThrottleTable?.grantReadWriteData(mpControlFn);
     mpControlFn.addToRolePolicy(new iam.PolicyStatement({
       actions: [
         'lambda:RunMicrovm',

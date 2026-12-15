@@ -89,6 +89,7 @@ export class MultiplayerClient {
     storage = globalThis.localStorage,
     fetchImpl = (...args) => globalThis.fetch(...args),
     WebSocketImpl = globalThis.WebSocket,
+    getSessionId = () => "",
     callbacks = {},
   } = {}) {
     this.baseUrl = baseUrl ? (baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`) : "";
@@ -98,6 +99,7 @@ export class MultiplayerClient {
     this.storage = storage;
     this.fetchImpl = fetchImpl;
     this.WebSocketImpl = WebSocketImpl;
+    this.getSessionId = getSessionId;
     this.callbacks = callbacks;
 
     this.socket = null;
@@ -106,6 +108,7 @@ export class MultiplayerClient {
     this.idlePaused = false;
     this.closedBySchedule = false;
     this.disabledByAdmin = false;
+    this.replacedBySession = false;
     this.serverConfig = null;
     this.playerId = null;
     this.displayName = this.getDisplayName();
@@ -303,7 +306,22 @@ export class MultiplayerClient {
     this._reconnectTimer.unref?.();
   }
 
-  async connect(initialState = {}) {
+  markSessionReplaced(reason = "This API key was opened in another browser tab or device.") {
+    if (this.replacedBySession) return false;
+    this.replacedBySession = true;
+    this._manualClose = true;
+    this._connectSeq += 1;
+    this.connecting = false;
+    this._clearTimers();
+    this._closeSocketOnly();
+    this.onlinePlayers.clear();
+    this.callbacks.onStatus?.(reason);
+    this.callbacks.onConnectionChange?.(false, { code: 4409, replacedBySession: true });
+    this.callbacks.onSessionReplaced?.({ source: "multiplayer", reason });
+    return true;
+  }
+
+  async connect(initialState = {}, { takeOver = false } = {}) {
     if (this.examMode || !this.enabled || !this.isPreferenceEnabled()) {
       this.disconnect();
       return false;
@@ -317,6 +335,7 @@ export class MultiplayerClient {
     this.idlePaused = false;
     this.closedBySchedule = false;
     this.disabledByAdmin = false;
+    this.replacedBySession = false;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
@@ -326,6 +345,7 @@ export class MultiplayerClient {
     this.connecting = true;
     this.callbacks.onStatus?.("Joining Co-op world...");
 
+    const sessionId = typeof this.getSessionId === "function" ? String(this.getSessionId() || "").trim() : "";
     let joinData;
     try {
       const response = await this._fetch(`${this.baseUrl}mp/join`, {
@@ -337,24 +357,28 @@ export class MultiplayerClient {
         body: JSON.stringify({
           roomId: this.getRoomId(),
           displayName: this.getDisplayName(),
+          ...(sessionId ? { sessionId, takeOver: Boolean(takeOver) } : {}),
         }),
       });
       if (!response.ok) {
         let message = `HTTP ${response.status}`;
         let closedBySchedule = false;
         let disabledByAdmin = false;
-        const noRetry = response.status === 403 || response.status === 429;
+        let sessionReplaced = response.status === 409;
+        const noRetry = response.status === 403 || response.status === 429 || response.status === 409;
         try {
           const errJson = await response.json();
           if (errJson?.error) message = String(errJson.error);
           if (errJson?.closed) closedBySchedule = true;
           if (errJson?.disabledByAdmin || errJson?.standalone) disabledByAdmin = true;
+          if (errJson?.sessionReplaced) sessionReplaced = true;
         } catch {
           // Ignore non-JSON error body.
         }
         const err = new Error(message);
         err.closedBySchedule = closedBySchedule;
         err.disabledByAdmin = disabledByAdmin;
+        err.sessionReplaced = sessionReplaced;
         err.noRetry = noRetry;
         throw err;
       }
@@ -362,6 +386,10 @@ export class MultiplayerClient {
     } catch (error) {
       if (seq !== this._connectSeq) return false;
       this.connecting = false;
+      if (error?.sessionReplaced) {
+        this.markSessionReplaced(String(error?.message || "This API key is active in another game session."));
+        return false;
+      }
       this.closedBySchedule = Boolean(error?.closedBySchedule);
       this.disabledByAdmin = Boolean(error?.disabledByAdmin);
       this.callbacks.onStatus?.(
@@ -462,6 +490,10 @@ export class MultiplayerClient {
         this._pingTimer = null;
       }
       const code = event?.code;
+      if (code === 4409) {
+        this.markSessionReplaced(event?.reason || "This API key was opened in another browser tab or device.");
+        return;
+      }
       if (code === 4408) {
         this.idlePaused = true;
       }
@@ -477,7 +509,7 @@ export class MultiplayerClient {
         this.callbacks.onStatus?.("Co-op room is currently full; playing solo.");
         return;
       }
-      if (!this._manualClose && seq === this._connectSeq && code !== 4409) {
+      if (!this._manualClose && seq === this._connectSeq) {
         this._scheduleReconnect();
       }
     };
@@ -554,6 +586,9 @@ export class MultiplayerClient {
       case "mission_pass":
         this.callbacks.onMissionPass?.(msg);
         break;
+      case "session_replaced":
+        this.markSessionReplaced(msg.reason || "This API key was opened in another browser tab or device.");
+        break;
       case "monster_damaged":
         this.callbacks.onMonsterDamaged?.(msg);
         break;
@@ -610,9 +645,9 @@ export class MultiplayerClient {
     return this._send({ type: "attack", weapon, yaw });
   }
 
-  sendMagic({ spells, comboId = null, rumbling = false, x, z, yaw } = {}) {
+  sendMagic({ spells, comboId = null, rumbling = false, x, z, yaw, level = 1 } = {}) {
     if (!this.isCoopActive() || !Array.isArray(spells) || !spells.length) return false;
-    return this._send({ type: "magic", spells, comboId, rumbling, x, z, yaw });
+    return this._send({ type: "magic", spells, comboId, rumbling, level, x, z, yaw });
   }
 
   sendEmote(emote) {
@@ -691,6 +726,7 @@ export class MultiplayerClient {
   disconnect() {
     this._manualClose = true;
     this.idlePaused = false;
+    this.replacedBySession = false;
     this._connectSeq += 1;
     this.connecting = false;
     this._clearTimers();

@@ -39,6 +39,7 @@ POLL_TIMEOUT_SECONDS = 20.0
 POLL_INTERVAL_SECONDS = 0.5
 
 _ROOM_ID_RE = re.compile(r"^[a-z0-9-]{2,24}$")
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _UNSAFE_DISPLAY_RE = re.compile(r"[\x00-\x1f\x7f<>`\"'\\]")
 _ACTIVE_HOURS_RE = re.compile(r"^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})(?:([Zz])|([+-])(\d{2}):?(\d{2}))?$")
 
@@ -126,6 +127,10 @@ def _lookup_table_name() -> str:
 
 def _room_table_name() -> str:
     return os.getenv("MP_ROOM_TABLE") or "MultiplayerRoomTable"
+
+
+def _session_table_name() -> str:
+    return os.getenv("GAME_SESSION_TABLE", "").strip()
 
 
 def _to_int(value: Any, default: int = 0) -> int:
@@ -622,6 +627,7 @@ def handle_event(
     now_fn: Callable[[], float] = time.time,
     lookup_table_name: Optional[str] = None,
     room_table_name: Optional[str] = None,
+    session_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     if event.get("source") == "aws.events" or event.get("action") == "mp_sweep":
         force = bool(event.get("forceTerminate"))
@@ -767,6 +773,26 @@ def handle_event(
         )
         max_vms = _max_active_microvms(mode, allowed_rooms, max_override=runtime["max_override"])
         display_name = sanitize_display_name(body.get("displayName"), player_id)
+        raw_sid = str(body.get("sessionId") or "").strip()
+        session_id = raw_sid if _SESSION_ID_RE.match(raw_sid) else ""
+        take_over = bool(body.get("takeOver"))
+        session_tbl_name = session_table_name if session_table_name is not None else _session_table_name()
+        if session_id and session_tbl_name:
+            existing_sess = (
+                ddb.Table(session_tbl_name)
+                .get_item(Key={"scope_key": f"GAME_SESSION#{email.strip().lower()}"})
+                .get("Item")
+                or {}
+            )
+            stored_sid = str(existing_sess.get("sessionId") or "")
+            if stored_sid and stored_sid != session_id and not take_over:
+                return _json_response(
+                    409,
+                    {
+                        "error": "This API key is active in another game session.",
+                        "sessionReplaced": True,
+                    },
+                )
         vm_client = _get_microvm_client(microvm_client)
 
         try:
@@ -801,15 +827,25 @@ def handle_event(
             return _json_response(500, {"error": "Unable to join co-op room right now."})
 
         now_sec = int(now_fn())
-        ticket = sign_join_ticket(
-            {
-                "playerId": player_id,
-                "displayName": display_name,
-                "roomId": room_id,
-                "exp": now_sec + TICKET_TTL_SECONDS,
-            },
-            room["roomSecret"],
-        )
+        if session_id and session_tbl_name:
+            ddb.Table(session_tbl_name).put_item(
+                Item={
+                    "scope_key": f"GAME_SESSION#{email.strip().lower()}",
+                    "sessionId": session_id,
+                    "roomId": room_id,
+                    "updatedAt": now_sec,
+                    "expires_at": now_sec + 86400,
+                }
+            )
+        ticket_payload: Dict[str, Any] = {
+            "playerId": player_id,
+            "displayName": display_name,
+            "roomId": room_id,
+            "exp": now_sec + TICKET_TTL_SECONDS,
+        }
+        if session_id:
+            ticket_payload["sessionId"] = session_id
+        ticket = sign_join_ticket(ticket_payload, room["roomSecret"])
         protocols = [
             "lambda-microvms",
             f"lambda-microvms.authentication.{proxy_token}",

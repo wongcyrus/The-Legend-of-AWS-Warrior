@@ -2,9 +2,22 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { FBXLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/GLTFLoader.js";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { getHeroProfile, selectAnimationClip } from "./heroes.js?v=20261215-mp-gov-2";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261215-mp-gov-2";
-import { MP_EMOTES } from "./multiplayer-client.js?v=20261215-mp-gov-2";
+import {
+  getHeroProfile,
+  selectAnimationClip,
+  computeAnimalAttackSlash,
+  computeRobotAttackSlash,
+} from "./heroes.js?v=20261215-mp-sync-3";
+import {
+  SPELLS,
+  COMBO_ARTS,
+  COMBO_COVERAGE,
+  FULL_RELEASE_RANGE,
+} from "./magic.js?v=20261215-mp-sync-3";
+import { WEAPONS, FINISHES } from "./adventure.js?v=20261215-mp-sync-3";
+import { SHIELDS } from "./shields.js?v=20261215-mp-sync-3";
+import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-3";
+import { MP_EMOTES } from "./multiplayer-client.js?v=20261215-mp-sync-3";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -81,12 +94,52 @@ function makeEmoteSprite(text) {
   return sprite;
 }
 
+function disposeObjectSubtree(root) {
+  if (!root) return;
+  root.traverse?.(node => {
+    if (node.isMesh) {
+      node.geometry?.dispose?.();
+      for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
+        mat?.dispose?.();
+      }
+    }
+  });
+}
+
+function cloneEquipmentMesh(template) {
+  const mesh = template?.clone?.(true) || template;
+  mesh?.traverse?.(node => {
+    if (!node.isMesh || !node.material) return;
+    if (Array.isArray(node.material)) {
+      node.material = node.material.map(m => (m?.clone ? m.clone() : m));
+    } else if (node.material?.clone) {
+      node.material = node.material.clone();
+    }
+  });
+  return mesh;
+}
+
 export class RemotePlayerManager {
-  constructor(scene) {
+  constructor(scene, { low = () => false, cpuSkinning = () => false, fbxLoaderFactory = null } = {}) {
     this.scene = scene;
     this.players = new Map();
     this._heroCache = new Map();
-    this._activeEffects = [];
+    this._equipmentCache = new Map();
+    this._pendingWaves = [];
+    this._fbxLoaderFactory = fbxLoaderFactory;
+    this.magicEffects = new MagicEffects(scene, { low, cpuSkinning, maxActive: 80 });
+  }
+
+  _characterAdapter(playerId) {
+    const self = this;
+    return {
+      get _target() {
+        return self.players.get(playerId)?.model || null;
+      },
+      get _animations() {
+        return self.players.get(playerId)?.clipMap || {};
+      },
+    };
   }
 
   _loadHeroAsset(heroId) {
@@ -127,6 +180,275 @@ export class RemotePlayerManager {
     return promise;
   }
 
+  _loadEquipmentAsset(itemName) {
+    if (this._equipmentCache.has(itemName)) {
+      return this._equipmentCache.get(itemName);
+    }
+    const promise = new Promise((resolve, reject) => {
+      const loader = typeof this._fbxLoaderFactory === "function"
+        ? this._fbxLoaderFactory()
+        : new FBXLoader(new THREE.LoadingManager());
+      loader.setPath?.("./resources/weapons/FBX/");
+      loader.load(
+        `${itemName}.fbx`,
+        model => resolve(model),
+        undefined,
+        err => reject(err || new Error(`Failed loading ${itemName}.fbx`)),
+      );
+    }).catch(error => {
+      this._equipmentCache.delete(itemName);
+      throw error;
+    });
+    this._equipmentCache.set(itemName, promise);
+    return promise;
+  }
+
+  _applyFinish(mesh, finishId) {
+    const color = Object.hasOwn(FINISHES, finishId) ? FINISHES[finishId].color : null;
+    mesh?.traverse?.(object => {
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (!material?.color) continue;
+        material.userData ||= {};
+        material.userData.originalColor ||= material.color.clone();
+        if (color === null) material.color.copy(material.userData.originalColor);
+        else material.color.setHex(color);
+      }
+    });
+  }
+
+  _applyEquipmentTransform(mesh, bone, modelRoot, profile, { isShield = false, isCustomWeapon = false } = {}) {
+    if (!mesh) return;
+    const baseScale = 0.25;
+    if (profile?.format === "glb" || profile?.format === "procedural") {
+      if (isCustomWeapon && profile.customWeaponMount) {
+        const custom = profile.customWeaponMount;
+        mesh.scale?.setScalar?.(custom.scale ?? 1.0);
+        if (custom.position) mesh.position?.set?.(...custom.position);
+        if (custom.rotation) mesh.rotation?.set?.(...custom.rotation);
+        return;
+      }
+      modelRoot?.updateMatrixWorld?.(true);
+      bone?.updateWorldMatrix?.(true, false);
+      const fallbackScale = profile.format === "glb" ? 135 : 1;
+      const worldScale = bone?.getWorldScale
+        ? Math.max(...bone.getWorldScale(new THREE.Vector3()).toArray(), 1e-6)
+        : fallbackScale;
+      const mount = isShield ? profile.shieldMount : profile.weaponMount;
+      const localScale = (baseScale * 0.035 * (mount?.scaleMultiplier ?? 1)) / worldScale;
+      mesh.scale?.setScalar?.(localScale);
+      if (mount?.position) mesh.position?.set?.(...mount.position);
+      if (mount?.rotation) mesh.rotation?.set?.(...mount.rotation);
+      return;
+    }
+    mesh.scale?.setScalar?.(baseScale);
+    mesh.position?.set?.(0, 0, 0);
+    if (isShield) {
+      mesh.rotation?.set?.(Math.PI / 2, 0, Math.PI / 2);
+    } else {
+      mesh.rotation?.set?.(0, 0, 0);
+      mesh.rotateY?.(Math.PI);
+      mesh.rotateX?.(-Math.PI / 3);
+      mesh.rotateY?.(-1);
+    }
+  }
+
+  _disposeEquipmentSlot(entry, slot) {
+    const tokenKey = `${slot}Token`;
+    const meshKey = `${slot}Mesh`;
+    const mountedKey = `${slot}MountedKey`;
+    entry[tokenKey] = (entry[tokenKey] || 0) + 1;
+    const mesh = entry[meshKey];
+    if (mesh) {
+      mesh.parent?.remove?.(mesh);
+      disposeObjectSubtree(mesh);
+      entry[meshKey] = null;
+    }
+    entry[mountedKey] = "";
+    if (slot === "weapon") {
+      entry.isCustomWeapon = false;
+      entry._animalSlashActive = false;
+      entry._robotSlashActive = false;
+    }
+  }
+
+  _mountEquipmentSlot(entry, slot, itemName, profile, anchorBoneName, isValid, isCustomFn) {
+    const meshKey = `${slot}Mesh`;
+    const mountedKey = `${slot}MountedKey`;
+    const tokenKey = `${slot}Token`;
+    const isShield = slot === "shield";
+
+    if (!entry.model || !entry.bones) return;
+    if (!isValid) {
+      this._disposeEquipmentSlot(entry, slot);
+      return;
+    }
+
+    const bone = entry.bones[anchorBoneName]
+      || (isShield ? entry.bones.LeftHand : entry.bones.RightHandIndex1)
+      || null;
+    if (!bone) {
+      this._disposeEquipmentSlot(entry, slot);
+      return;
+    }
+
+    const desiredKey = `${entry.heroId}|${itemName}`;
+    if (entry[mountedKey] === desiredKey && entry[meshKey]) {
+      if (entry[meshKey].parent !== bone) {
+        entry[meshKey].parent?.remove?.(entry[meshKey]);
+        this._applyEquipmentTransform(entry[meshKey], bone, entry.model, profile, {
+          isShield,
+          isCustomWeapon: !isShield && Boolean(entry.isCustomWeapon),
+        });
+        bone.add(entry[meshKey]);
+      }
+      this._applyFinish(entry[meshKey], entry.finish);
+      return;
+    }
+
+    this._disposeEquipmentSlot(entry, slot);
+    const token = (entry[tokenKey] = (entry[tokenKey] || 0) + 1);
+
+    if (!isShield && isCustomFn()) {
+      const customMesh = profile.buildDefaultWeapon(THREE);
+      customMesh.traverse?.(obj => {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      });
+      entry.isCustomWeapon = true;
+      this._applyEquipmentTransform(customMesh, bone, entry.model, profile, {
+        isShield: false,
+        isCustomWeapon: true,
+      });
+      this._applyFinish(customMesh, entry.finish);
+      bone.add(customMesh);
+      entry[meshKey] = customMesh;
+      entry[mountedKey] = desiredKey;
+      return;
+    }
+
+    this._loadEquipmentAsset(itemName)
+      .then(template => {
+        if (token !== entry[tokenKey] || !this.players.has(entry.id) || !entry.model) return;
+        const targetBone = entry.bones?.[anchorBoneName]
+          || (isShield ? entry.bones?.LeftHand : entry.bones?.RightHandIndex1)
+          || null;
+        if (!targetBone) return;
+        const mesh = cloneEquipmentMesh(template);
+        mesh.traverse?.(obj => {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        });
+        if (!isShield) entry.isCustomWeapon = false;
+        this._applyEquipmentTransform(mesh, targetBone, entry.model, profile, {
+          isShield,
+          isCustomWeapon: false,
+        });
+        this._applyFinish(mesh, entry.finish);
+        targetBone.add(mesh);
+        entry[meshKey] = mesh;
+        entry[mountedKey] = desiredKey;
+      })
+      .catch(() => {
+        // Ignore individual remote weapon/shield load failures.
+      });
+  }
+
+  _syncEquipment(entry) {
+    if (!entry?.model || !entry?.bones) return;
+    const profile = getHeroProfile(entry.heroId);
+    const weaponValid = Boolean(entry.weapon && entry.weapon !== "Unarmed" && Object.hasOwn(WEAPONS, entry.weapon));
+    const shieldValid = Boolean(entry.shield && entry.shield !== "None" && Object.hasOwn(SHIELDS, entry.shield));
+    this._mountEquipmentSlot(
+      entry,
+      "weapon",
+      entry.weapon,
+      profile,
+      profile.weaponAnchor || "RightHandIndex1",
+      weaponValid,
+      () => entry.weapon === "Sword" && typeof profile.buildDefaultWeapon === "function",
+    );
+    this._mountEquipmentSlot(
+      entry,
+      "shield",
+      entry.shield,
+      profile,
+      profile.shieldAnchor || "LeftHand",
+      shieldValid,
+      () => false,
+    );
+  }
+
+  _applySlashMotion(entry, profile) {
+    const weapon = entry.weaponMesh;
+    const head = entry.bones?.Head;
+    const palm = entry.bones?.[profile?.weaponAnchor || "Palm2R"];
+    const action = entry.animations?.attack;
+    const duration = action?.getClip?.()?.duration || 0;
+    const restoreWeapon = anchorBone => {
+      if (weapon && !entry.isCustomWeapon && weapon.parent === anchorBone && profile?.weaponMount) {
+        if (profile.weaponMount.position) weapon.position?.set?.(...profile.weaponMount.position);
+        if (profile.weaponMount.rotation) weapon.rotation?.set?.(...profile.weaponMount.rotation);
+      }
+    };
+
+    if (profile?.animalAttackSlash && entry.activeState === "attack" && action && duration > 0 &&
+        typeof computeAnimalAttackSlash === "function" &&
+        typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
+      const slash = computeAnimalAttackSlash(action.time / duration);
+      if (head?.quaternion?.multiply) {
+        const qHeadYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.headYaw);
+        const qHeadPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.headPitch);
+        head.quaternion.multiply(qHeadYaw).multiply(qHeadPitch);
+      }
+      if (weapon && !entry.isCustomWeapon && weapon.parent === head && profile.weaponMount &&
+          weapon.quaternion?.copy && typeof THREE?.Euler === "function") {
+        const basePos = profile.weaponMount.position || [0, 0, 0];
+        const baseRot = profile.weaponMount.rotation || [0, 0, 0];
+        const baseQuat = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(baseRot[0], baseRot[1], baseRot[2], "XYZ"),
+        );
+        const qWeaponYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.weaponYaw);
+        const qWeaponPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), slash.weaponPitch);
+        weapon.quaternion.copy(qWeaponYaw).multiply(qWeaponPitch).multiply(baseQuat);
+        weapon.position?.set?.(basePos[0], basePos[1] + slash.weaponLunge, basePos[2]);
+        entry._animalSlashActive = true;
+      }
+      return;
+    }
+
+    if (profile?.robotAttackSlash && entry.activeState === "attack" && action && duration > 0 &&
+        typeof computeRobotAttackSlash === "function" &&
+        typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
+      const slash = computeRobotAttackSlash(action.time / duration);
+      const body = entry.bones?.Body;
+      if (body?.quaternion?.multiply && slash.bodyTwist) {
+        const qBodyTwist = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), slash.bodyTwist);
+        body.quaternion.multiply(qBodyTwist);
+      }
+      if (weapon && !entry.isCustomWeapon && weapon.parent === palm && profile.weaponMount &&
+          weapon.quaternion?.copy && typeof THREE?.Euler === "function") {
+        const baseRot = profile.weaponMount.rotation || [0, 0, 0];
+        const baseQuat = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(baseRot[0], baseRot[1], baseRot[2], "XYZ"),
+        );
+        const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -slash.pitchForward);
+        const qSweep = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slash.sweepYaw);
+        weapon.quaternion.copy(qSweep).multiply(qPitch).multiply(baseQuat);
+        entry._robotSlashActive = true;
+      }
+      return;
+    }
+
+    if (entry._animalSlashActive) {
+      entry._animalSlashActive = false;
+      restoreWeapon(head);
+    }
+    if (entry._robotSlashActive) {
+      entry._robotSlashActive = false;
+      restoreWeapon(palm);
+    }
+  }
+
   _instantiateHero(entry, heroId) {
     const token = (entry.loadToken = (entry.loadToken || 0) + 1);
     entry.heroId = getHeroProfile(heroId).id;
@@ -140,6 +462,7 @@ export class RemotePlayerManager {
         let model;
         let mixer;
         const animations = {};
+        const clipMap = {};
 
         if (profile.format === "procedural") {
           const built = profile.buildModel(THREE);
@@ -147,22 +470,10 @@ export class RemotePlayerManager {
           mixer = new THREE.AnimationMixer(model);
           for (const [key, patterns] of Object.entries(profile.clips || {})) {
             const clip = selectAnimationClip(built.clips || [], patterns);
-            if (clip) animations[key] = mixer.clipAction(clip.clone());
-          }
-          if (typeof profile.buildDefaultWeapon === "function" && entry.weapon !== "Unarmed") {
-            let rightHand = null;
-            model.traverse(node => {
-              if (node.isBone && (node.name === profile.weaponAnchor || node.userData?.name === profile.weaponAnchor)) {
-                rightHand = node;
-              }
-            });
-            if (rightHand) {
-              const knife = profile.buildDefaultWeapon(THREE);
-              const custom = profile.customWeaponMount || {};
-              knife.scale?.setScalar?.(custom.scale ?? 1.0);
-              if (custom.position) knife.position?.set?.(...custom.position);
-              if (custom.rotation) knife.rotation?.set?.(...custom.rotation);
-              rightHand.add(knife);
+            if (clip) {
+              const clonedClip = clip.clone();
+              animations[key] = mixer.clipAction(clonedClip);
+              clipMap[key] = { clip: clonedClip };
             }
           }
         } else {
@@ -171,19 +482,36 @@ export class RemotePlayerManager {
           if (profile.format === "glb") {
             for (const [key, patterns] of Object.entries(profile.clips || {})) {
               const clip = selectAnimationClip(asset.rawClips || [], patterns);
-              if (clip) animations[key] = mixer.clipAction(clip.clone());
+              if (clip) {
+                const clonedClip = clip.clone();
+                animations[key] = mixer.clipAction(clonedClip);
+                clipMap[key] = { clip: clonedClip };
+              }
             }
           } else {
             for (const [key, clip] of Object.entries(asset.animMap || {})) {
-              animations[key] = mixer.clipAction(clip.clone());
+              const clonedClip = clip.clone();
+              animations[key] = mixer.clipAction(clonedClip);
+              clipMap[key] = { clip: clonedClip };
             }
           }
         }
+
+        const bones = {};
+        const registerBone = bone => {
+          if (!bone) return;
+          if (bone.name) bones[bone.name] = bone;
+          if (bone.userData?.name) bones[bone.userData.name] = bone;
+        };
 
         model.scale.setScalar(profile.scale);
         model.traverse(node => {
           node.castShadow = true;
           node.receiveShadow = true;
+          if (node.isBone) registerBone(node);
+          if (node.isSkinnedMesh && node.skeleton?.bones) {
+            for (const bone of node.skeleton.bones) registerBone(bone);
+          }
           for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
             if (mat?.map) mat.map.encoding = THREE.sRGBEncoding;
           }
@@ -192,13 +520,17 @@ export class RemotePlayerManager {
         model.position.set(entry.x, profile.yOffset || 0, entry.z);
         model.rotation.set(0, entry.yaw, 0);
         this.scene.add(model);
+        model.updateMatrixWorld?.(true);
 
         entry.model = model;
+        entry.bones = bones;
+        entry.clipMap = clipMap;
         entry.mixer = mixer;
         entry.animations = animations;
         entry.activeAction = animations.idle || Object.values(animations)[0] || null;
         entry.activeState = "idle";
         entry.activeAction?.reset?.().play?.();
+        this._syncEquipment(entry);
       })
       .catch(() => {
         // Ignore model load failures for remote classmates; nameplate still renders.
@@ -206,6 +538,8 @@ export class RemotePlayerManager {
   }
 
   _disposeVisualModel(entry) {
+    this._disposeEquipmentSlot(entry, "weapon");
+    this._disposeEquipmentSlot(entry, "shield");
     if (entry.mixer) {
       entry.mixer.stopAllAction?.();
       if (entry.model) entry.mixer.uncacheRoot?.(entry.model);
@@ -213,16 +547,11 @@ export class RemotePlayerManager {
     }
     if (entry.model) {
       this.scene.remove(entry.model);
-      entry.model.traverse(node => {
-        if (node.isMesh) {
-          node.geometry?.dispose?.();
-          for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
-            mat?.dispose?.();
-          }
-        }
-      });
+      disposeObjectSubtree(entry.model);
       entry.model = null;
     }
+    entry.bones = null;
+    entry.clipMap = {};
     entry.animations = {};
     entry.activeAction = null;
   }
@@ -250,14 +579,18 @@ export class RemotePlayerManager {
     let entry = this.players.get(id);
     const nextHero = getHeroProfile(data.hero).id;
     const nextName = String(data.name || id).slice(0, 20);
+    const nextWeapon = data.weapon || "Sword";
+    const nextShield = data.shield || "Shield_Round";
+    const nextFinish = Object.hasOwn(FINISHES, data.finish) ? data.finish : "plain";
 
     if (!entry) {
       entry = {
         id,
         name: nextName,
         heroId: nextHero,
-        weapon: data.weapon || "Sword",
-        shield: data.shield || "Shield_Round",
+        weapon: nextWeapon,
+        shield: nextShield,
+        finish: nextFinish,
         x: Number(data.x) || 0,
         z: Number(data.z) || 0,
         yaw: Number(data.yaw) || 0,
@@ -270,6 +603,17 @@ export class RemotePlayerManager {
         attackRemaining: 0,
         emoteRemaining: 0,
         model: null,
+        bones: null,
+        clipMap: {},
+        weaponMesh: null,
+        shieldMesh: null,
+        weaponMountedKey: "",
+        shieldMountedKey: "",
+        weaponToken: 0,
+        shieldToken: 0,
+        isCustomWeapon: false,
+        _animalSlashActive: false,
+        _robotSlashActive: false,
         mixer: null,
         animations: {},
         activeAction: null,
@@ -298,12 +642,17 @@ export class RemotePlayerManager {
       this.scene.add(entry.nameplate);
     }
 
-    if (entry.heroId !== nextHero || entry.weapon !== (data.weapon || entry.weapon)) {
-      entry.weapon = data.weapon || entry.weapon;
+    const equipChanged = entry.weapon !== nextWeapon || entry.shield !== nextShield || entry.finish !== nextFinish;
+    entry.weapon = nextWeapon;
+    entry.shield = nextShield;
+    entry.finish = nextFinish;
+
+    if (entry.heroId !== nextHero) {
       this._instantiateHero(entry, nextHero);
+    } else if (equipChanged && entry.model) {
+      this._syncEquipment(entry);
     }
 
-    entry.shield = data.shield || entry.shield;
     if (Number.isFinite(Number(data.x))) entry.targetX = Number(data.x);
     if (Number.isFinite(Number(data.z))) entry.targetZ = Number(data.z);
     if (Number.isFinite(Number(data.yaw))) entry.targetYaw = Number(data.yaw);
@@ -357,43 +706,158 @@ export class RemotePlayerManager {
     this.scene.add(entry.emoteSprite);
   }
 
-  triggerMagic({ spells = [], comboId = null, rumbling = false, origin = { x: 0, z: 0 } } = {}) {
-    if (this._activeEffects.length >= 4) {
-      const oldest = this._activeEffects.shift();
-      this.scene.remove(oldest.mesh);
-      oldest.mesh.geometry?.dispose?.();
-      oldest.mesh.material?.dispose?.();
+  triggerMagic({
+    playerId = null,
+    spells = [],
+    comboId = null,
+    rumbling = false,
+    level = 1,
+    origin = { x: 0, z: 0 },
+    yaw = 0,
+  } = {}) {
+    const entry = playerId ? this.players.get(playerId) : null;
+    const ox = Number.isFinite(Number(origin?.x)) ? Number(origin.x) : (entry?.x ?? 0);
+    const oz = Number.isFinite(Number(origin?.z)) ? Number(origin.z) : (entry?.z ?? 0);
+    const facingYaw = Number.isFinite(Number(yaw)) ? Number(yaw) : (entry?.yaw ?? 0);
+    if (entry) {
+      if (Number.isFinite(Number(yaw))) entry.targetYaw = facingYaw;
+      entry.attackRemaining = Math.max(entry.attackRemaining, 0.45);
     }
-    let color = 0x5cf2ff;
-    if (rumbling) color = 0xff3b1f;
-    else if (comboId && COMBO_COVERAGE?.[comboId]?.color) color = COMBO_COVERAGE[comboId].color;
-    else if (spells[0] && SPELLS?.[spells[0]]?.color) color = SPELLS[spells[0]].color;
 
-    const maxScale = spells.length >= 5 ? 24 : spells.length >= 2 ? 12 : 6;
-    const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.9, 1.4, 28),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.75,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(Number(origin?.x) || 0, 0.35, Number(origin?.z) || 0);
-    this.scene.add(mesh);
-    this._activeEffects.push({ mesh, age: 0, duration: 0.9, maxScale });
+    const forward = { x: Math.sin(facingYaw), z: Math.cos(facingYaw) };
+    const ownerId = playerId || "remote";
+    const character = playerId ? this._characterAdapter(playerId) : null;
+    const safeLevel = Math.max(1, Math.min(3, Math.round(Number(level) || 1)));
+    const ids = Array.isArray(spells) ? spells : [];
+
+    // 5-Art Ultimate: Global Deployment or Hyperscale Rumbling
+    if (ids.length >= 5) {
+      const release = { x: ox, z: oz, age: 0, strikes: 0, heading: facingYaw };
+      this.magicEffects.spawn(
+        "release-boundary",
+        release,
+        {
+          range: FULL_RELEASE_RANGE,
+          duration: 6,
+          color: SPELLS.storm.color,
+          ownerId,
+          rumbling: Boolean(rumbling),
+        },
+        1,
+      );
+      if (rumbling) {
+        this.magicEffects.spawnRumblingFormation(release, forward, { ownerId, character });
+      } else {
+        this.magicEffects.spawnAvatarFormation(release, forward, { ownerId, character });
+      }
+      this._pendingWaves.push({
+        age: 0,
+        x: ox,
+        z: oz,
+        heading: facingYaw,
+        fired: 0,
+        activeWaves: [],
+      });
+      return;
+    }
+
+    // 2/3/4-Art Awakening Combo
+    if (comboId && Object.hasOwn(COMBO_COVERAGE, comboId)) {
+      const spec = COMBO_COVERAGE[comboId];
+      const comboDef = COMBO_ARTS.find(c => c.id === comboId);
+      const color = comboDef?.color || SPELLS[ids[0]]?.color || 0x5cf2ff;
+      const center = spec.offset
+        ? { x: ox + forward.x * spec.offset, z: oz + forward.z * spec.offset }
+        : { x: ox, z: oz };
+      this.magicEffects.spawn("cast", { x: ox, z: oz }, { color, ownerId }, safeLevel);
+      this.magicEffects.spawn(
+        comboId,
+        center,
+        {
+          ...(spec.shape === "corridor" ? { dx: forward.x, dz: forward.z, halfWidth: spec.halfWidth } : {}),
+          range: spec.range,
+          duration: spec.duration,
+          color,
+          ownerId,
+          character,
+        },
+        safeLevel,
+      );
+      return;
+    }
+
+    // Single Base Spell
+    const spellId = Object.hasOwn(SPELLS, ids[0]) ? ids[0] : "lightning";
+    const spell = SPELLS[spellId];
+    this.magicEffects.spawn("cast", { x: ox, z: oz }, { color: spell.color, ownerId }, safeLevel);
+
+    if (spellId === "lightning") {
+      this.magicEffects.spawn(
+        "lightning",
+        { x: ox, z: oz },
+        {
+          x: ox + forward.x * spell.range,
+          z: oz + forward.z * spell.range,
+          color: spell.color,
+          ownerId,
+        },
+        safeLevel,
+      );
+    } else if (spellId === "fireball") {
+      for (const side of [-3, 3]) {
+        const cloneOrigin = {
+          x: ox + forward.z * side,
+          z: oz - forward.x * side,
+          dx: forward.x,
+          dz: forward.z,
+        };
+        this.magicEffects.spawn("clone", cloneOrigin, { duration: 3.2, ownerId, character }, 1);
+      }
+      this.magicEffects.spawn(
+        "seal",
+        { x: ox + forward.x * 6, z: oz + forward.z * 6 },
+        { range: Math.min(18, spell.range), color: spell.color, ownerId },
+        safeLevel,
+      );
+    } else if (spellId === "frost") {
+      this.magicEffects.spawn(
+        "domain",
+        { x: ox, z: oz },
+        { range: spell.range, duration: 6, color: spell.color, ownerId },
+        1,
+      );
+    } else if (spellId === "storm") {
+      this.magicEffects.spawn(
+        "ward",
+        { x: ox, z: oz },
+        { range: spell.range, duration: 8, color: spell.color, ownerId },
+        1,
+      );
+    } else if (spellId === "shockwave") {
+      this.magicEffects.spawn(
+        "anchor",
+        { x: ox, z: oz },
+        { range: 3, duration: 13, color: spell.color, ownerId },
+        1,
+      );
+      this.magicEffects.spawn(
+        "recall",
+        { x: ox, z: oz },
+        { range: 6, color: spell.color, ownerId },
+        1,
+      );
+    }
   }
 
   update(dt) {
-    const blend = 1 - Math.exp(-12 * Math.max(0, dt));
+    const safeDt = Math.max(0, Number(dt) || 0);
+    const blend = 1 - Math.exp(-12 * safeDt);
     for (const entry of this.players.values()) {
       entry.x += (entry.targetX - entry.x) * blend;
       entry.z += (entry.targetZ - entry.z) * blend;
       entry.yaw = shortestAngleLerp(entry.yaw, entry.targetYaw, blend);
       if (entry.attackRemaining > 0) {
-        entry.attackRemaining = Math.max(0, entry.attackRemaining - dt);
+        entry.attackRemaining = Math.max(0, entry.attackRemaining - safeDt);
       }
 
       if (entry.model) {
@@ -419,14 +883,15 @@ export class RemotePlayerManager {
           entry.activeAction = nextAction;
           entry.activeState = animKey;
         }
-        entry.mixer?.update?.(dt);
+        entry.mixer?.update?.(safeDt);
+        this._applySlashMotion(entry, getHeroProfile(entry.heroId));
       }
 
       if (entry.nameplate) {
         entry.nameplate.position.set(entry.x, 7.6, entry.z);
       }
       if (entry.emoteSprite) {
-        entry.emoteRemaining -= dt;
+        entry.emoteRemaining -= safeDt;
         if (entry.emoteRemaining <= 0) {
           this.scene.remove(entry.emoteSprite);
           entry.emoteSprite.material?.map?.dispose?.();
@@ -439,20 +904,37 @@ export class RemotePlayerManager {
       }
     }
 
-    for (let i = this._activeEffects.length - 1; i >= 0; i -= 1) {
-      const fx = this._activeEffects[i];
-      fx.age += dt;
-      if (fx.age >= fx.duration) {
-        this.scene.remove(fx.mesh);
-        fx.mesh.geometry?.dispose?.();
-        fx.mesh.material?.dispose?.();
-        this._activeEffects.splice(i, 1);
-      } else {
-        const t = fx.age / fx.duration;
-        fx.mesh.scale.setScalar(1 + t * fx.maxScale);
-        fx.mesh.material.opacity = 0.75 * (1 - t);
+    for (let i = this._pendingWaves.length - 1; i >= 0; i -= 1) {
+      const seq = this._pendingWaves[i];
+      seq.age += safeDt;
+      while (seq.fired < 3 && seq.age >= 0.7 + seq.fired * 1.6) {
+        const wave = { x: seq.x, z: seq.z, age: 0, radius: 0 };
+        seq.activeWaves.push(wave);
+        seq.fired += 1;
+        for (let q = 0; q < 4; q += 1) {
+          this.magicEffects.spawn(
+            "release-wave",
+            wave,
+            {
+              range: FULL_RELEASE_RANGE,
+              heading: seq.heading + q * Math.PI / 2,
+              color: q % 2 ? SPELLS.storm.color : SPELLS.lightning.color,
+              duration: 1.4,
+            },
+            1,
+          );
+        }
+      }
+      for (const wave of seq.activeWaves) {
+        wave.age += safeDt;
+        wave.radius = Math.min(FULL_RELEASE_RANGE, (wave.age / 1.4) * FULL_RELEASE_RANGE);
+      }
+      if (seq.fired >= 3 && seq.activeWaves.every(w => w.age >= 1.4)) {
+        this._pendingWaves.splice(i, 1);
       }
     }
+
+    this.magicEffects.update(safeDt);
   }
 
   getMinimapPositions() {
@@ -468,11 +950,7 @@ export class RemotePlayerManager {
       this._disposeEntry(entry);
     }
     this.players.clear();
-    for (const fx of this._activeEffects) {
-      this.scene.remove(fx.mesh);
-      fx.mesh.geometry?.dispose?.();
-      fx.mesh.material?.dispose?.();
-    }
-    this._activeEffects.length = 0;
+    this._pendingWaves.length = 0;
+    this.magicEffects.clear();
   }
 }

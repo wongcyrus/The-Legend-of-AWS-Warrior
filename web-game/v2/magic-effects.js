@@ -1,24 +1,44 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261215-mp-gov-2";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261215-mp-sync-3";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 
 export class MagicEffects {
-  constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false } = {}) {
-    Object.assign(this, { scene, low, character, cpuSkinning, active: [] });
+  constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40 } = {}) {
+    Object.assign(this, { scene, low, character, cpuSkinning, maxActive: Math.max(40, Number(maxActive) || 40), active: [] });
   }
-  spawnAvatarFormation(origin, forward) {
-    for (const effect of [...this.active]) if (effect.kind === "avatar" || effect.kind === "titan") this.remove(effect);
+  _resolveCharacter(targetOrEffect) {
+    const ch = targetOrEffect?.character;
+    if (typeof ch === "function") return ch();
+    if (ch) return ch;
+    return this.character();
+  }
+  spawnAvatarFormation(origin, forward, opts = {}) {
+    const ownerId = opts?.ownerId || "local";
+    const character = opts?.character || null;
+    for (const effect of [...this.active]) {
+      if ((effect.kind === "avatar" || effect.kind === "titan") && (effect.ownerId || "local") === ownerId) {
+        this.remove(effect);
+      }
+    }
     const angle = Math.atan2(forward.x, forward.z);
     for (let i = 0; i < 4; i++) {
       const heading = angle + i * Math.PI / 2;
       const dx = Math.sin(heading), dz = Math.cos(heading);
       this.spawn("avatar", { x: origin.x + dx * 12, z: origin.z + dz * 12, dx, dz },
-        { color: SPELLS.storm.color, duration: 6 }, 1);
+        { color: SPELLS.storm.color, duration: 6, ownerId, character }, 1);
     }
   }
-  spawnRumblingFormation(origin, forward) {
-    for (const effect of [...this.active]) if (effect.kind === "avatar" || effect.kind === "titan") this.remove(effect);
-    const boundary = this.active.find(effect => effect.kind === "release-boundary");
+  spawnRumblingFormation(origin, forward, opts = {}) {
+    const ownerId = opts?.ownerId || "local";
+    const character = opts?.character || null;
+    for (const effect of [...this.active]) {
+      if ((effect.kind === "avatar" || effect.kind === "titan") && (effect.ownerId || "local") === ownerId) {
+        this.remove(effect);
+      }
+    }
+    const boundary = this.active.find(
+      effect => effect.kind === "release-boundary" && (effect.ownerId || "local") === ownerId,
+    );
     if (boundary) {
       boundary.rumbling = true;
       boundary.material?.color?.setHex?.(0xff3b1f);
@@ -32,12 +52,15 @@ export class MagicEffects {
       const heading = angle + i * Math.PI / 2;
       const dx = Math.sin(heading), dz = Math.cos(heading);
       this.spawn("titan", { x: origin.x + dx * 12, z: origin.z + dz * 12, originX: origin.x, originZ: origin.z, dx, dz },
-        { color: 0xdc2626, range: 128, duration: 6 }, 1);
+        { color: 0xdc2626, range: 128, duration: 6, ownerId, character }, 1);
     }
   }
   spawn(kind, from, to, level = 1) {
+    const ownerId = to?.ownerId || "local";
     if (kind === "avatar" || kind === "titan") {
-      const giants = this.active.filter(effect => effect.kind === "avatar" || effect.kind === "titan");
+      const giants = this.active.filter(
+        effect => (effect.kind === "avatar" || effect.kind === "titan") && (effect.ownerId || "local") === ownerId,
+      );
       if (giants.length >= 4) this.remove(giants[0]);
     }
     const color = to?.color || ({ domain: SPELLS.frost.color, ward: SPELLS.storm.color,
@@ -178,7 +201,7 @@ export class MagicEffects {
         item.rotation.y = -angle;
       }
     } else if (kind === "clone" || kind === "avatar" || kind === "titan") {
-      const controller = this.character();
+      const controller = this._resolveCharacter(to);
       if (!controller?._target) { material.dispose(); return; }
       const scaleMultiplier = kind === "titan" ? 7.5 : kind === "avatar" ? 6 : 1;
       const cloned = this._cloneHeroModel(controller, material, { scaleMultiplier, clipKind: kind });
@@ -433,7 +456,7 @@ export class MagicEffects {
         opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
       waveRing.scale?.setScalar?.(0.001);
       waveRing.userData = { susanooWave: true };
-      const controller = this.character();
+      const controller = this._resolveCharacter(to);
       if (controller?._target && typeof SkeletonUtils?.clone === "function") {
         material.opacity = 0.45;
         const cloned = this._cloneHeroModel(controller, material, { scaleMultiplier: 3.8, clipKind: "susanoo" });
@@ -658,11 +681,13 @@ export class MagicEffects {
       ring(1);
       mesh(new THREE.OctahedronGeometry(1), 0, 2, 0);
     }
+    const baseY = kind === "almighty-push" ? (this._resolveCharacter(to)?._target?.position?.y ?? 0) : 0;
     object.position.set(from.x, 0, from.z);
-    if (this.active.length >= 40) this.remove(this.active[0]);
+    if (this.active.length >= this.maxActive) this.remove(this.active[0]);
     this.scene.add(object);
     this.active.push({ object, material, staticMaterial, kind, from: { x: from.x, z: from.z },
       to: to ? { x: to.x, z: to.z } : null, age: 0, duration, radius,
+      ownerId, character: to?.character || null, baseY, rumbling: Boolean(to?.rumbling),
       reduced, level, mixer, model, attack, skins, ownedGeometries, blade, poseAge: 0, strikes: 0,
       source: ["anchor", "domain", "ward", "clone", "titan", "release-wave", "release-boundary",
         "blade-barrage", "singularity", "almighty-push", "omniscience", "edge-flash", "titan-meteor",
@@ -758,8 +783,8 @@ export class MagicEffects {
   }
   remove(effect) {
     if (effect.kind === "almighty-push") {
-      const charTarget = this.character?.()?._target;
-      if (charTarget?.position) charTarget.position.y = 0;
+      const charTarget = this._resolveCharacter(effect)?._target;
+      if (charTarget?.position) charTarget.position.y = effect.baseY ?? 0;
     }
     effect.object.parent?.remove(effect.object);
     const geometries = new Set(), materials = new Set();
@@ -888,9 +913,9 @@ export class MagicEffects {
         const ascend = Math.min(1, effect.age / 0.4);
         const descend = effect.age > effect.duration - 0.5 ? Math.max(0, (effect.duration - effect.age) / 0.5) : 1;
         const flyY = 18 * ascend * descend + (ascend >= 1 && descend >= 1 ? Math.sin(effect.age * 6) * 0.6 : 0);
-        const charTarget = this.character?.()?._target;
+        const charTarget = this._resolveCharacter(effect)?._target;
         if (charTarget?.position) {
-          charTarget.position.y = flyY;
+          charTarget.position.y = (effect.baseY ?? 0) + flyY;
           effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
         }
         const centerY = flyY + 3.2;
@@ -949,7 +974,7 @@ export class MagicEffects {
           }
         });
       } else if (effect.kind === "susanoo-mecha") {
-        const charTarget = this.character?.()?._target;
+        const charTarget = this._resolveCharacter(effect)?._target;
         if (charTarget?.position) effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
         if (charTarget?.quaternion && effect.object.quaternion?.copy) effect.object.quaternion.copy(charTarget.quaternion);
         const pulseAge = effect.age - 0.4;

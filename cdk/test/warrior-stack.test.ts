@@ -228,6 +228,10 @@ test('retains the route contracts, API-key requirements and function environment
       assert.ok(fn.Properties.Environment.Variables.TEST_RESULT_BUCKET);
       const { TEST_RESULT_BUCKET: _ignored, ...restVars } = fn.Properties.Environment.Variables;
       assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
+    } else if (id === 'KeyTestFunction') {
+      assert.ok(fn.Properties.Environment.Variables.GAME_SESSION_TABLE);
+      const { GAME_SESSION_TABLE: _ignored, ...restVars } = fn.Properties.Environment.Variables;
+      assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
     } else {
       assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
     }
@@ -742,6 +746,14 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   assert.equal(mpFn.Properties.Environment?.Variables?.MP_SUSPENDED_SECONDS, '1800');
   assert.equal(mpFn.Properties.Environment?.Variables?.MP_MAX_DURATION_SECONDS, '14400');
   assert.equal(mpFn.Properties.Environment?.Variables?.MP_ACTIVE_HOURS, '');
+  assert.deepEqual(
+    mpFn.Properties.Environment?.Variables?.GAME_SESSION_TABLE,
+    { Ref: 'WebSocketThrottleTable' },
+  );
+  assert.deepEqual(
+    json.Resources.KeyTestFunction.Properties.Environment?.Variables?.GAME_SESSION_TABLE,
+    { Ref: 'WebSocketThrottleTable' },
+  );
   template.resourceCountIs('AWS::Events::Rule', 0);
   template.hasResourceProperties('AWS::Lambda::MicrovmImage', {
     EnvironmentVariables: [
@@ -751,7 +763,7 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
     ],
   });
 
-  // Verify API Gateway /mp/join (POST) and /mp/status (GET) with apiKeyRequired.
+  // Verify API Gateway /mp/join (POST), /mp/status (GET), and /game-session (POST) with apiKeyRequired.
   const routePath = (resourceId: { Ref?: string }): string => {
     if (!resourceId?.Ref || !json.Resources[resourceId.Ref]) return '';
     const res = json.Resources[resourceId.Ref].Properties;
@@ -763,6 +775,13 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   assert.deepEqual(
     mpMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${Boolean(m.ApiKeyRequired)}`).sort(),
     ['GET:/mp/status:true', 'POST:/mp/join:true'],
+  );
+  const gameSessionMethods = Object.values(template.findResources('AWS::ApiGateway::Method'))
+    .map(m => m.Properties as { HttpMethod: string; ApiKeyRequired?: boolean; ResourceId: { Ref?: string } })
+    .filter(m => routePath(m.ResourceId) === '/game-session' && m.HttpMethod !== 'OPTIONS');
+  assert.deepEqual(
+    gameSessionMethods.map(m => `${m.HttpMethod}:${routePath(m.ResourceId)}:${Boolean(m.ApiKeyRequired)}`),
+    ['POST:/game-session:true'],
   );
 
   // Verify IAM isolation for MultiplayerControlFunction and MultiplayerMicrovmExecRole.

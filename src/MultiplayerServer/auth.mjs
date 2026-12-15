@@ -58,5 +58,8 @@ export function verifyJoinTicket(
   if (expectedRoomId && roomId !== expectedRoomId) {
     return null;
   }
-  return { playerId, displayName, roomId, exp };
+  const sessionId = typeof parsed.sessionId === "string" ? parsed.sessionId.trim() : "";
+  return sessionId
+    ? { playerId, displayName, roomId, exp, sessionId }
+    : { playerId, displayName, roomId, exp };
 }

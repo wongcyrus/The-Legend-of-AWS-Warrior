@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import * as THREE from "../v2/vendor/three/build/three.module.js";
 import {
   MultiplayerClient,
   MP_PREF_KEY,
   MP_NAME_KEY,
   MP_ROOM_KEY,
+  MP_EMOTES,
   sanitizeRoomInput,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
 } from "../v2/multiplayer-client.js";
+import { GameSessionGuard } from "../v2/game-session.js";
+import { getHeroProfile, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "../v2/heroes.js";
+import { SPELLS, COMBO_ARTS, COMBO_COVERAGE, FULL_RELEASE_RANGE } from "../v2/magic.js";
+import { WEAPONS, FINISHES } from "../v2/adventure.js";
+import { SHIELDS } from "../v2/shields.js";
 import { drawMinimap } from "../v2/minimap.js";
 import { MAPS } from "../v2/maps.js";
 
@@ -181,9 +189,10 @@ test("drawMinimap plots remote classmates alongside local player and HTML contai
   assert.ok(fills.includes("#ffffff"), "Minimap must render local player in #ffffff");
 
   const html = readFileSync(new URL("../game-v2.html", import.meta.url), "utf8");
-  for (const needle of ['id="mp-button"', 'id="mp-dialog"', 'id="mp-emotes"', 'id="mp-toasts"', 'id="mp-room-select"', 'id="mp-room-locked"']) {
+  for (const needle of ['id="mp-button"', 'id="mp-dialog"', 'id="session-lock-dialog"', 'id="session-takeover-btn"', 'id="mp-toasts"', 'id="mp-room-select"', 'id="mp-room-locked"']) {
     assert.ok(html.includes(needle), `Missing Co-op UI element ${needle} in game-v2.html`);
   }
+  assert.ok(!html.includes('id="mp-emotes"'), "Overlapping #mp-emotes floating bar must be removed");
 });
 
 test("MultiplayerClient handles fetchStatus room modes, 4408 AFK pause/resume, hidden-tab timer, and 403 schedule gate", async () => {
@@ -412,4 +421,448 @@ test("Standalone URL overrides, MultiplayerFaultGuard 3-fault trip/reset, admin 
   const tasksHtml = readFileSync(new URL("../tasks.html", import.meta.url), "utf8");
   assert.ok(tasksHtml.includes('href="./?solo=1"'), "tasks.html must link Play V2 (Solo Mode)");
   assert.ok(gameHtml.includes('href="./tasks.html"'), "game-v2.html #mp-dialog must link Standalone Tasks Portal");
+});
+
+test("GameSessionGuard enforces single active session per key across tabs/servers without ping-pong", async () => {
+  class FakeBroadcastChannel {
+    static channels = new Map();
+    constructor(name) {
+      this.name = name;
+      this.listeners = new Set();
+      let set = FakeBroadcastChannel.channels.get(name);
+      if (!set) {
+        set = new Set();
+        FakeBroadcastChannel.channels.set(name, set);
+      }
+      set.add(this);
+    }
+    addEventListener(type, fn) {
+      if (type === "message") this.listeners.add(fn);
+    }
+    removeEventListener(type, fn) {
+      if (type === "message") this.listeners.delete(fn);
+    }
+    postMessage(data) {
+      for (const ch of FakeBroadcastChannel.channels.get(this.name) || []) {
+        if (ch === this) continue;
+        for (const fn of ch.listeners) fn({ data });
+      }
+    }
+    close() {
+      FakeBroadcastChannel.channels.get(this.name)?.delete(this);
+    }
+  }
+
+  const sharedStorage = memStorage();
+  const serverLeases = new Map();
+  const apiCalls = [];
+  const makeFetch = () => async (url, init) => {
+    const body = JSON.parse(init.body || "{}");
+    const key = init.headers["x-api-key"];
+    apiCalls.push({ url, key, ...body });
+    if (body.action === "claim") {
+      const prev = serverLeases.get(key);
+      serverLeases.set(key, body.sessionId);
+      return { ok: true, json: async () => ({ active: true, sessionId: body.sessionId, takenOver: Boolean(prev && prev !== body.sessionId) }) };
+    }
+    if (body.action === "heartbeat") {
+      const cur = serverLeases.get(key);
+      if (cur && cur !== body.sessionId) {
+        return { ok: true, json: async () => ({ active: false, replaced: true }) };
+      }
+      return { ok: true, json: async () => ({ active: true, sessionId: body.sessionId }) };
+    }
+    if (body.action === "release") {
+      if (serverLeases.get(key) === body.sessionId) serverLeases.delete(key);
+      return { ok: true, json: async () => ({ released: true }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+
+  let tab1Replaced = 0;
+  let tab2Replaced = 0;
+  const tab1 = new GameSessionGuard({
+    baseUrl: "https://example.invalid/Prod/",
+    storage: sharedStorage,
+    fetchImpl: makeFetch(),
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    windowObj: null,
+    soloHeartbeatMs: 60_000,
+    coopHeartbeatMs: 60_000,
+    onReplaced: () => { tab1Replaced += 1; },
+  });
+  const tab2 = new GameSessionGuard({
+    baseUrl: "https://example.invalid/Prod/",
+    storage: sharedStorage,
+    fetchImpl: makeFetch(),
+    BroadcastChannelImpl: FakeBroadcastChannel,
+    windowObj: null,
+    soloHeartbeatMs: 60_000,
+    coopHeartbeatMs: 60_000,
+    onReplaced: () => { tab2Replaced += 1; },
+  });
+
+  try {
+    await tab1.claim("shared-key-1");
+    assert.equal(tab1.replaced, false);
+
+    // Tab 2 claims the same key -> Tab 1 locks instantaneously via BroadcastChannel, Tab 2 stays active.
+    await tab2.claim("shared-key-1");
+    assert.equal(tab1.replaced, true);
+    assert.equal(tab1Replaced, 1);
+    assert.equal(tab2.replaced, false);
+    assert.equal(tab2Replaced, 0);
+
+    // observeExternalKeyChange must NOT ping-pong back to claiming.
+    const callsBeforeObs = apiCalls.length;
+    await tab1.observeExternalKeyChange("shared-key-1");
+    assert.equal(tab1.replaced, true);
+    assert.equal(apiCalls.filter(c => c.action === "claim").length, apiCalls.slice(0, callsBeforeObs).filter(c => c.action === "claim").length);
+
+    // Tab 1 clicks Take Over -> reclaims with fresh sessionId and locks Tab 2 via server heartbeat or broadcast.
+    const prevSid = tab1.sessionId;
+    await tab1.takeOver();
+    assert.notEqual(tab1.sessionId, prevSid);
+    assert.equal(tab1.replaced, false);
+    assert.equal(tab2.replaced, true);
+    assert.equal(tab2Replaced, 1);
+
+    // Separate device (fresh storage, separate channel name) triggers server heartbeat replacement.
+    const devB = new GameSessionGuard({
+      baseUrl: "https://example.invalid/Prod/",
+      storage: memStorage(),
+      fetchImpl: makeFetch(),
+      BroadcastChannelImpl: null,
+      channelName: "other-device-chan",
+      windowObj: null,
+      soloHeartbeatMs: 60_000,
+    });
+    await devB.claim("shared-key-1");
+    await tab1.checkHeartbeat();
+    assert.equal(tab1.replaced, true);
+    devB.destroy();
+  } finally {
+    tab1.destroy();
+    tab2.destroy();
+  }
+});
+
+test("MultiplayerClient stops reconnect on 4409, session_replaced message, and 409 sessionReplaced", async () => {
+  const storage = memStorage({ api_key: "key-dup" });
+  const replacedReasons = [];
+  const wsInstances = [];
+  class MockWs {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this._listeners = {};
+      wsInstances.push(this);
+      queueMicrotask(() => {
+        for (const fn of this._listeners.open || []) fn();
+      });
+    }
+    addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
+    send() {}
+    emitMessage(payload) { for (const fn of this._listeners.message || []) fn({ data: JSON.stringify(payload) }); }
+    close(code = 1000, reason = "") {
+      this.readyState = 3;
+      for (const fn of this._listeners.close || []) fn({ code, reason });
+    }
+  }
+
+  let joinMode = "ok";
+  const sentBodies = [];
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.invalid/Prod/",
+    enabled: true,
+    storage,
+    getSessionId: () => "sid-12345678",
+    fetchImpl: async (_url, init) => {
+      sentBodies.push(JSON.parse(init.body || "{}"));
+      if (joinMode === "conflict") {
+        return { ok: false, status: 409, json: async () => ({ error: "Active elsewhere", sessionReplaced: true }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          roomId: "cloudlands",
+          wsUrl: "wss://example.invalid/mp",
+          protocols: ["lambda-microvms"],
+          joinTicket: "t.sig",
+          playerId: "p1",
+          displayName: "Hero",
+        }),
+      };
+    },
+    WebSocketImpl: MockWs,
+    callbacks: {
+      onSessionReplaced: info => replacedReasons.push(info.reason),
+    },
+  });
+
+  await client.connect({ mapId: "village" });
+  assert.equal(sentBodies[0].sessionId, "sid-12345678");
+  assert.equal(client.sendMagic({ spells: ["lightning"], level: 3, x: 1, z: 2, yaw: 0 }), false); // not welcomed yet
+  await new Promise(r => setTimeout(r, 10));
+  wsInstances[0].emitMessage({ type: "session_replaced", reason: "Opened in another tab." });
+  assert.equal(client.replacedBySession, true);
+  assert.equal(client._reconnectTimer, null);
+  assert.equal(replacedReasons.length, 1);
+
+  client.disconnect();
+  assert.equal(client.replacedBySession, false);
+  joinMode = "conflict";
+  assert.equal(await client.connect({ mapId: "village" }), false);
+  assert.equal(client.replacedBySession, true);
+  assert.equal(replacedReasons.length, 2);
+});
+
+test("MagicEffects resolves per-owner character overrides and RemotePlayerManager mounts weapons/shields & spawns real 3D magic", async () => {
+  class FakeVec3 {
+    constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new FakeVec3(this.x, this.y, this.z); }
+    toArray() { return [this.x, this.y, this.z]; }
+  }
+  class FakeObj {
+    constructor(g = null, m = null) {
+      this.geometry = g;
+      this.material = m;
+      this.children = [];
+      this.parent = null;
+      this.userData = {};
+      this.position = new FakeVec3();
+      this.rotation = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.quaternion = { copy() {}, multiply() {} };
+      this.scale = { setScalar() {}, multiplyScalar() {}, set() {} };
+    }
+    add(child) {
+      if (child.parent && child.parent !== this) child.parent.remove(child);
+      child.parent = this;
+      this.children.push(child);
+    }
+    remove(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      if (child.parent === this) child.parent = null;
+    }
+    traverse(fn) {
+      fn(this);
+      for (const c of [...this.children]) c.traverse?.(fn);
+    }
+    updateMatrixWorld() {}
+    updateWorldMatrix() {}
+    getWorldScale(v) { return v.set(1, 1, 1); }
+    rotateY(a) { this.rotation.y += a; }
+    rotateX(a) { this.rotation.x += a; }
+    clone() { return new FakeObj(this.geometry, this.material); }
+  }
+  class FakeMat {
+    constructor(opts = {}) { Object.assign(this, opts); this.userData = {}; }
+    clone() { return new FakeMat(this); }
+    dispose() {}
+  }
+  class FakeColor {
+    constructor(hex = 0) { this.hex = hex; }
+    clone() { return new FakeColor(this.hex); }
+    copy(c) { this.hex = c.hex; }
+    setHex(h) { this.hex = h; }
+  }
+  class FakeRes { dispose() {} }
+  const scene = new FakeObj();
+  const fakeThree = {
+    THREE_MARKER: true,
+    MeshBasicMaterial: FakeMat,
+    LineBasicMaterial: FakeMat,
+    SpriteMaterial: FakeMat,
+    MeshStandardMaterial: FakeMat,
+    CanvasTexture: FakeRes,
+    Sprite: FakeObj,
+    BufferGeometry: FakeRes,
+    SphereGeometry: FakeRes,
+    RingGeometry: FakeRes,
+    TubeGeometry: FakeRes,
+    BoxGeometry: FakeRes,
+    CylinderGeometry: FakeRes,
+    OctahedronGeometry: FakeRes,
+    CatmullRomCurve3: class {},
+    Mesh: class extends FakeObj { isMesh = true; },
+    Line: FakeObj,
+    Group: FakeObj,
+    Bone: class extends FakeObj { isBone = true; },
+    Vector3: FakeVec3,
+    Euler: class {},
+    Quaternion: class { setFromEuler() { return this; } setFromAxisAngle() { return this; } multiply() { return this; } },
+    AnimationMixer: class {
+      clipAction(clip) {
+        return { reset() { return this; }, setLoop() { return this; }, setDuration() { return this; }, play() { return this; }, clampWhenFinished: false, getClip() { return clip; }, time: 0 };
+      }
+      update() {}
+      stopAllAction() {}
+      uncacheRoot() {}
+    },
+    LoadingManager: class {},
+    LoopOnce: 1,
+    LoopRepeat: 2,
+    DoubleSide: 2,
+    sRGBEncoding: 1,
+  };
+  const canvasStub = () => ({
+    width: 0,
+    height: 0,
+    getContext: () => ({ clearRect() {}, beginPath() {}, roundRect() {}, rect() {}, fill() {}, stroke() {}, fillText() {} }),
+  });
+
+  const magicEffectsSrc = readFileSync(new URL("../v2/magic-effects.js", import.meta.url), "utf8")
+    .replace(/^import .*$/gm, "")
+    .replace("export class MagicEffects", "class MagicEffects");
+  const remotePlayersSrc = readFileSync(new URL("../v2/remote-players.js", import.meta.url), "utf8")
+    .replace(/^import [\s\S]*?from\s+["'][^"']+["'];\s*$/gm, "")
+    .replace("export class RemotePlayerManager", "class RemotePlayerManager");
+
+  const makeMockModel = boneNames => {
+    const root = new FakeObj();
+    for (const bn of boneNames) {
+      const b = new fakeThree.Bone();
+      b.name = bn;
+      root.add(b);
+    }
+    const mesh = new fakeThree.Mesh(new FakeRes(), new FakeMat({ color: new FakeColor(0xffffff) }));
+    root.add(mesh);
+    return root;
+  };
+  const customProfile = {
+    ...getHeroProfile("daodun"),
+    buildModel: () => ({ model: makeMockModel(["RightHand", "LeftHand"]), clips: [{ name: "Idle", clone() { return this; } }] }),
+    buildDefaultWeapon: () => {
+      const knife = new FakeObj();
+      knife.add(new fakeThree.Mesh(new FakeRes(), new FakeMat({ color: new FakeColor(0xcccccc) })));
+      return knife;
+    },
+  };
+  const glbAnimal = { ...getHeroProfile("shiba") };
+
+  const fbxLoads = [];
+  const ctx = {
+    THREE: fakeThree,
+    document: { createElement: () => canvasStub() },
+    FBXLoader: class {},
+    GLTFLoader: class {
+      load(_url, onLoad) {
+        queueMicrotask(() => onLoad({ scene: makeMockModel(["Head", "Torso2"]), animations: [{ name: "Idle", clone() { return this; } }] }));
+      }
+    },
+    SkeletonUtils: {
+      clone: src => {
+        const cloned = makeMockModel([]);
+        cloned.children = [...src.children];
+        return cloned;
+      },
+    },
+    getHeroProfile: id => (id === "daodun" ? customProfile : id === "shiba" ? glbAnimal : getHeroProfile(id)),
+    selectAnimationClip,
+    computeAnimalAttackSlash,
+    computeRobotAttackSlash,
+    SPELLS,
+    COMBO_ARTS,
+    COMBO_COVERAGE,
+    FULL_RELEASE_RANGE,
+    WEAPONS,
+    FINISHES,
+    SHIELDS,
+    MP_EMOTES,
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Set,
+    Map,
+    Object,
+    Promise,
+  };
+  const RemotePlayerManager = runInNewContext(
+    `${magicEffectsSrc}\n${remotePlayersSrc}\nRemotePlayerManager;`,
+    ctx,
+  );
+
+  const mgr = new RemotePlayerManager(scene, {
+    fbxLoaderFactory: () => ({
+      setPath() {},
+      load(file, onLoad) {
+        fbxLoads.push(file);
+        const itemMesh = new fakeThree.Mesh(new FakeRes(), new FakeMat({ color: new FakeColor(0x111111) }));
+        queueMicrotask(() => onLoad(itemMesh));
+      },
+    }),
+  });
+
+  // 1. Add remote daodun peer -> mounts Chef Knife + Shield_Round asynchronously
+  const peer = mgr.addOrUpdatePlayer({
+    id: "p-remote",
+    name: "RemoteShiba",
+    hero: "daodun",
+    weapon: "Sword",
+    shield: "Shield_Round",
+    finish: "gold",
+    x: 10,
+    z: 20,
+    yaw: 0,
+  });
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(peer.model);
+  assert.equal(peer.weaponMountedKey, "daodun|Sword");
+  assert.equal(peer.shieldMountedKey, "daodun|Shield_Round");
+  assert.equal(peer.weaponMesh.parent.name, "RightHand");
+  assert.equal(peer.shieldMesh.parent.name, "LeftHand");
+
+  // 2. Switching weapon & finish does NOT reload the hero model
+  const initialModel = peer.model;
+  mgr.addOrUpdatePlayer({
+    id: "p-remote",
+    name: "RemoteShiba",
+    hero: "daodun",
+    weapon: "Axe",
+    shield: "Shield_Round",
+    finish: "crystal",
+  });
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(peer.model, initialModel);
+  assert.equal(peer.weaponMountedKey, "daodun|Axe");
+  assert.ok(fbxLoads.includes("Axe.fbx"));
+
+  // 3. Switching to glb hero ("shiba") remounts weapon on Head & shield on Torso2
+  mgr.addOrUpdatePlayer({
+    id: "p-remote",
+    name: "RemoteShiba",
+    hero: "shiba",
+    weapon: "Axe",
+    shield: "Shield_Heater",
+    finish: "plain",
+  });
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(peer.weaponMountedKey, "shiba|Axe");
+  assert.equal(peer.shieldMountedKey, "shiba|Shield_Heater");
+  assert.equal(peer.weaponMesh.parent.name, "Head");
+  assert.equal(peer.shieldMesh.parent.name, "Torso2");
+
+  // 4. Remote triggerMagic spawns full 3D MagicEffects for base, combo, and 5-art ultimate + delayed waves
+  mgr.triggerMagic({ playerId: "p-remote", spells: ["lightning"], level: 1, origin: { x: 10, z: 20 }, yaw: 0 });
+  assert.ok(mgr.magicEffects.active.some(e => e.kind === "lightning"));
+
+  mgr.triggerMagic({ playerId: "p-remote", spells: ["lightning", "fireball", "frost"], comboId: "susanoo-mecha", level: 2, origin: { x: 10, z: 20 }, yaw: 0 });
+  assert.ok(mgr.magicEffects.active.some(e => e.kind === "susanoo-mecha" && e.ownerId === "p-remote"));
+
+  mgr.triggerMagic({ playerId: "p-remote", spells: Object.keys(SPELLS), rumbling: false, level: 3, origin: { x: 10, z: 20 }, yaw: 0 });
+  assert.ok(mgr.magicEffects.active.some(e => e.kind === "release-boundary" && e.ownerId === "p-remote"));
+  assert.equal(mgr.magicEffects.active.filter(e => e.kind === "avatar" && e.ownerId === "p-remote").length, 4);
+  mgr.update(0.75);
+  assert.ok(mgr.magicEffects.active.some(e => e.kind === "release-wave"));
+
+  mgr.clear();
+  assert.equal(mgr.magicEffects.active.length, 0);
+  assert.equal(mgr.players.size, 0);
 });

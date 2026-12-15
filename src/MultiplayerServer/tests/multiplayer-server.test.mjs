@@ -301,3 +301,63 @@ test("MultiplayerServer disconnects AFK players with 4408 despite pings and stat
     await srv.close();
   }
 });
+
+test("MultiplayerServer sends session_replaced before 4409, accepts gold finish, and forwards magic level/hero", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    tickMs: 40,
+    keepaliveMs: 1000,
+    afkTimeoutMs: 0,
+    devSecret: "sync-secret",
+    devRoomId: "cloudlands",
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const ticketA1 = signJoinTicket({ playerId: "dup-u", displayName: "One", roomId: "cloudlands", sessionId: "sess-one-1111", exp }, "sync-secret");
+  const ticketA2 = signJoinTicket({ playerId: "dup-u", displayName: "One", roomId: "cloudlands", sessionId: "sess-two-2222", exp }, "sync-secret");
+  const ticketPeer = signJoinTicket({ playerId: "peer-u", displayName: "Peer", roomId: "cloudlands", sessionId: "sess-peer-3333", exp }, "sync-secret");
+
+  try {
+    const ws1 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const wsPeer = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    await Promise.all([
+      nextMessage(ws1, m => m.type === "welcome"),
+      nextMessage(wsPeer, m => m.type === "welcome"),
+      (ws1.send(JSON.stringify({ type: "hello", joinTicket: ticketA1, mapId: "village", hero: "fox", weapon: "Axe", shield: "Shield_Heater", finish: "gold" })),
+      wsPeer.send(JSON.stringify({ type: "hello", joinTicket: ticketPeer, mapId: "village", hero: "daodun" })),
+      Promise.resolve()),
+    ]);
+
+    // Check gold finish preserved in snapshot and magic level/hero broadcast to peer
+    const snapP = nextMessage(wsPeer, m => m.type === "snapshot" && m.players.some(p => p.id === "dup-u" && p.finish === "gold" && p.weapon === "Axe"));
+    const snap = await snapP;
+    assert.ok(snap.players.some(p => p.id === "dup-u" && p.finish === "gold"));
+
+    const magicP = nextMessage(wsPeer, m => m.type === "player_magic" && m.playerId === "dup-u");
+    ws1.send(JSON.stringify({ type: "magic", spells: ["lightning", "fireball", "frost"], comboId: "susanoo-mecha", rumbling: false, level: 3, x: 5, z: -4, yaw: 0.7 }));
+    const magicEvt = await magicP;
+    assert.equal(magicEvt.level, 3);
+    assert.equal(magicEvt.hero, "fox");
+    assert.equal(magicEvt.comboId, "susanoo-mecha");
+
+    // Joining with same playerId sends session_replaced before 4409 close
+    const ws1Events = [];
+    ws1.on("message", raw => ws1Events.push(JSON.parse(raw.toString("utf8"))));
+    const ws1Close = new Promise(resolve => {
+      ws1.once("close", (code, reason) => resolve({ code, reason: reason.toString("utf8") }));
+    });
+    const ws2 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w2P = nextMessage(ws2, m => m.type === "welcome");
+    ws2.send(JSON.stringify({ type: "hello", joinTicket: ticketA2, mapId: "village", hero: "daodun" }));
+    const [closed] = await Promise.all([ws1Close, w2P]);
+    assert.equal(closed.code, 4409);
+    assert.ok(ws1Events.some(m => m.type === "session_replaced"));
+
+    ws2.close();
+    wsPeer.close();
+  } finally {
+    await srv.close();
+  }
+});

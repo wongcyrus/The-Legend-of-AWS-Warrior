@@ -44,7 +44,16 @@ class _MemoryTable:
         self.items.append(dict(Item))
         return {}
 
-    def delete_item(self, *, Key: Dict[str, Any]) -> Dict[str, Any]:
+    def delete_item(self, *, Key: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+        cond = kwargs.get("ConditionExpression") or ""
+        vals = kwargs.get("ExpressionAttributeValues") or {}
+        if "sessionId = :sid" in cond:
+            current = self.get_item(Key=Key).get("Item") or {}
+            if str(current.get("sessionId") or "") != str(vals.get(":sid") or ""):
+                raise ClientError(
+                    {"Error": {"Code": "ConditionalCheckFailedException", "Message": "Mismatch"}},
+                    "DeleteItem",
+                )
         self.items = [
             it for it in self.items if not all(it.get(k) == v for k, v in Key.items())
         ]
@@ -808,3 +817,135 @@ def test_marks_handlers_reuse_boto3_clients_and_deduplicate_report_urls(monkeypa
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_handle_game_session_single_active_session_lifecycle():
+    lookup = _MemoryTable([{"ApiKey": "k-alice", "Email": "Alice@example.com"}], pk="ApiKey")
+    sessions = _MemoryTable(pk="scope_key")
+    ddb = _MemoryDynamo({"ApiKeyLookupTable": lookup, "SessionTable": sessions})
+    apigw = _FakeApiGw()
+
+    # Missing key -> 401
+    unauth = handle_keytest(
+        {"httpMethod": "POST", "path": "/Prod/game-session", "headers": {}, "body": "{}"},
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+    )
+    assert unauth["statusCode"] == 401
+
+    # Invalid sessionId -> 400
+    bad_sid = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "claim", "sessionId": "bad"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+    )
+    assert bad_sid["statusCode"] == 400
+
+    # Session A claims lease
+    c1 = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "claim", "sessionId": "session-alpha-1111"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+        now_fn=lambda: 1_800_000_000.0,
+    )
+    assert c1["statusCode"] == 200
+    assert json.loads(c1["body"]) == {"active": True, "sessionId": "session-alpha-1111", "takenOver": False}
+
+    # Heartbeat for A succeeds
+    hb_a1 = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "heartbeat", "sessionId": "session-alpha-1111"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+        now_fn=lambda: 1_800_000_010.0,
+    )
+    assert hb_a1["statusCode"] == 200
+    assert json.loads(hb_a1["body"]) == {"active": True, "sessionId": "session-alpha-1111"}
+
+    # Session B takes over
+    c2 = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "claim", "sessionId": "session-bravo-2222"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+        now_fn=lambda: 1_800_000_020.0,
+    )
+    assert c2["statusCode"] == 200
+    assert json.loads(c2["body"]) == {"active": True, "sessionId": "session-bravo-2222", "takenOver": True}
+
+    # Session A heartbeat now reports replaced=True
+    hb_a2 = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "heartbeat", "sessionId": "session-alpha-1111"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+        now_fn=lambda: 1_800_000_030.0,
+    )
+    assert hb_a2["statusCode"] == 200
+    assert json.loads(hb_a2["body"]) == {"active": False, "replaced": True}
+
+    # Stale release from A must NOT evict B's active lease
+    rel_a = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "release", "sessionId": "session-alpha-1111"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+    )
+    assert rel_a["statusCode"] == 200
+    assert sessions.get_item(Key={"scope_key": "GAME_SESSION#alice@example.com"})["Item"]["sessionId"] == "session-bravo-2222"
+
+    # Owner B release clears the lease
+    rel_b = handle_keytest(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/game-session",
+            "headers": {"x-api-key": "k-alice"},
+            "body": json.dumps({"action": "release", "sessionId": "session-bravo-2222"}),
+        },
+        dynamodb=ddb,
+        apigw_client=apigw,
+        lookup_table_name="ApiKeyLookupTable",
+        session_table_name="SessionTable",
+    )
+    assert rel_b["statusCode"] == 200
+    assert sessions.get_item(Key={"scope_key": "GAME_SESSION#alice@example.com"}) == {}
