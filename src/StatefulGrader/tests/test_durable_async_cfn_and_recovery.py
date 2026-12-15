@@ -402,23 +402,22 @@ def test_ws_guard_stale_override_and_suspend_keeps_guard_alive(monkeypatch):
         def release(self, scope_key):
             self.released.append(scope_key)
 
-    class _KeyRepo:
-        def get_email(self, _k):
-            return "dave@example.com"
+    def _verify_tok(_t: str) -> Dict[str, Any]:
+        return {"email": "dave@example.com", "groups": ["students"]}
 
     class _Throttle:
         def claim_request(self, *_a, **_kw):
             return True
 
-    # 1. Reset passes force_stale_seconds=120 so stale locks never block recovery.
+    # 1. Reset passes force_stale_seconds=0 so stale locks never block recovery.
     guard_ok = _DetailedGuardRepo(True)
     ev_reset = {
         "requestContext": {"routeKey": "$default", "connectionId": "c1", "domainName": "ws.x", "stage": "ws"},
-        "body": json.dumps({"action": "reset", "apiKey": "k1", "game": "sample"}),
+        "body": json.dumps({"action": "reset", "token": "tok-dave", "game": "sample"}),
     }
     res = handle_event(
         ev_reset,
-        api_key_repo=_KeyRepo(),
+        token_verifier=_verify_tok,
         throttle_repo=_Throttle(),
         guard_repo=guard_ok,
         invoker=lambda *_a: "inv-1",
@@ -432,11 +431,11 @@ def test_ws_guard_stale_override_and_suspend_keeps_guard_alive(monkeypatch):
     guard_busy = _DetailedGuardRepo(False)
     ev_talk = {
         "requestContext": {"routeKey": "$default", "connectionId": "c1", "domainName": "ws.x", "stage": "ws"},
-        "body": json.dumps({"action": "talk", "apiKey": "k1", "game": "sample"}),
+        "body": json.dumps({"action": "talk", "token": "tok-dave", "game": "sample"}),
     }
     conflict = handle_event(
         ev_talk,
-        api_key_repo=_KeyRepo(),
+        token_verifier=_verify_tok,
         throttle_repo=_Throttle(),
         guard_repo=guard_busy,
         invoker=lambda *_a: "inv-1",

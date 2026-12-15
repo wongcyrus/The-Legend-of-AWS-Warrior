@@ -1,27 +1,25 @@
-"""Python Lambda handlers for KeyGen, KeyTest, AwsAccount, Marks, and ResetMarks."""
+"""Python Lambda handlers for AuthSession, AwsAccount, Marks, and ResetMarks."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-import hmac
 import json
 import logging
 import os
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import unquote, urlparse
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from auth.jwt_verify import AuthError, extract_verified_user, is_teacher
 from common.s3 import refresh_report_url as _shared_refresh_report_url
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 _DEFAULT_DYNAMODB_RESOURCE: Any = None
-_DEFAULT_APIGW_CLIENT: Any = None
 
 
 def _get_dynamodb_resource(dynamodb: Any = None) -> Any:
@@ -31,15 +29,6 @@ def _get_dynamodb_resource(dynamodb: Any = None) -> Any:
     if _DEFAULT_DYNAMODB_RESOURCE is None:
         _DEFAULT_DYNAMODB_RESOURCE = boto3.resource("dynamodb")
     return _DEFAULT_DYNAMODB_RESOURCE
-
-
-def _get_apigw_client(apigw_client: Any = None) -> Any:
-    if apigw_client is not None:
-        return apigw_client
-    global _DEFAULT_APIGW_CLIENT
-    if _DEFAULT_APIGW_CLIENT is None:
-        _DEFAULT_APIGW_CLIENT = boto3.client("apigateway")
-    return _DEFAULT_APIGW_CLIENT
 
 _EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
@@ -144,197 +133,39 @@ def _to_int(value: Any, default: int = 0) -> int:
         return default
 
 
-def _lookup_table_name() -> str:
-    return (
-        os.getenv("API_KEY_LOOKUP_TABLE")
-        or os.getenv("ApiKeyLookupTable")
-        or "ApiKeyLookupTable"
-    )
-
-
-def _resolve_email_from_api_key(
-    api_key: str,
-    *,
-    dynamodb: Any = None,
-    apigw_client: Any = None,
-    lookup_table_name: Optional[str] = None,
-) -> Optional[str]:
-    """Resolve student email from ApiKeyLookupTable, falling back to API Gateway GetApiKeys."""
-    token = (api_key or "").strip()
-    if not token:
-        return None
-    table_name = lookup_table_name or _lookup_table_name()
-    ddb = _get_dynamodb_resource(dynamodb)
-    table = ddb.Table(table_name)
-
-    try:
-        resp = table.get_item(Key={"ApiKey": token})
-        item = resp.get("Item")
-        if item and item.get("Email"):
-            return str(item["Email"])
-    except Exception as exc:
-        logger.warning("ApiKeyLookupTable read failed, falling back to API Gateway: %s", exc)
-
-    apigw = _get_apigw_client(apigw_client)
-    try:
-        position: Optional[str] = None
-        while True:
-            kwargs: Dict[str, Any] = {"includeValues": True, "limit": 500}
-            if position:
-                kwargs["position"] = position
-            keys_resp = apigw.get_api_keys(**kwargs)
-            for item in keys_resp.get("items") or []:
-                if item.get("value") == token:
-                    email = str(item.get("name") or "")
-                    if email:
-                        try:
-                            table.put_item(
-                                Item={
-                                    "ApiKey": token,
-                                    "Email": email,
-                                    "CreatedAt": datetime.now(timezone.utc).isoformat(),
-                                }
-                            )
-                        except Exception as cache_exc:
-                            logger.warning("Failed to cache API key mapping: %s", cache_exc)
-                        return email
-            position = keys_resp.get("position")
-            if not position:
-                break
-    except Exception as exc:
-        logger.error("API Gateway key lookup failed: %s", exc)
-    return None
-
-
-def handle_keygen(
+def _require_verified_user(
     event: Dict[str, Any],
     *,
-    apigw_client: Any = None,
-    dynamodb: Any = None,
-    secret_hash: Optional[str] = None,
-    rest_api_id: Optional[str] = None,
-    usage_plan_id: Optional[str] = None,
-    lookup_table_name: Optional[str] = None,
-) -> Dict[str, Any]:
-    """GET /keygen?email=...&hash=... -> create or reuse student API key and store lookup."""
-    expected_secret = secret_hash if secret_hash is not None else os.getenv("SECRET_HASH", "")
-    api_id = rest_api_id if rest_api_id is not None else os.getenv("RestApiId", "")
-    plan_id = usage_plan_id if usage_plan_id is not None else os.getenv("UsagePlanId", "")
-    table_name = lookup_table_name if lookup_table_name is not None else os.getenv("API_KEY_LOOKUP_TABLE", "")
-
-    json_body = _parse_json_body(event) if _method(event) == "POST" else None
-    email = (
-        str((json_body or {}).get("email") or "").strip()
-        or _query(event, "email").strip()
-    )
-    supplied_hash = (
-        _header(event, "x-secret-hash").strip()
-        or _header(event, "x-admin-secret").strip()
-        or str((json_body or {}).get("hash") or "").strip()
-        or _query(event, "hash")
-    )
-
-    if not expected_secret or not supplied_hash or not hmac.compare_digest(supplied_hash, expected_secret):
-        return _json_response(401, "Invalid hash")
-    if not email:
-        return _json_response(400, "Missing email")
-
-    from platform_api.aes_crypto import encrypt_string
-
-    encrypted_key = encrypt_string(supplied_hash, email)
-    apigw = _get_apigw_client(apigw_client)
-
-    api_key_id: Optional[str] = None
-    api_key_value: Optional[str] = None
-    created_new = False
-
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     try:
-        existing_resp = apigw.get_api_keys(nameQuery=email, includeValues=True)
-        existing_key: Optional[Dict[str, Any]] = None
-        for candidate in existing_resp.get("items") or []:
-            if candidate.get("name") != email:
-                continue
-            try:
-                plan_key = apigw.get_usage_plan_key(usagePlanId=plan_id, keyId=candidate["id"])
-                if plan_key:
-                    existing_key = candidate
-                    break
-            except ClientError as exc:
-                if exc.response.get("Error", {}).get("Code") == "NotFoundException":
-                    continue
-                raise
+        user = extract_verified_user(event, verify_jwt=verify_jwt)
+        return user, None
+    except AuthError as exc:
+        return None, _json_response(401, {"error": str(exc) or "Authentication required"})
 
-        if existing_key is not None:
-            api_key_id = str(existing_key["id"])
-            api_key_value = str(existing_key.get("value") or encrypted_key)
-        else:
-            created = apigw.create_api_key(
-                enabled=True,
-                name=email,
-                value=encrypted_key,
-                stageKeys=[{"restApiId": api_id, "stageName": "Prod"}],
-            )
-            api_key_id = str(created["id"])
-            api_key_value = str(created.get("value") or encrypted_key)
-            created_new = True
 
-        try:
-            apigw.create_usage_plan_key(
-                keyId=api_key_id,
-                keyType="API_KEY",
-                usagePlanId=plan_id,
-            )
-        except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") != "ConflictException":
-                raise
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") != "ConflictException":
-            logger.error("Error creating/associating API key: %s", exc)
-            if created_new and api_key_id:
-                try:
-                    apigw.delete_api_key(apiKey=api_key_id)
-                except Exception as rb_exc:
-                    logger.error("Failed to rollback API key %s: %s", api_key_id, rb_exc)
-            return _json_response(500, "Failed to create API key. Please try again.")
-    except Exception as exc:
-        logger.error("Error creating/associating API key: %s", exc)
-        if created_new and api_key_id:
-            try:
-                apigw.delete_api_key(apiKey=api_key_id)
-            except Exception as rb_exc:
-                logger.error("Failed to rollback API key %s: %s", api_key_id, rb_exc)
-        return _json_response(500, "Failed to create API key. Please try again.")
-
-    final_key_value = api_key_value or encrypted_key
-    if table_name:
-        try:
-            ddb = _get_dynamodb_resource(dynamodb)
-            ddb.Table(table_name).put_item(
-                Item={
-                    "ApiKey": final_key_value,
-                    "Email": email,
-                    "CreatedAt": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-        except Exception as exc:
-            logger.error("CRITICAL: Failed to store API key in lookup table: %s", exc)
-            if created_new and api_key_id:
-                try:
-                    apigw.delete_api_key(apiKey=api_key_id)
-                except Exception as rb_exc:
-                    logger.error("Failed to rollback API key %s: %s", api_key_id, rb_exc)
-            return _json_response(500, "Failed to create API key. Please try again.")
-
-    return {
-        "statusCode": 200,
-        "headers": {
-            "Content-Type": "text/plain",
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "*",
-            "Access-Control-Allow-Headers": "*",
+def handle_auth_me(
+    event: Dict[str, Any],
+    *,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """GET /auth/me -> return verified Cognito email, groups, and teacher flag."""
+    if _method(event) == "OPTIONS":
+        return _json_response(200, {"ok": True})
+    user, err = _require_verified_user(event, verify_jwt=verify_jwt)
+    if err is not None or user is None:
+        return err or _json_response(401, {"error": "Authentication required"})
+    return _json_response(
+        200,
+        {
+            "authenticated": True,
+            "email": user["email"],
+            "sub": user.get("sub", ""),
+            "groups": user.get("groups", []),
+            "isTeacher": is_teacher(user),
         },
-        "body": final_key_value,
-    }
+    )
 
 
 GAME_SESSION_TTL_SECONDS = 86400
@@ -345,12 +176,11 @@ def handle_game_session(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
-    apigw_client: Any = None,
-    lookup_table_name: Optional[str] = None,
     session_table_name: Optional[str] = None,
     now_fn: Callable[[], float] = time.time,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """POST /game-session -> claim, heartbeat, or release single-active-session lease per API key."""
+    """POST /game-session -> claim, heartbeat, or release single-active-session lease per Cognito user."""
     method = _method(event)
     if method == "OPTIONS":
         return _json_response(200, {"ok": True})
@@ -361,17 +191,10 @@ def handle_game_session(
             extra_headers={"Allow": "POST, OPTIONS"},
         )
 
-    api_key = _header(event, "x-api-key").strip()
-    if not api_key:
-        return _json_response(401, {"error": "Invalid API key"})
-    email = _resolve_email_from_api_key(
-        api_key,
-        dynamodb=dynamodb,
-        apigw_client=apigw_client,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email:
-        return _json_response(401, {"error": "Invalid API key"})
+    user, err = _require_verified_user(event, verify_jwt=verify_jwt)
+    if err is not None or user is None:
+        return err or _json_response(401, {"error": "Authentication required"})
+    email = user["email"]
 
     body = _parse_json_body(event)
     if body is None:
@@ -445,42 +268,24 @@ def handle_game_session(
     return _json_response(200, {"released": True})
 
 
-def handle_keytest(
+def handle_auth_session(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
-    apigw_client: Any = None,
-    lookup_table_name: Optional[str] = None,
     session_table_name: Optional[str] = None,
     now_fn: Callable[[], float] = time.time,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """GET /keytest | POST /game-session -> validate key or manage single-session lease."""
+    """Route GET /auth/me and POST /game-session on AuthSessionFunction."""
     if _path(event).endswith("/game-session"):
         return handle_game_session(
             event,
             dynamodb=dynamodb,
-            apigw_client=apigw_client,
-            lookup_table_name=lookup_table_name,
             session_table_name=session_table_name,
             now_fn=now_fn,
+            verify_jwt=verify_jwt,
         )
-    if _method(event) == "OPTIONS":
-        return _json_response(200, "Options request")
-    api_key = _header(event, "x-api-key").strip()
-    if not api_key:
-        return _json_response(401, "Invalid API key")
-    email = _resolve_email_from_api_key(
-        api_key,
-        dynamodb=dynamodb,
-        apigw_client=apigw_client,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email:
-        return _json_response(401, "Invalid API key")
-    requested_email = _query(event, "email").strip()
-    if requested_email and requested_email.lower() != email.lower():
-        return _json_response(401, "Email does not match API key")
-    return _json_response(200, {"valid": True, "email": email})
+    return handle_auth_me(event, verify_jwt=verify_jwt)
 
 
 def _default_get_aws_account_number(access_key: str, secret_key: str, session_token: str) -> str:
@@ -496,23 +301,13 @@ def _default_get_aws_account_number(access_key: str, secret_key: str, session_to
 
 def _handle_aws_account_status(
     *,
-    api_key: str,
+    email: str,
     dynamodb: Any = None,
-    apigw_client: Any = None,
     get_account_number: Optional[Callable[[str, str, str], str]] = None,
     aws_account_table_name: Optional[str] = None,
-    lookup_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Inspect stored AWS Learner Lab credentials, verify live STS validity, and estimate time left."""
     ddb = _get_dynamodb_resource(dynamodb)
-    email = _resolve_email_from_api_key(
-        api_key,
-        dynamodb=ddb,
-        apigw_client=apigw_client,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email:
-        return _json_response(401, "Invalid API key")
     if not _is_valid_email(email):
         return _json_response(400, "Invalid email")
 
@@ -696,10 +491,9 @@ def handle_aws_account(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
-    apigw_client: Any = None,
     get_account_number: Optional[Callable[[str, str, str], str]] = None,
     aws_account_table_name: Optional[str] = None,
-    lookup_table_name: Optional[str] = None,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """GET /awsaccount?action=status | POST /awsaccount -> inspect status or bind AwsAccountTable via JSON body."""
     method = _method(event)
@@ -713,19 +507,18 @@ def handle_aws_account(
             "AWS credentials must be submitted via POST with a JSON body, not in URL query parameters.",
         )
 
-    api_key = _header(event, "x-api-key")
-    if not api_key:
-        return _json_response(401, "Invalid API key")
+    user, err = _require_verified_user(event, verify_jwt=verify_jwt)
+    if err is not None or user is None:
+        return err or _json_response(401, "Authentication required")
+    email = user["email"]
 
     if method == "GET":
         if _query(event, "action").strip().lower() == "status":
             return _handle_aws_account_status(
-                api_key=api_key,
+                email=email,
                 dynamodb=dynamodb,
-                apigw_client=apigw_client,
                 get_account_number=get_account_number,
                 aws_account_table_name=aws_account_table_name,
-                lookup_table_name=lookup_table_name,
             )
         return _json_response(
             400,
@@ -750,14 +543,6 @@ def handle_aws_account(
         return _json_response(400, "Invalid request")
 
     ddb = _get_dynamodb_resource(dynamodb)
-    email = _resolve_email_from_api_key(
-        api_key,
-        dynamodb=ddb,
-        apigw_client=apigw_client,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email:
-        return _json_response(401, "Invalid API key")
 
     sts_fn = get_account_number or _default_get_aws_account_number
     try:
@@ -766,7 +551,7 @@ def handle_aws_account(
         return _json_response(200, "The AWS credentials are expired")
 
     if not _is_valid_email(email):
-        status_text = "invalid api key"
+        status_text = "invalid user email"
     else:
         table_name = aws_account_table_name or os.getenv("AWS_ACCOUNT_TABLE", "AwsAccountTable")
         table = ddb.Table(table_name)
@@ -854,28 +639,23 @@ def handle_get_passed_test(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
-    apigw_client: Any = None,
     passed_table_name: Optional[str] = None,
-    lookup_table_name: Optional[str] = None,
     s3_client: Any = None,
     report_bucket_name: Optional[str] = None,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """GET /getpassedtest -> list student's passed tests sorted by Test name."""
-    api_key = _header(event, "x-api-key")
-    if not api_key:
+    if _method(event) == "OPTIONS":
         return _json_response(200, "Options request")
 
-    ddb = _get_dynamodb_resource(dynamodb)
-    email = _resolve_email_from_api_key(
-        api_key,
-        dynamodb=ddb,
-        apigw_client=apigw_client,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email:
-        return _json_response(401, "Invalid API key")
+    user, err = _require_verified_user(event, verify_jwt=verify_jwt)
+    if err is not None or user is None:
+        return err or _json_response(401, "Authentication required")
+    email = user["email"]
     if not _is_valid_email(email):
         return _json_response(400, "Invalid email")
+
+    ddb = _get_dynamodb_resource(dynamodb)
 
     table = ddb.Table(passed_table_name or os.getenv("PASSED_TEST_TABLE", "PassedTestTable"))
     items: List[Dict[str, Any]] = []
@@ -929,26 +709,23 @@ def handle_get_last_failed_test(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
-    apigw_client: Any = None,
     failed_table_name: Optional[str] = None,
-    lookup_table_name: Optional[str] = None,
     s3_client: Any = None,
     report_bucket_name: Optional[str] = None,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """GET /getthelastfailedtest -> return student's latest failed test record or []."""
-    api_key = _header(event, "x-api-key")
-    if not api_key:
+    if _method(event) == "OPTIONS":
         return _json_response(200, "Options request")
 
-    ddb = _get_dynamodb_resource(dynamodb)
-    email = _resolve_email_from_api_key(
-        api_key,
-        dynamodb=ddb,
-        apigw_client=apigw_client,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email or not _is_valid_email(email):
+    user, err = _require_verified_user(event, verify_jwt=verify_jwt)
+    if err is not None or user is None:
+        return err or _json_response(401, "Authentication required")
+    email = user["email"]
+    if not _is_valid_email(email):
         return _json_response(200, [])
+
+    ddb = _get_dynamodb_resource(dynamodb)
 
     table = ddb.Table(failed_table_name or os.getenv("FAILED_TEST_TABLE", "FailedTestTable"))
     resp = table.query(
@@ -1106,11 +883,10 @@ def handle_reset_marks(
     event: Dict[str, Any],
     *,
     dynamodb: Any = None,
-    apigw_client: Any = None,
     passed_table_name: Optional[str] = None,
     failed_table_name: Optional[str] = None,
     task_state_table_name: Optional[str] = None,
-    lookup_table_name: Optional[str] = None,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """POST /resetmarks -> clear PassedTestTable & FailedTestTable; reset TaskState preserving HINT_USED# & reset_count."""
     method = _method(event)
@@ -1123,20 +899,15 @@ def handle_reset_marks(
             extra_headers={"Allow": "POST, OPTIONS"},
         )
 
-    api_key = _header(event, "x-api-key").strip()
-    if not api_key:
-        return _json_response(401, "Set your API key first.")
+    user, err = _require_verified_user(event, verify_jwt=verify_jwt)
+    if err is not None or user is None:
+        return err or _json_response(401, "Sign in before resetting marks.")
+    email = user["email"]
+    if not _is_valid_email(email):
+        return _json_response(401, "Invalid user email.")
 
     try:
         ddb = _get_dynamodb_resource(dynamodb)
-        email = _resolve_email_from_api_key(
-            api_key,
-            dynamodb=ddb,
-            apigw_client=apigw_client,
-            lookup_table_name=lookup_table_name,
-        )
-        if not email or not _is_valid_email(email):
-            return _json_response(401, "Invalid API key.")
 
         passed_tbl = passed_table_name or os.getenv("PASSED_TEST_TABLE")
         failed_tbl = failed_table_name or os.getenv("FAILED_TEST_TABLE")
@@ -1156,12 +927,8 @@ def handle_reset_marks(
 
 
 # AWS Lambda entrypoints
-def keygen_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
-    return handle_keygen(event)
-
-
-def keytest_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
-    return handle_keytest(event)
+def auth_session_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    return handle_auth_session(event)
 
 
 def aws_account_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:

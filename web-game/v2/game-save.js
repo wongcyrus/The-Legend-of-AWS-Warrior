@@ -1,3 +1,4 @@
+import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js";
 import { WEAPONS, FINISHES } from "./adventure.js";
 import { SHIELDS } from "./shields.js";
 import { SPELLS } from "./magic.js";
@@ -35,11 +36,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export class GameSave {
   constructor({ baseUrl, storage = globalThis.localStorage, fetcher = (...args) => fetch(...args),
+    getToken = null,
     changed = () => {}, restored = () => {}, digest = async key => {
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
       return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
     }, uuid = () => crypto.randomUUID(), schedule = (...args) => setTimeout(...args), cancel = id => clearTimeout(id) } = {}) {
-    Object.assign(this, { baseUrl, storage, fetcher, changed, restored, digest, uuid, schedule, cancel });
+    Object.assign(this, { baseUrl, storage, fetcher, getToken, changed, restored, digest, uuid, schedule, cancel });
     this.writer = uuid();
     this.generation = 0;
     this.status = "guest";
@@ -63,10 +65,19 @@ export class GameSave {
     return true;
   }
   async request(method, key, body) {
+    let token = String(key || "").trim();
+    if (typeof this.getToken === "function") {
+      try {
+        const fresh = String((await this.getToken()) || "").trim();
+        if (fresh) token = fresh;
+      } catch {}
+    } else if (!token) {
+      token = await getValidIdToken();
+    }
     const abort = new AbortController(), timer = this.schedule(() => abort.abort(), 15000);
     try {
       const response = await this.fetcher(new URL("game/save", this.baseUrl), {
-        method, headers: { "x-api-key": key, ...(body ? { "Content-Type": "application/json" } : {}) },
+        method, headers: authHeaders(token, body ? { "Content-Type": "application/json" } : {}),
         ...(body ? { body: JSON.stringify(body) } : {}), signal: abort.signal,
       });
       if (!response.ok) throw Object.assign(new Error("Game save unavailable"), { status: response.status });
@@ -96,7 +107,7 @@ export class GameSave {
     this.notify(key ? "loading" : "guest");
     if (!key) return;
     let digest;
-    try { digest = await this.digest(key); } catch { this.notify("blocked"); return; }
+    try { digest = await this.digest(getTokenIdentity(key)); } catch { this.notify("blocked"); return; }
     if (generation !== this.generation) return;
     this.scope = `aws-warrior:v2:game-save:${digest}`;
     const cached = this.read();

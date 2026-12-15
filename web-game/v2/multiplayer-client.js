@@ -1,3 +1,5 @@
+import { authHeaders, getValidIdToken } from "./auth.js";
+
 export const MP_PREF_KEY = "aws_warrior_mp_enabled_v1";
 export const MP_NAME_KEY = "aws_warrior_mp_name_v1";
 export const MP_ROOM_KEY = "aws_warrior_mp_room_v1";
@@ -159,6 +161,7 @@ export class MultiplayerClient {
     fetchImpl = (...args) => globalThis.fetch(...args),
     WebSocketImpl = globalThis.WebSocket,
     getSessionId = () => "",
+    getToken = () => getValidIdToken(),
     callbacks = {},
   } = {}) {
     this.baseUrl = baseUrl ? (baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`) : "";
@@ -169,6 +172,7 @@ export class MultiplayerClient {
     this.fetchImpl = fetchImpl;
     this.WebSocketImpl = WebSocketImpl;
     this.getSessionId = getSessionId;
+    this.getToken = getToken;
     this.callbacks = callbacks;
 
     this.socket = null;
@@ -300,17 +304,25 @@ export class MultiplayerClient {
       : fn(url, init);
   }
 
+  async _resolveToken() {
+    try {
+      return String((await this.getToken?.()) || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
   async fetchStatus() {
     if (this.examMode || !this.enabled || !this.baseUrl || !this.fetchImpl) {
       return null;
     }
-    const apiKey = (this._readStorage("api_key") || "").trim();
-    if (!apiKey) return null;
+    const idToken = await this._resolveToken();
+    if (!idToken) return null;
     try {
       const url = `${this.baseUrl}mp/status?roomId=${encodeURIComponent(this.getRoomId())}`;
       const response = await this._fetch(url, {
         method: "GET",
-        headers: { "x-api-key": apiKey },
+        headers: authHeaders(idToken),
       });
       if (!response.ok) return null;
       const data = await response.json();
@@ -369,8 +381,6 @@ export class MultiplayerClient {
 
   _scheduleReconnect() {
     if (this._manualClose || !this.isPreferenceEnabled() || this._reconnectTimer) return;
-    const apiKey = (this._readStorage("api_key") || "").trim();
-    if (!apiKey) return;
     const delay = BACKOFF_MS[Math.min(this._backoffIndex, BACKOFF_MS.length - 1)];
     this._backoffIndex = Math.min(this._backoffIndex + 1, BACKOFF_MS.length - 1);
     this._reconnectTimer = setTimeout(() => {
@@ -381,7 +391,7 @@ export class MultiplayerClient {
     this._reconnectTimer.unref?.();
   }
 
-  markSessionReplaced(reason = "This API key was opened in another browser tab or device.") {
+  markSessionReplaced(reason = "Your account was opened in another browser tab or device.") {
     if (this.replacedBySession) return false;
     this.replacedBySession = true;
     this._manualClose = true;
@@ -401,8 +411,8 @@ export class MultiplayerClient {
       this.disconnect();
       return false;
     }
-    const apiKey = (this._readStorage("api_key") || "").trim();
-    if (!apiKey || !this.baseUrl || !this.fetchImpl || !this.WebSocketImpl) {
+    const idToken = await this._resolveToken();
+    if (!idToken || !this.baseUrl || !this.fetchImpl || !this.WebSocketImpl) {
       return false;
     }
 
@@ -434,10 +444,7 @@ export class MultiplayerClient {
     try {
       const response = await this._fetch(`${this.baseUrl}mp/join`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-        },
+        headers: authHeaders(idToken, { "Content-Type": "application/json" }),
         body: JSON.stringify({
           roomId: this.getRoomId(),
           displayName: requestedName,

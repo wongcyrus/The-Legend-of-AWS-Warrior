@@ -14,17 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261215-cognito-1";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261215-mp-sync-13";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261215-cognito-1";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261215-mp-sync-13";
+} from "./multiplayer-client.js?v=20261215-cognito-1";
 import { RemotePlayerManager } from "./remote-players.js?v=20261215-mp-sync-13";
-import { GameSessionGuard } from "./game-session.js?v=20261215-mp-sync-13";
+import { GameSessionGuard } from "./game-session.js?v=20261215-cognito-1";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -37,14 +38,14 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261215-mp-sync-13";
+} from "./account-api.js?v=20261215-cognito-1";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261211-in-game-ui-1";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
+} from "./voice-marks.js?v=20261215-cognito-1";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261215-cognito-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -70,7 +71,7 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261215-mp-sync-13";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261215-cognito-1";
 import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-13";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
@@ -1431,21 +1432,23 @@ class Game {
     this.cameraViewportCustom = false;
     this.clock = new THREE.Clock();
     this.voiceWallet = new MagicWallet({
-      baseUrl, readKey: () => localStorage.getItem("api_key"),
+      baseUrl, readKey: () => this.getAuthToken(),
       changed: () => this.updateMagicUI(),
     });
     this.gameSave = new GameSave({
-      baseUrl, changed: save => {
-        const labels = { guest: "Local play - set a key to save", loading: "Loading save...",
+      baseUrl,
+      getToken: () => this.getFreshIdToken(),
+      changed: save => {
+        const labels = { guest: "Local play - sign in to save", loading: "Loading save...",
           saving: "Saving...", saved: "Saved", offline: "Offline - retrying",
-          conflict: "Newer save found. Load it to continue saving.", blocked: "Save unavailable - check your key or reload" };
+          conflict: "Newer save found. Load it to continue saving.", blocked: "Save unavailable - sign in again or reload" };
         document.getElementById("game-save-status").textContent = labels[save.status] +
           (save.cacheUnavailable ? " (local recovery unavailable)" : "");
         document.getElementById("game-save-retry").hidden = !["offline", "conflict", "blocked"].includes(save.status);
         document.getElementById("game-save-retry").textContent = save.status === "conflict" ? "Load latest save" : "Retry save";
       },
       restored: state => {
-        if (this.gameSave.key === localStorage.getItem("api_key")) this.resumeSave = state;
+        if (getTokenIdentity(this.gameSave.key) === this.getAuthIdentity()) this.resumeSave = state;
       },
     });
     this.bindUI();
@@ -1578,7 +1581,7 @@ class Game {
     }
     const state = busy ? "Reserving MP..." : checking ? "Checking MP..." :
       pending ? "Retry reserved selection — MP pending" :
-      wallet ? `${balance} MP available` : error || "Save your API key to load MP.";
+      wallet ? `${balance} MP available` : error || "Sign in to load MP.";
     document.getElementById("magic-badges").textContent = state;
     const selected = this.selectedSpells ?? [this.spell];
     const cost = selected.reduce((sum, id) => sum + SPELLS[id].cost, 0);
@@ -1926,14 +1929,39 @@ class Game {
     });
   }
 
+  getAuthToken() {
+    return getStoredTokens()?.idToken?.trim() || "";
+  }
+
+  getAuthIdentity() {
+    const user = getCurrentUser();
+    if (user?.email) return user.email;
+    return getTokenIdentity(this.getAuthToken());
+  }
+
+  async getFreshIdToken() {
+    const fresh = await getValidIdToken();
+    return (fresh || this.getAuthToken() || "").trim();
+  }
+
   showKeyDialog(
-    message = "Classic and V2 share your key and marks. Your active V2 quest stays separate in this browser tab.",
-    focusField = "api-key",
+    message = "Sign in with your approved account to sync marks, cloud saves, co-op multiplayer, and AWS lab grading.",
+    focusField = "aws-credentials",
   ) {
     const dialog = document.getElementById("key-dialog");
-    const input = document.getElementById("api-key");
     const credEl = document.getElementById("aws-credentials");
-    input.value = localStorage.getItem("api_key") || "";
+    const emailEl = document.getElementById("auth-account-email");
+    const signInBtn = document.getElementById("auth-signin-btn");
+    const signOutBtn = document.getElementById("auth-signout-btn");
+    const adminLink = document.getElementById("auth-admin-link");
+    const submitBtn = document.getElementById("save-key-submit");
+    const user = getCurrentUser();
+    const signedIn = Boolean(this.getAuthToken());
+    if (emailEl) emailEl.textContent = user?.email ? `Signed in as ${user.email}` : "Not signed in";
+    if (signInBtn) signInBtn.hidden = signedIn;
+    if (signOutBtn) signOutBtn.hidden = !signedIn;
+    if (adminLink) adminLink.hidden = !Boolean(user?.isTeacher);
+    if (submitBtn) submitBtn.hidden = !signedIn;
     document.getElementById("key-help").textContent = message;
     const credStatus = document.getElementById("aws-credentials-status");
     if (credStatus) {
@@ -1950,12 +1978,11 @@ class Game {
     }
     if (!dialog.open) dialog.showModal();
     this.renderAwsSessionStatus?.();
-    const shouldFocusCreds = focusField === "aws-credentials" || (
-      Boolean(input.value.trim()) &&
-      (this._awsAccountStatus?.status === "expired" || this._awsAccountStatus?.status === "missing")
-    );
-    if (shouldFocusCreds && credEl?.focus) credEl.focus();
-    else input.focus();
+    if (signedIn && (focusField === "aws-credentials" || this._awsAccountStatus?.status === "expired" || this._awsAccountStatus?.status === "missing") && credEl?.focus) {
+      credEl.focus();
+    } else if (!signedIn && signInBtn?.focus) {
+      signInBtn.focus();
+    }
     this.refreshGraderModePicker?.();
   }
 
@@ -1971,12 +1998,12 @@ class Game {
     const pill = typeof document !== "undefined" ? document.getElementById("aws-session-pill") : null;
     const credStatus = typeof document !== "undefined" ? document.getElementById("aws-credentials-status") : null;
     const keyDialog = typeof document !== "undefined" ? document.getElementById("key-dialog") : null;
-    const hasKey = Boolean(localStorage.getItem("api_key")?.trim());
+    const hasAuth = Boolean(this.getAuthToken());
     const info = this._awsAccountStatus;
 
     if (pill) {
       pill.classList?.remove?.("is-valid", "is-expiring", "is-expired", "is-missing");
-      if (!hasKey || !info || info.status === "error") {
+      if (!hasAuth || !info || info.status === "error") {
         pill.hidden = true;
         pill.textContent = "";
       } else if (info.status === "expired") {
@@ -1989,11 +2016,11 @@ class Game {
         pill.classList?.add?.("is-missing");
         pill.textContent = "Set AWS Key";
         pill.title = "Paste your AWS Academy Learner Lab credentials before grading missions.";
-      } else if (info.status === "invalid_api_key") {
+      } else if (info.status === "unauthenticated") {
         pill.hidden = false;
         pill.classList?.add?.("is-expired");
-        pill.textContent = "Invalid API Key";
-        pill.title = "Your saved API key was rejected. Click to update.";
+        pill.textContent = "Session Expired";
+        pill.title = "Your sign-in session expired. Click to sign in again.";
       } else if (info.status === "valid") {
         const rem = this.getRemainingAwsSessionSeconds(info);
         pill.hidden = false;
@@ -2023,13 +2050,13 @@ class Game {
       }
     }
 
-    if (keyDialog?.open && credStatus && !credStatus.textContent && hasKey && info) {
+    if (keyDialog?.open && credStatus && !credStatus.textContent && hasAuth && info) {
       if (info.status === "expired") {
         credStatus.textContent = "AWS credentials expired! Paste fresh credentials from AWS Academy Learner Lab.";
         credStatus.hidden = false;
         credStatus.classList?.add?.("is-error");
       } else if (info.status === "missing") {
-        credStatus.textContent = "No AWS Learner Lab credentials saved yet for this key. Paste them above before grading.";
+        credStatus.textContent = "No AWS Learner Lab credentials saved yet for your account. Paste them above before grading.";
         credStatus.hidden = false;
         credStatus.classList?.remove?.("is-error");
       } else if (info.status === "valid") {
@@ -2049,24 +2076,25 @@ class Game {
   }
 
   async checkAwsCredentialStatus({ alertOnExpired = true } = {}) {
-    const key = localStorage.getItem("api_key")?.trim();
-    if (!key) {
+    const idToken = await this.getFreshIdToken();
+    const identity = this.getAuthIdentity();
+    if (!idToken) {
       this._awsAccountStatus = null;
       this.renderAwsSessionStatus?.();
       return null;
     }
     const info = await fetchAwsAccountStatus({
       baseUrl: this.api?.baseUrl || baseUrl,
-      apiKey: key,
+      idToken,
     });
-    if (localStorage.getItem("api_key")?.trim() !== key) return null;
+    if (this.getAuthIdentity() !== identity) return null;
     this._awsAccountStatus = info;
     this.renderAwsSessionStatus?.();
 
     if (!this._awsStatusTickTimer && typeof setInterval === "function") {
       this._awsStatusTickTimer = setInterval(() => {
         if (typeof document !== "undefined" && document.hidden) return;
-        if (!localStorage.getItem("api_key")?.trim()) return;
+        if (!this.getAuthToken()) return;
         this.renderAwsSessionStatus?.();
         const cur = this._awsAccountStatus;
         const rem = this.getRemainingAwsSessionSeconds?.(cur);
@@ -2083,7 +2111,7 @@ class Game {
     if (alertOnExpired) {
       if (info.status === "expired") {
         this.sound?.play?.("expiredAlert");
-        const expireMsg = "Your AWS Learner Lab credentials have expired. Click Account & Keys to paste fresh credentials.";
+        const expireMsg = "Your AWS Learner Lab credentials have expired. Click Account to paste fresh credentials.";
         this.status?.(expireMsg);
         if (!this.api?.grading && !this.talking && !this._cleaningUp) {
           this.showMissionBanner?.(
@@ -2103,9 +2131,9 @@ class Game {
           if (linkEl) linkEl.hidden = true;
         }
       } else if (info.status === "missing") {
-        this.status?.("API key loaded. Paste your AWS Academy Learner Lab credentials in Account & Keys before grading.");
-      } else if (info.status === "invalid_api_key") {
-        this.showKeyDialog?.("Your saved API key was rejected by the server. Please enter a valid API key.");
+        this.status?.("Signed in. Paste your AWS Academy Learner Lab credentials in Account before grading.");
+      } else if (info.status === "unauthenticated") {
+        this.showKeyDialog?.("Your sign-in session expired. Please sign in again.");
       } else if (info.status === "valid" && this._bannerAction === "update-aws-key") {
         this.showMissionBanner?.("clear");
       }
@@ -2117,37 +2145,39 @@ class Game {
   }
 
   updateKeyButtonState() {
-    const hasKey = Boolean(localStorage.getItem("api_key")?.trim());
+    const hasAuth = Boolean(this.getAuthToken());
+    const user = getCurrentUser();
     const keyBtn = typeof document !== "undefined" ? document.getElementById("key-button") : null;
     if (keyBtn) {
-      keyBtn.classList?.toggle?.("needs-key", !hasKey);
-      keyBtn.textContent = hasKey ? "Account & Keys" : "Set Key & AWS";
+      keyBtn.classList?.toggle?.("needs-key", !hasAuth);
+      keyBtn.textContent = hasAuth ? "Account" : "Sign In";
+      if (user?.email) keyBtn.title = `Signed in as ${user.email}. Click to manage AWS credentials or sign out.`;
     }
     const cancelBtn = typeof document !== "undefined" ? document.getElementById("cancel-key") : null;
     if (cancelBtn) {
-      cancelBtn.textContent = hasKey ? "Close" : "Explore without key";
+      cancelBtn.textContent = hasAuth ? "Close" : "Explore without signing in";
     }
-    return hasKey;
+    return hasAuth;
   }
 
   promptForKeyIfMissing() {
     if (this._initialKeyPrompted) return false;
-    if (localStorage.getItem("api_key")?.trim()) return false;
+    if (this.getAuthToken()) return false;
     if (typeof document !== "undefined" && document.querySelector?.("dialog[open]")) return false;
     this._initialKeyPrompted = true;
     this.showKeyDialog(
-      "Welcome! Enter your API key and AWS Academy credentials to start graded AWS missions — or click Explore without key to look around first.",
+      "Welcome! Sign in with your approved account to start graded AWS missions — or click Explore without signing in to look around first.",
     );
     return true;
   }
 
-  async refreshGraderModePicker(apiKeyOverride = "") {
+  async refreshGraderModePicker(tokenOverride = "") {
     const picker = document.getElementById?.("grader-mode-picker");
     const sourceGroup = document.getElementById?.("grader-source-group");
     const sourceEl = document.getElementById?.("grader-source");
     if (!picker || !sourceEl || !this.api?.fetchGraderOptions) return [];
 
-    const options = await this.api.fetchGraderOptions(apiKeyOverride);
+    const options = await this.api.fetchGraderOptions(tokenOverride);
     const pyBackend = options?.backends?.find(b => b.id === "python");
     const sources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
     if (sources.length <= 1) {
@@ -2176,37 +2206,49 @@ class Game {
   }
 
   async syncProgress({ externalKeyChange = false, skipClaim = false } = {}) {
-    const key = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
-    const changed = key !== this.progressKey || reset !== this.progressReset;
-    this.progressKey = key; this.progressReset = reset; this.progressChanging = true;
+    const token = await this.getFreshIdToken();
+    const identity = this.getAuthIdentity(), reset = localStorage.getItem(MARKS_RESET_KEY);
+    const prevIdentity = this.progressKey;
+    const changed = identity !== prevIdentity || reset !== this.progressReset;
+    if (prevIdentity && identity !== prevIdentity) {
+      clearAllQuestStorage(sessionStorage);
+      this.api?.closeSocket?.();
+      this.lastGradeOutcome = null;
+      this.activeGuideInfo = null;
+      this.failedTaskId = "";
+      this.updateLastResultPill?.();
+      const taskDlg = document.getElementById?.("task-dialog");
+      if (taskDlg?.open) taskDlg.close?.();
+    }
+    this.progressKey = identity; this.progressReset = reset; this.progressChanging = true;
     this._packAllCompleted = false;
     this._packSummary = null;
     if (!externalKeyChange && !skipClaim) {
-      if (key?.trim()) {
+      if (token) {
         if (!this.sessionLocked) {
-          await this.gameSession?.claim?.(key.trim());
+          await this.gameSession?.claim?.(token);
         }
       } else {
         await this.gameSession?.clear?.();
       }
-      if (key !== this.progressKey || reset !== this.progressReset) {
+      if (identity !== this.progressKey || reset !== this.progressReset) {
         this.progressChanging = false;
         return;
       }
     }
-    this.guideRotation?.selectAccount?.(key, reset);
+    this.guideRotation?.selectAccount?.(identity, reset);
     this.guard.release();
-    if (!await this.progress.selectAccount(key, reset)) return;
+    if (!await this.progress.selectAccount(identity, reset)) return;
     const seed = initialGameSave(), data = this.progress.data;
     seed.adventure = { chests: data.chests, boss: data.boss };
     seed.equipment.finish = data.finish;
     seed.missions = data.passed;
     this.resumeSave = seed;
-    await this.gameSave.selectAccount(key, seed);
-    if (key !== this.progressKey || reset !== this.progressReset) return;
+    await this.gameSave.selectAccount(token, seed);
+    if (identity !== this.progressKey || reset !== this.progressReset) return;
     this.progressChanging = false;
     this.updateAdventure();
-    if (key && !this.sessionLocked) {
+    if (token && !this.sessionLocked) {
       this.syncServerGuideStatus?.();
     }
     this.updateMultiplayerConnection?.();
@@ -2227,7 +2269,7 @@ class Game {
 
   saveCheckpoint() {
     if (this.sessionLocked || !this.ready || this.progressChanging || this.restoringSave || this.resumeSave ||
-        this.gameSave.key !== localStorage.getItem("api_key")) return;
+        getTokenIdentity(this.gameSave.key) !== this.getAuthIdentity()) return;
     this.gameSave.update({
       schemaVersion: 2, checkpoint: this.map.id,
       equipment: { weapon: this.weapon, shield: this.shield, finish: this.progress.data.finish,
@@ -2898,19 +2940,21 @@ class Game {
     bindInGameReportLink(document.getElementById("result-link"), "Unit Test Report");
     bindInGameReportLink(document.getElementById("task-check-log"), "Unit Test Report");
     bindInGameReportLink(document.getElementById("marks-last-failed-log"), "Last Failed Check Report");
-    let keyLookupTimer = null;
-    const apiKeyInput = document.getElementById("api-key");
-    if (apiKeyInput) {
-      const scheduleLookup = () => {
-        if (keyLookupTimer) clearTimeout(keyLookupTimer);
-        const candidate = apiKeyInput.value.trim();
-        if (candidate.length < 16) return;
-        keyLookupTimer = setTimeout(() => {
-          this.refreshGraderModePicker(candidate);
-        }, 250);
+    const authSignInBtn = document.getElementById("auth-signin-btn");
+    if (authSignInBtn) authSignInBtn.onclick = () => { void signIn({ returnTo: "/" }); };
+    const authSignOutBtn = document.getElementById("auth-signout-btn");
+    if (authSignOutBtn) {
+      authSignOutBtn.onclick = async () => {
+        clearAllQuestStorage(sessionStorage);
+        this.api?.closeSocket?.();
+        this.lastGradeOutcome = null;
+        this.activeGuideInfo = null;
+        this.failedTaskId = "";
+        this.updateLastResultPill?.();
+        await this.gameSession?.clear?.();
+        this.multiplayer?.disconnect?.();
+        void signOut({ returnTo: "/" });
       };
-      apiKeyInput.addEventListener?.("input", scheduleLookup);
-      apiKeyInput.addEventListener?.("change", scheduleLookup);
     }
     const closeDialog = () => {
       dialog.close();
@@ -3084,20 +3128,6 @@ class Game {
         this.syncProgress();
         this.showQuest();
         this.status("Your marks were reset. Press G near a guide to start again.");
-      } else if (event.key === "api_key" || event.key === null) {
-        this.refreshVoiceWallet();
-        this.updateKeyButtonState?.();
-        clearAllQuestStorage(sessionStorage);
-        this.api?.closeSocket?.();
-        this.lastGradeOutcome = null;
-        this.activeGuideInfo = null;
-        this.failedTaskId = "";
-        this.updateLastResultPill?.(null);
-        document.getElementById("task-dialog").close();
-        const nextKey = localStorage.getItem("api_key")?.trim() || "";
-        this.gameSession?.observeExternalKeyChange?.(nextKey);
-        this.syncProgress({ externalKeyChange: true });
-        this.showQuest();
       }
     });
     window.addEventListener("wheel", event => this.scrollEquipment(event), { passive: false });
@@ -3147,7 +3177,7 @@ class Game {
     if (graphics.compatibilityMode) {
       this.quality = "low";
       document.getElementById("quality").value = "low";
-      this.status("Compatibility graphics enabled. You can explore or set your API key.");
+      this.status("Compatibility graphics enabled. You can explore or sign in.");
     }
     this.renderer.domElement.id = "threejs";
     this.renderer.domElement.tabIndex = 0;
@@ -3686,7 +3716,7 @@ class Game {
       }
     }
     const lastChecked = this._awsAccountStatus?.checkedAtMs || 0;
-    if (localStorage.getItem("api_key")?.trim() && Date.now() - lastChecked >= 5 * 60 * 1000) {
+    if (this.getAuthToken() && Date.now() - lastChecked >= 5 * 60 * 1000) {
       this.checkAwsCredentialStatus?.({ alertOnExpired: true });
     }
   }
@@ -3915,53 +3945,33 @@ class Game {
   async submitKeyDialog(event) {
     event?.preventDefault?.();
     const dialog = document.getElementById("key-dialog");
-    const keyEl = document.getElementById("api-key");
     const credEl = document.getElementById("aws-credentials");
     const statusEl = document.getElementById("aws-credentials-status");
     const submitBtn = document.getElementById("save-key-submit");
-    const key = keyEl?.value?.trim() || "";
+    const idToken = await this.getFreshIdToken();
     const setCredStatus = (msg, isError = false) => {
       if (!statusEl) return;
       statusEl.textContent = msg;
       statusEl.hidden = !msg;
       statusEl.classList?.toggle?.("is-error", isError);
     };
-    if (!key) {
-      setCredStatus("Enter your API key first.", true);
-      keyEl?.focus?.();
+    if (!idToken) {
+      setCredStatus("Sign in with your account first.", true);
       return false;
     }
-    if (key !== localStorage.getItem("api_key")) {
-      clearAllQuestStorage(sessionStorage);
-      this.api?.closeSocket?.();
-      this.conversation = "";
-      this.lastGradeOutcome = null;
-      this.activeGuideInfo = null;
-      this.failedTaskId = "";
-      this.updateLastResultPill?.(null);
-      const convBtn = document.getElementById("conversation-button");
-      if (convBtn) convBtn.hidden = true;
-      document.getElementById("task-dialog")?.close?.();
-      this.showQuest?.();
-    }
-    localStorage.setItem("api_key", key);
-    this.sessionLocked = false;
-    this._switchingKeyFromLock = false;
-    document.getElementById("session-lock-dialog")?.close?.();
-    this.multiplayer?.disconnect?.();
     const pickerEl = document.getElementById("grader-mode-picker");
     const sourceEl = document.getElementById("grader-source");
     const hadExplicitPack = Boolean(localStorage.getItem(SOURCE_STORAGE_KEY));
     const needPackFetch = Boolean(pickerEl?.hidden) || !sourceEl?.options?.length;
     const fetchedSources = needPackFetch && this.refreshGraderModePicker
-      ? await this.refreshGraderModePicker(key)
+      ? await this.refreshGraderModePicker(idToken)
       : [];
     if (Array.isArray(fetchedSources) && fetchedSources.length > 1 && !hadExplicitPack) {
       this.refreshVoiceWallet();
       window.dispatchEvent(new Event("voice-owner-changed"));
       this.updateKeyButtonState?.();
       this.syncProgress?.();
-      setCredStatus("Key saved! Choose your Lab Pack above and click Save.", false);
+      setCredStatus("Choose your Lab Pack above and click Save.", false);
       sourceEl?.focus?.();
       return false;
     }
@@ -3970,7 +3980,7 @@ class Game {
       localStorage.setItem(SOURCE_STORAGE_KEY, sourceEl.value);
       this.showQuest?.();
     } else if (!needPackFetch) {
-      this.refreshGraderModePicker?.(key);
+      this.refreshGraderModePicker?.(idToken);
     }
     this.refreshVoiceWallet();
     window.dispatchEvent(new Event("voice-owner-changed"));
@@ -3982,7 +3992,7 @@ class Game {
       setCredStatus("");
       dialog?.close?.();
       this.renderer?.domElement?.focus?.();
-      this.status?.("Key saved. Press G near a guide to receive a quest.");
+      this.status?.("Settings saved. Press G near a guide to receive a quest.");
       this.checkAwsCredentialStatus?.({ alertOnExpired: true });
       return true;
     }
@@ -3992,7 +4002,7 @@ class Game {
     try {
       const result = await saveAwsCredentials({
         baseUrl: this.api?.baseUrl || baseUrl,
-        apiKey: key,
+        idToken,
         rawCredentials,
       });
       if (credEl) credEl.value = "";
@@ -4001,7 +4011,7 @@ class Game {
       this.renderer?.domElement?.focus?.();
       const text = typeof result === "string"
         ? result
-        : (result?.message || "Key and AWS credentials saved. Press G near a guide to receive a quest.");
+        : (result?.message || "AWS credentials saved. Press G near a guide to receive a quest.");
       this.status?.(text);
       if (this._bannerAction === "update-aws-key") {
         this.showMissionBanner?.("clear");
@@ -4018,9 +4028,8 @@ class Game {
   }
 
   async openMarksDialog(initialTab = "aws") {
-    const key = localStorage.getItem("api_key")?.trim();
-    if (!key) {
-      const msg = "Set your API key first to view your AWS marks and voice scores.";
+    if (!this.getAuthToken()) {
+      const msg = "Sign in first to view your AWS marks and voice scores.";
       this.status?.(msg);
       this.showKeyDialog?.(msg);
       return;
@@ -4072,20 +4081,21 @@ class Game {
     if (panelVoice) panelVoice.hidden = active !== "voice";
     if (resetBtn) resetBtn.hidden = active !== "aws";
     if (active === "voice") {
-      const key = localStorage.getItem("api_key")?.trim();
-      if (key && this._voiceMarksLoadedKey !== key && document.getElementById("marks-dialog")?.open) {
+      const identity = this.getAuthIdentity();
+      if (identity && this._voiceMarksLoadedKey !== identity && document.getElementById("marks-dialog")?.open) {
         this.loadInGameVoiceMarks();
       }
     }
   }
 
   async loadInGameVoiceMarks() {
-    const key = localStorage.getItem("api_key")?.trim();
+    const idToken = await this.getFreshIdToken();
+    const identity = this.getAuthIdentity();
     const statusEl = document.getElementById("in-game-voice-status");
     const searchEl = document.getElementById("in-game-voice-search");
     const typeEl = document.getElementById("in-game-voice-type");
     const filterEl = document.getElementById("in-game-voice-filter");
-    if (!key) return;
+    if (!idToken) return;
     if (searchEl) searchEl.disabled = true;
     if (typeEl) typeEl.disabled = true;
     if (filterEl) filterEl.disabled = true;
@@ -4094,9 +4104,9 @@ class Game {
       statusEl.textContent = "Loading voice scores...";
     }
     try {
-      const data = await fetchVoiceMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
+      const data = await fetchVoiceMarksData({ baseUrl: this.api?.baseUrl || baseUrl, idToken });
       this._voiceMarksState = data;
-      this._voiceMarksLoadedKey = key;
+      this._voiceMarksLoadedKey = identity;
       if (searchEl) searchEl.disabled = false;
       if (typeEl) typeEl.disabled = false;
       if (filterEl) filterEl.disabled = false;
@@ -4244,11 +4254,11 @@ class Game {
   }
 
   async loadInGameMarks() {
-    const key = localStorage.getItem("api_key")?.trim();
+    const idToken = await this.getFreshIdToken();
     const statusEl = document.getElementById("marks-status");
     const refreshBtn = document.getElementById("marks-refresh");
     const resetBtn = document.getElementById("marks-reset");
-    if (!key) return;
+    if (!idToken) return;
     if (refreshBtn) refreshBtn.disabled = true;
     if (resetBtn) resetBtn.disabled = true;
     if (statusEl) {
@@ -4258,8 +4268,8 @@ class Game {
     try {
       const needsGraderOptions = !this.api?.graderOptions && typeof this.api?.fetchGraderOptions === "function";
       const [, data] = await Promise.all([
-        needsGraderOptions ? this.api.fetchGraderOptions().catch(() => null) : Promise.resolve(null),
-        fetchMarksData({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key }),
+        needsGraderOptions ? this.api.fetchGraderOptions(idToken).catch(() => null) : Promise.resolve(null),
+        fetchMarksData({ baseUrl: this.api?.baseUrl || baseUrl, idToken }),
       ]);
       const sources = this.api?.graderOptions?.backends?.find(b => b.id === "python")?.sources || [];
       const activeSourceId = this.api?.game || localStorage.getItem(SOURCE_STORAGE_KEY) || sources[0]?.id || "";
@@ -4480,12 +4490,12 @@ class Game {
   }
 
   async resetInGameMarks() {
-    const key = localStorage.getItem("api_key")?.trim();
-    if (!key) return;
+    const idToken = await this.getFreshIdToken();
+    if (!idToken) return;
     const confirmed = await this.confirmPlayerAction({
       eyebrow: "DANGER ZONE",
       title: "Permanently reset all AWS marks?",
-      message: "This will erase all passed missions, failed-test logs, and guide cooldowns for this account. Your API key and AWS credentials will be kept.",
+      message: "This will erase all passed missions, failed-test logs, and guide cooldowns for this account. Your sign-in and AWS credentials will be kept.",
       confirmLabel: "Yes, Reset All Marks",
       cancelLabel: "Cancel",
       requireWord: "RESET",
@@ -4501,7 +4511,7 @@ class Game {
       statusEl.textContent = "Resetting marks...";
     }
     try {
-      await resetStudentMarks({ baseUrl: this.api?.baseUrl || baseUrl, apiKey: key });
+      await resetStudentMarks({ baseUrl: this.api?.baseUrl || baseUrl, idToken });
       this._marksState = { passed: [], lastFailed: null, sources: this._marksState?.sources || [] };
       this.activeGuideInfo = null;
       this._packAllCompleted = false;
@@ -4623,7 +4633,7 @@ class Game {
     }
     const quest = this.api?.quest;
     if (!quest || !quest.hasDetailedInstruction || quest.detailedInstructionUnlocked) return;
-    const keyBefore = typeof localStorage !== "undefined" ? localStorage.getItem("api_key") : null;
+    const keyBefore = this.getAuthIdentity();
     const resetBefore = typeof localStorage !== "undefined" ? localStorage.getItem(MARKS_RESET_KEY) : null;
     const fullMarks = Number(quest.fullMarks) || 20;
     const halfMarks = Math.max(1, Math.floor(fullMarks / 2));
@@ -4652,7 +4662,7 @@ class Game {
         unlockBtn.textContent = "Unlocking...";
       }
       await this.api.unlockDetailedInstruction(quest.name);
-      const keyAfter = typeof localStorage !== "undefined" ? localStorage.getItem("api_key") : null;
+      const keyAfter = this.getAuthIdentity();
       const resetAfter = typeof localStorage !== "undefined" ? localStorage.getItem(MARKS_RESET_KEY) : null;
       if (keyAfter !== keyBefore || resetAfter !== resetBefore || this.api?.quest?.name !== quest.name) {
         return;
@@ -4846,7 +4856,7 @@ class Game {
   }
 
   async syncServerGuideStatus() {
-    if (!this.api?.fetchStatus || !localStorage.getItem("api_key")?.trim()) return;
+    if (!this.api?.fetchStatus || !this.getAuthToken()) return;
     try {
       const status = await this.api.fetchStatus();
       this._packAllCompleted = Boolean(status?.allCompleted);
@@ -4951,7 +4961,7 @@ class Game {
   _npcDialogContext(guideInfo) {
     const mapId = guideInfo?.mapId || this.map?.id || "village";
     const visited = Boolean(guideInfo && this.guideRotation?.isVisited?.(mapId, guideInfo.name));
-    const hasKey = Boolean(localStorage.getItem("api_key")?.trim());
+    const hasKey = Boolean(this.getAuthToken());
     const quest = this.api?.quest || null;
     const health = this.player?.GetComponent?.("HealthComponent");
     const hpRatio = health && health._maxHealth > 0 ? health._health / health._maxHealth : 1;
@@ -5055,7 +5065,7 @@ class Game {
       } else if (!ctx.hasKey) {
         acceptBtn.hidden = false;
         acceptBtn.disabled = false;
-        acceptBtn.textContent = "Set Key";
+        acceptBtn.textContent = "Sign In";
       } else if (ctx.visited) {
         acceptBtn.hidden = true;
       } else {
@@ -5140,8 +5150,8 @@ class Game {
       this.openMarksDialog?.("aws");
       return;
     }
-    if (!localStorage.getItem("api_key")?.trim()) {
-      const msg = "Set your API key first to talk to a guide and receive AWS tasks. You can still explore and fight without a key.";
+    if (!this.getAuthToken()) {
+      const msg = "Sign in first to talk to a guide and receive AWS tasks. You can still explore and fight without signing in.";
       this.status(msg);
       this.showKeyDialog(msg);
       return;
@@ -5159,8 +5169,8 @@ class Game {
       return;
     }
     if (!guide) return;
-    if (!localStorage.getItem("api_key")?.trim()) {
-      const message = "Set your API key first to talk to a guide and receive AWS tasks. You can still explore and fight without a key.";
+    if (!this.getAuthToken()) {
+      const message = "Sign in first to talk to a guide and receive AWS tasks. You can still explore and fight without signing in.";
       this.status(message);
       this.showKeyDialog(message);
       return;
@@ -5238,8 +5248,8 @@ class Game {
         : "Walk closer to a character with a golden marker or an AWS sign, then press G.");
       return;
     }
-    if (!localStorage.getItem("api_key")?.trim()) {
-      const message = "Set your API key first to talk to a guide and receive AWS tasks. You can still explore and fight without a key.";
+    if (!this.getAuthToken()) {
+      const message = "Sign in first to talk to a guide and receive AWS tasks. You can still explore and fight without signing in.";
       this.status(message);
       this.showKeyDialog(message);
       return;
@@ -5597,7 +5607,7 @@ class Game {
       return;
     }
     if (this.api.grading || this._gradingActive || this.talking || this._cleaningUp || this._activeAwsOperation?.()) return;
-    const account = localStorage.getItem("api_key"), reset = localStorage.getItem(MARKS_RESET_KEY);
+    const account = this.getAuthIdentity(), reset = localStorage.getItem(MARKS_RESET_KEY);
     const version = this.progress.version;
     const questLabel = quest.name ? quest.name.split(".").pop().replace(/_/g, " ") : "AWS Mission";
     this._pendingTabOutcome = null;
@@ -5620,7 +5630,7 @@ class Game {
       const result = await this.api.gradeQuest({
         onProgress: (message, data) => this.onGraderStatus?.(message, data),
       });
-      if (!result || account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
+      if (!result || account !== this.getAuthIdentity() || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) {
         this.showMissionBanner?.("clear");
         this.setTabTitle?.("AWS Warrior - V2");
@@ -5773,7 +5783,7 @@ class Game {
         });
       }
     } catch (error) {
-      if (account !== localStorage.getItem("api_key") || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
+      if (account !== this.getAuthIdentity() || reset !== localStorage.getItem(MARKS_RESET_KEY) ||
           version !== this.progress.version || this.progressChanging) {
         this.showMissionBanner?.("clear");
         this.setTabTitle?.("AWS Warrior - V2");
@@ -6046,7 +6056,7 @@ class Game {
     this.guard.update(dt);
     const time = this.clock.elapsedTime;
     const controller = this.player.GetComponent("BasicCharacterController");
-    if (localStorage.getItem("api_key") !== this.progressKey || localStorage.getItem(MARKS_RESET_KEY) !== this.progressReset) {
+    if (this.getAuthIdentity() !== this.progressKey || localStorage.getItem(MARKS_RESET_KEY) !== this.progressReset) {
       this.magic.clearProjectiles();
       this.magicEffects.clear();
       sessionStorage.removeItem(QUEST_KEY);
@@ -6304,16 +6314,23 @@ class Game {
       takeOverBtn.onclick = () => this.takeOverGameSession();
     }
     if (switchKeyBtn) {
-      switchKeyBtn.onclick = () => {
-        this._switchingKeyFromLock = true;
+      switchKeyBtn.onclick = async () => {
         lockDialog?.close?.();
-        this.showKeyDialog?.("Enter a different API key to start a separate game session.");
+        clearAllQuestStorage(sessionStorage);
+        this.api?.closeSocket?.();
+        this.lastGradeOutcome = null;
+        this.activeGuideInfo = null;
+        this.failedTaskId = "";
+        this.updateLastResultPill?.();
+        await this.gameSession?.clear?.();
+        this.multiplayer?.disconnect?.();
+        void signOut({ returnTo: "/" });
       };
     }
     window.addEventListener?.("pagehide", () => this.gameSession?.release?.());
   }
 
-  lockGameSession(reason = "This API key is now active in another browser tab or device.") {
+  lockGameSession(reason = "Your account is now active in another browser tab or device.") {
     this.sessionLocked = true;
     if (this.multiplayer && !this.multiplayer.replacedBySession) {
       this.multiplayer.markSessionReplaced(reason);
@@ -6332,7 +6349,7 @@ class Game {
     this._switchingKeyFromLock = false;
     const msgEl = document.getElementById?.("session-lock-message");
     if (msgEl) {
-      msgEl.textContent = reason || "This API key is now active in another browser tab or device. Only one active game session is allowed per key.";
+      msgEl.textContent = reason || "Your account is now active in another browser tab or device. Only one active game session is allowed per account.";
     }
     const lockDialog = document.getElementById?.("session-lock-dialog");
     if (lockDialog && !lockDialog.open) {
@@ -6487,8 +6504,8 @@ class Game {
 
   updateMultiplayerConnection() {
     if (this.sessionLocked || !this.multiplayer || this.mpSafeMode || this.standaloneForced) return;
-    const key = (typeof localStorage !== "undefined" ? localStorage.getItem("api_key") : "")?.trim();
-    if (!key || !this.multiplayer.isPreferenceEnabled()) {
+    const hasAuth = Boolean(this.getAuthToken());
+    if (!hasAuth || !this.multiplayer.isPreferenceEnabled()) {
       if (this.multiplayer.welcomed || this.multiplayer.connecting) {
         this.multiplayer.disconnect();
       }
@@ -6606,7 +6623,7 @@ class Game {
         mpStatus.textContent = "Playing in Single-Player (Solo) mode. Your AWS missions and marks save normally.";
       } else {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Co-op Multiplayer is selected. Connect your API key to join classmates in the shared 3D world.";
+        mpStatus.textContent = "Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.";
       }
     }
     if (mpRoster) {

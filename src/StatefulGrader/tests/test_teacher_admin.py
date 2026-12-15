@@ -1,14 +1,17 @@
-"""Comprehensive offline unit tests for Teacher Admin backend (`teacher_admin`)."""
+"""Comprehensive offline unit tests for Cognito-authenticated Teacher Admin backend (`teacher_admin`)."""
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timezone
 import io
 import json
 from typing import Any, Dict, List, Optional
+import xml.etree.ElementTree as ET
 import zipfile
 
 from botocore.exceptions import ClientError
 
+from auth.jwt_verify import AuthError
 from common.database.repositories import GraderConfigRepository
 from teacher_admin import app as admin_app
 
@@ -21,7 +24,13 @@ class _FakeTable:
     def _key(self, item_or_key: Dict[str, Any]) -> tuple[Any, ...]:
         return tuple(item_or_key[k] for k in self.key_fields)
 
-    def put_item(self, *, Item: Dict[str, Any], ConditionExpression: str = "", ExpressionAttributeValues: Optional[Dict[str, Any]] = None) -> None:
+    def put_item(
+        self,
+        *,
+        Item: Dict[str, Any],
+        ConditionExpression: str = "",
+        ExpressionAttributeValues: Optional[Dict[str, Any]] = None,
+    ) -> None:
         key = self._key(Item)
         existing = self.items.get(key)
         if ConditionExpression == "attribute_not_exists(PK)" and existing is not None:
@@ -40,7 +49,13 @@ class _FakeTable:
     def delete_item(self, *, Key: Dict[str, Any], **_kw: Any) -> None:
         self.items.pop(self._key(Key), None)
 
-    def update_item(self, *, Key: Dict[str, Any], UpdateExpression: str = "", ExpressionAttributeValues: Optional[Dict[str, Any]] = None) -> None:
+    def update_item(
+        self,
+        *,
+        Key: Dict[str, Any],
+        UpdateExpression: str = "",
+        ExpressionAttributeValues: Optional[Dict[str, Any]] = None,
+    ) -> None:
         key = self._key(Key)
         item = dict(self.items.get(key) or Key)
         if "REMOVE lastPassedAt" in UpdateExpression:
@@ -61,8 +76,14 @@ class _FakeTable:
             return {"Items": out}
         return {"Items": [dict(i) for i in self.items.values()]}
 
-    def query(self, *, KeyConditionExpression: Any = None, ScanIndexForward: bool = True, Limit: Optional[int] = None, **_kw: Any) -> Dict[str, Any]:
-        # Support exact PK match or PK + begins_with(SK)
+    def query(
+        self,
+        *,
+        KeyConditionExpression: Any = None,
+        ScanIndexForward: bool = True,
+        Limit: Optional[int] = None,
+        **_kw: Any,
+    ) -> Dict[str, Any]:
         items = list(self.items.values())
         if KeyConditionExpression is not None:
             pk_val, sk_prefix = _extract_key_filter(KeyConditionExpression)
@@ -98,7 +119,7 @@ class _FakeDdb:
     def __init__(self) -> None:
         self.tables: Dict[str, _FakeTable] = {
             "AdminAuditTable": _FakeTable(("pk", "sk")),
-            "ApiKeyLookupTable": _FakeTable(("ApiKey",)),
+            "AuthWhitelistTable": _FakeTable(("scope_key",)),
             "AwsAccountTable": _FakeTable(("User",)),
             "PassedTestTable": _FakeTable(("User", "Test")),
             "FailedTestTable": _FakeTable(("User", "TestTime")),
@@ -132,41 +153,96 @@ class _FakeS3:
         return f"https://{Params['Bucket']}.s3.amazonaws.com/{Params['Key']}?op={op}&exp={ExpiresIn}"
 
 
-class _FakeApigw:
+class _FakeCognito:
     def __init__(self) -> None:
-        self.keys: Dict[str, Dict[str, Any]] = {}
-        self.plan_keys: set[str] = set()
-        self._seq = 0
+        self.users: Dict[str, Dict[str, Any]] = {}
+        self.groups: Dict[str, set[str]] = {"teachers": set(), "students": set()}
+        self.signed_out: List[str] = []
 
-    def get_api_keys(self, nameQuery: str = "", includeValues: bool = False) -> Dict[str, Any]:
-        items = [dict(k) for k in self.keys.values() if not nameQuery or k["name"] == nameQuery]
-        return {"items": items}
-
-    def get_usage_plan_key(self, usagePlanId: str, keyId: str) -> Dict[str, Any]:
-        if keyId not in self.plan_keys:
-            raise ClientError({"Error": {"Code": "NotFoundException"}}, "GetUsagePlanKey")
-        return {"id": keyId}
-
-    def get_usage_plan_keys(self, usagePlanId: str, **_kw: Any) -> Dict[str, Any]:
-        return {"items": [dict(self.keys[kid]) for kid in sorted(self.plan_keys) if kid in self.keys]}
-
-    def create_api_key(self, **kwargs: Any) -> Dict[str, Any]:
-        self._seq += 1
-        kid = f"keyid-{self._seq}"
-        rec = {"id": kid, "name": kwargs["name"], "value": kwargs["value"], "enabled": True}
-        self.keys[kid] = rec
+    def add_user(
+        self,
+        email: str,
+        *,
+        username: Optional[str] = None,
+        is_teacher: bool = False,
+        enabled: bool = True,
+        status: str = "CONFIRMED",
+    ) -> Dict[str, Any]:
+        uname = username or email
+        rec = {
+            "Username": uname,
+            "Attributes": [
+                {"Name": "email", "Value": email},
+                {"Name": "email_verified", "Value": "true"},
+            ],
+            "UserStatus": status,
+            "Enabled": enabled,
+            "UserCreateDate": datetime(2026, 12, 15, 1, 0, 0, tzinfo=timezone.utc),
+            "UserLastModifiedDate": datetime(2026, 12, 15, 2, 0, 0, tzinfo=timezone.utc),
+        }
+        self.users[uname] = rec
+        self.groups["students"].add(uname)
+        if is_teacher:
+            self.groups["teachers"].add(uname)
         return rec
 
-    def create_usage_plan_key(self, keyId: str, **_kw: Any) -> Dict[str, Any]:
-        self.plan_keys.add(keyId)
-        return {"id": keyId}
+    def list_users_in_group(self, UserPoolId: str, GroupName: str, **_kw: Any) -> Dict[str, Any]:
+        members = self.groups.get(GroupName, set())
+        return {"Users": [dict(self.users[u]) for u in sorted(members) if u in self.users]}
 
-    def delete_usage_plan_key(self, usagePlanId: str, keyId: str) -> None:
-        self.plan_keys.discard(keyId)
+    def list_users(self, UserPoolId: str, **_kw: Any) -> Dict[str, Any]:
+        return {"Users": [dict(self.users[u]) for u in sorted(self.users)]}
 
-    def delete_api_key(self, apiKey: str) -> None:
-        self.keys.pop(apiKey, None)
-        self.plan_keys.discard(apiKey)
+    def admin_create_user(
+        self,
+        UserPoolId: str,
+        Username: str,
+        UserAttributes: List[Dict[str, str]],
+        DesiredDeliveryMediums: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        if Username in self.users:
+            raise ClientError(
+                {"Error": {"Code": "UsernameExistsException", "Message": "User already exists"}},
+                "AdminCreateUser",
+            )
+        rec = {
+            "Username": Username,
+            "Attributes": list(UserAttributes),
+            "UserStatus": "FORCE_CHANGE_PASSWORD",
+            "Enabled": True,
+            "UserCreateDate": datetime(2026, 12, 15, 6, 0, 0, tzinfo=timezone.utc),
+            "UserLastModifiedDate": datetime(2026, 12, 15, 6, 0, 0, tzinfo=timezone.utc),
+        }
+        self.users[Username] = rec
+        return {"User": dict(rec)}
+
+    def admin_add_user_to_group(self, UserPoolId: str, Username: str, GroupName: str) -> Dict[str, Any]:
+        self.groups.setdefault(GroupName, set()).add(Username)
+        return {}
+
+    def admin_remove_user_from_group(self, UserPoolId: str, Username: str, GroupName: str) -> Dict[str, Any]:
+        self.groups.setdefault(GroupName, set()).discard(Username)
+        return {}
+
+    def admin_disable_user(self, UserPoolId: str, Username: str) -> Dict[str, Any]:
+        if Username in self.users:
+            self.users[Username]["Enabled"] = False
+        return {}
+
+    def admin_enable_user(self, UserPoolId: str, Username: str) -> Dict[str, Any]:
+        if Username in self.users:
+            self.users[Username]["Enabled"] = True
+        return {}
+
+    def admin_user_global_sign_out(self, UserPoolId: str, Username: str) -> Dict[str, Any]:
+        self.signed_out.append(Username)
+        return {}
+
+    def admin_delete_user(self, UserPoolId: str, Username: str) -> Dict[str, Any]:
+        self.users.pop(Username, None)
+        for members in self.groups.values():
+            members.discard(Username)
+        return {}
 
 
 def _make_pack_zip(game: str = "lab02", *, zip_slip: bool = False) -> bytes:
@@ -194,18 +270,22 @@ def _make_pack_zip(game: str = "lab02", *, zip_slip: bool = False) -> bytes:
     return buf.getvalue()
 
 
-def _base_deps(ddb: _FakeDdb, s3: _FakeS3, apigw: _FakeApigw) -> Dict[str, Any]:
+def _base_deps(ddb: _FakeDdb, s3: _FakeS3, cognito: _FakeCognito) -> Dict[str, Any]:
     return {
         "dynamodb": ddb,
         "s3_client": s3,
-        "apigw_client": apigw,
-        "admin_password": "correct-horse-battery-staple",
-        "secret_hash": "student-secret-hash-val",
+        "cognito_client": cognito,
+        "cognito_user_pool_id": "us-east-1_TestPool",
+        "cognito_client_id": "client-123",
+        "auth_whitelist_table_name": "AuthWhitelistTable",
+        "auth_registration_mode": "hybrid",
+        "auth_student_domains": "stu.example.edu",
+        "auth_teacher_domains": "example.edu",
+        "auth_bootstrap_teachers": "teacher@example.edu",
+        "auth_auto_teacher_domains": "false",
         "stack_name": "AwsWarriorTest",
         "rest_api_id": "rest123",
-        "usage_plan_id": "plan123",
         "audit_table_name": "AdminAuditTable",
-        "lookup_table_name": "ApiKeyLookupTable",
         "aws_account_table_name": "AwsAccountTable",
         "passed_table_name": "PassedTestTable",
         "failed_table_name": "FailedTestTable",
@@ -227,102 +307,113 @@ def _base_deps(ddb: _FakeDdb, s3: _FakeS3, apigw: _FakeApigw) -> Dict[str, Any]:
     }
 
 
-def _login_cookie(deps: Dict[str, Any]) -> str:
-    resp = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/login",
-            "headers": {"X-Requested-With": "AWSWarriorAdmin"},
-            "requestContext": {"identity": {"sourceIp": "198.51.100.1"}},
-            "body": json.dumps({"passphrase": deps["admin_password"]}),
+def _admin_event(
+    method: str,
+    path: str,
+    *,
+    email: str = "teacher@example.edu",
+    groups: Optional[List[str]] = None,
+    body: Optional[Dict[str, Any]] = None,
+    csrf: bool = True,
+    headers: Optional[Dict[str, str]] = None,
+    query: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    hdrs = dict(headers or {})
+    if csrf and method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        hdrs.setdefault("X-Requested-With", "AWSWarriorAdmin")
+    ev: Dict[str, Any] = {
+        "httpMethod": method,
+        "path": path,
+        "headers": hdrs,
+        "requestContext": {
+            "identity": {"sourceIp": "198.51.100.1"},
+            "authorizer": {
+                "claims": {
+                    "email": email,
+                    "email_verified": "true",
+                    "cognito:groups": list(groups if groups is not None else ["teachers", "students"]),
+                }
+            },
         },
+    }
+    if body is not None:
+        ev["body"] = json.dumps(body)
+    if query is not None:
+        ev["queryStringParameters"] = query
+    return ev
+
+
+def test_admin_cognito_auth_enforces_teachers_group_csrf_and_removed_legacy_routes():
+    ddb, s3, cognito = _FakeDdb(), _FakeS3(), _FakeCognito()
+    deps = _base_deps(ddb, s3, cognito)
+
+    # Unauthenticated request -> 401
+    unauth = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/auth/me", "headers": {}}, **deps)
+    assert unauth["statusCode"] == 401
+    assert json.loads(unauth["body"])["authenticated"] is False
+
+    # Invalid Bearer token via verify_jwt -> 401
+    bad_tok = admin_app.handle_request(
+        {"httpMethod": "GET", "path": "/Admin/auth/me", "headers": {"Authorization": "Bearer bad"}},
+        verify_jwt=lambda _t: (_ for _ in ()).throw(AuthError("Invalid JWT")),
         **deps,
     )
-    assert resp["statusCode"] == 200
-    cookie = resp["headers"]["Set-Cookie"].split(";", 1)[0]
-    assert "HttpOnly" in resp["headers"]["Set-Cookie"]
-    assert "SameSite=Strict" in resp["headers"]["Set-Cookie"]
-    assert "Path=/Admin" in resp["headers"]["Set-Cookie"]
-    return cookie
+    assert bad_tok["statusCode"] == 401
 
+    # Verified student (missing 'teachers' Cognito group) -> 403
+    stu_resp = admin_app.handle_request(
+        _admin_event("GET", "/Admin/overview", email="student@example.org", groups=["students"]),
+        **deps,
+    )
+    assert stu_resp["statusCode"] == 403
+    stu_body = json.loads(stu_resp["body"])
+    assert stu_body["authenticated"] is True
+    assert stu_body["isTeacher"] is False
 
-def test_admin_auth_fail_closed_secret_hash_rejected_and_bruteforce_lockout():
-    ddb, s3, apigw = _FakeDdb(), _FakeS3(), _FakeApigw()
-    deps = _base_deps(ddb, s3, apigw)
+    # Verified teacher succeeds on GET /auth/me and GET /session with Cache-Control: no-store
+    for ep in ("/Admin/auth/me", "/Admin/session"):
+        me = admin_app.handle_request(_admin_event("GET", ep), **deps)
+        assert me["statusCode"] == 200
+        assert me["headers"]["Cache-Control"] == "no-store"
+        body = json.loads(me["body"])
+        assert body["authenticated"] is True
+        assert body["isTeacher"] is True
+        assert body["email"] == "teacher@example.edu"
 
-    # 503 when AdminPassword unconfigured or < 12 chars
-    assert admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/session"}, **{**deps, "admin_password": ""})["statusCode"] == 503
-    assert admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/session"}, **{**deps, "admin_password": "short"})["statusCode"] == 503
+    # Also accepts Authorization: Bearer <token> via verify_jwt hook
+    bearer_me = admin_app.handle_request(
+        {"httpMethod": "GET", "path": "/Admin/auth/me", "headers": {"Authorization": "Bearer good-teacher"}},
+        verify_jwt=lambda t: {"email": "prof@example.edu", "groups": ["teachers", "students"]} if t == "good-teacher" else (_ for _ in ()).throw(AuthError("bad")),
+        **deps,
+    )
+    assert bearer_me["statusCode"] == 200
+    assert json.loads(bearer_me["body"])["email"] == "prof@example.edu"
 
-    # Missing CSRF header on POST -> 403
+    # Missing CSRF header on mutating request -> 403
     no_csrf = admin_app.handle_request(
-        {"httpMethod": "POST", "path": "/Admin/login", "body": json.dumps({"passphrase": deps["admin_password"]})},
+        _admin_event("POST", "/Admin/users/action", body={"action": "signout", "username": "u1"}, csrf=False),
         **deps,
     )
     assert no_csrf["statusCode"] == 403
 
-    # SecretHash explicitly rejected as teacher passphrase
-    sh_resp = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/login",
-            "headers": {"X-Requested-With": "AWSWarriorAdmin"},
-            "requestContext": {"identity": {"sourceIp": "203.0.113.5"}},
-            "body": json.dumps({"passphrase": deps["secret_hash"]}),
-        },
-        **deps,
-    )
-    assert sh_resp["statusCode"] == 401
-
-    # 5 failures trigger 429 lockout
-    for _ in range(4):
-        bad = admin_app.handle_request(
-            {
-                "httpMethod": "POST",
-                "path": "/Admin/login",
-                "headers": {"X-Requested-With": "AWSWarriorAdmin"},
-                "requestContext": {"identity": {"sourceIp": "203.0.113.5"}},
-                "body": json.dumps({"passphrase": "wrong-passphrase-123"}),
-            },
-            **deps,
-        )
-    assert bad["statusCode"] == 429
-
-    blocked_even_right = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/login",
-            "headers": {"X-Requested-With": "AWSWarriorAdmin"},
-            "requestContext": {"identity": {"sourceIp": "203.0.113.5"}},
-            "body": json.dumps({"passphrase": deps["admin_password"]}),
-        },
-        **deps,
-    )
-    assert blocked_even_right["statusCode"] == 429
-
-    # Valid login, session check, and logout revocation
-    cookie = _login_cookie(deps)
-    sess = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/session", "headers": {"Cookie": cookie}}, **deps)
-    assert sess["statusCode"] == 200
-    assert json.loads(sess["body"])["authenticated"] is True
-    assert sess["headers"]["Cache-Control"] == "no-store"
-
-    logout = admin_app.handle_request(
-        {"httpMethod": "POST", "path": "/Admin/logout", "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"}},
-        **deps,
-    )
-    assert logout["statusCode"] == 200
-    after_logout = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/overview", "headers": {"Cookie": cookie}}, **deps)
-    assert after_logout["statusCode"] == 401
+    # Legacy password/cookie/key routes are completely removed -> 404
+    for method, path in (
+        ("POST", "/Admin/login"),
+        ("POST", "/Admin/logout"),
+        ("POST", "/Admin/keys/batch"),
+        ("POST", "/Admin/keys/orphans"),
+    ):
+        resp = admin_app.handle_request(_admin_event(method, path, body={}), **deps)
+        assert resp["statusCode"] == 404
 
 
-def test_overview_gradebook_csv_and_student_drilldown_never_leak_aws_creds():
-    ddb, s3, apigw = _FakeDdb(), _FakeS3(), _FakeApigw()
-    deps = _base_deps(ddb, s3, apigw)
-    cookie = _login_cookie(deps)
+def test_overview_gradebook_xlsx_and_student_drilldown_never_leak_aws_creds():
+    ddb, s3, cognito = _FakeDdb(), _FakeS3(), _FakeCognito()
+    deps = _base_deps(ddb, s3, cognito)
 
     alice = "alice@stu.example.com"
-    ddb.Table("ApiKeyLookupTable").put_item(Item={"ApiKey": "k-alice-123456", "Email": alice})
+    cognito.add_user("teacher@example.edu", is_teacher=True)
+    cognito.add_user(alice)
     ddb.Table("AwsAccountTable").put_item(
         Item={
             "User": alice,
@@ -380,28 +471,27 @@ def test_overview_gradebook_csv_and_student_drilldown_never_leak_aws_creds():
     )
 
     # Overview KPIs + zero secret leakage
-    ov = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/overview", "headers": {"Cookie": cookie}}, **deps)
+    ov = admin_app.handle_request(_admin_event("GET", "/Admin/overview"), **deps)
     assert ov["statusCode"] == 200
     assert "ASIASECRET" not in ov["body"]
     assert "super-secret-value" not in ov["body"]
-    assert json.loads(ov["body"])["awsCredentials"]["valid"] == 1
+    ov_json = json.loads(ov["body"])
+    assert ov_json["awsCredentials"]["valid"] == 1
+    assert ov_json["teachersCount"] == 1
+    assert ov_json["registrationMode"] == "hybrid"
 
-    # Formula injection neutralization in Excel export (CSV endpoint removed -> returns .xlsx)
-    import base64
-    import io
-    import zipfile
-
-    evil_user = "=cmd|'/C calc'!A0@example.net"
-    ddb.Table("ApiKeyLookupTable").put_item(Item={"ApiKey": "k-evil-123456", "Email": evil_user})
-    xlsx_resp = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/gradebook/export", "headers": {"Cookie": cookie}}, **deps)
+    # Formula injection neutralization in Excel export (returns .xlsx)
+    evil_user = "=cmd|'/c calc'!a0@example.net"
+    cognito.add_user(evil_user)
+    xlsx_resp = admin_app.handle_request(_admin_event("GET", "/Admin/gradebook/export"), **deps)
     assert xlsx_resp["statusCode"] == 200
     assert xlsx_resp["isBase64Encoded"] is True
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(xlsx_resp["body"])), "r") as zf:
         sheet1_xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
-        assert "'=cmd|'/C calc'!A0@example.net" in sheet1_xml
+        assert "'=cmd|'/c calc'!a0@example.net" in sheet1_xml
 
     # Student drilldown refreshes S3 URL & hides AWS credentials
-    detail = admin_app.handle_request({"httpMethod": "GET", "path": f"/Admin/students/{alice}", "headers": {"Cookie": cookie}}, **deps)
+    detail = admin_app.handle_request(_admin_event("GET", f"/Admin/students/{alice}"), **deps)
     assert detail["statusCode"] == 200
     assert "ASIASECRET" not in detail["body"]
     det_json = json.loads(detail["body"])
@@ -410,34 +500,19 @@ def test_overview_gradebook_csv_and_student_drilldown_never_leak_aws_creds():
 
     # Clear hint, unlock task, reset voice cooldown, reset marks (requires RESET)
     clr = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": f"/Admin/students/{alice}/clear-hint",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"game": "sample", "taskId": "01_vpc"}),
-        },
+        _admin_event("POST", f"/Admin/students/{alice}/clear-hint", body={"game": "sample", "taskId": "01_vpc"}),
         **deps,
     )
     assert json.loads(clr["body"])["count"] == 1
 
     unlk = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": f"/Admin/students/{alice}/unlock-task",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"game": "sample", "taskId": "01_vpc"}),
-        },
+        _admin_event("POST", f"/Admin/students/{alice}/unlock-task", body={"game": "sample", "taskId": "01_vpc"}),
         **deps,
     )
     assert json.loads(unlk["body"])["unlocked"] is True
 
     rst_v = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": f"/Admin/students/{alice}/reset-voice-cooldown",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"scope": "all"}),
-        },
+        _admin_event("POST", f"/Admin/students/{alice}/reset-voice-cooldown", body={"scope": "all"}),
         **deps,
     )
     assert json.loads(rst_v["body"])["cleared"] == 1
@@ -446,124 +521,157 @@ def test_overview_gradebook_csv_and_student_drilldown_never_leak_aws_creds():
     assert "lastPassedAt" not in act_after
 
     bad_reset = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": f"/Admin/students/{alice}/reset-marks",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"scope": "all", "confirm": "NOPE"}),
-        },
+        _admin_event("POST", f"/Admin/students/{alice}/reset-marks", body={"scope": "all", "confirm": "NOPE"}),
         **deps,
     )
     assert bad_reset["statusCode"] == 400
 
     ok_reset = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": f"/Admin/students/{alice}/reset-marks",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"scope": "all", "confirm": "RESET"}),
-        },
+        _admin_event("POST", f"/Admin/students/{alice}/reset-marks", body={"scope": "all", "confirm": "RESET"}),
         **deps,
     )
     assert json.loads(ok_reset["body"])["deletedPassed"] == 1
 
 
-def test_keys_lab_packs_multiplayer_and_voice_qa_workflows():
-    ddb, s3, apigw = _FakeDdb(), _FakeS3(), _FakeApigw()
-    deps = _base_deps(ddb, s3, apigw)
-    cookie = _login_cookie(deps)
+def test_users_whitelist_lab_packs_multiplayer_and_voice_qa_workflows():
+    ddb, s3, cognito = _FakeDdb(), _FakeS3(), _FakeCognito()
+    deps = _base_deps(ddb, s3, cognito)
+    cognito.add_user("teacher@example.edu", is_teacher=True)
+    cognito.add_user("existing@example.org")
 
-    # Keys batch + revoke + orphan cleanup
-    batch = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/keys/batch",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"emails": ["s1@stu.example.com", "bad-email"]}),
-        },
-        **deps,
-    )
-    bdata = json.loads(batch["body"])
-    assert bdata["created"] == 1 and bdata["failed"] == 1
+    # Tab 3: Whitelist config GET/PUT + add/invite emails + remove email
+    wl_get = admin_app.handle_request(_admin_event("GET", "/Admin/whitelist"), **deps)
+    assert wl_get["statusCode"] == 200
+    assert json.loads(wl_get["body"])["config"]["mode"] == "hybrid"
 
-    apigw.keys["orphan-99"] = {"id": "orphan-99", "name": "ghost@example.com", "value": "ghostval"}
-    apigw.plan_keys.add("orphan-99")
-    dry = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/keys/orphans",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"dryRun": True}),
-        },
+    wl_put = admin_app.handle_request(
+        _admin_event(
+            "PUT",
+            "/Admin/whitelist/config",
+            body={
+                "mode": "invite-only",
+                "studentDomains": ["example.org"],
+                "teacherDomains": ["example.edu"],
+                "autoApproveTeacherDomains": False,
+            },
+        ),
         **deps,
     )
-    assert json.loads(dry["body"])["count"] == 1
-    clean = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/keys/orphans",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"dryRun": False}),
-        },
+    assert wl_put["statusCode"] == 200
+    assert json.loads(wl_put["body"])["config"]["mode"] == "invite-only"
+
+    wl_add = admin_app.handle_request(
+        _admin_event(
+            "POST",
+            "/Admin/whitelist/emails",
+            body={"emails": ["newstudent@example.com", "existing@example.org"], "role": "student", "sendInvite": True},
+        ),
         **deps,
     )
-    assert json.loads(clean["body"])["count"] == 1
-    assert "orphan-99" not in apigw.plan_keys
+    assert wl_add["statusCode"] == 200
+    add_data = json.loads(wl_add["body"])
+    assert add_data["added"] == 2
+    assert add_data["invited"] == 1
+    assert add_data["existing"] == 1
+    assert "newstudent@example.com" in cognito.users
+    assert "newstudent@example.com" in cognito.groups["students"]
+
+    # Tab 3: Cognito users list & user actions (disable, enable, signout, promote, demote, delete, self-guard)
+    users_resp = admin_app.handle_request(_admin_event("GET", "/Admin/users"), **deps)
+    assert users_resp["statusCode"] == 200
+    users_data = json.loads(users_resp["body"])
+    assert users_data["count"] == 3
+
+    # Self-protection: teacher cannot disable/demote/delete their own account
+    for forbidden_act in ("disable", "demote", "delete"):
+        self_res = admin_app.handle_request(
+            _admin_event("POST", "/Admin/users/action", body={"action": forbidden_act, "email": "teacher@example.edu", "confirm": "DELETE"}),
+            **deps,
+        )
+        assert self_res["statusCode"] == 400
+
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "disable", "username": "newstudent@example.com"}),
+        **deps,
+    )["statusCode"] == 200
+    assert cognito.users["newstudent@example.com"]["Enabled"] is False
+    assert "newstudent@example.com" in cognito.signed_out
+
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "enable", "username": "newstudent@example.com"}),
+        **deps,
+    )["statusCode"] == 200
+    assert cognito.users["newstudent@example.com"]["Enabled"] is True
+
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "signout", "username": "newstudent@example.com"}),
+        **deps,
+    )["statusCode"] == 200
+
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "promote", "username": "newstudent@example.com"}),
+        **deps,
+    )["statusCode"] == 200
+    assert "newstudent@example.com" in cognito.groups["teachers"]
+
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "demote", "username": "newstudent@example.com"}),
+        **deps,
+    )["statusCode"] == 200
+    assert "newstudent@example.com" not in cognito.groups["teachers"]
+
+    # Delete requires confirm == "DELETE"
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "delete", "username": "newstudent@example.com", "confirm": "NO"}),
+        **deps,
+    )["statusCode"] == 400
+    assert admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "delete", "username": "newstudent@example.com", "confirm": "DELETE"}),
+        **deps,
+    )["statusCode"] == 200
+    assert "newstudent@example.com" not in cognito.users
+
+    # DELETE /whitelist/emails/{email}
+    wl_del = admin_app.handle_request(
+        _admin_event("DELETE", "/Admin/whitelist/emails/newstudent@example.com"),
+        **deps,
+    )
+    assert wl_del["statusCode"] == 200
+    assert json.loads(wl_del["body"]) == {"removed": True, "email": "newstudent@example.com"}
 
     # Lab packs: upload URL + zip-slip rejection + valid pack registration
     up_url = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/lab-packs/upload-url",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"game": "lab02"}),
-        },
+        _admin_event("POST", "/Admin/lab-packs/upload-url", body={"game": "lab02"}),
         **deps,
     )
     s3_key = json.loads(up_url["body"])["s3Key"]
     s3.put_object("game-source-bkt", s3_key, _make_pack_zip("lab02", zip_slip=True))
     bad_reg = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/lab-packs/register",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"game": "lab02", "s3Key": s3_key}),
-        },
+        _admin_event("POST", "/Admin/lab-packs/register", body={"game": "lab02", "s3Key": s3_key}),
         **deps,
     )
     assert bad_reg["statusCode"] == 400
 
     s3.put_object("game-source-bkt", s3_key, _make_pack_zip("lab02", zip_slip=False))
     ok_reg = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/lab-packs/register",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"game": "lab02", "s3Key": s3_key, "label": "Week 4 Lab"}),
-        },
+        _admin_event("POST", "/Admin/lab-packs/register", body={"game": "lab02", "s3Key": s3_key, "label": "Week 4 Lab"}),
         **deps,
     )
     assert ok_reg["statusCode"] == 200
     assert json.loads(ok_reg["body"])["taskCount"] == 1
     assert GraderConfigRepository("GraderConfigTable", dynamodb=ddb).get_source("lab02")["enabled"] is True
 
-    # Multiplayer blocklist + live name tester + profile reset
+    # Multiplayer blocklist + live name tester
     admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/multiplayer/blocklist",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"customBlockedNameTerms": "cheater, exact:gm", "replaceDefaultBlocklist": False}),
-        },
+        _admin_event(
+            "POST",
+            "/Admin/multiplayer/blocklist",
+            body={"customBlockedNameTerms": "cheater, exact:gm", "replaceDefaultBlocklist": False},
+        ),
         **deps,
     )
     tname = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/multiplayer/test-name",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"displayName": "cheater99"}),
-        },
+        _admin_event("POST", "/Admin/multiplayer/test-name", body={"displayName": "cheater99"}),
         **deps,
     )
     assert json.loads(tname["body"])["allowed"] is False
@@ -571,24 +679,21 @@ def test_keys_lab_packs_multiplayer_and_voice_qa_workflows():
 
     # Voice Q&A create, concept sum check, optimistic concurrency conflict, approve, audit
     bad_q = admin_app.handle_request(
-        {
-            "httpMethod": "PUT",
-            "path": "/Admin/voice/questions/s3/q1",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps(
-                {
-                    "title": "S3 Encryption",
-                    "status": "draft",
-                    "version": 1,
-                    "prompts": {"en-US": "How does SSE-S3 work?"},
-                    "concepts": [{"id": "c1", "description": "AES256", "weight": 40}],
-                    "misconceptions": [],
-                    "acceptableAnswers": [],
-                    "referenceAnswer": "AES-256 managed keys.",
-                    "expectedRevision": None,
-                }
-            ),
-        },
+        _admin_event(
+            "PUT",
+            "/Admin/voice/questions/s3/q1",
+            body={
+                "title": "S3 Encryption",
+                "status": "draft",
+                "version": 1,
+                "prompts": {"en-US": "How does SSE-S3 work?"},
+                "concepts": [{"id": "c1", "description": "AES256", "weight": 40}],
+                "misconceptions": [],
+                "acceptableAnswers": [],
+                "referenceAnswer": "AES-256 managed keys.",
+                "expectedRevision": None,
+            },
+        ),
         **deps,
     )
     assert bad_q["statusCode"] == 400
@@ -606,59 +711,48 @@ def test_keys_lab_packs_multiplayer_and_voice_qa_workflows():
         "expectedRevision": None,
     }
     created_q = admin_app.handle_request(
-        {
-            "httpMethod": "PUT",
-            "path": "/Admin/voice/questions/s3/q1",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps(good_q_body),
-        },
+        _admin_event("PUT", "/Admin/voice/questions/s3/q1", body=good_q_body),
         **deps,
     )
     assert created_q["statusCode"] == 200
     assert json.loads(created_q["body"])["question"]["revision"] == 0
 
     stale_status = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/voice/questions/s3/q1/status",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"action": "approve", "expectedRevision": 99}),
-        },
+        _admin_event("POST", "/Admin/voice/questions/s3/q1/status", body={"action": "approve", "expectedRevision": 99}),
         **deps,
     )
     assert stale_status["statusCode"] == 409
 
     ok_status = admin_app.handle_request(
-        {
-            "httpMethod": "POST",
-            "path": "/Admin/voice/questions/s3/q1/status",
-            "headers": {"Cookie": cookie, "X-Requested-With": "AWSWarriorAdmin"},
-            "body": json.dumps({"action": "approve", "expectedRevision": 0}),
-        },
+        _admin_event("POST", "/Admin/voice/questions/s3/q1/status", body={"action": "approve", "expectedRevision": 0}),
         **deps,
     )
     assert ok_status["statusCode"] == 200
     assert json.loads(ok_status["body"])["question"]["status"] == "approved"
 
-    audit = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/audit", "headers": {"Cookie": cookie}}, **deps)
+    audit = admin_app.handle_request(_admin_event("GET", "/Admin/audit"), **deps)
     actions = {e["action"] for e in json.loads(audit["body"])["entries"]}
-    assert {"LOGIN_SUCCESS", "REGISTER_LAB_PACK", "UPDATE_MP_BLOCKLIST", "SAVE_VOICE_QUESTION", "SET_VOICE_QUESTION_STATUS"}.issubset(actions)
+    assert {
+        "UPDATE_AUTH_WHITELIST_CONFIG",
+        "ADD_WHITELIST_EMAILS",
+        "REMOVE_WHITELIST_EMAIL",
+        "COGNITO_USER_PROMOTE",
+        "COGNITO_USER_DELETE",
+        "REGISTER_LAB_PACK",
+        "UPDATE_MP_BLOCKLIST",
+        "SAVE_VOICE_QUESTION",
+        "SET_VOICE_QUESTION_STATUS",
+    }.issubset(actions)
 
 
 def test_gradebook_ranking_and_xlsx_export():
-    import base64
-    import io
-    import xml.etree.ElementTree as ET
-    import zipfile
-
-    ddb, s3, apigw = _FakeDdb(), _FakeS3(), _FakeApigw()
-    deps = _base_deps(ddb, s3, apigw)
-    cookie = _login_cookie(deps)
+    ddb, s3, cognito = _FakeDdb(), _FakeS3(), _FakeCognito()
+    deps = _base_deps(ddb, s3, cognito)
 
     # Seed cohort: fast@example.edu & slow@example.edu tie on totalMarks=30, broken by earlier finish time.
     # Also seed telemetry to trigger ALL integrity detectors + Failure_Logs + Task_Analytics.
-    for idx, em in enumerate(["slow@example.edu", "fast@example.edu", "scout@example.edu", "follower@example.edu", "=evil@example.edu"]):
-        ddb.Table("ApiKeyLookupTable").put_item(Item={"ApiKey": f"k-{idx}-abcdefgh", "Email": em})
+    for em in ["slow@example.edu", "fast@example.edu", "scout@example.edu", "follower@example.edu", "=evil@example.edu"]:
+        cognito.add_user(em)
 
     # Shared AWS Account ID across scout@example.edu and follower@example.edu -> SHARED_AWS_ACCOUNT (HIGH)
     ddb.Table("AwsAccountTable").put_item(Item={"User": "scout@example.edu", "AwsAccountNumber": "999988887777", "Time": "2026-12-15T01:00:00Z"})
@@ -795,7 +889,7 @@ def test_gradebook_ranking_and_xlsx_export():
             }
         )
 
-    gb_resp = admin_app.handle_request({"httpMethod": "GET", "path": "/Admin/gradebook", "headers": {"Cookie": cookie}}, **deps)
+    gb_resp = admin_app.handle_request(_admin_event("GET", "/Admin/gradebook"), **deps)
     assert gb_resp["statusCode"] == 200
     gb = json.loads(gb_resp["body"])
     students = gb["students"]
@@ -825,8 +919,8 @@ def test_gradebook_ranking_and_xlsx_export():
 
     # Export Excel via BOTH /Admin/gradebook/export and /Admin/gradebook/export.xlsx (no CSV anywhere)
     for req_ev in [
-        {"httpMethod": "GET", "path": "/Admin/gradebook/export", "headers": {"Cookie": cookie}},
-        {"httpMethod": "GET", "path": "/Admin/gradebook/export.xlsx", "headers": {"Cookie": cookie}},
+        _admin_event("GET", "/Admin/gradebook/export"),
+        _admin_event("GET", "/Admin/gradebook/export.xlsx"),
     ]:
         xlsx_resp = admin_app.handle_request(req_ev, **deps)
         assert xlsx_resp["statusCode"] == 200

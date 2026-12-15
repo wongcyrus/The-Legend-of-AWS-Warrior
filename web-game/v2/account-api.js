@@ -1,3 +1,5 @@
+import { authHeaders, getTokenIdentity } from "./auth.js";
+
 export const SOURCE_STORAGE_KEY = "aws-warrior:python-source";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";
 
@@ -47,23 +49,23 @@ export function formatRemainingTime(seconds) {
 
 export async function fetchAwsAccountStatus({
   baseUrl,
-  apiKey,
+  idToken,
   fetcher = globalThis.fetch,
 }) {
-  const key = String(apiKey || "").trim();
+  const token = String(idToken || "").trim();
   const checkedAtMs = Date.now();
-  if (!key) {
+  if (!token) {
     return { status: "missing", checkedAtMs };
   }
   try {
     const url = new URL("awsaccount", baseUrl);
     url.searchParams.set("action", "status");
     const response = await fetcher(url, {
-      headers: { "x-api-key": key },
+      headers: authHeaders(token),
       cache: "no-store",
     });
     if (response.status === 401 || response.status === 403) {
-      return { status: "invalid_api_key", checkedAtMs };
+      return { status: "unauthenticated", checkedAtMs };
     }
     if (!response.ok) {
       return { status: "error", checkedAtMs };
@@ -100,23 +102,20 @@ export function clearAllQuestStorage(session = globalThis.sessionStorage) {
 
 export async function saveAwsCredentials({
   baseUrl,
-  apiKey,
+  idToken,
   rawCredentials,
   fetcher = globalThis.fetch,
 }) {
-  const key = String(apiKey || "").trim();
-  if (!key) {
-    throw new Error("Set your API key first before saving AWS credentials.");
+  const token = String(idToken || "").trim();
+  if (!token) {
+    throw new Error("Sign in with your account first before saving AWS Learner Lab credentials.");
   }
   const extracted = extractAWSCredentials(rawCredentials);
   const url = new URL("awsaccount", baseUrl);
 
   const response = await fetcher(url, {
     method: "POST",
-    headers: {
-      "x-api-key": key,
-      "Content-Type": "application/json",
-    },
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
     body: JSON.stringify({
       aws_access_key: extracted.aws_access_key_id,
       aws_secret_access_key: extracted.aws_secret_access_key,
@@ -127,22 +126,22 @@ export async function saveAwsCredentials({
   if (!response.ok) {
     throw new Error(
       response.status === 401 || response.status === 403
-        ? "Your API key was rejected when saving AWS credentials."
+        ? "Your session expired. Please sign in again before saving AWS credentials."
         : "Unable to save AWS account. Please check your credentials and try again.",
     );
   }
   return await response.json();
 }
 
-export async function fetchGraderSources({ baseUrl, apiKey, fetcher = globalThis.fetch }) {
-  const key = String(apiKey || "").trim();
-  if (!key) {
+export async function fetchGraderSources({ baseUrl, idToken, fetcher = globalThis.fetch }) {
+  const token = String(idToken || "").trim();
+  if (!token) {
     return { sources: [], defaultSource: null, wsPath: "/ws", enabled: false };
   }
   try {
     const url = new URL("grader-options", baseUrl);
     const response = await fetcher(url, {
-      headers: { "x-api-key": key },
+      headers: authHeaders(token),
       cache: "no-store",
     });
     if (!response.ok) {
@@ -162,12 +161,12 @@ export async function fetchGraderSources({ baseUrl, apiKey, fetcher = globalThis
   }
 }
 
-export async function fetchMarksData({ baseUrl, apiKey, fetcher = globalThis.fetch }) {
-  const key = String(apiKey || "").trim();
-  if (!key) {
-    throw new Error("Set your API key first to load your marks.");
+export async function fetchMarksData({ baseUrl, idToken, fetcher = globalThis.fetch }) {
+  const token = String(idToken || "").trim();
+  if (!token) {
+    throw new Error("Sign in first to load your marks.");
   }
-  const headers = { "x-api-key": key };
+  const headers = authHeaders(token);
   const [passedRes, failedRes] = await Promise.all([
     fetcher(new URL("getpassedtest", baseUrl), { headers, cache: "no-store" }),
     fetcher(new URL("getthelastfailedtest", baseUrl), { headers, cache: "no-store" }),
@@ -176,7 +175,7 @@ export async function fetchMarksData({ baseUrl, apiKey, fetcher = globalThis.fet
   if (!passedRes.ok) {
     throw new Error(
       passedRes.status === 401 || passedRes.status === 403
-        ? "Your API key was rejected. Check it in Set Key."
+        ? "Your session expired. Please sign in again."
         : "Unable to load passed marks. Please try again.",
     );
   }
@@ -200,29 +199,30 @@ export async function fetchMarksData({ baseUrl, apiKey, fetcher = globalThis.fet
 
 export async function resetStudentMarks({
   baseUrl,
-  apiKey,
+  idToken,
   fetcher = globalThis.fetch,
   storage = globalThis.localStorage,
   session = globalThis.sessionStorage,
   cryptoObj = globalThis.crypto,
 }) {
-  const key = String(apiKey || "").trim();
-  if (!key) {
-    throw new Error("Set your API key first before resetting marks.");
+  const token = String(idToken || "").trim();
+  if (!token) {
+    throw new Error("Sign in first before resetting marks.");
   }
   const response = await fetcher(new URL("resetmarks", baseUrl), {
     method: "POST",
-    headers: { "x-api-key": key },
+    headers: authHeaders(token),
     cache: "no-store",
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.isSuccess !== true) {
-    throw new Error("Reset failed. Check your API key and retry.");
+    throw new Error("Reset failed. Check your sign-in session and retry.");
   }
 
+  const identity = getTokenIdentity(token);
   let owner;
   try {
-    const digest = await cryptoObj?.subtle?.digest?.("SHA-256", new TextEncoder().encode(key));
+    const digest = await cryptoObj?.subtle?.digest?.("SHA-256", new TextEncoder().encode(identity));
     if (digest) {
       owner = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
     }

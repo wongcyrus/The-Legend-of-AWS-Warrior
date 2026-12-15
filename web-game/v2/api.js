@@ -1,3 +1,5 @@
+import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js";
+
 export const QUEST_KEY = "aws-warrior:v2:quest";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";
 export const SOURCE_KEY = "aws-warrior:python-source";
@@ -11,6 +13,7 @@ export class GameApi {
     onStatus = null,
     storage = sessionStorage,
     keys = localStorage,
+    getToken = () => getValidIdToken(),
     fetcher = (...args) => globalThis.fetch(...args),
     WebSocketCtor = globalThis.WebSocket,
     wsHeartbeatMs = 45000,
@@ -23,6 +26,7 @@ export class GameApi {
     this.onStatus = onStatus;
     this.storage = storage;
     this.keys = keys;
+    this.getToken = getToken;
     this.fetcher = fetcher;
     this.WebSocketCtor = WebSocketCtor;
     this.wsHeartbeatMs = Number.isFinite(wsHeartbeatMs) && wsHeartbeatMs > 0 ? wsHeartbeatMs : 0;
@@ -108,11 +112,21 @@ export class GameApi {
     this.setSource(options);
   }
 
-  async fetchGraderOptions(apiKeyOverride = "") {
-    const key = (apiKeyOverride || this.keys.getItem("api_key") || "").trim();
-    if (!key) return null;
+  async _resolveToken(tokenOverride = "") {
+    const direct = String(tokenOverride || "").trim();
+    if (direct) return direct;
     try {
-      const data = await this.request("grader-options", {}, 15000, apiKeyOverride);
+      return String((await this.getToken?.()) || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  async fetchGraderOptions(tokenOverride = "") {
+    const token = await this._resolveToken(tokenOverride);
+    if (!token) return null;
+    try {
+      const data = await this.request("grader-options", {}, 15000, token);
       if (!data || !Array.isArray(data.backends)) return null;
       this.graderOptions = data;
       const pyBackend = data.backends.find(b => b.id === "python");
@@ -152,21 +166,21 @@ export class GameApi {
     }
   }
 
-  async request(controller, parameters, timeout = 20000, apiKeyOverride = "") {
-    const key = (apiKeyOverride || this.keys.getItem("api_key") || "").trim();
-    if (!key) throw new Error("Set your API key to talk to a guide and start grading.");
+  async request(controller, parameters, timeout = 20000, tokenOverride = "") {
+    const token = await this._resolveToken(tokenOverride);
+    if (!token) throw new Error("Sign in to talk to a guide and start grading.");
     const url = new URL(controller, this.baseUrl);
     for (const [name, value] of Object.entries(parameters)) url.searchParams.set(name, value);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeout);
     try {
       const response = await this.fetcher(url, {
-        headers: { "x-api-key": key },
+        headers: authHeaders(token),
         signal: abort.signal, cache: "no-store",
       });
       if (!response.ok) {
         throw new Error(response.status === 403 || response.status === 401
-          ? "Your API key was rejected. Check it in Set Key."
+          ? "Your sign-in session expired. Please sign in again."
           : "The grader is unavailable. Please try again.");
       }
       return await response.json();
@@ -252,11 +266,11 @@ export class GameApi {
   }
 
   async sendWsCommand(payload, { timeoutMs = 600000, onProgress = null } = {}) {
-    const key = this.keys.getItem("api_key")?.trim();
-    if (!key) throw new Error("Set your API key to talk to a guide and start grading.");
+    const token = await this._resolveToken();
+    if (!token) throw new Error("Sign in to talk to a guide and start grading.");
     const sock = await this._ensureSocket();
     const requestId = `ws-${Date.now()}-${++this._reqCounter}`;
-    const frame = { game: this.game, ...payload, apiKey: key, requestId };
+    const frame = { game: this.game, ...payload, token, requestId };
     this._pendingWsRequests.add(requestId);
     this._syncHeartbeat();
 
@@ -394,12 +408,12 @@ export class GameApi {
 
   async requestQuest(npcId = "warrior", { onProgress = null } = {}) {
     this.syncMarksReset();
-    const key = this.keys.getItem("api_key");
+    const startIdentity = getTokenIdentity(await this._resolveToken());
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
     const requestedNpc = typeof npcId === "string" && npcId.trim() ? npcId.trim() : "warrior";
     const data = await this.sendWsCommand({ action: "talk", npc: requestedNpc, intent: "start" }, { timeoutMs: 360000, onProgress });
-    if (key !== this.keys.getItem("api_key")) throw new Error("Your API key changed. Press G to receive a task for this account.");
+    if (startIdentity !== getTokenIdentity(await this._resolveToken())) throw new Error("Your signed-in account changed. Press G to receive a task for this account.");
     if (reset !== this.keys.getItem(MARKS_RESET_KEY)) throw new Error("Your marks were reset. Talk again to receive a new quest.");
     const visitedNpcs = Array.isArray(data.visited_npcs) ? data.visited_npcs : null;
     const visitedNpcCooldowns = data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
@@ -505,40 +519,42 @@ export class GameApi {
     if (this.grading) return this.grading;
     const quest = this.quest;
     if (!quest) return Promise.resolve(null);
-    const key = this.keys.getItem("api_key");
     const reset = this.keys.getItem(MARKS_RESET_KEY);
     const qKey = this.questStorageKey;
-    const pending = this.sendWsCommand({ action: "talk", npc: quest.npc || "warrior", intent: "grade" }, { timeoutMs: 600000, onProgress }).then(data => ({
-      isSuccess: data.status === "COMPLETED",
-      logUrl: data.report_url || "",
-      message: data.message || "",
-      mpRewarded: Number(data.mp_rewarded) || 0,
-      pointsEarned: Number(data.points_earned) || 0,
-      fullMarks: Number(data.full_marks) || 0,
-      hintUsed: Boolean(data.hint_used),
-      allCompleted: Boolean(data.all_completed),
-      totalTasks: Number(data.total_tasks) || 0,
-      completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
-      totalScore: Number(data.total_score) || 0,
-      npc: typeof data.npc === "string" ? data.npc : (quest.npc || ""),
-      visitedNpcs: Array.isArray(data.visited_npcs) ? data.visited_npcs : null,
-      visitedNpcCooldowns: data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
-        ? data.visited_npc_cooldowns
-        : null,
-    }));
+    const pending = this._resolveToken().then(startToken => {
+      const startIdentity = getTokenIdentity(startToken);
+      return this.sendWsCommand({ action: "talk", npc: quest.npc || "warrior", intent: "grade" }, { timeoutMs: 600000, onProgress }).then(async data => ({
+        startIdentity,
+        endIdentity: getTokenIdentity(await this._resolveToken()),
+        isSuccess: data.status === "COMPLETED",
+        logUrl: data.report_url || "",
+        message: data.message || "",
+        mpRewarded: Number(data.mp_rewarded) || 0,
+        pointsEarned: Number(data.points_earned) || 0,
+        fullMarks: Number(data.full_marks) || 0,
+        hintUsed: Boolean(data.hint_used),
+        allCompleted: Boolean(data.all_completed),
+        totalTasks: Number(data.total_tasks) || 0,
+        completedCount: Array.isArray(data.completed_tasks) ? data.completed_tasks.length : 0,
+        totalScore: Number(data.total_score) || 0,
+        npc: typeof data.npc === "string" ? data.npc : (quest.npc || ""),
+        visitedNpcs: Array.isArray(data.visited_npcs) ? data.visited_npcs : null,
+        visitedNpcCooldowns: data.visited_npc_cooldowns && typeof data.visited_npc_cooldowns === "object"
+          ? data.visited_npc_cooldowns
+          : null,
+      }));
+    });
     this.grading = pending
-      .then(result => {
+      .then(({ startIdentity, endIdentity, ...result }) => {
         if (reset !== this.keys.getItem(MARKS_RESET_KEY)) {
           throw new Error("Your marks were reset. Talk to a guide to start again.");
         }
         if (!result || typeof result.isSuccess !== "boolean") {
           throw new Error("The grader returned an invalid result. Your quest is still saved.");
         }
-        if (result.isSuccess && this.quest?.filter === quest.filter &&
-            this.keys.getItem("api_key") === key) {
+        if (result.isSuccess && this.quest?.filter === quest.filter && startIdentity === endIdentity) {
           this.storage.removeItem(qKey);
-        } else if (!result.isSuccess && this.quest?.filter === quest.filter &&
-            this.keys.getItem("api_key") === key) {
+        } else if (!result.isSuccess && this.quest?.filter === quest.filter && startIdentity === endIdentity) {
           const logUrl = typeof result.logUrl === "string" ? result.logUrl.trim() : "";
           const checkMessage = typeof result.message === "string" ? result.message.trim() : "";
           if (logUrl || checkMessage) {

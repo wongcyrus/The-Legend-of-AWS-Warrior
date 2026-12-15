@@ -9,6 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-sync-13">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
+  <script src="./src/auth-config.js"></script>
 </head>
 <body class="voice-mobile-page voice-marks-page">
   <main class="voice-mobile-card voice-marks-layout" aria-labelledby="marks-page-title">
@@ -21,12 +22,13 @@
       <a id="portal-voice-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Marks</a>
     </nav>
 
-    <section class="portal-section" aria-label="API Key and AWS Credentials">
+    <section class="portal-section" aria-label="Account and AWS Credentials">
       <form id="portal-key-form">
-        <label for="portal-api-key">Your API key</label>
-        <input id="portal-api-key" type="password" autocomplete="off" required>
+        <p id="portal-auth-user" style="margin: 0 0 10px; font-weight: 700;">Not signed in</p>
         <div class="portal-actions">
-          <button id="portal-save-key" type="submit">Save key &amp; load marks</button>
+          <button id="portal-signin-btn" type="button">Sign In / Register</button>
+          <button id="portal-save-key" type="submit" hidden>Reload marks</button>
+          <button id="portal-signout-btn" type="button" hidden>Sign Out</button>
         </div>
       </form>
 
@@ -73,6 +75,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./v2/marks-page.js?v=20261215-mp-sync-13"></script></script>
+  <script type="module" src="./v2/marks-page.js?v=20261215-cognito-1"></script>
 </body>
 </html>

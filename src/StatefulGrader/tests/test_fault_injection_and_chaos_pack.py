@@ -23,9 +23,8 @@ from game_ws_handler import app as ws_app
 from scripts.upload_game_source import build_game_source_zip
 
 
-class _FakeApiKeyRepo:
-    def get_email(self, api_key: str) -> str:
-        return "admin@example.com"
+def _fake_verify_token(_token: str) -> Dict[str, Any]:
+    return {"email": "admin@example.com", "groups": ["teachers", "students"]}
 
 
 class _FakeThrottleRepo:
@@ -76,7 +75,7 @@ def test_fault_injection_strictly_disabled_in_production(monkeypatch):
         "body": json.dumps(
             {
                 "action": "talk",
-                "apiKey": "k-1",
+                "token": "tok-1",
                 "game": "sample",
                 "inject_fault": "expired_token",
             }
@@ -84,7 +83,7 @@ def test_fault_injection_strictly_disabled_in_production(monkeypatch):
     }
     resp = ws_app.handle_event(
         event,
-        api_key_repo=_FakeApiKeyRepo(),  # type: ignore[arg-type]
+        token_verifier=_fake_verify_token,
         throttle_repo=_FakeThrottleRepo(),  # type: ignore[arg-type]
         guard_repo=_FakeGuardRepo(),  # type: ignore[arg-type]
         config_repo=_FakeConfigRepo(),  # type: ignore[arg-type]
@@ -111,7 +110,7 @@ def test_staging_fault_injection_forwards_and_triggers_expired_token_and_ws_disc
         "body": json.dumps(
             {
                 "action": "talk",
-                "apiKey": "k-1",
+                "token": "tok-1",
                 "game": "sample",
                 "inject_fault": "expired_token",
             }
@@ -119,7 +118,7 @@ def test_staging_fault_injection_forwards_and_triggers_expired_token_and_ws_disc
     }
     resp = ws_app.handle_event(
         event,
-        api_key_repo=_FakeApiKeyRepo(),  # type: ignore[arg-type]
+        token_verifier=_fake_verify_token,
         throttle_repo=_FakeThrottleRepo(),  # type: ignore[arg-type]
         guard_repo=_FakeGuardRepo(),  # type: ignore[arg-type]
         config_repo=_FakeConfigRepo(),  # type: ignore[arg-type]

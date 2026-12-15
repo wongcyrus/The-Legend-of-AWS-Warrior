@@ -9,6 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-sync-13">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
+  <script src="./src/auth-config.js"></script>
 </head>
 <body class="voice-mobile-page voice-marks-page">
   <main class="voice-mobile-card voice-marks-layout" aria-labelledby="tasks-page-title">
@@ -22,12 +23,13 @@
       <a id="tasks-voice-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Marks</a>
     </nav>
 
-    <section class="portal-section" aria-label="API Key and AWS Credentials">
+    <section class="portal-section" aria-label="Account and AWS Credentials">
       <form id="tasks-key-form">
-        <label for="tasks-api-key">Your API key</label>
-        <input id="tasks-api-key" type="password" autocomplete="off" required>
+        <p id="tasks-auth-user" style="margin: 0 0 10px; font-weight: 700;">Not signed in</p>
         <div class="portal-actions">
-          <button id="tasks-save-key" type="submit">Save key &amp; load tasks</button>
+          <button id="tasks-signin-btn" type="button">Sign In / Register</button>
+          <button id="tasks-save-key" type="submit" hidden>Reload tasks</button>
+          <button id="tasks-signout-btn" type="button" hidden>Sign Out</button>
         </div>
       </form>
       <details style="margin-top: 14px;">
@@ -98,6 +100,6 @@
       <a id="tasks-result-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Test Log (S3)</a>
     </section>
   </main>
-  <script type="module" src="./v2/tasks-page.js?v=20261215-mp-sync-13"></script>
+  <script type="module" src="./v2/tasks-page.js?v=20261215-cognito-1"></script>
 </body>
 </html>

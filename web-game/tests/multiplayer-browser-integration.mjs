@@ -230,9 +230,19 @@ async function run() {
   });
   assert.equal(runRes.status, 200);
 
+  const makeMockJwt = email => {
+    const b64u = obj => Buffer.from(JSON.stringify(obj)).toString("base64url");
+    return `${b64u({ alg: "none", typ: "JWT" })}.${b64u({ email, sub: email, exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+  };
+  const tokenAlpha = makeMockJwt("alpha@example.edu");
+  const tokenBeta = makeMockJwt("beta@example.edu");
   const playersByKey = {
-    "key-alpha": { playerId: "alpha0000001", defaultName: "WarriorAlpha" },
-    "key-beta": { playerId: "beta00000002", defaultName: "WarriorBeta" },
+    [tokenAlpha]: { playerId: "alpha0000001", defaultName: "WarriorAlpha" },
+    [tokenBeta]: { playerId: "beta00000002", defaultName: "WarriorBeta" },
+  };
+  const extractBearer = req => {
+    const auth = String(req.headers.authorization || "").trim();
+    return auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
   };
 
   const httpServer = createServer(async (req, res) => {
@@ -292,8 +302,8 @@ async function run() {
       }
       if (endpoint === "game-session" && req.method === "POST") {
         const body = await readJsonBody(req);
-        const key = String(req.headers["x-api-key"] || "").trim();
-        if (!playersByKey[key]) return sendJson({ error: "Invalid API key" }, 401);
+        const key = extractBearer(req);
+        if (!playersByKey[key]) return sendJson({ error: "Invalid token" }, 401);
         const action = String(body.action || "").trim();
         const sid = String(body.sessionId || "").trim();
         if (action === "claim") {
@@ -316,9 +326,9 @@ async function run() {
       if (endpoint === "mp/join" && req.method === "POST") {
         mpState.mpRequests += 1;
         const body = await readJsonBody(req);
-        const key = String(req.headers["x-api-key"] || "").trim();
+        const key = extractBearer(req);
         const identity = playersByKey[key];
-        if (!identity) return sendJson({ error: "Invalid API key" }, 401);
+        if (!identity) return sendJson({ error: "Invalid token" }, 401);
         const sid = String(body.sessionId || "").trim();
         const curSid = mpState.activeSessions.get(key);
         if (sid && curSid && curSid !== sid && !body.takeOver) {
@@ -424,10 +434,10 @@ async function run() {
       launchChrome(chromeBin, debugPortB, profileB),
     ]);
 
-    for (const [chrome, key] of [[chromeA, "key-alpha"], [chromeB, "key-beta"]]) {
+    for (const [chrome, idToken] of [[chromeA, tokenAlpha], [chromeB, tokenBeta]]) {
       await chrome.cdp.call("Page.addScriptToEvaluateOnNewDocument", {
         source: `
-          localStorage.setItem('api_key', ${JSON.stringify(key)});
+          sessionStorage.setItem('aws_warrior_cognito_tokens_v1', JSON.stringify({ idToken: ${JSON.stringify(idToken)}, expiresAtMs: Date.now() + 3600000 }));
           window.confirm = () => true;
         `,
       });
@@ -914,7 +924,7 @@ async function run() {
       const debugPortC = await getFreePort();
       chromeC = await launchChrome(chromeBin, debugPortC, profileC);
       await chromeC.cdp.call("Page.addScriptToEvaluateOnNewDocument", {
-        source: `localStorage.setItem('api_key', 'key-alpha'); window.confirm = () => true;`,
+        source: `sessionStorage.setItem('aws_warrior_cognito_tokens_v1', JSON.stringify({ idToken: ${JSON.stringify(tokenAlpha)}, expiresAtMs: Date.now() + 3600000 })); window.confirm = () => true;`,
       });
       await chromeC.cdp.call("Page.navigate", { url: gameUrl });
 

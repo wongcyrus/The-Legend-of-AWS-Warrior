@@ -357,11 +357,12 @@ def test_ws_handler_config_handler_and_phase_config_edge_cases():
     assert ws_app.handle_event({"requestContext": {"routeKey": "$default"}})["statusCode"] == 400
     assert ws_app.handle_event({"requestContext": {"routeKey": "$default", "connectionId": "c1"}, "body": "{bad"})["statusCode"] == 400
 
-    class _KeyRepo:
-        def get_email(self, key: str) -> str:
-            if key == "good":
-                return "std@example.com"
-            raise ValueError("Invalid API key")
+    from auth.jwt_verify import AuthError
+
+    def _verify_token(tok: str) -> Dict[str, Any]:
+        if tok == "good":
+            return {"email": "std@example.com", "groups": ["students"]}
+        raise AuthError("Invalid token")
 
     class _AllowThrottle:
         def claim_request(self, *_a: Any, **_k: Any) -> bool:
@@ -385,17 +386,17 @@ def test_ws_handler_config_handler_and_phase_config_edge_cases():
             "body": json.dumps(body),
         }
 
-    assert ws_app.handle_event(_ev({"action": "subscribe"}), api_key_repo=_KeyRepo(), send_ws=lambda *_: None)["statusCode"] == 401  # type: ignore[arg-type]
-    assert ws_app.handle_event(_ev({"action": "subscribe", "apiKey": "bad"}), api_key_repo=_KeyRepo(), send_ws=lambda *_: None)["statusCode"] == 401  # type: ignore[arg-type]
-    assert ws_app.handle_event(_ev({"action": "subscribe", "apiKey": "good"}), api_key_repo=_KeyRepo(), send_ws=lambda *_: None)["statusCode"] == 200  # type: ignore[arg-type]
-    assert ws_app.handle_event(_ev({"action": "ping"}), api_key_repo=_KeyRepo(), send_ws=lambda *_: None)["statusCode"] == 200  # type: ignore[arg-type]
-    assert ws_app.handle_event(_ev({"action": "talk"}), api_key_repo=_KeyRepo(), send_ws=lambda *_: None)["statusCode"] == 401  # type: ignore[arg-type]
-    assert ws_app.handle_event(_ev({"action": "accessible-start", "apiKey": "good"}), api_key_repo=_KeyRepo(), send_ws=lambda *_: None)["statusCode"] == 400  # type: ignore[arg-type]
+    assert ws_app.handle_event(_ev({"action": "subscribe"}), token_verifier=_verify_token, send_ws=lambda *_: None)["statusCode"] == 401
+    assert ws_app.handle_event(_ev({"action": "subscribe", "token": "bad"}), token_verifier=_verify_token, send_ws=lambda *_: None)["statusCode"] == 401
+    assert ws_app.handle_event(_ev({"action": "subscribe", "token": "good"}), token_verifier=_verify_token, send_ws=lambda *_: None)["statusCode"] == 200
+    assert ws_app.handle_event(_ev({"action": "ping"}), token_verifier=_verify_token, send_ws=lambda *_: None)["statusCode"] == 200
+    assert ws_app.handle_event(_ev({"action": "talk"}), token_verifier=_verify_token, send_ws=lambda *_: None)["statusCode"] == 401
+    assert ws_app.handle_event(_ev({"action": "accessible-start", "token": "good"}), token_verifier=_verify_token, send_ws=lambda *_: None)["statusCode"] == 400
 
     # Async invoke failure releases execution guard and returns 500
     r500 = ws_app.handle_event(
-        _ev({"action": "talk", "apiKey": "good", "game": "sample"}),
-        api_key_repo=_KeyRepo(),  # type: ignore[arg-type]
+        _ev({"action": "talk", "token": "good", "game": "sample"}),
+        token_verifier=_verify_token,
         throttle_repo=_AllowThrottle(),  # type: ignore[arg-type]
         guard_repo=_AllowGuard(),  # type: ignore[arg-type]
         config_repo=_NoCfg(),  # type: ignore[arg-type]
@@ -405,18 +406,13 @@ def test_ws_handler_config_handler_and_phase_config_edge_cases():
     )
     assert r500["statusCode"] == 500 and len(released) == 1
 
-    # grader_config_handler edge cases
+    # grader_config_handler edge cases (Cognito auth; legacy /admin/grader-config removed)
     class _CfgStub:
         def list_backends(self):
             return []
 
         def list_sources(self):
             return []
-
-        def set_backend(self, backend_id: str, **_k: Any):
-            if backend_id == "bad":
-                raise ValueError("bad backend")
-            return {"id": backend_id}
 
         def list_available_options(self, **kwargs: Any):
             return {"backends": [], "fallback": kwargs.get("fallback_sources")}
@@ -426,13 +422,14 @@ def test_ws_handler_config_handler_and_phase_config_edge_cases():
             return "s3://b/k.zip" if game == "game01" else None
 
     assert cfg_app.handle_request({"httpMethod": "OPTIONS", "path": "/grader-options"}, config_repo=_CfgStub())["statusCode"] == 200  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "GET", "path": "/admin/grader-config"}, config_repo=_CfgStub(), secret_hash="sec")["statusCode"] == 403  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "POST", "path": "/admin/grader-config", "headers": {"x-admin-secret": "sec"}, "body": "{bad"}, config_repo=_CfgStub(), secret_hash="sec")["statusCode"] == 400  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "POST", "path": "/admin/grader-config", "headers": {"x-admin-secret": "sec"}, "body": '{"kind":"BACKEND","id":"csharp"}'}, config_repo=_CfgStub(), secret_hash="sec")["statusCode"] == 400  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "POST", "path": "/admin/grader-config", "headers": {"x-admin-secret": "sec"}, "body": '{"kind":"BACKEND","id":"bad","enabled":true}'}, config_repo=_CfgStub(), secret_hash="sec")["statusCode"] == 400  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "POST", "path": "/admin/grader-config", "headers": {"x-admin-secret": "sec"}, "body": '{"kind":"OTHER","id":"x"}'}, config_repo=_CfgStub(), secret_hash="sec")["statusCode"] == 400  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "DELETE", "path": "/admin/grader-config", "headers": {"x-admin-secret": "sec"}}, config_repo=_CfgStub(), secret_hash="sec")["statusCode"] == 405  # type: ignore[arg-type]
-    assert cfg_app.handle_request({"httpMethod": "GET", "path": "/grader-options", "headers": {"x-api-key": "bad"}}, config_repo=_CfgStub(), api_key_repo=_KeyRepo())["statusCode"] == 403  # type: ignore[arg-type]
-    r_fb = cfg_app.handle_request({"httpMethod": "GET", "path": "/grader-options"}, config_repo=_CfgStub(), game_source_repo=_SrcStub())  # type: ignore[arg-type]
+    assert cfg_app.handle_request({"httpMethod": "GET", "path": "/admin/grader-config"}, config_repo=_CfgStub())["statusCode"] == 404  # type: ignore[arg-type]
+    assert cfg_app.handle_request({"httpMethod": "GET", "path": "/grader-options"}, config_repo=_CfgStub(), verify_jwt=_verify_token)["statusCode"] == 401  # type: ignore[arg-type]
+    assert cfg_app.handle_request({"httpMethod": "GET", "path": "/grader-options", "headers": {"Authorization": "Bearer bad"}}, config_repo=_CfgStub(), verify_jwt=_verify_token)["statusCode"] == 401  # type: ignore[arg-type]
+    r_fb = cfg_app.handle_request(
+        {"httpMethod": "GET", "path": "/grader-options", "headers": {"Authorization": "Bearer good"}},
+        config_repo=_CfgStub(),  # type: ignore[arg-type]
+        game_source_repo=_SrcStub(),  # type: ignore[arg-type]
+        verify_jwt=_verify_token,
+    )
     assert r_fb["statusCode"] == 200 and json.loads(r_fb["body"])["fallback"] == ["game01"]
     assert cfg_app.handle_request({"httpMethod": "GET", "path": "/unknown"}, config_repo=_CfgStub())["statusCode"] == 404  # type: ignore[arg-type]

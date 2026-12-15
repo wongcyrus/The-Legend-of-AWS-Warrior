@@ -89,20 +89,47 @@ class FakeTable:
 class FakeDdb:
     def __init__(
         self,
-        lookup_items: Dict[str, Dict[str, Any]] | None = None,
         room_items: Dict[str, Dict[str, Any]] | None = None,
         session_items: Dict[str, Dict[str, Any]] | None = None,
     ):
-        self.lookup = FakeTable(lookup_items, key_name="ApiKey")
         self.rooms = FakeTable(room_items, key_name="roomId")
         self.sessions = FakeTable(session_items, key_name="scope_key")
 
     def Table(self, name: str) -> FakeTable:
-        if "Lookup" in name:
-            return self.lookup
         if "Session" in name or "Throttle" in name:
             return self.sessions
         return self.rooms
+
+
+def _mp_event(
+    email: str,
+    *,
+    method: str = "POST",
+    path: str = "/Prod/mp/join",
+    body: Dict[str, Any] | str | None = None,
+    query: Dict[str, str] | None = None,
+) -> Dict[str, Any]:
+    ev: Dict[str, Any] = {
+        "httpMethod": method,
+        "path": path,
+        "headers": {},
+        "requestContext": {
+            "authorizer": {
+                "claims": {
+                    "email": email,
+                    "email_verified": "true",
+                    "cognito:groups": "[students]",
+                }
+            }
+        },
+    }
+    if body is not None:
+        ev["body"] = body if isinstance(body, str) else json.dumps(body)
+    elif method == "POST":
+        ev["body"] = "{}"
+    if query is not None:
+        ev["queryStringParameters"] = query
+    return ev
 
 
 class FakeMicrovmClient:
@@ -171,7 +198,6 @@ class FakeBedrockRuntime:
 def _set_mp_env(monkeypatch, *, exam: str = "false", enabled: str = "true") -> None:
     monkeypatch.setenv("EXAM_MODE", exam)
     monkeypatch.setenv("MP_ENABLED", enabled)
-    monkeypatch.setenv("ApiKeyLookupTable", "ApiKeyLookupTable")
     monkeypatch.setenv("MP_ROOM_TABLE", "MultiplayerRoomTable")
     monkeypatch.setenv("MP_MICROVM_IMAGE_ARN", "arn:aws:lambda:us-east-1:111111111111:microvm-image:test-mp")
     monkeypatch.setenv("MP_MICROVM_IMAGE_VERSION", "1")
@@ -182,46 +208,51 @@ def _set_mp_env(monkeypatch, *, exam: str = "false", enabled: str = "true") -> N
 def test_mp_disabled_or_exam_mode_returns_403(monkeypatch):
     _set_mp_env(monkeypatch, exam="true", enabled="true")
     res = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
-        dynamodb=FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu@example.com"}}),
+        _mp_event("stu@example.com"),
+        dynamodb=FakeDdb(),
         microvm_client=FakeMicrovmClient(),
     )
     assert res["statusCode"] == 403
 
     _set_mp_env(monkeypatch, exam="false", enabled="false")
     res2 = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
-        dynamodb=FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu@example.com"}}),
+        _mp_event("stu@example.com"),
+        dynamodb=FakeDdb(),
         microvm_client=FakeMicrovmClient(),
     )
     assert res2["statusCode"] == 403
 
 
-def test_mp_invalid_api_key_returns_401(monkeypatch):
+def test_mp_unauthenticated_or_invalid_token_returns_401(monkeypatch):
+    from auth.jwt_verify import AuthError
+
     _set_mp_env(monkeypatch)
     res = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "bad-key"}, "body": "{}"},
-        dynamodb=FakeDdb({}),
+        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {}, "body": "{}"},
+        dynamodb=FakeDdb(),
         microvm_client=FakeMicrovmClient(),
     )
     assert res["statusCode"] == 401
+
+    res_bad = handle_event(
+        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"Authorization": "Bearer bad-tok"}, "body": "{}"},
+        dynamodb=FakeDdb(),
+        microvm_client=FakeMicrovmClient(),
+        verify_jwt=lambda _t: (_ for _ in ()).throw(AuthError("Invalid JWT")),
+    )
+    assert res_bad["statusCode"] == 401
 
 
 def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeypatch):
     _set_mp_env(monkeypatch)
     student_email = "Secret.Student@Example.edu"
-    ddb = FakeDdb({"key-123": {"ApiKey": "key-123", "Email": student_email}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
     clock = [1_800_000_000.0]
 
     # 1. Fresh launch for default room.
     res1 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "key-123"},
-            "body": json.dumps({"roomId": "Room One!!", "displayName": "  Alice_01  "}),
-        },
+        _mp_event(student_email, body={"roomId": "Room One!!", "displayName": "  Alice_01  "}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: clock[0],
@@ -265,12 +296,7 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
 
     # 2. Second join reuses RUNNING MicroVM.
     res2 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "key-123"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "Bob"}),
-        },
+        _mp_event(student_email, body={"roomId": "cloudlands", "displayName": "Bob"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: clock[0] + 10,
@@ -283,12 +309,7 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
     # 3. Suspended MicroVM triggers resume_microvm and reuses roomSecret.
     vm.vms["mvm-1"]["state"] = "SUSPENDED"
     res3 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "key-123"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event(student_email, body={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: clock[0] + 20,
@@ -301,12 +322,7 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
     # 4. Terminated MicroVM launches fresh mvm-2.
     vm.vms["mvm-1"]["state"] = "TERMINATED"
     res4 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "key-123"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event(student_email, body={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: clock[0] + 30,
@@ -318,12 +334,7 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
 
     # 5. GET /mp/status returns sanitized room state without secrets or tokens.
     status_res = handle_event(
-        {
-            "httpMethod": "GET",
-            "path": "/Prod/mp/status",
-            "headers": {"x-api-key": "key-123"},
-            "queryStringParameters": {"roomId": "cloudlands"},
-        },
+        _mp_event(student_email, method="GET", path="/Prod/mp/status", query={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
     )
@@ -350,8 +361,7 @@ def test_mp_concurrent_lock_waits_for_existing_launch(monkeypatch):
     _set_mp_env(monkeypatch)
     clock = [1_800_000_000.0]
     ddb = FakeDdb(
-        {"key-1": {"ApiKey": "key-1", "Email": "peer@example.com"}},
-        {"cloudlands": {"roomId": "cloudlands", "creatingLockUntil": int(clock[0]) + 25}},
+        room_items={"cloudlands": {"roomId": "cloudlands", "creatingLockUntil": int(clock[0]) + 25}},
     )
     vm = FakeMicrovmClient()
     vm.vms["mvm-peer"] = {
@@ -375,7 +385,7 @@ def test_mp_concurrent_lock_waits_for_existing_launch(monkeypatch):
             )
 
     res = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "key-1"}, "body": "{}"},
+        _mp_event("peer@example.com"),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: clock[0],
@@ -395,17 +405,12 @@ def test_normalize_ws_url():
 def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
     _set_mp_env(monkeypatch)
     monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands")
-    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu1@example.com"}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
 
     # Locked mode coerces unapproved roomId back to cloudlands.
     locked_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "secret-room"}),
-        },
+        _mp_event("stu1@example.com", body={"roomId": "secret-room"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_000.0,
@@ -421,16 +426,11 @@ def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
     # Picker mode lists approved rooms and enforces MP_MAX_ACTIVE_MICROVMS (ignoring TERMINATED VMs).
     monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands,section-a,section-b")
     monkeypatch.setenv("MP_MAX_ACTIVE_MICROVMS", "2")
-    ddb2 = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu1@example.com"}})
+    ddb2 = FakeDdb()
     vm2 = FakeMicrovmClient()
 
     join_a = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "section-a"}),
-        },
+        _mp_event("stu1@example.com", body={"roomId": "section-a"}),
         dynamodb=ddb2,
         microvm_client=vm2,
         now_fn=lambda: 1_800_000_000.0,
@@ -444,12 +444,7 @@ def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
     assert body_a["allowedRooms"] == ["cloudlands", "section-a", "section-b"]
 
     status_res = handle_event(
-        {
-            "httpMethod": "GET",
-            "path": "/Prod/mp/status",
-            "headers": {"x-api-key": "k1"},
-            "queryStringParameters": {"roomId": "section-a"},
-        },
+        _mp_event("stu1@example.com", method="GET", path="/Prod/mp/status", query={"roomId": "section-a"}),
         dynamodb=ddb2,
         microvm_client=vm2,
     )
@@ -463,12 +458,7 @@ def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
 
     # Join second room succeeds up to cap=2.
     join_b = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "section-b"}),
-        },
+        _mp_event("stu1@example.com", body={"roomId": "section-b"}),
         dynamodb=ddb2,
         microvm_client=vm2,
         now_fn=lambda: 1_800_000_010.0,
@@ -478,12 +468,7 @@ def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
 
     # Joining a third distinct room exceeds active cap=2 -> 429.
     join_c = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event("stu1@example.com", body={"roomId": "cloudlands"}),
         dynamodb=ddb2,
         microvm_client=vm2,
         now_fn=lambda: 1_800_000_020.0,
@@ -495,12 +480,7 @@ def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
     # Terminated VMs do not count toward active cap.
     vm2.vms["mvm-1"]["state"] = "TERMINATED"
     join_c2 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event("stu1@example.com", body={"roomId": "cloudlands"}),
         dynamodb=ddb2,
         microvm_client=vm2,
         now_fn=lambda: 1_800_000_030.0,
@@ -519,11 +499,11 @@ def test_mp_custom_idle_duration_active_hours_and_sweep(monkeypatch):
     open_ts = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc).timestamp()  # 10:00 +08:00
     closed_ts = datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc).timestamp()  # 23:00 +08:00
 
-    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu@example.com"}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
 
     res_open = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        _mp_event("stu@example.com"),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: open_ts,
@@ -549,7 +529,7 @@ def test_mp_custom_idle_duration_active_hours_and_sweep(monkeypatch):
 
     # Join outside active hours returns 403 closed; status stays 200 with open=False.
     res_closed = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        _mp_event("stu@example.com"),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: closed_ts,
@@ -560,7 +540,7 @@ def test_mp_custom_idle_duration_active_hours_and_sweep(monkeypatch):
     assert "08:00-22:00 UTC+08:00" in closed_body["error"]
 
     status_closed = handle_event(
-        {"httpMethod": "GET", "path": "/Prod/mp/status", "headers": {"x-api-key": "k1"}},
+        _mp_event("stu@example.com", method="GET", path="/Prod/mp/status"),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: closed_ts,
@@ -596,7 +576,7 @@ def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch
     _set_mp_env(monkeypatch)
     monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands")
     monkeypatch.setenv("MP_MAX_ACTIVE_MICROVMS", "1")
-    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu@example.com"}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
 
     class FakeLambdaClient:
@@ -621,7 +601,7 @@ def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch
 
     # Start one live room first so roomSecret exists in room table.
     j0 = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        _mp_event("stu@example.com"),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_000.0,
@@ -643,7 +623,7 @@ def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch
 
     # Both /mp/status and /mp/join immediately reflect admin standalone mode without redeploy.
     st_dis = handle_event(
-        {"httpMethod": "GET", "path": "/Prod/mp/status", "headers": {"x-api-key": "k1"}},
+        _mp_event("stu@example.com", method="GET", path="/Prod/mp/status"),
         dynamodb=ddb,
         microvm_client=vm,
     )
@@ -654,7 +634,7 @@ def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch
     assert st_body["notice"] == "Maintenance pause; play solo."
 
     j_dis = handle_event(
-        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        _mp_event("stu@example.com"),
         dynamodb=ddb,
         microvm_client=vm,
     )
@@ -672,12 +652,7 @@ def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch
         now_fn=lambda: 1_800_000_020.0,
     )
     j_en = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "section-a"}),
-        },
+        _mp_event("stu@example.com", body={"roomId": "section-a"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_030.0,
@@ -716,7 +691,6 @@ def test_mp_join_single_session_id_conflict_and_takeover(monkeypatch):
     _set_mp_env(monkeypatch)
     monkeypatch.setenv("GAME_SESSION_TABLE", "WebSocketThrottleTable")
     ddb = FakeDdb(
-        {"k1": {"ApiKey": "k1", "Email": "Stu1@example.com"}},
         session_items={
             "GAME_SESSION#stu1@example.com": {"scope_key": "GAME_SESSION#stu1@example.com", "sessionId": "active-sid-1111"}
         },
@@ -725,12 +699,7 @@ def test_mp_join_single_session_id_conflict_and_takeover(monkeypatch):
 
     # Different sessionId without takeOver=True -> 409 sessionReplaced
     conflict = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "sessionId": "other-sid-2222"}),
-        },
+        _mp_event("Stu1@example.com", body={"roomId": "cloudlands", "sessionId": "other-sid-2222"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_000.0,
@@ -742,12 +711,7 @@ def test_mp_join_single_session_id_conflict_and_takeover(monkeypatch):
 
     # takeOver=True claims session and launches/joins room
     takeover = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "sessionId": "other-sid-2222", "takeOver": True}),
-        },
+        _mp_event("Stu1@example.com", body={"roomId": "cloudlands", "sessionId": "other-sid-2222", "takeOver": True}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_010.0,
@@ -758,12 +722,7 @@ def test_mp_join_single_session_id_conflict_and_takeover(monkeypatch):
 
     # Matching sessionId reconnect succeeds cleanly
     rejoin = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "sessionId": "other-sid-2222"}),
-        },
+        _mp_event("Stu1@example.com", body={"roomId": "cloudlands", "sessionId": "other-sid-2222"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_020.0,
@@ -776,7 +735,7 @@ def test_mp_display_name_syntax_allowlist_and_xss_rejection(monkeypatch):
     _set_mp_env(monkeypatch)
     monkeypatch.setenv("MP_NAME_GUARDRAIL_ID", "gr-123")
     monkeypatch.setenv("MP_NAME_GUARDRAIL_VERSION", "1")
-    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "xss@example.com"}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
     br = FakeBedrockRuntime()
 
@@ -794,12 +753,7 @@ def test_mp_display_name_syntax_allowlist_and_xss_rejection(monkeypatch):
     ]
     for bad in bad_names:
         res = handle_event(
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": "k1"},
-                "body": json.dumps({"roomId": "cloudlands", "displayName": bad}),
-            },
+            _mp_event("xss@example.com", body={"roomId": "cloudlands", "displayName": bad}),
             dynamodb=ddb,
             microvm_client=vm,
             bedrock_client=br,
@@ -819,19 +773,14 @@ def test_mp_display_name_syntax_allowlist_and_xss_rejection(monkeypatch):
 
 def test_mp_display_name_configurable_blocklist_and_leetspeak(monkeypatch):
     _set_mp_env(monkeypatch)
-    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "filter@example.com"}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
 
     # Built-in defaults catch reserved roles, profanity, leetspeak, and repeated letters without false positives.
     blocked_inputs = ["admin", "Admin01", "4dm1n", "instructor", "f_u_c_k", "fuuuuck", "仆街", "pk123"]
     for bad in blocked_inputs:
         res = handle_event(
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": "k1"},
-                "body": json.dumps({"roomId": "cloudlands", "displayName": bad}),
-            },
+            _mp_event("filter@example.com", body={"roomId": "cloudlands", "displayName": bad}),
             dynamodb=ddb,
             microvm_client=vm,
             now_fn=lambda: 1_800_000_000.0,
@@ -852,12 +801,7 @@ def test_mp_display_name_configurable_blocklist_and_leetspeak(monkeypatch):
     )
     for bad in ["envword1_x", "viper2", "MyRuntimeBadName", "boss9"]:
         r = handle_event(
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": "k1"},
-                "body": json.dumps({"roomId": "cloudlands", "displayName": bad}),
-            },
+            _mp_event("filter@example.com", body={"roomId": "cloudlands", "displayName": bad}),
             dynamodb=ddb,
             microvm_client=vm,
             now_fn=lambda: 1_800_000_000.0,
@@ -890,19 +834,14 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     monkeypatch.setenv("MP_NAME_MAX_CHANGES_PER_DAY", "5")
     email = "CacheUser@example.edu"
     pid = derive_player_id(email)
-    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": email}})
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
     br = FakeBedrockRuntime(action="NONE")
     t0 = 1_800_000_000.0
 
     # 1. First name choice calls Bedrock ApplyGuardrail once and saves __profile__#<pid>.
     res1 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "Alice_01"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "Alice_01"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br,
@@ -928,12 +867,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     # 2. Repeat join with identical name OR omitted displayName makes 0 Bedrock calls.
     for body_obj in ({"roomId": "cloudlands", "displayName": "Alice_01"}, {"roomId": "cloudlands"}):
         res_cached = handle_event(
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": "k1"},
-                "body": json.dumps(body_obj),
-            },
+            _mp_event(email, body=body_obj),
             dynamodb=ddb,
             microvm_client=vm,
             bedrock_client=br,
@@ -948,12 +882,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     # 3. Bedrock GUARDRAIL_INTERVENED rejects without overwriting saved profile.
     br_block = FakeBedrockRuntime(action="GUARDRAIL_INTERVENED")
     res_gr = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "Rude Phrase"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "Rude Phrase"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br_block,
@@ -967,12 +896,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     # 4. Daily rate limit allows 4 more changes (total 5) then returns 429 on 6th change.
     for idx in range(2, 6):
         ok_res = handle_event(
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": "k1"},
-                "body": json.dumps({"roomId": "cloudlands", "displayName": f"Hero_{idx}"}),
-            },
+            _mp_event(email, body={"roomId": "cloudlands", "displayName": f"Hero_{idx}"}),
             dynamodb=ddb,
             microvm_client=vm,
             bedrock_client=br,
@@ -983,12 +907,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     assert len(br.calls) == 5
 
     rate_limited = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "Hero_6"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "Hero_6"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br,
@@ -1001,12 +920,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
 
     # Next UTC day resets quota cleanly.
     next_day = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "Hero_6"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "Hero_6"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br,
@@ -1019,12 +933,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     # 5. Live blocklist addition immediately invalidates a previously cached saved name.
     ddb.rooms.put_item({"roomId": "__config__", "blockedNameTerms": ["hero_6"]})
     fallback_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br,
@@ -1040,12 +949,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
         exc=ClientError({"Error": {"Code": "ThrottlingException", "Message": "Slow"}}, "ApplyGuardrail")
     )
     open_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "ResilientName"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "ResilientName"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br_err,
@@ -1056,12 +960,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
 
     monkeypatch.setenv("MP_NAME_GUARDRAIL_FAIL_CLOSED", "true")
     closed_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "BlockedFailClose"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "BlockedFailClose"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br_err,
@@ -1074,12 +973,7 @@ def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkey
     monkeypatch.setenv("MP_NAME_GUARDRAIL_VERSION", "DRAFT")
     br_draft = FakeBedrockRuntime(action="GUARDRAIL_INTERVENED")
     draft_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "DraftSkipOk"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "DraftSkipOk"}),
         dynamodb=ddb,
         microvm_client=vm,
         bedrock_client=br_draft,
@@ -1097,7 +991,6 @@ def test_mp_manage_cli_blocklist_and_reset_name(tmp_path: Path, monkeypatch):
     email = "Student@Example.edu"
     pid = derive_player_id(email)
     ddb = FakeDdb(
-        {"k1": {"ApiKey": "k1", "Email": email}},
         room_items={
             "cloudlands": {"roomId": "cloudlands", "microvmId": "mvm-1"},
             profile_record_id(pid): {
@@ -1148,12 +1041,7 @@ def test_mp_manage_cli_blocklist_and_reset_name(tmp_path: Path, monkeypatch):
     assert "email" not in prof and "expiresAt" not in prof
 
     locked_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "TryRename"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "TryRename"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_000.0,
@@ -1165,12 +1053,7 @@ def test_mp_manage_cli_blocklist_and_reset_name(tmp_path: Path, monkeypatch):
     # --unlock restores ability to rename
     assert cli_mod.main(["reset-name", "--table", "t", "--player-id", pid, "--unlock"]) == 0
     unlocked_res = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands", "displayName": "TryRename"}),
-        },
+        _mp_event(email, body={"roomId": "cloudlands", "displayName": "TryRename"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: 1_800_000_010.0,
@@ -1191,24 +1074,13 @@ def test_bin_packing_overflow_fills_room1_then_opens_room2_and_recovers(monkeypa
     monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands")
     monkeypatch.setenv("MP_MAX_ACTIVE_MICROVMS", "2")
 
-    ddb = FakeDdb(
-        {
-            "k1": {"ApiKey": "k1", "Email": "s1@example.edu"},
-            "k2": {"ApiKey": "k2", "Email": "s2@example.edu"},
-            "k3": {"ApiKey": "k3", "Email": "s3@example.edu"},
-        }
-    )
+    ddb = FakeDdb()
     vm = FakeMicrovmClient()
     t0 = 1_800_000_000.0
 
     # 1. Student 1 packs into cloudlands (only 1 VM launched).
     r1 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k1"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event("s1@example.edu", body={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: t0,
@@ -1222,12 +1094,7 @@ def test_bin_packing_overflow_fills_room1_then_opens_room2_and_recovers(monkeypa
 
     # 2. Student 2 hits 4429 on cloudlands and retries with overflowFrom=["cloudlands"] -> opens cloudlands-2.
     r2 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k2"},
-            "body": json.dumps({"roomId": "cloudlands", "overflowFrom": ["cloudlands"]}),
-        },
+        _mp_event("s2@example.edu", body={"roomId": "cloudlands", "overflowFrom": ["cloudlands"]}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: t0 + 2,
@@ -1241,12 +1108,7 @@ def test_bin_packing_overflow_fills_room1_then_opens_room2_and_recovers(monkeypa
 
     # 3. Student 3 joins immediately without overflowFrom -> sees fullUntil hint on cloudlands and goes straight to cloudlands-2!
     r3 = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k3"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event("s3@example.edu", body={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: t0 + 5,
@@ -1259,12 +1121,7 @@ def test_bin_packing_overflow_fills_room1_then_opens_room2_and_recovers(monkeypa
 
     # 4. If BOTH rooms are full (max_vms=2), returns 429 allRoomsFull=True without launching a 3rd VM.
     r_full = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k3"},
-            "body": json.dumps({"roomId": "cloudlands", "overflowFrom": ["cloudlands", "cloudlands-2"]}),
-        },
+        _mp_event("s3@example.edu", body={"roomId": "cloudlands", "overflowFrom": ["cloudlands", "cloudlands-2"]}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: t0 + 6,
@@ -1277,12 +1134,7 @@ def test_bin_packing_overflow_fills_room1_then_opens_room2_and_recovers(monkeypa
 
     # 5. After fullUntil (45s) expires, new joiners pack back into cloudlands first!
     r_back = handle_event(
-        {
-            "httpMethod": "POST",
-            "path": "/Prod/mp/join",
-            "headers": {"x-api-key": "k3"},
-            "body": json.dumps({"roomId": "cloudlands"}),
-        },
+        _mp_event("s3@example.edu", body={"roomId": "cloudlands"}),
         dynamodb=ddb,
         microvm_client=vm,
         now_fn=lambda: t0 + 60,

@@ -56,7 +56,8 @@ test('MP loads only from the server with the masked key header, never reading ac
   assert.equal(h.wallet.wallet.balance, 20);
   assert.equal(requests[0].url.pathname, '/api/voice/wallet');
   assert.equal(requests[0].url.search, '');
-  assert.equal(requests[0].request.headers['x-api-key'], 'student-one');
+  assert.equal(requests[0].request.headers.Authorization, 'Bearer student-one');
+  assert.equal(requests[0].request.headers['x-api-key'], undefined);
   assert.equal(requests[0].request.cache, 'no-store');
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const source = readFileSync(new URL('../v2/magic.js', import.meta.url), 'utf8');
@@ -161,7 +162,7 @@ test('a later kill from the same cast cannot repeat a completed or failed AJAX c
     document: { getElementById: () => ({}) }, URL,
   });
   let calls = 0;
-  const game = { api: { quest: { filter: 'task' }, gradeQuest: async () => {
+  const game = { getAuthIdentity: () => 'same-account', api: { quest: { filter: 'task' }, gradeQuest: async () => {
     calls++;
     if (calls === 2) throw new Error('network failure');
     return { isSuccess: false };
@@ -182,14 +183,15 @@ test('a later kill from the same cast cannot repeat a completed or failed AJAX c
 test('late grader failures cannot overwrite a changed account or reset progress display', async () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   for (const change of ['account', 'reset', 'version', 'loading']) {
-    const values = { api_key: 'first', reset: 'old' }, pending = deferred(), messages = [];
+    const values = { reset: 'old' }, pending = deferred(), messages = [];
+    let currentAccount = 'first@example.edu';
     const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
       localStorage: { getItem: name => values[name] }, MARKS_RESET_KEY: 'reset',
     });
-    const game = { api: { quest: { filter: 'task' }, gradeQuest: () => pending.promise },
+    const game = { getAuthIdentity: () => currentAccount, api: { quest: { filter: 'task' }, gradeQuest: () => pending.promise },
       progress: { version: 1 }, status: text => messages.push(text) };
     const request = Game.prototype.grade.call(game, {});
-    if (change === 'account') values.api_key = 'second';
+    if (change === 'account') currentAccount = 'second@example.edu';
     if (change === 'reset') values.reset = 'new';
     if (change === 'version') game.progress.version++;
     if (change === 'loading') game.progressChanging = true;
@@ -444,7 +446,7 @@ test('MP UI exposes authoritative balance and disables unaffordable, checking an
   update();
   assert.equal(nodes['mp-bar'].style.width, '0%');
   assert.equal(nodes['magic-cast'].disabled, true);
-  assert.match(main, /localStorage\.setItem\("api_key", key\);[\s\S]*?refreshVoiceWallet\(\);[\s\S]*?dispatchEvent\(new Event\("voice-owner-changed"\)\)/);
+  assert.match(main, /refreshVoiceWallet\(\);[\s\S]*?dispatchEvent\(new Event\("voice-owner-changed"\)\)/);
 });
 
 function harness(targets = [{ id: 'a', x: 0, z: 8 }], power = () => 50) {

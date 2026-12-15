@@ -58,7 +58,6 @@ test("MultiplayerClient enforces examMode / disabled flags and sanitizes room co
 
 test("MultiplayerClient joins MicroVM via API Gateway, passes protocols, sends hello, throttles state, and forwards kill contributors", async () => {
   const storage = memStorage({
-    api_key: "secret-student-key",
     [MP_NAME_KEY]: "Alice",
     [MP_ROOM_KEY]: "section-a",
   });
@@ -100,6 +99,7 @@ test("MultiplayerClient joins MicroVM via API Gateway, passes protocols, sends h
     enabled: true,
     examMode: false,
     storage,
+    getToken: () => "secret-student-token",
     fetchImpl: async (url, init) => {
       fetchCalls.push({ url, init });
       return {
@@ -131,7 +131,8 @@ test("MultiplayerClient joins MicroVM via API Gateway, passes protocols, sends h
   assert.equal(ok, true);
   assert.equal(fetchCalls.length, 1);
   assert.equal(fetchCalls[0].url, "https://example.invalid/Prod/mp/join");
-  assert.equal(fetchCalls[0].init.headers["x-api-key"], "secret-student-key");
+  assert.equal(fetchCalls[0].init.headers.Authorization, "Bearer secret-student-token");
+  assert.equal(fetchCalls[0].init.headers["x-api-key"], undefined);
   assert.deepEqual(JSON.parse(fetchCalls[0].init.body), { roomId: "section-a", displayName: "Alice" });
 
   await new Promise(r => setTimeout(r, 10));
@@ -212,7 +213,6 @@ test("drawMinimap plots remote classmates alongside local player and HTML contai
 
 test("MultiplayerClient handles fetchStatus room modes, 4408 AFK pause/resume, hidden-tab timer, and 403 schedule gate", async () => {
   const storage = memStorage({
-    api_key: "key-abc",
     [MP_ROOM_KEY]: "old-room",
   });
   let fetchMode = "locked";
@@ -253,6 +253,7 @@ test("MultiplayerClient handles fetchStatus room modes, 4408 AFK pause/resume, h
     examMode: false,
     hiddenPauseMs: 40,
     storage,
+    getToken: () => "token-abc",
     fetchImpl: async url => {
       fetchCalls += 1;
       if (url.includes("/mp/status")) {
@@ -389,12 +390,13 @@ test("Standalone URL overrides, MultiplayerFaultGuard 3-fault trip/reset, admin 
   assert.equal(guard.run("recovered", () => 7, 0), 7);
 
   // Admin kill-switch over /mp/status and /mp/join sets disabledByAdmin and stops reconnects.
-  const storage = memStorage({ api_key: "key-admin-check" });
+  const storage = memStorage();
   const notices = [];
   const client = new MultiplayerClient({
     baseUrl: "https://example.invalid/Prod/",
     enabled: true,
     storage,
+    getToken: () => "token-admin-check",
     fetchImpl: async url => {
       if (url.includes("/mp/status")) {
         return {
@@ -473,7 +475,10 @@ test("GameSessionGuard enforces single active session per key across tabs/server
   const apiCalls = [];
   const makeFetch = () => async (url, init) => {
     const body = JSON.parse(init.body || "{}");
-    const key = init.headers["x-api-key"];
+    const auth = init.headers.Authorization || "";
+    assert.ok(auth.startsWith("Bearer "), "GameSessionGuard must send Authorization: Bearer token");
+    assert.equal(init.headers["x-api-key"], undefined);
+    const key = auth.slice("Bearer ".length);
     apiCalls.push({ url, key, ...body });
     if (body.action === "claim") {
       const prev = serverLeases.get(key);
@@ -563,7 +568,7 @@ test("GameSessionGuard enforces single active session per key across tabs/server
 });
 
 test("MultiplayerClient stops reconnect on 4409, session_replaced message, and 409 sessionReplaced", async () => {
-  const storage = memStorage({ api_key: "key-dup" });
+  const storage = memStorage();
   const replacedReasons = [];
   const wsInstances = [];
   class MockWs {
@@ -592,6 +597,7 @@ test("MultiplayerClient stops reconnect on 4409, session_replaced message, and 4
     baseUrl: "https://example.invalid/Prod/",
     enabled: true,
     storage,
+    getToken: () => "token-dup",
     getSessionId: () => "sid-12345678",
     fetchImpl: async (_url, init) => {
       sentBodies.push(JSON.parse(init.body || "{}"));
@@ -985,7 +991,7 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
 });
 
 test("MultiplayerClient preserves live socket on 400/429 name rejection and syncs server-approved name", async () => {
-  const storage = memStorage({ api_key: "student-key", [MP_NAME_KEY]: "ApprovedOne" });
+  const storage = memStorage({ [MP_NAME_KEY]: "ApprovedOne" });
   const joinBodies = [];
   let nextResp = {
     ok: true,
@@ -1032,6 +1038,7 @@ test("MultiplayerClient preserves live socket on 400/429 name rejection and sync
     enabled: true,
     examMode: false,
     storage,
+    getToken: () => "student-token",
     fetchImpl: async (_url, init) => {
       joinBodies.push(JSON.parse(init.body));
       return nextResp;
@@ -1138,7 +1145,7 @@ test("RemotePlayerManager disables remote castShadow and enforces maxVisiblePeer
 });
 
 test("MultiplayerClient automatically retries with overflowFrom on 4429 Room full without overwriting saved primary room", async () => {
-  const storage = memStorage({ api_key: "test-key" });
+  const storage = memStorage();
   const joinBodies = [];
   const sockets = [];
   const statuses = [];
@@ -1174,6 +1181,7 @@ test("MultiplayerClient automatically retries with overflowFrom on 4429 Room ful
     baseUrl: "https://example.test/Prod/",
     enabled: true,
     storage,
+    getToken: () => "test-token",
     WebSocketImpl: MockWs,
     fetchImpl: async (_url, init) => {
       joinBodies.push(JSON.parse(init.body));

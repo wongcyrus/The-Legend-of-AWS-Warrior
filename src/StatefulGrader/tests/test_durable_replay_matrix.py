@@ -398,12 +398,12 @@ def test_mid_setup_reset_preempts_immediately_and_durable_poll_exits_cleanly(tmp
         # Goes through real WS ingress handle_event with 0s preemption!
         ws_ev = {
             "requestContext": {"routeKey": "$default", "connectionId": "c2", "domainName": "ws.x", "stage": "ws"},
-            "body": json.dumps({"action": "reset", "apiKey": "k1", "game": "sample", "task_id": "001_sqs"}),
+            "body": json.dumps({"action": "reset", "token": "tok-alice", "game": "sample", "task_id": "001_sqs"}),
         }
         queued_payloads: List[Dict[str, Any]] = []
         resp = handle_event(
             ws_ev,
-            api_key_repo=type("K", (), {"get_email": lambda _s, _k: "alice@example.com"})(),
+            token_verifier=lambda _t: {"email": "alice@example.com", "groups": ["students"]},
             throttle_repo=type("T", (), {"claim_request": lambda _s, *_a, **_kw: True})(),
             guard_repo=guard_repo,
             invoker=lambda _arn, pl: (queued_payloads.append(pl) or "inv-reset"),

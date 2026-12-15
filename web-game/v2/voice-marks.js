@@ -1,4 +1,5 @@
 import { baseUrl } from "../src/constant.js";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn } from "./auth.js";
 import { validWallet } from "./magic.js?v=20261028-voice-mp-1";
 
 export function formatVoiceMarkDate(value) {
@@ -65,18 +66,22 @@ export function filterVoiceActivities(activities, { query = "", filter = "all", 
 
 export async function fetchVoiceMarksData({
   baseUrl: targetBaseUrl = baseUrl,
-  apiKey,
+  idToken,
   fetcher = (...args) => globalThis.fetch(...args),
 } = {}) {
+  const token = String(idToken || "").trim();
+  if (!token) {
+    throw new Error("Sign in first to check your voice marks.");
+  }
   const response = await fetcher(new URL("voice/completions", targetBaseUrl), {
-    headers: { "x-api-key": apiKey },
+    headers: authHeaders(token),
     cache: "no-store",
     signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) {
     throw new Error(
       response.status === 401 || response.status === 403
-        ? "Your API key was rejected. Check that you entered the same key as the game."
+        ? "Your sign-in session expired. Please sign in again."
         : "Could not load voice marks. Please try again.",
     );
   }
@@ -111,22 +116,32 @@ export async function fetchVoiceMarksData({
   return { wallet: data.wallet, services: data.services, activities: data.activities };
 }
 
-export function bindVoiceMarks({ document = globalThis.document, storage = globalThis.localStorage,
-  fetcher = (...args) => globalThis.fetch(...args), eventTarget = globalThis } = {}) {
+export function bindVoiceMarks({ document = globalThis.document,
+  getToken = () => getValidIdToken(),
+  getUser = () => getCurrentUser(),
+  onSignIn = () => signIn(),
+  fetcher = (...args) => globalThis.fetch(...args) } = {}) {
   const get = id => document.getElementById(id);
-  const key = get("voice-marks-key"), button = get("voice-marks-refresh");
+  const button = get("voice-marks-refresh");
+  const signInBtn = get("voice-marks-signin");
+  const userBanner = get("voice-marks-user");
   const status = get("voice-marks-status"), results = get("voice-marks-results");
   const search = get("voice-marks-search"), filter = get("voice-marks-filter");
   const taskType = get("voice-marks-type");
   const count = get("voice-marks-count"), empty = get("voice-marks-empty");
   let revision = 0;
-  let cachedActivities = [], loadedKey = null;
-  try { key.value = storage.getItem("api_key") || ""; }
-  catch { /* The key can still be entered when storage is unavailable. */ }
+  let cachedActivities = [], loadedUser = null;
+  const syncUserBanner = () => {
+    const user = getUser?.();
+    if (userBanner) {
+      userBanner.textContent = user?.email ? `Signed in as ${user.email}` : "Not signed in";
+    }
+    if (signInBtn) signInBtn.hidden = Boolean(user?.email);
+  };
   const clear = () => {
     revision++;
     cachedActivities = [];
-    loadedKey = null;
+    loadedUser = null;
     search.value = "";
     filter.value = "all";
     taskType.value = "all";
@@ -139,11 +154,10 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
     get("voice-marks-wallet").textContent = "";
     get("voice-marks-summary").textContent = "";
     status.textContent = "";
-    button.disabled = false;
+    if (button) button.disabled = false;
   };
   const renderActivities = () => {
-    if (loadedKey === null) return;
-    if (key.value.trim() !== loadedKey) { clear(); return; }
+    if (loadedUser === null) return;
     const matching = new Set(filterVoiceActivities(
       cachedActivities.map(item => item.activity),
       { query: search.value, filter: filter.value, taskType: taskType.value },
@@ -157,26 +171,23 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
     empty.hidden = shown.length !== 0;
   };
   clear();
+  syncUserBanner();
   search.addEventListener("input", renderActivities);
   filter.addEventListener("change", renderActivities);
   taskType.addEventListener("change", renderActivities);
-  key.addEventListener("input", clear);
-  eventTarget.addEventListener?.("storage", event => {
-    if (event.key === "api_key" || event.key === null) {
-      clear();
-      try { key.value = storage.getItem("api_key") || ""; } catch { key.value = ""; }
-    }
-  });
+  signInBtn?.addEventListener("click", () => { void onSignIn(); });
   const refresh = async event => {
     event?.preventDefault();
     clear();
-    const apiKey = key.value.trim(), request = revision;
-    if (!apiKey) { status.textContent = "Enter your game API key to check your marks."; return; }
-    button.disabled = true;
+    syncUserBanner();
+    const request = revision;
+    const idToken = String((await getToken?.()) || "").trim();
+    if (!idToken) { status.textContent = "Sign in with your Cognito account to check your voice marks."; return; }
+    if (button) button.disabled = true;
     status.textContent = "Checking saved grades and MP...";
     try {
-      const data = await fetchVoiceMarksData({ baseUrl, apiKey, fetcher });
-      if (request !== revision || key.value.trim() !== apiKey) return;
+      const data = await fetchVoiceMarksData({ baseUrl, idToken, fetcher });
+      if (request !== revision) return;
       const makeRow = (values, labels) => {
         const row = document.createElement("tr");
         for (const [index, text] of values.entries()) {
@@ -201,7 +212,7 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
         return { activity, row };
       });
       get("voice-marks-rows").replaceChildren(...rows);
-      loadedKey = apiKey;
+      loadedUser = getUser?.()?.email || "signed-in";
       search.disabled = filter.disabled = taskType.disabled = false;
       renderActivities();
       const completed = data.activities.filter(activity => activity.completed).length;
@@ -211,16 +222,16 @@ export function bindVoiceMarks({ document = globalThis.document, storage = globa
       results.hidden = false;
       status.textContent = "Up to date. Results come from your saved server records.";
     } catch (error) {
-      if (request !== revision || key.value.trim() !== apiKey) return;
+      if (request !== revision) return;
       status.textContent = error.name === "TimeoutError" || error.name === "AbortError"
         ? "Checking timed out. Please try again."
         : error instanceof TypeError ? "Could not connect. Check your connection and try again." : error.message;
     } finally {
-      if (request === revision && key.value.trim() === apiKey) button.disabled = false;
+      if (request === revision && button) button.disabled = false;
     }
   };
   get("voice-marks-form").addEventListener("submit", refresh);
-  if (key.value.trim()) refresh();
+  if (getUser?.()?.email) void refresh();
 }
 
 if (globalThis.document?.getElementById("voice-marks-form")) bindVoiceMarks();

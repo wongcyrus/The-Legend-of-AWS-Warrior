@@ -156,17 +156,18 @@ test("authoritative passed tests use paginated consistent owner query, excluding
   const calls = [];
   client.send = async command => {
     calls.push(command.input);
-    if (command.constructor.name === "GetCommand") return { Item: { Email: "player@example.com" } };
     return command.input.ExclusiveStartKey ? { Items: [{ Test: "ProjectTestsLib.B", Marks: 2 }] } :
       { Items: [{ Test: "ProjectTestsLib.A", Marks: 1 }, { Test: "ProjectTestsLib.Fail", Marks: 0 }],
         LastEvaluatedKey: { User: "player@example.com", Test: "ProjectTestsLib.A" } };
   };
-  const deps = awsDependencies({ VOICE_TABLE: "voice", API_KEY_LOOKUP_TABLE: "keys", PASSED_TEST_TABLE: "passed" },
+  const deps = awsDependencies({ VOICE_TABLE: "voice", PASSED_TEST_TABLE: "passed" },
     { dynamo: client });
-  const tests = await deps.passedTestsFor({ requestContext: { identity: { apiKeyId: "id", apiKey: "test-key" } } });
+  const tests = await deps.passedTestsFor({
+    requestContext: { authorizer: { claims: { email: "player@example.com", email_verified: "true" } } },
+  });
   assert.deepEqual(tests, ["ProjectTestsLib.A", "ProjectTestsLib.B"]);
-  assert.ok(calls.slice(1).every(call => call.TableName === "passed" && call.ConsistentRead &&
+  assert.ok(calls.every(call => call.TableName === "passed" && call.ConsistentRead &&
     call.ExpressionAttributeValues[":user"] === "player@example.com"));
-  assert.deepEqual(calls[2].ExclusiveStartKey, { User: "player@example.com", Test: "ProjectTestsLib.A" });
+  assert.deepEqual(calls[1].ExclusiveStartKey, { User: "player@example.com", Test: "ProjectTestsLib.A" });
   client.destroy();
 });

@@ -1,3 +1,5 @@
+import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js";
+
 export const MP_SESSION_STORAGE_PREFIX = "aws_warrior_active_session_v1:";
 export const MP_SESSION_CHANNEL = "aws-warrior-game-session-v1";
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -48,6 +50,7 @@ export class GameSessionGuard {
     onReplaced = null,
     onClaimed = null,
     uuid = null,
+    getToken = null,
   } = {}) {
     this.baseUrl = baseUrl ? (baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`) : "";
     this.storage = storage;
@@ -61,6 +64,7 @@ export class GameSessionGuard {
     this.onReplaced = onReplaced;
     this.onClaimed = onClaimed;
     this.uuid = uuid;
+    this.getToken = getToken;
 
     this.sessionId = generateSessionId(this.uuid);
     this.activeKey = "";
@@ -80,14 +84,14 @@ export class GameSessionGuard {
     return this.keyScope ? `${MP_SESSION_STORAGE_PREFIX}${this.keyScope}` : "";
   }
 
-  async _computeKeyScope(apiKey) {
-    const key = String(apiKey || "").trim();
-    if (!key) return "";
-    if (this._scopeCache.has(key)) return this._scopeCache.get(key);
+  async _computeKeyScope(tokenOrIdentity) {
+    const identity = getTokenIdentity(tokenOrIdentity);
+    if (!identity) return "";
+    if (this._scopeCache.has(identity)) return this._scopeCache.get(identity);
     let scope = "";
     try {
       if (typeof globalThis.crypto?.subtle?.digest === "function") {
-        const bytes = new TextEncoder().encode(key);
+        const bytes = new TextEncoder().encode(identity);
         const hash = await globalThis.crypto.subtle.digest("SHA-256", bytes);
         scope = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
       }
@@ -95,9 +99,9 @@ export class GameSessionGuard {
       scope = "";
     }
     if (!scope) {
-      scope = fallbackHashHex(key);
+      scope = fallbackHashHex(identity);
     }
-    this._scopeCache.set(key, scope);
+    this._scopeCache.set(identity, scope);
     return scope;
   }
 
@@ -139,7 +143,7 @@ export class GameSessionGuard {
           if (msg.keyScope === this.keyScope && msg.sessionId && msg.sessionId !== this.sessionId) {
             this.markReplaced({
               source: "tab",
-              reason: "This API key was opened in another tab in this browser.",
+              reason: "Your account was opened in another tab in this browser.",
             });
           }
         };
@@ -161,7 +165,7 @@ export class GameSessionGuard {
         if (parsed?.sessionId && parsed.sessionId !== this.sessionId) {
           this.markReplaced({
             source: "tab",
-            reason: "This API key was opened in another tab in this browser.",
+            reason: "Your account was opened in another tab in this browser.",
           });
         }
       };
@@ -203,7 +207,7 @@ export class GameSessionGuard {
     this._heartbeatTimer.unref?.();
   }
 
-  markReplaced({ source = "server", reason = "This API key was opened in another browser tab or device." } = {}) {
+  markReplaced({ source = "server", reason = "Your account was opened in another browser tab or device." } = {}) {
     if (this.replaced) return false;
     this.replaced = true;
     this._claimGen += 1;
@@ -216,15 +220,21 @@ export class GameSessionGuard {
     return true;
   }
 
-  async _sendSessionRequest(apiKey, payload, { keepalive = false } = {}) {
-    if (!this.baseUrl || !this.fetchImpl || !apiKey) return null;
+  async _sendSessionRequest(idToken, payload, { keepalive = false } = {}) {
+    let token = String(idToken || "").trim();
+    if (typeof this.getToken === "function") {
+      try {
+        const fresh = String((await this.getToken()) || "").trim();
+        if (fresh) token = fresh;
+      } catch {}
+    } else if (!token) {
+      token = await getValidIdToken();
+    }
+    if (!this.baseUrl || !this.fetchImpl || !token) return null;
     try {
       const resp = await this._fetch(`${this.baseUrl}game-session`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-        },
+        headers: authHeaders(token, { "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
         ...(keepalive ? { keepalive: true } : {}),
       });
@@ -312,10 +322,10 @@ export class GameSessionGuard {
     this.keyScope = scope;
     const existing = this._readStoredClaim(this._storageKey);
     if (existing?.sessionId && existing.sessionId !== this.sessionId) {
-      this.markReplaced({
-        source: "tab",
-        reason: "This API key is active in another tab in this browser.",
-      });
+        this.markReplaced({
+          source: "tab",
+          reason: "Your account is active in another tab in this browser.",
+        });
       return { active: false, replaced: true };
     }
     const hb = await this.checkHeartbeat();
@@ -332,7 +342,7 @@ export class GameSessionGuard {
       if (existing?.sessionId && existing.sessionId !== this.sessionId) {
         this.markReplaced({
           source: "tab",
-          reason: "This API key was opened in another tab in this browser.",
+          reason: "Your account was opened in another tab in this browser.",
         });
         return { active: false, replaced: true };
       }
@@ -346,7 +356,7 @@ export class GameSessionGuard {
     if (data.replaced === true || data.active === false) {
       this.markReplaced({
         source: "server",
-        reason: "This API key was opened in another browser or device.",
+        reason: "Your account was opened in another browser or device.",
       });
     }
     return data;

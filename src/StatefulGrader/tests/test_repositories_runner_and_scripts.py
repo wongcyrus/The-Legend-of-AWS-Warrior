@@ -88,7 +88,6 @@ class _MemoryDdb:
 
 def test_dynamodb_repositories_full_crud_and_error_paths(monkeypatch):
     tables = {
-        "ApiKeyLookupTable": _MemoryTable(("ApiKey",)),
         "AwsAccountTable": _MemoryTable(("User",)),
         "PassedTestTable": _MemoryTable(("User", "Test")),
         "FailedTestTable": _MemoryTable(("User", "TestTime")),
@@ -102,15 +101,7 @@ def test_dynamodb_repositories_full_crud_and_error_paths(monkeypatch):
 
     # _to_plain_python Decimal conversions
     assert repos._to_plain_python({"a": Decimal("5"), "b": [Decimal("2.5")]}) == {"a": 5, "b": [2.5]}
-
-    # ApiKeyLookupRepository
-    tables["ApiKeyLookupTable"].put_item(Item={"ApiKey": "k-123", "Email": "std@example.com"})
-    api_repo = repos.ApiKeyLookupRepository("ApiKeyLookupTable", dynamodb=ddb)
-    assert api_repo.get_email("k-123") == "std@example.com"
-    with pytest.raises(ValueError, match="Missing API key"):
-        api_repo.get_email("  ")
-    with pytest.raises(ValueError, match="Invalid API key"):
-        api_repo.get_email("wrong")
+    assert not hasattr(repos, "ApiKeyLookupRepository")
 
     # AwsAccountRepository
     acct_repo = repos.AwsAccountRepository("AwsAccountTable", dynamodb=ddb)

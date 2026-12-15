@@ -1,4 +1,4 @@
-const CACHE_NAME = "aws-warrior-assets-v20261215-21";
+const CACHE_NAME = "aws-warrior-assets-v20261215-22";
 const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|css|json|woff2|mp3|ogg|wav)$/i;
 const CODE_ASSET_RE = /\.(?:js|css)$/i;
 
@@ -77,6 +77,8 @@ self.addEventListener("fetch", event => {
     url.pathname.startsWith("/Admin/") ||
     url.pathname === "/admin" ||
     url.pathname === "/admin.html" ||
+    url.pathname === "/auth-callback.html" ||
+    url.pathname === "/src/auth-config.js" ||
     url.pathname === "/ws" ||
     url.pathname.startsWith("/ws/") ||
     url.pathname === "/sw.js"

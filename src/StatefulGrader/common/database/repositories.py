@@ -38,32 +38,6 @@ def _default_dynamodb_resource():
     return _DEFAULT_DYNAMODB_RESOURCE
 
 
-class ApiKeyLookupRepository:
-    """Reads Warrior's ApiKeyLookupTable (PK: ApiKey -> Email)."""
-
-    def __init__(self, table_name: Optional[str] = None, *, dynamodb: Any = None) -> None:
-        self.table_name = table_name or os.getenv("ApiKeyLookupTable", "ApiKeyLookupTable")
-        self._dynamodb = dynamodb
-        self._table = None
-
-    @property
-    def table(self):
-        if self._table is None:
-            ddb = self._dynamodb or _default_dynamodb_resource()
-            self._table = ddb.Table(self.table_name)
-        return self._table
-
-    def get_email(self, api_key: str) -> str:
-        token = (api_key or "").strip()
-        if not token:
-            raise ValueError("Missing API key")
-        resp = self.table.get_item(Key={"ApiKey": token})
-        item = resp.get("Item")
-        if not item or not item.get("Email"):
-            raise ValueError("Invalid API key")
-        return str(item["Email"])
-
-
 class AwsAccountRepository:
     """Reads Warrior's AwsAccountTable (PK: User -> Account B temporary credentials)."""
 

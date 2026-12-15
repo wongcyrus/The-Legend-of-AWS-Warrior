@@ -172,7 +172,8 @@ test('GuideRotation.syncFromServer and GameApi.requestQuest enforce DB-backed NP
     baseUrl: 'https://example.com/Prod/',
     wsUrl: 'wss://example.com/ws',
     storage: memoryStorage(),
-    keys: memoryStorage({ api_key: 'k1' }),
+    keys: memoryStorage(),
+    getToken: () => 'k1',
     WebSocketCtor: FakeWS,
   });
 
@@ -413,13 +414,14 @@ test('interactWithGuide skips chat bar when NPC has mission and opens chat only 
   const box = { hidden: true };
   const doc = { getElementById: id => (id === 'rpg-dialogue' ? box : null) };
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
-    localStorage: memoryStorage({ api_key: 'test-key' }),
+    localStorage: memoryStorage(),
     document: doc,
   });
 
   const guide = { guideInfo: { mapId: 'village', name: 'Village keeper' } };
   let talkCalls = 0, openCalls = 0, cycleCalls = 0, closeCalls = 0;
   const ctx = {
+    getAuthToken: () => 'test-token',
     api: { quest: null },
     map: { id: 'village' },
     _packAllCompleted: false,

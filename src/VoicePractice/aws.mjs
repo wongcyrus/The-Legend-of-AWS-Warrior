@@ -36,16 +36,20 @@ export async function parseAgentResponse(output) {
   }
   return JSON.parse(text);
 }
-export async function resolveOwner(event, lookup) {
-  const identity = event.requestContext?.identity;
-  const header = Object.entries(event.headers ?? {}).find(([k]) => k.toLowerCase() === "x-api-key")?.[1];
-  const key = identity?.apiKey ?? header;
-  if (!identity?.apiKeyId || typeof key !== "string" || !key || key.length > 256)
-    throw new HttpError(401, "API key authentication required");
-  const mapping = await lookup(key);
-  if (typeof mapping?.Email !== "string" || !mapping.Email.trim())
-    throw new HttpError(403, "Player identity unavailable; sign in to a quest first");
-  return digest(mapping.Email);
+export function resolveEmail(event) {
+  const authorizer = event?.requestContext?.authorizer;
+  const claims = authorizer?.claims ?? authorizer?.jwt?.claims;
+  if (!claims || typeof claims !== "object")
+    throw new HttpError(401, "Cognito authentication required");
+  const email = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
+  if (!email)
+    throw new HttpError(403, "Player email claim unavailable");
+  if (claims.email_verified === false || String(claims.email_verified).toLowerCase() === "false")
+    throw new HttpError(403, "Verified email address required");
+  return email;
+}
+export async function resolveOwner(event) {
+  return digest(resolveEmail(event));
 }
 export function awsDependencies(env = process.env, clients = {}) {
   const TableName = env.VOICE_TABLE;
@@ -99,14 +103,7 @@ export function awsDependencies(env = process.env, clients = {}) {
   return {
     store,
     async passedTestsFor(event) {
-      let email;
-      await resolveOwner(event, async key => {
-        const mapping = (await database.send(new GetCommand({
-          TableName: env.API_KEY_LOOKUP_TABLE, Key: { ApiKey: key }, ConsistentRead: true,
-        }))).Item;
-        email = mapping?.Email;
-        return mapping;
-      });
+      const email = resolveEmail(event);
       const tests = [];
       for await (const page of paginateQuery({ client: database }, {
         TableName: env.PASSED_TEST_TABLE, KeyConditionExpression: "#user = :user",
@@ -116,9 +113,7 @@ export function awsDependencies(env = process.env, clients = {}) {
       return tests;
     },
     async ownerFor(event) {
-      return resolveOwner(event, async key => (await dynamo.send(new GetCommand({
-        TableName: env.API_KEY_LOOKUP_TABLE, Key: { ApiKey: key }, ConsistentRead: true,
-      }))).Item);
+      return resolveOwner(event);
     },
     async enqueue(payload) {
       const result = await lambda.send(new InvokeCommand({

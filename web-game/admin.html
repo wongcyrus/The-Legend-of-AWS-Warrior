@@ -9,6 +9,7 @@
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-sync-13">
   <link rel="stylesheet" href="./v2/admin.css?v=20261215-mp-sync-13">
+  <script src="./src/auth-config.js"></script>
 </head>
 <body class="admin-body">
   <main class="admin-shell">
@@ -21,14 +22,13 @@
           <h1 id="admin-login-title">Teacher Admin Portal</h1>
         </div>
       </div>
-      <p class="admin-subtitle">Sign in with your stack <strong>AdminPassword</strong> passphrase (distinct from student <code>SecretHash</code>). Sessions use an in-browser <code>HttpOnly</code> cookie scoped to <code>/Admin</code> and expire after 2 hours.</p>
+      <p class="admin-subtitle">Sign in with your approved instructor account via <strong>Amazon Cognito</strong>. Access is enforced by Cognito User Pools and requires membership in the <code>teachers</code> group.</p>
       <form id="admin-login-form" class="admin-login-form">
-        <label for="admin-passphrase">Teacher Passphrase</label>
-        <input id="admin-passphrase" name="passphrase" type="password" autocomplete="current-password" minlength="12" required placeholder="Enter instructor passphrase">
         <p id="admin-login-status" class="admin-status" role="status" aria-live="polite"></p>
         <div class="admin-login-actions">
           <a class="admin-btn-link" href="./">Back to Game</a>
-          <button id="admin-login-submit" type="submit">Sign In</button>
+          <button id="admin-login-signout" type="button" class="admin-btn-secondary" hidden>Sign Out</button>
+          <button id="admin-login-submit" type="submit">Sign In with Cognito</button>
         </div>
       </form>
     </section>
@@ -54,7 +54,7 @@
       <div class="admin-tablist" role="tablist" aria-label="Teacher Admin sections">
         <button type="button" role="tab" id="tab-overview" aria-selected="true" tabindex="0">Overview</button>
         <button type="button" role="tab" id="tab-gradebook" aria-selected="false" tabindex="-1">Gradebook</button>
-        <button type="button" role="tab" id="tab-keys" aria-selected="false" tabindex="-1">Keys &amp; Roster</button>
+        <button type="button" role="tab" id="tab-keys" aria-selected="false" tabindex="-1">Users &amp; Whitelist</button>
         <button type="button" role="tab" id="tab-packs" aria-selected="false" tabindex="-1">Lab Packs</button>
         <button type="button" role="tab" id="tab-coop" aria-selected="false" tabindex="-1">Co-op &amp; Names</button>
         <button type="button" role="tab" id="tab-voice" aria-selected="false" tabindex="-1">Voice Q&amp;A</button>
@@ -158,58 +158,91 @@
         </div>
       </section>
 
-      <!-- Tab 3: Keys & Roster -->
+      <!-- Tab 3: Cognito Users & Registration Whitelist -->
       <section id="panel-keys" role="tabpanel" aria-labelledby="tab-keys" class="admin-panel" hidden>
         <div class="admin-grid-2">
-          <form id="key-single-form" class="admin-card">
-            <h2>Generate Single Student Key</h2>
-            <label for="key-single-email">Student Email</label>
-            <input id="key-single-email" type="email" required placeholder="student@stu.example.com">
-            <label class="admin-check-row" for="key-single-force">
-              <input id="key-single-force" type="checkbox">
-              <span>Force regenerate (revokes existing key first)</span>
+          <form id="wl-config-form" class="admin-card">
+            <h2>Registration Whitelist Policy</h2>
+            <p class="admin-muted">Open-source fail-closed registration control. Only emails or domains configured below can self-register.</p>
+            <label for="wl-mode">Registration Mode</label>
+            <select id="wl-mode">
+              <option value="hybrid">Hybrid (Exact emails + allowed domains)</option>
+              <option value="invite-only">Invite-Only (Exact emails only)</option>
+              <option value="domain-whitelist">Domain Whitelist (+ exact emails)</option>
+            </select>
+            <label for="wl-student-domains">Allowed Student Domains (comma-separated, e.g. <code>stu.example.edu</code>)</label>
+            <input id="wl-student-domains" type="text" placeholder="stu.example.edu">
+            <label for="wl-teacher-domains">Allowed Staff/Teacher Domains (optional, e.g. <code>example.edu</code>)</label>
+            <input id="wl-teacher-domains" type="text" placeholder="example.edu">
+            <label class="admin-check-row" for="wl-auto-teacher">
+              <input id="wl-auto-teacher" type="checkbox">
+              <span>Auto-assign <code>teachers</code> group for staff domains (off by default for least privilege)</span>
             </label>
             <div class="admin-action-row">
-              <button type="submit">Generate Key</button>
+              <button type="submit">Save Whitelist Policy</button>
             </div>
-            <p id="key-single-result" class="admin-status" role="status"></p>
+            <p id="wl-config-status" class="admin-status" role="status"></p>
           </form>
 
-          <form id="key-batch-form" class="admin-card">
-            <h2>Batch Provision Keys</h2>
-            <label for="key-batch-emails">Emails (one per line or comma-separated, max 200)</label>
-            <textarea id="key-batch-emails" rows="4" placeholder="s1@stu.example.com&#10;s2@stu.example.com"></textarea>
-            <label class="admin-check-row" for="key-batch-force">
-              <input id="key-batch-force" type="checkbox">
-              <span>Force regenerate existing keys</span>
+          <form id="wl-add-form" class="admin-card">
+            <h2>Whitelist or Invite Users</h2>
+            <label for="wl-add-emails">Emails (one per line or comma-separated, max 200)</label>
+            <textarea id="wl-add-emails" rows="4" placeholder="student1@example.edu&#10;student2@example.edu"></textarea>
+            <label for="wl-add-role">Assigned Role</label>
+            <select id="wl-add-role">
+              <option value="student">Student</option>
+              <option value="teacher">Teacher (Admin access)</option>
+            </select>
+            <label class="admin-check-row" for="wl-send-invite">
+              <input id="wl-send-invite" type="checkbox">
+              <span>Also create Cognito account &amp; send temporary password email</span>
             </label>
             <div class="admin-action-row">
-              <button type="submit">Provision Batch</button>
-              <button id="key-batch-csv-btn" type="button" hidden>Download Keys CSV</button>
+              <button type="submit">Add to Whitelist</button>
             </div>
-            <p id="key-batch-result" class="admin-status" role="status"></p>
+            <p id="wl-add-status" class="admin-status" role="status"></p>
           </form>
+        </div>
+
+        <div class="admin-card">
+          <div class="admin-card-head">
+            <h2>Exact Email Whitelist Entries</h2>
+            <button id="wl-refresh-btn" type="button" class="admin-btn-secondary">Reload Whitelist</button>
+          </div>
+          <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Whitelisted emails">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">Email</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Invited</th>
+                  <th scope="col">Added By</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="wl-entries-tbody"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="admin-card">
           <div class="admin-toolbar">
             <div class="admin-field-inline">
-              <label for="key-search">Search roster</label>
+              <label for="key-search">Search Cognito users</label>
               <input id="key-search" type="search" placeholder="Filter email...">
             </div>
             <div class="admin-toolbar-actions">
-              <button id="key-refresh-btn" type="button">Reload Keys</button>
-              <button id="key-orphan-dryrun-btn" type="button">Check Orphan Keys</button>
-              <button id="key-orphan-delete-btn" type="button" class="admin-btn-danger">Clean Orphan Keys</button>
+              <button id="key-refresh-btn" type="button">Reload Users</button>
             </div>
           </div>
           <p id="key-orphan-status" class="admin-muted" role="status"></p>
-          <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Registered API keys">
+          <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Registered Cognito users">
             <table class="admin-table">
               <thead>
                 <tr>
                   <th scope="col">Email</th>
-                  <th scope="col">API Key</th>
+                  <th scope="col">Role / Status</th>
+                  <th scope="col">AWS / Labs</th>
                   <th scope="col">Active Game Session</th>
                   <th scope="col">Actions</th>
                 </tr>
@@ -501,6 +534,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="./v2/admin-page.js?v=20261215-mp-sync-13"></script>
+  <script type="module" src="./v2/admin-page.js?v=20261215-cognito-1"></script>
 </body>
 </html>

@@ -51,7 +51,7 @@ test('extractAWSCredentials parses AWS Academy Learner Lab INI block and rejects
   );
 });
 
-test('saveAwsCredentials POSTs JSON body to /awsaccount with x-api-key header and zero query params', async () => {
+test('saveAwsCredentials POSTs JSON body to /awsaccount with Authorization Bearer header and zero query params', async () => {
   const calls = [];
   const fetcher = async (url, init) => {
     calls.push({ url: String(url), init });
@@ -59,7 +59,7 @@ test('saveAwsCredentials POSTs JSON body to /awsaccount with x-api-key header an
   };
   const msg = await saveAwsCredentials({
     baseUrl: 'https://example.com/Prod/',
-    apiKey: 'key-123',
+    idToken: 'jwt-123',
     rawCredentials: 'aws_access_key_id=AK1\naws_secret_access_key=SK1\naws_session_token=TK1',
     fetcher,
   });
@@ -68,7 +68,8 @@ test('saveAwsCredentials POSTs JSON body to /awsaccount with x-api-key header an
   assert.equal(parsed.pathname, '/Prod/awsaccount');
   assert.equal(parsed.search, '');
   assert.equal(calls[0].init.method, 'POST');
-  assert.equal(calls[0].init.headers['x-api-key'], 'key-123');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer jwt-123');
+  assert.equal(calls[0].init.headers['x-api-key'], undefined);
   assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
   assert.deepEqual(JSON.parse(calls[0].init.body), {
     aws_access_key: 'AK1',
@@ -78,7 +79,9 @@ test('saveAwsCredentials POSTs JSON body to /awsaccount with x-api-key header an
 });
 
 test('fetchMarksData loads passed and last failed tests and filterMarksBySource scopes by pack', async () => {
-  const fetcher = async url => {
+  const seenHeaders = [];
+  const fetcher = async (url, init) => {
+    seenHeaders.push(init?.headers || {});
     if (String(url).endsWith('getpassedtest')) {
       return {
         ok: true,
@@ -95,7 +98,9 @@ test('fetchMarksData loads passed and last failed tests and filterMarksBySource 
       json: async () => ({ test: 'stateful:sample:002_s3', time: '2026-12-11', logUrl: 'https://s3.example/fail.html' }),
     };
   };
-  const data = await fetchMarksData({ baseUrl: 'https://example.com/Prod/', apiKey: 'key-123', fetcher });
+  const data = await fetchMarksData({ baseUrl: 'https://example.com/Prod/', idToken: 'jwt-123', fetcher });
+  assert.equal(seenHeaders[0].Authorization, 'Bearer jwt-123');
+  assert.equal(seenHeaders[0]['x-api-key'], undefined);
   assert.equal(data.passed.length, 2);
   assert.equal(data.lastFailed.test, 'stateful:sample:002_s3');
   assert.equal(filterMarksBySource(data.passed, 'sample', [{ id: 'sample' }, { id: 'game01' }]).length, 1);
@@ -104,23 +109,26 @@ test('fetchMarksData loads passed and last failed tests and filterMarksBySource 
 });
 
 test('resetStudentMarks posts to /resetmarks, clears quest keys, and sets owner reset marker', async () => {
-  const local = storage({ filter: 'old-filter', api_key: 'my-key' });
+  const local = storage({ filter: 'old-filter' });
   const sess = storage({
     'aws-warrior:v2:quest': '{"name":"q1"}',
     'aws-warrior:v2:quest:python:sample': '{"name":"q2"}',
   });
   let method = '';
+  let authHeader = '';
   const result = await resetStudentMarks({
     baseUrl: 'https://example.com/Prod/',
-    apiKey: 'my-key',
+    idToken: 'jwt-my-token',
     storage: local,
     session: sess,
     fetcher: async (_url, init) => {
       method = init.method;
+      authHeader = init.headers?.Authorization || '';
       return { ok: true, status: 200, json: async () => ({ isSuccess: true }) };
     },
   });
   assert.equal(method, 'POST');
+  assert.equal(authHeader, 'Bearer jwt-my-token');
   assert.equal(result.isSuccess, true);
   assert.equal(local.getItem('filter'), null);
   assert.equal(sess.getItem('aws-warrior:v2:quest'), null);
@@ -239,10 +247,14 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
     QUEST_KEY: 'aws-warrior:v2:quest',
     SOURCE_STORAGE_KEY: 'aws-warrior:python-source',
     clearAllQuestStorage,
-    saveAwsCredentials: async ({ apiKey, rawCredentials }) => {
+    getStoredTokens: () => ({ idToken: 'student-jwt' }),
+    getValidIdToken: async () => 'student-jwt',
+    getCurrentUser: () => ({ email: 'student@example.edu', isTeacher: false }),
+    getTokenIdentity: t => (t ? 'student@example.edu' : ''),
+    saveAwsCredentials: async ({ idToken, rawCredentials }) => {
       const parsed = extractAWSCredentials(rawCredentials);
       saveCalls++;
-      assert.equal(apiKey, 'student-key');
+      assert.equal(idToken, 'student-jwt');
       assert.equal(parsed.aws_access_key_id, 'AK1');
       return 'AWS account linked: 123456789012';
     },
@@ -325,6 +337,9 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
       return srcs;
     },
     updateKeyButtonState: Game.prototype.updateKeyButtonState,
+    getAuthToken: Game.prototype.getAuthToken,
+    getAuthIdentity: Game.prototype.getAuthIdentity,
+    getFreshIdToken: Game.prototype.getFreshIdToken,
     getRemainingAwsSessionSeconds: Game.prototype.getRemainingAwsSessionSeconds,
     renderAwsSessionStatus: Game.prototype.renderAwsSessionStatus,
     checkAwsCredentialStatus: Game.prototype.checkAwsCredentialStatus,
@@ -348,7 +363,7 @@ test('in-game Game.prototype.submitKeyDialog handles key-only, key+credentials, 
   els['grader-source'].value = 'game01';
   assert.equal(await Game.prototype.submitKeyDialog.call(game), true);
   assert.equal(saveCalls, 0);
-  assert.equal(local.getItem('api_key'), 'student-key');
+  assert.equal(local.getItem('api_key'), null);
   assert.equal(local.getItem('aws-warrior:python-source'), 'game01');
   assert.equal(setSources.at(-1), 'game01');
   assert.equal(keyDialog.open, false);
@@ -425,7 +440,9 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.match(marksHtml, /src="\.\/v2\/marks-page\.js\?v=[^"]+"/);
   assert.match(tasksHtml, /src="\.\/v2\/tasks-page\.js\?v=[^"]+"/);
   assert.match(gameV2Html, /id="marks-button"[^>]*>My Marks</);
-  assert.match(gameV2Html, /id="key-button"[^>]*>Account &amp; Keys</);
+  assert.match(gameV2Html, /id="key-button"[^>]*>Sign In</);
+  assert.match(gameV2Html, /id="auth-signin-btn"/);
+  assert.match(gameV2Html, /id="auth-signout-btn"/);
   assert.match(gameV2Html, /id="sound-button"[^>]*>Sound: On</);
   assert.match(gameV2Html, /id="marks-dialog"/);
   assert.match(gameV2Html, /id="aws-session-pill"/);
@@ -466,9 +483,11 @@ test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and sho
 
   const validRes = await fetchAwsAccountStatus({
     baseUrl: 'https://example.com/Prod/',
-    apiKey: 'k1',
-    fetcher: async url => {
+    idToken: 'jwt-1',
+    fetcher: async (url, init) => {
       assert.equal(new URL(url).searchParams.get('action'), 'status');
+      assert.equal(init.headers.Authorization, 'Bearer jwt-1');
+      assert.equal(init.headers['x-api-key'], undefined);
       return {
         ok: true,
         status: 200,
@@ -484,7 +503,14 @@ test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and sho
   assert.equal(validRes.status, 'valid');
   assert.equal(validRes.estimatedRemainingSeconds, 12600);
 
-  const local = storage({ api_key: 'k1' });
+  const unauthRes = await fetchAwsAccountStatus({
+    baseUrl: 'https://example.com/Prod/',
+    idToken: 'jwt-expired',
+    fetcher: async () => ({ ok: false, status: 401 }),
+  });
+  assert.equal(unauthRes.status, 'unauthenticated');
+
+  const local = storage();
   const makeEl = (extra = {}) => {
     const classes = new Set();
     return {
@@ -519,6 +545,10 @@ test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and sho
     baseUrl: 'https://example.com/Prod/',
     fetchAwsAccountStatus: async () => mockStatus,
     formatRemainingTime,
+    getStoredTokens: () => ({ idToken: 'jwt-1' }),
+    getValidIdToken: async () => 'jwt-1',
+    getCurrentUser: () => ({ email: 'student@example.edu' }),
+    getTokenIdentity: () => 'student@example.edu',
     setInterval: () => 0,
   });
 
@@ -527,6 +557,9 @@ test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and sho
     api: { baseUrl: 'https://example.com/Prod/' },
     status: msg => statuses.push(msg),
     stopGradingClock: () => {},
+    getAuthToken: Game.prototype.getAuthToken,
+    getAuthIdentity: Game.prototype.getAuthIdentity,
+    getFreshIdToken: Game.prototype.getFreshIdToken,
     getRemainingAwsSessionSeconds: Game.prototype.getRemainingAwsSessionSeconds,
     renderAwsSessionStatus: Game.prototype.renderAwsSessionStatus,
     showMissionBanner: Game.prototype.showMissionBanner,
@@ -563,11 +596,14 @@ test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and sho
   assert.equal(els['aws-session-pill'].textContent, 'Set AWS Key');
 });
 
-test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_key is absent and updateKeyButtonState reflects state', () => {
+test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when signed out and updateKeyButtonState reflects state', () => {
   const store = storage();
+  let storedToken = '';
+  let currentUser = null;
   const makeEl = (extra = {}) => ({
     textContent: '',
     value: '',
+    title: '',
     classList: {
       set: new Set(),
       toggle(c, f) { if (f === undefined) { this.set.has(c) ? this.set.delete(c) : this.set.add(c); } else if (f) this.set.add(c); else this.set.delete(c); },
@@ -578,7 +614,6 @@ test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_k
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const els = {
     'key-dialog': dialog,
-    'api-key': makeEl(),
     'key-help': makeEl(),
     'key-button': makeEl(),
     'cancel-key': makeEl(),
@@ -591,6 +626,8 @@ test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_k
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
     localStorage: store,
     document,
+    getStoredTokens: () => (storedToken ? { idToken: storedToken } : null),
+    getCurrentUser: () => currentUser,
   });
 
   let prompted = 0;
@@ -598,6 +635,7 @@ test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_k
     _initialKeyPrompted: false,
     dodge: { remaining: 0 },
     guard: { release() {} },
+    getAuthToken: Game.prototype.getAuthToken,
     updateKeyButtonState: Game.prototype.updateKeyButtonState,
     showKeyDialog(msg) {
       prompted++;
@@ -611,24 +649,25 @@ test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when api_k
   assert.equal(prompted, 1);
   assert.equal(dialog.open, true);
   assert.equal(els['key-button'].classList.contains('needs-key'), true);
-  assert.equal(els['key-button'].textContent, 'Set Key & AWS');
-  assert.equal(els['cancel-key'].textContent, 'Explore without key');
+  assert.equal(els['key-button'].textContent, 'Sign In');
+  assert.equal(els['cancel-key'].textContent, 'Explore without signing in');
 
-  // Closing without a key must not auto-pop again in the same session
+  // Closing without signing in must not auto-pop again in the same session
   dialog.open = false;
   assert.equal(Game.prototype.promptForKeyIfMissing.call(game), false);
   assert.equal(prompted, 1);
 
-  // Saving an API key updates the button label and clears .needs-key
-  store.setItem('api_key', 'k-saved');
+  // Signing in updates the button label and clears .needs-key
+  storedToken = 'jwt-saved';
+  currentUser = { email: 'alice@example.edu' };
   Game.prototype.updateKeyButtonState.call(game);
   assert.equal(els['key-button'].classList.contains('needs-key'), false);
-  assert.equal(els['key-button'].textContent, 'Account & Keys');
+  assert.equal(els['key-button'].textContent, 'Account');
   assert.equal(els['cancel-key'].textContent, 'Close');
 
-  // With a saved key, even a fresh Game instance does not auto-open the dialog
-  const gameWithKey = { ...game, _initialKeyPrompted: false };
-  assert.equal(Game.prototype.promptForKeyIfMissing.call(gameWithKey), false);
+  // When signed in, even a fresh Game instance does not auto-open the dialog
+  const gameWithSession = { ...game, _initialKeyPrompted: false };
+  assert.equal(Game.prototype.promptForKeyIfMissing.call(gameWithSession), false);
   assert.equal(prompted, 1);
 });
 

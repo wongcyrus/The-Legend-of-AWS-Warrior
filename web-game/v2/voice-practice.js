@@ -1,4 +1,5 @@
 import { baseUrl } from "../src/constant.js";
+import { getStoredTokens, getTokenIdentity, getValidIdToken } from "./auth.js";
 import { AWS_SERVICES } from "./aws-theme.js?v=20261028-voice-1";
 import { qrcode } from "./vendor/qrcode-generator.mjs";
 
@@ -98,10 +99,10 @@ export function unavailableMessage(error) {
     : null;
 }
 
-async function jsonRequest(path, { method = "GET", apiKey, bearer, body, fetcher = globalThis.fetch } = {}) {
+async function jsonRequest(path, { method = "GET", idToken, bearer, body, fetcher = globalThis.fetch } = {}) {
   const headers = {};
-  if (apiKey) headers["x-api-key"] = apiKey;
-  if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  const token = bearer || idToken;
+  if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetcher(apiUrl(path), {
     method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -324,9 +325,11 @@ export function bindVoicePractice(game) {
   };
 
   const readOwner = () => {
-    const key = localStorage.getItem("api_key")?.trim() || "";
-    return { key, fingerprint: key ? ownerFingerprint(key) : "" };
+    const token = getStoredTokens()?.idToken?.trim() || "";
+    const identity = getTokenIdentity(token);
+    return { key: token, fingerprint: identity ? ownerFingerprint(identity) : "" };
   };
+  const resolveToken = async () => (await getValidIdToken()) || readOwner().key;
   const clearOwnedState = () => {
     generation++;
     speech.suspend();
@@ -415,17 +418,19 @@ export function bindVoicePractice(game) {
   };
   const getAvailability = async serviceId => {
     const current = readOwner();
-    if (!current.key) throw new Error("Set your API key to check available tasks.");
-    const data = await jsonRequest("voice/completions", { apiKey: current.key });
-    if (current.fingerprint !== readOwner().fingerprint) throw new Error("The API key changed.");
+    const token = await resolveToken();
+    if (!token) throw new Error("Sign in to check available voice tasks.");
+    const data = await jsonRequest("voice/completions", { idToken: token });
+    if (current.fingerprint !== readOwner().fingerprint) throw new Error("Your signed-in account changed.");
     syncWorldVoiceSummary(data.activities ?? []);
     return (data.activities ?? []).filter(activity => activity.serviceId === serviceId);
   };
   const refreshWorldAvailability = async () => {
     const current = readOwner();
-    if (!current.key) return;
+    const token = await resolveToken();
+    if (!token) return;
     try {
-      const data = await jsonRequest("voice/completions", { apiKey: current.key });
+      const data = await jsonRequest("voice/completions", { idToken: token });
       if (current.fingerprint !== readOwner().fingerprint) return;
       syncWorldVoiceSummary(data.activities ?? []);
     } catch { /* Non-blocking world plaque/badge summary refresh. */ }
@@ -542,10 +547,10 @@ export function bindVoicePractice(game) {
     const id = state?.id, epoch = generation;
     if (!id) throw new Error("Start a voice activity first.");
     const response = await jsonRequest(`voice/sessions/${encodeURIComponent(id)}${action}`, {
-      apiKey: current.key, ...(body ? { method: "POST", body } : {}),
+      idToken: (await resolveToken()) || current.key, ...(body ? { method: "POST", body } : {}),
     });
     if (epoch !== generation || current.fingerprint !== readOwner().fingerprint || id !== state?.id)
-      throw new Error("The activity or API key changed. Start again for this account.");
+      throw new Error("The activity or signed-in account changed. Start again for this account.");
     return response;
   };
   const recordCompletion = data => {
@@ -692,7 +697,7 @@ export function bindVoicePractice(game) {
     statusParagraph(panel, "Preparing your next unfinished voice activity...");
     try {
       const created = await jsonRequest("voice/sessions", {
-        method: "POST", apiKey: current.key, body: { serviceId: selectedService,
+        method: "POST", idToken: (await resolveToken()) || current.key, body: { serviceId: selectedService,
           ...(selectedType === "question_answer" ? { type: selectedType,
             language: (() => {
               const preferred = document.getElementById("pc-voice-language").value || localStorage.getItem(LANGUAGE_KEY);
@@ -710,7 +715,7 @@ export function bindVoicePractice(game) {
       if (epoch !== generation) return;
       if (error.status === 409) await loadTaskAvailability();
       if (epoch !== generation) return;
-      showError(error.message.startsWith("The API key changed") ? error.message :
+      showError(error.message.startsWith("Your signed-in account changed") ? error.message :
         error.status === 409 ? error.apiMessage || "All available activities are complete. No repeated MP rewards are available."
           : unavailableMessage(error) || "Could not start voice practice. Check the API connection and try again.");
     } finally { starting = false; updateButtons(); }
@@ -801,15 +806,9 @@ export function bindVoicePractice(game) {
     game.refreshServiceReader?.();
     document.getElementById("service-dialog").focus?.();
   });
-  window.addEventListener("storage", event => {
-    if (event.key === "api_key" || event.key === null) {
-      clearOwnedState();
-      if (dialog.open) showError("The API key changed. This session is no longer available on this account.");
-    }
-  });
   window.addEventListener("voice-owner-changed", () => {
     clearOwnedState();
-    if (dialog.open) showError("The API key changed. Start a voice activity for this account.");
+    if (dialog.open) showError("Your signed-in account changed. Start a voice activity for this account.");
   });
   return { open, speech, getAvailability, refreshWorldAvailability };
 }

@@ -20,6 +20,8 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from auth.jwt_verify import AuthError, extract_verified_user
+
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
@@ -219,10 +221,6 @@ def _env_flag(name: str, default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
-
-
-def _lookup_table_name() -> str:
-    return os.getenv("ApiKeyLookupTable") or os.getenv("API_KEY_LOOKUP_TABLE") or "ApiKeyLookupTable"
 
 
 def _room_table_name() -> str:
@@ -914,26 +912,6 @@ def _extract_proxy_token(auth_resp: Dict[str, Any]) -> str:
     return ""
 
 
-def _resolve_email_readonly(
-    api_key: str,
-    *,
-    dynamodb: Any = None,
-    lookup_table_name: Optional[str] = None,
-) -> Optional[str]:
-    token = (api_key or "").strip()
-    if not token:
-        return None
-    table = _get_dynamodb_resource(dynamodb).Table(lookup_table_name or _lookup_table_name())
-    try:
-        resp = table.get_item(Key={"ApiKey": token})
-        item = resp.get("Item")
-        if item and item.get("Email"):
-            return str(item["Email"])
-    except Exception as exc:
-        logger.warning("ApiKeyLookupTable read failed: %s", type(exc).__name__)
-    return None
-
-
 def _poll_microvm_running(
     microvm_client: Any,
     microvm_id: str,
@@ -1191,9 +1169,9 @@ def handle_event(
     bedrock_client: Any = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     now_fn: Callable[[], float] = time.time,
-    lookup_table_name: Optional[str] = None,
     room_table_name: Optional[str] = None,
     session_table_name: Optional[str] = None,
+    verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     if event.get("source") == "aws.events" or event.get("action") == "mp_sweep":
         force = bool(event.get("forceTerminate"))
@@ -1236,14 +1214,11 @@ def handle_event(
     if _env_flag("EXAM_MODE", False) or not _env_flag("MP_ENABLED", False):
         return _json_response(403, {"error": "Multiplayer is disabled in this environment."})
 
-    api_key = _header(event, "x-api-key")
-    email = _resolve_email_readonly(
-        api_key,
-        dynamodb=dynamodb,
-        lookup_table_name=lookup_table_name,
-    )
-    if not email:
-        return _json_response(401, {"error": "Invalid or missing API key."})
+    try:
+        user = extract_verified_user(event, verify_jwt=verify_jwt)
+        email = user["email"]
+    except AuthError:
+        return _json_response(401, {"error": "Sign in required to join Co-op Multiplayer."})
 
     player_id = derive_player_id(email)
     ddb = _get_dynamodb_resource(dynamodb)
@@ -1395,7 +1370,7 @@ def handle_event(
                 return _json_response(
                     409,
                     {
-                        "error": "This API key is active in another game session.",
+                        "error": "Your account is active in another game session.",
                         "sessionReplaced": True,
                     },
                 )
