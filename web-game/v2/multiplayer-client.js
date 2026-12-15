@@ -194,6 +194,7 @@ export class MultiplayerClient {
     this._hiddenTimer = null;
     this._lastStateSentAt = 0;
     this._lastDiscreteKey = "";
+    this._overflowTried = [];
   }
 
   _readStorage(key) {
@@ -391,7 +392,7 @@ export class MultiplayerClient {
     return true;
   }
 
-  async connect(initialState = {}, { takeOver = false, displayName = undefined } = {}) {
+  async connect(initialState = {}, { takeOver = false, displayName = undefined, overflowFrom = [] } = {}) {
     if (this.examMode || !this.enabled || !this.isPreferenceEnabled()) {
       this.disconnect();
       return false;
@@ -401,6 +402,12 @@ export class MultiplayerClient {
       return false;
     }
 
+    const overflowList = Array.isArray(overflowFrom)
+      ? overflowFrom.map(r => String(r || "").trim().toLowerCase()).filter(Boolean)
+      : [];
+    if (!overflowList.length) {
+      this._overflowTried = [];
+    }
     this._manualClose = false;
     this.idlePaused = false;
     this.closedBySchedule = false;
@@ -431,6 +438,7 @@ export class MultiplayerClient {
           roomId: this.getRoomId(),
           displayName: requestedName,
           ...(sessionId ? { sessionId, takeOver: Boolean(takeOver) } : {}),
+          ...(overflowList.length ? { overflowFrom: overflowList } : {}),
         }),
       });
       if (!response.ok) {
@@ -524,7 +532,7 @@ export class MultiplayerClient {
 
     this._closeSocketOnly();
     this.lastJoinError = null;
-    if (joinData.roomId && joinData.roomId !== this.getRoomId()) {
+    if (joinData.roomId && !joinData.overflowedFrom && joinData.roomId !== this.getRoomId()) {
       this.setRoomId(joinData.roomId);
     }
     this.roomId = joinData.roomId || this.getRoomId();
@@ -628,6 +636,21 @@ export class MultiplayerClient {
         return;
       }
       if (code === 4429) {
+        const fullRoom = String(this.roomId || this.getRoomId() || "").trim().toLowerCase();
+        if (
+          !this._manualClose &&
+          seq === this._connectSeq &&
+          this.isPreferenceEnabled() &&
+          fullRoom &&
+          !this._overflowTried.includes(fullRoom) &&
+          this._overflowTried.length < 5
+        ) {
+          this._overflowTried.push(fullRoom);
+          this.callbacks.onStatus?.("Co-op room is full — checking overflow room...");
+          const latest = this.callbacks.getLocalState?.() || {};
+          this.connect(latest, { overflowFrom: [...this._overflowTried] }).catch(() => {});
+          return;
+        }
         this.callbacks.onStatus?.("Co-op room is currently full; playing solo.");
         return;
       }
@@ -659,6 +682,7 @@ export class MultiplayerClient {
     switch (msg.type) {
       case "welcome": {
         this.welcomed = true;
+        this._overflowTried = [];
         this.playerId = msg.playerId || this.playerId;
         this.displayName = msg.displayName || this.displayName;
         this.roomId = msg.roomId || this.roomId;
@@ -849,6 +873,7 @@ export class MultiplayerClient {
     this._manualClose = true;
     this.idlePaused = false;
     this.replacedBySession = false;
+    this._overflowTried = [];
     this._connectSeq += 1;
     this.connecting = false;
     this._clearTimers();

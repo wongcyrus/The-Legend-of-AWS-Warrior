@@ -74,6 +74,8 @@ class FakeTable:
         else:
             if ":lockUntil" in vals:
                 existing["creatingLockUntil"] = vals[":lockUntil"]
+            if ":fu" in vals:
+                existing["fullUntil"] = vals[":fu"]
             if ":ep" in vals:
                 existing["endpoint"] = vals[":ep"]
             if ":nowSec" in vals:
@@ -1176,3 +1178,117 @@ def test_mp_manage_cli_blocklist_and_reset_name(tmp_path: Path, monkeypatch):
     )
     assert unlocked_res["statusCode"] == 200
     assert json.loads(unlocked_res["body"])["displayName"] == "TryRename"
+
+
+def test_bin_packing_overflow_fills_room1_then_opens_room2_and_recovers(monkeypatch):
+    from multiplayer_handler.app import build_overflow_room_pool
+
+    assert build_overflow_room_pool("locked", ["cloudlands"], 1) == ["cloudlands"]
+    assert build_overflow_room_pool("locked", ["cloudlands"], 3) == ["cloudlands", "cloudlands-2", "cloudlands-3"]
+    assert build_overflow_room_pool("picker", ["room-a", "room-b"], 3) == ["room-a", "room-b", "room-a-2"]
+
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands")
+    monkeypatch.setenv("MP_MAX_ACTIVE_MICROVMS", "2")
+
+    ddb = FakeDdb(
+        {
+            "k1": {"ApiKey": "k1", "Email": "s1@example.edu"},
+            "k2": {"ApiKey": "k2", "Email": "s2@example.edu"},
+            "k3": {"ApiKey": "k3", "Email": "s3@example.edu"},
+        }
+    )
+    vm = FakeMicrovmClient()
+    t0 = 1_800_000_000.0
+
+    # 1. Student 1 packs into cloudlands (only 1 VM launched).
+    r1 = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: t0,
+        sleep_fn=lambda _: None,
+    )
+    assert r1["statusCode"] == 200
+    b1 = json.loads(r1["body"])
+    assert b1["roomId"] == "cloudlands"
+    assert "overflowedFrom" not in b1
+    assert len(vm.vms) == 1
+
+    # 2. Student 2 hits 4429 on cloudlands and retries with overflowFrom=["cloudlands"] -> opens cloudlands-2.
+    r2 = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k2"},
+            "body": json.dumps({"roomId": "cloudlands", "overflowFrom": ["cloudlands"]}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: t0 + 2,
+        sleep_fn=lambda _: None,
+    )
+    assert r2["statusCode"] == 200
+    b2 = json.loads(r2["body"])
+    assert b2["roomId"] == "cloudlands-2"
+    assert b2["overflowedFrom"] == "cloudlands"
+    assert len(vm.vms) == 2
+
+    # 3. Student 3 joins immediately without overflowFrom -> sees fullUntil hint on cloudlands and goes straight to cloudlands-2!
+    r3 = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k3"},
+            "body": json.dumps({"roomId": "cloudlands"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: t0 + 5,
+        sleep_fn=lambda _: None,
+    )
+    assert r3["statusCode"] == 200
+    b3 = json.loads(r3["body"])
+    assert b3["roomId"] == "cloudlands-2"
+    assert b3["overflowedFrom"] == "cloudlands"
+
+    # 4. If BOTH rooms are full (max_vms=2), returns 429 allRoomsFull=True without launching a 3rd VM.
+    r_full = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k3"},
+            "body": json.dumps({"roomId": "cloudlands", "overflowFrom": ["cloudlands", "cloudlands-2"]}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: t0 + 6,
+        sleep_fn=lambda _: None,
+    )
+    assert r_full["statusCode"] == 429
+    bf = json.loads(r_full["body"])
+    assert bf["allRoomsFull"] is True
+    assert len(vm.vms) == 2
+
+    # 5. After fullUntil (45s) expires, new joiners pack back into cloudlands first!
+    r_back = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k3"},
+            "body": json.dumps({"roomId": "cloudlands"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: t0 + 60,
+        sleep_fn=lambda _: None,
+    )
+    assert r_back["statusCode"] == 200
+    bb = json.loads(r_back["body"])
+    assert bb["roomId"] == "cloudlands"
+    assert "overflowedFrom" not in bb

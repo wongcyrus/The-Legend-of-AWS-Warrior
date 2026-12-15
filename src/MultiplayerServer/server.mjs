@@ -9,6 +9,14 @@ const HELLO_TIMEOUT_MS = 10_000;
 const TICK_INTERVAL_MS = 100;
 const KEEPALIVE_INTERVAL_MS = 25_000;
 const MAX_PAYLOAD_BYTES = 8192;
+const DEFAULT_MAX_SNAPSHOT_BUFFERED_BYTES = Math.max(
+  16 * 1024,
+  Number(process.env.MP_MAX_SNAPSHOT_BUFFERED_BYTES || 64 * 1024),
+);
+const DEFAULT_CROWDED_MAP_PLAYERS = Math.max(
+  5,
+  Number(process.env.MP_CROWDED_MAP_PLAYERS || 20),
+);
 const rawAfkTimeout = process.env.MP_AFK_TIMEOUT_MS;
 const DEFAULT_AFK_TIMEOUT_MS = rawAfkTimeout !== undefined && rawAfkTimeout.trim() !== "" && Number.isFinite(Number(rawAfkTimeout))
   ? Math.max(0, Number(rawAfkTimeout))
@@ -90,6 +98,8 @@ export function createMultiplayerServer({
   helloTimeoutMs = HELLO_TIMEOUT_MS,
   afkTimeoutMs = DEFAULT_AFK_TIMEOUT_MS,
   keepaliveMs = KEEPALIVE_INTERVAL_MS,
+  maxSnapshotBufferedBytes = DEFAULT_MAX_SNAPSHOT_BUFFERED_BYTES,
+  crowdedMapPlayers = DEFAULT_CROWDED_MAP_PLAYERS,
 } = {}) {
   const sim = new CoopWorldSim();
   const socketsByPlayerId = new Map();
@@ -99,6 +109,8 @@ export function createMultiplayerServer({
   let running = Boolean(devSecret);
   let suspended = false;
   let lastTickAt = Date.now();
+  let tickCount = 0;
+  let skippedSnapshots = 0;
   let tickTimer = null;
   let keepaliveTimer = null;
 
@@ -108,13 +120,17 @@ export function createMultiplayerServer({
     handleProtocols: protocols => (protocols.size ? [...protocols][0] : false),
   });
 
-  function broadcastToMap(mapId, payload, excludePlayerId = null) {
+  function broadcastToMap(mapId, payload, excludePlayerId = null, { volatile = false } = {}) {
     const encoded = JSON.stringify(payload);
     for (const [pid, client] of socketsByPlayerId.entries()) {
       if (excludePlayerId && pid === excludePlayerId) continue;
       const player = sim.players.get(pid);
       if (!player || player.mapId !== mapId) continue;
       if (client.readyState === WebSocket.OPEN) {
+        if (volatile && maxSnapshotBufferedBytes > 0 && (client.bufferedAmount || 0) > maxSnapshotBufferedBytes) {
+          skippedSnapshots += 1;
+          continue;
+        }
         try {
           client.send(encoded);
         } catch {
@@ -146,11 +162,22 @@ export function createMultiplayerServer({
       const now = Date.now();
       const dt = Math.max(0, Math.min(0.5, (now - lastTickAt) / 1000));
       lastTickAt = now;
+      tickCount += 1;
       const { attacks, respawns } = sim.step(dt, now);
       for (const atk of attacks) broadcastToMap(atk.mapId, atk);
       for (const rsp of respawns) broadcastToMap(rsp.mapId, rsp);
       for (const mapId of sim.activeMapIds()) {
-        broadcastToMap(mapId, sim.getMapSnapshot(mapId, now));
+        // Adaptive cadence: keep full 10 Hz for normal maps (<= 20 players),
+        // halve snapshot broadcast cadence to 5 Hz on crowded maps (> 20 players)
+        // to avoid saturating classroom Wi-Fi and halve peak egress cost.
+        if (tickMs >= 80 && crowdedMapPlayers > 0 && tickCount % 2 === 1) {
+          let mapPlayers = 0;
+          for (const p of sim.players.values()) {
+            if (p.mapId === mapId) mapPlayers += 1;
+          }
+          if (mapPlayers > crowdedMapPlayers) continue;
+        }
+        broadcastToMap(mapId, sim.getMapSnapshot(mapId, now), null, { volatile: true });
       }
     }, tickMs);
     tickTimer.unref?.();
@@ -642,7 +669,7 @@ export function createMultiplayerServer({
     server,
     hooksServer,
     wss,
-    getState: () => ({ ready, running, suspended, roomId, players: sim.players.size }),
+    getState: () => ({ ready, running, suspended, roomId, players: sim.players.size, skippedSnapshots }),
   };
 }
 

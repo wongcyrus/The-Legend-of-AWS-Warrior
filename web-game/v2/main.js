@@ -6082,7 +6082,7 @@ class Game {
     this.sound.step(Math.hypot(this.player._position.x - beforeX, this.player._position.z - beforeZ),
       controller._stateMachine._currentState?.Name === "run");
     this.guardMultiplayer?.("frame", () => {
-      this.remotePlayers?.update?.(dt);
+      this.remotePlayers?.update?.(dt, this.player?._position);
       const localMpState = this.getMultiplayerLocalState?.();
       if (localMpState) this.multiplayer?.sendState?.(localMpState);
     });

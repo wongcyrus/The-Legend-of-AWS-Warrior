@@ -98,6 +98,7 @@ DEFAULT_SUSPENDED_SECONDS = 1800
 DEFAULT_MAX_DURATION_SECONDS = 14400
 ACTIVE_MICROVM_STATES = ("PENDING", "RUNNING", "SUSPENDED", "SUSPENDING")
 LOCK_TTL_SECONDS = 25
+FULL_ROOM_HINT_SECONDS = 45
 POLL_TIMEOUT_SECONDS = 20.0
 POLL_INTERVAL_SECONDS = 0.5
 
@@ -326,6 +327,100 @@ def _max_active_microvms(
         return int(max_override)
     default = len(allowed_rooms) if mode in ("locked", "picker") else 1
     return _int_env("MP_MAX_ACTIVE_MICROVMS", default, min_value=1)
+
+
+def build_overflow_room_pool(
+    mode: str,
+    allowed_rooms: List[str],
+    max_vms: int,
+    *,
+    preferred_room: str = "",
+) -> List[str]:
+    """Return ordered fill-first room candidates up to max_vms for automatic overflow bin-packing."""
+    pool: List[str] = []
+    seen = set()
+
+    def add_room(rid: str) -> None:
+        clean = str(rid or "").strip().lower()
+        if clean and _ROOM_ID_RE.match(clean) and clean not in seen:
+            seen.add(clean)
+            pool.append(clean)
+
+    if mode == "open" and preferred_room:
+        add_room(preferred_room)
+    for rid in allowed_rooms:
+        add_room(rid)
+
+    base = pool[0] if pool else DEFAULT_ROOM_ID
+    suffix = 2
+    while len(pool) < max(1, int(max_vms)):
+        cand = f"{base}-{suffix}"
+        if len(cand) > 24:
+            cand = f"{base[:20]}-{suffix}"
+        add_room(cand)
+        suffix += 1
+    return pool
+
+
+def _mark_rooms_full(room_table: Any, room_ids: List[str], now_sec: int) -> None:
+    if room_table is None or not room_ids:
+        return
+    full_until = int(now_sec) + FULL_ROOM_HINT_SECONDS
+    ttl = int(now_sec) + ROOM_RECORD_TTL_SECONDS
+    for rid in room_ids:
+        if not rid or rid == RUNTIME_CONFIG_ROOM_ID or rid.startswith(PROFILE_ROOM_PREFIX):
+            continue
+        try:
+            room_table.update_item(
+                Key={"roomId": rid},
+                UpdateExpression="SET fullUntil = :fu, updatedAt = :nowSec, expiresAt = if_not_exists(expiresAt, :ttl)",
+                ExpressionAttributeValues={
+                    ":fu": full_until,
+                    ":nowSec": int(now_sec),
+                    ":ttl": ttl,
+                },
+            )
+        except Exception as exc:
+            logger.warning("Failed marking fullUntil on room=%s: %s", rid, type(exc).__name__)
+
+
+def _select_bin_packed_room(
+    room_table: Any,
+    *,
+    preferred_room: str,
+    pool: List[str],
+    avoid_rooms: List[str],
+    now_sec: int,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Pick preferred_room if available, otherwise first non-full room in pool.
+
+    Returns (selected_room_id, overflowed_from_room_id). Returns (None, preferred_room)
+    when every room in the pool is currently marked full or avoided.
+    """
+    avoid_set = {str(r or "").strip().lower() for r in avoid_rooms if str(r or "").strip()}
+    ordered: List[str] = []
+    if preferred_room:
+        ordered.append(preferred_room)
+    for rid in pool:
+        if rid not in ordered:
+            ordered.append(rid)
+
+    for rid in ordered:
+        if rid in avoid_set:
+            continue
+        full_until = 0
+        if room_table is not None:
+            try:
+                rec = room_table.get_item(Key={"roomId": rid}).get("Item") or {}
+                full_until = _to_int(rec.get("fullUntil"), 0)
+            except Exception:
+                full_until = 0
+        if full_until > int(now_sec):
+            continue
+        overflowed_from = preferred_room if rid != preferred_room else None
+        return (rid, overflowed_from)
+
+    return (None, preferred_room or (ordered[0] if ordered else DEFAULT_ROOM_ID))
 
 
 def _load_runtime_config(room_table: Any) -> Dict[str, Any]:
@@ -1243,6 +1338,47 @@ def handle_event(
             allowed_rooms_override=runtime["allowed_override"],
         )
         max_vms = _max_active_microvms(mode, allowed_rooms, max_override=runtime["max_override"])
+        now_join_sec = int(now_fn())
+        raw_overflow = body.get("overflowFrom")
+        avoid_rooms: List[str] = []
+        if isinstance(raw_overflow, list):
+            for item in raw_overflow[:8]:
+                clean = str(item or "").strip().lower()
+                if clean and _ROOM_ID_RE.match(clean) and clean not in avoid_rooms:
+                    avoid_rooms.append(clean)
+        elif isinstance(raw_overflow, str):
+            clean = raw_overflow.strip().lower()
+            if clean and _ROOM_ID_RE.match(clean):
+                avoid_rooms.append(clean)
+
+        overflow_pool = build_overflow_room_pool(mode, allowed_rooms, max_vms, preferred_room=room_id)
+        if avoid_rooms:
+            valid_avoid = [r for r in avoid_rooms if r in overflow_pool]
+            _mark_rooms_full(room_table, valid_avoid, now_join_sec)
+
+        overflowed_from: Optional[str] = None
+        if len(overflow_pool) > 1 or avoid_rooms:
+            selected_room, overflowed_from = _select_bin_packed_room(
+                room_table,
+                preferred_room=room_id,
+                pool=overflow_pool,
+                avoid_rooms=avoid_rooms,
+                now_sec=now_join_sec,
+            )
+            if not selected_room:
+                return _json_response(
+                    429,
+                    {
+                        "error": (
+                            "Co-op room is currently full; playing solo."
+                            if len(overflow_pool) <= 1
+                            else "All Co-op rooms are currently full; playing solo."
+                        ),
+                        "allRoomsFull": True,
+                        "maxActiveMicrovms": max_vms,
+                    },
+                )
+            room_id = selected_room
         raw_sid = str(body.get("sessionId") or "").strip()
         session_id = raw_sid if _SESSION_ID_RE.match(raw_sid) else ""
         take_over = bool(body.get("takeOver"))
@@ -1336,8 +1472,10 @@ def handle_event(
             {
                 "roomId": room_id,
                 "roomCoerced": room_coerced,
+                **({"overflowedFrom": overflowed_from} if overflowed_from else {}),
                 "allowedRooms": allowed_rooms,
                 "roomSelectionMode": mode,
+                "maxActiveMicrovms": max_vms,
                 "microvmId": room["microvmId"],
                 "wsUrl": ws_url,
                 "protocols": protocols,

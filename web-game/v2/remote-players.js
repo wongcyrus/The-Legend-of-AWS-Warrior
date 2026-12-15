@@ -124,13 +124,30 @@ function cloneEquipmentMesh(template) {
 }
 
 export class RemotePlayerManager {
-  constructor(scene, { low = () => false, cpuSkinning = () => false, fbxLoaderFactory = null } = {}) {
+  constructor(
+    scene,
+    {
+      low = () => false,
+      cpuSkinning = () => false,
+      fbxLoaderFactory = null,
+      maxVisiblePeers = null,
+      cullDistance = 95,
+    } = {},
+  ) {
     this.scene = scene;
     this.players = new Map();
     this._heroCache = new Map();
     this._equipmentCache = new Map();
     this._pendingWaves = [];
     this._fbxLoaderFactory = fbxLoaderFactory;
+    this._low = typeof low === "function" ? low : () => Boolean(low);
+    this._maxVisiblePeers = Number.isFinite(Number(maxVisiblePeers)) && Number(maxVisiblePeers) > 0
+      ? Number(maxVisiblePeers)
+      : null;
+    this._cullDistance = Number.isFinite(Number(cullDistance)) && Number(cullDistance) > 0
+      ? Number(cullDistance)
+      : 95;
+    this.visiblePeerCount = 0;
     this.magicEffects = new MagicEffects(scene, { low, cpuSkinning, maxActive: 80 });
   }
 
@@ -328,7 +345,7 @@ export class RemotePlayerManager {
       entry[pendingKey] = "";
       const customMesh = profile.buildDefaultWeapon(THREE);
       customMesh.traverse?.(obj => {
-        obj.castShadow = true;
+        obj.castShadow = false;
         obj.receiveShadow = true;
       });
       entry.isCustomWeapon = true;
@@ -353,7 +370,7 @@ export class RemotePlayerManager {
         if (!targetBone) return;
         const mesh = cloneEquipmentMesh(template);
         mesh.traverse?.(obj => {
-          obj.castShadow = true;
+          obj.castShadow = false;
           obj.receiveShadow = true;
         });
         if (isShield) {
@@ -587,7 +604,7 @@ export class RemotePlayerManager {
 
         model.scale.setScalar(profile.scale);
         model.traverse(node => {
-          node.castShadow = true;
+          node.castShadow = false;
           node.receiveShadow = true;
           if (node.isBone) registerBone(node);
           if (node.isSkinnedMesh && node.skeleton?.bones) {
@@ -939,9 +956,19 @@ export class RemotePlayerManager {
     }
   }
 
-  update(dt) {
+  update(dt, viewerPos = null) {
     const safeDt = Math.max(0, Number(dt) || 0);
     const blend = 1 - Math.exp(-12 * safeDt);
+    const maxVisible = this._maxVisiblePeers ?? (this._low() ? 12 : 20);
+    const cullDistSq = this._cullDistance * this._cullDistance;
+    const nameplateDistSq = 75 * 75;
+    const hasViewer = viewerPos && Number.isFinite(Number(viewerPos.x)) && Number.isFinite(Number(viewerPos.z));
+    const vx = hasViewer ? Number(viewerPos.x) : 0;
+    const vz = hasViewer ? Number(viewerPos.z) : 0;
+
+    // 1. Update positions and compute visibility priority for all peers so
+    //    minimap dots and pop-in positions remain accurate even when culled.
+    const ranked = [];
     for (const entry of this.players.values()) {
       entry.x += (entry.targetX - entry.x) * blend;
       entry.z += (entry.targetZ - entry.z) * blend;
@@ -949,38 +976,65 @@ export class RemotePlayerManager {
       if (entry.attackRemaining > 0) {
         entry.attackRemaining = Math.max(0, entry.attackRemaining - safeDt);
       }
+      const dx = hasViewer ? entry.x - vx : 0;
+      const dz = hasViewer ? entry.z - vz : 0;
+      const distSq = hasViewer ? (dx * dx + dz * dz) : 0;
+      // Slightly prioritize actively attacking peers within range
+      const score = entry.attackRemaining > 0 ? distSq * 0.5 : distSq;
+      ranked.push({ entry, distSq, score });
+    }
+
+    if (ranked.length > maxVisible) {
+      ranked.sort((a, b) => a.score - b.score);
+    }
+
+    let visibleCount = 0;
+    for (let idx = 0; idx < ranked.length; idx += 1) {
+      const { entry, distSq } = ranked[idx];
+      const withinBudget = idx < maxVisible;
+      const withinRange = !hasViewer || distSq <= cullDistSq;
+      const isVisible = withinBudget && withinRange;
+      entry._culled = !isVisible;
+      if (isVisible) visibleCount += 1;
 
       if (entry.model) {
-        entry.model.position.x = entry.x;
-        entry.model.position.z = entry.z;
-        entry.model.rotation.y = entry.yaw;
+        entry.model.visible = isVisible;
+        if (isVisible) {
+          entry.model.position.x = entry.x;
+          entry.model.position.z = entry.z;
+          entry.model.rotation.y = entry.yaw;
 
-        const desired = entry.attackRemaining > 0 ? "attack" : (entry.targetState || "idle");
-        const animKey = entry.animations[desired] ? desired :
-          desired === "run" && entry.animations.walk ? "walk" : "idle";
-        const nextAction = entry.animations[animKey];
-        if (nextAction && nextAction !== entry.activeAction) {
-          nextAction.reset();
-          if (animKey === "death" || animKey === "attack") {
-            nextAction.setLoop(THREE.LoopOnce, 1);
-            nextAction.clampWhenFinished = true;
-          } else {
-            nextAction.setLoop(THREE.LoopRepeat, Infinity);
-            nextAction.clampWhenFinished = false;
+          const desired = entry.attackRemaining > 0 ? "attack" : (entry.targetState || "idle");
+          const animKey = entry.animations[desired] ? desired :
+            desired === "run" && entry.animations.walk ? "walk" : "idle";
+          const nextAction = entry.animations[animKey];
+          if (nextAction && nextAction !== entry.activeAction) {
+            nextAction.reset();
+            if (animKey === "death" || animKey === "attack") {
+              nextAction.setLoop(THREE.LoopOnce, 1);
+              nextAction.clampWhenFinished = true;
+            } else {
+              nextAction.setLoop(THREE.LoopRepeat, Infinity);
+              nextAction.clampWhenFinished = false;
+            }
+            nextAction.play();
+            entry.activeAction?.crossFadeTo?.(nextAction, 0.16, true);
+            entry.activeAction = nextAction;
+            entry.activeState = animKey;
           }
-          nextAction.play();
-          entry.activeAction?.crossFadeTo?.(nextAction, 0.16, true);
-          entry.activeAction = nextAction;
-          entry.activeState = animKey;
+          entry.mixer?.update?.(safeDt);
+          const profile = getHeroProfile(entry.heroId);
+          this._applySlashMotion(entry, profile);
+          this._applyShieldGuard(entry, profile);
         }
-        entry.mixer?.update?.(safeDt);
-        const profile = getHeroProfile(entry.heroId);
-        this._applySlashMotion(entry, profile);
-        this._applyShieldGuard(entry, profile);
       }
 
       if (entry.nameplate) {
-        entry.nameplate.position.set(entry.x, 7.6, entry.z);
+        const showNameplate = isVisible && (!hasViewer || distSq <= nameplateDistSq);
+        entry.nameplate.visible = showNameplate;
+        if (showNameplate) {
+          entry.nameplate.position.set(entry.x, 7.6, entry.z);
+        }
       }
       if (entry.emoteSprite) {
         entry.emoteRemaining -= safeDt;
@@ -990,11 +1044,15 @@ export class RemotePlayerManager {
           entry.emoteSprite.material?.dispose?.();
           entry.emoteSprite = null;
         } else {
-          entry.emoteSprite.position.set(entry.x, 9.8, entry.z);
-          entry.emoteSprite.material.opacity = Math.min(1, entry.emoteRemaining);
+          entry.emoteSprite.visible = isVisible;
+          if (isVisible) {
+            entry.emoteSprite.position.set(entry.x, 9.8, entry.z);
+            entry.emoteSprite.material.opacity = Math.min(1, entry.emoteRemaining);
+          }
         }
       }
     }
+    this.visiblePeerCount = visibleCount;
 
     for (let i = this._pendingWaves.length - 1; i >= 0; i -= 1) {
       const seq = this._pendingWaves[i];

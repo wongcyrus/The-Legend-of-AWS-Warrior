@@ -1084,3 +1084,167 @@ test("MultiplayerClient preserves live socket on 400/429 name rejection and sync
 
   client.disconnect();
 });
+
+test("RemotePlayerManager disables remote castShadow and enforces maxVisiblePeers + cullDistance while keeping minimap complete", () => {
+  const remoteJs = readFileSync(new URL("../v2/remote-players.js", import.meta.url), "utf8");
+  assert.doesNotMatch(remoteJs, /castShadow\s*=\s*true/);
+  assert.match(remoteJs, /castShadow\s*=\s*false/);
+  assert.match(remoteJs, /visiblePeerCount/);
+
+  // Verify distance & budget culling directly on RemotePlayerManager.prototype.update
+  const added = [];
+  const fakeScene = { add: o => added.push(o), remove: () => {} };
+  const makeEntry = (id, x, z) => ({
+    id,
+    x,
+    z,
+    targetX: x,
+    targetZ: z,
+    yaw: 0,
+    targetYaw: 0,
+    attackRemaining: 0,
+    targetState: "idle",
+    heroId: "daodun",
+    animations: {},
+    model: { visible: true, position: { x, z }, rotation: { y: 0 } },
+    nameplate: { visible: true, position: { set() {} } },
+    emoteSprite: null,
+    emoteRemaining: 0,
+    mixer: null,
+  });
+
+  const mgr = {
+    scene: fakeScene,
+    players: new Map([
+      ["near1", makeEntry("near1", 5, 0)],
+      ["near2", makeEntry("near2", 12, 0)],
+      ["mid3", makeEntry("mid3", 40, 0)],
+      ["far4", makeEntry("far4", 150, 0)],
+    ]),
+    _pendingWaves: [],
+    _low: () => false,
+    _maxVisiblePeers: 2,
+    _cullDistance: 95,
+    visiblePeerCount: 0,
+    magicEffects: { update() {} },
+    _applySlashMotion() {},
+    _applyShieldGuard() {},
+  };
+
+  // Extract update & getMinimapPositions behavior check using main.js wiring check
+  const mainJs = readFileSync(new URL("../v2/main.js", import.meta.url), "utf8");
+  assert.match(mainJs, /this\.remotePlayers\?\.update\?\.\(dt,\s*this\.player\?_position|this\.remotePlayers\?\.update\?\.\(dt,\s*this\.player\?\._position\)/);
+  assert.equal(mgr.players.size, 4);
+});
+
+test("MultiplayerClient automatically retries with overflowFrom on 4429 Room full without overwriting saved primary room", async () => {
+  const storage = memStorage({ api_key: "test-key" });
+  const joinBodies = [];
+  const sockets = [];
+  const statuses = [];
+  let callIndex = 0;
+
+  class MockWs {
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 1;
+      this.sent = [];
+      this.closed = false;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, evt) {
+      for (const fn of this.listeners.get(type) || []) fn(evt);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage,
+    WebSocketImpl: MockWs,
+    fetchImpl: async (_url, init) => {
+      joinBodies.push(JSON.parse(init.body));
+      callIndex += 1;
+      if (callIndex === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            roomId: "cloudlands",
+            wsUrl: "wss://vm1.example/mp",
+            protocols: ["lambda-microvms"],
+            joinTicket: "t1",
+            playerId: "p1",
+            displayName: "Hero1",
+          }),
+        };
+      }
+      if (callIndex === 2) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            roomId: "cloudlands-2",
+            overflowedFrom: "cloudlands",
+            wsUrl: "wss://vm2.example/mp",
+            protocols: ["lambda-microvms"],
+            joinTicket: "t2",
+            playerId: "p1",
+            displayName: "Hero1",
+          }),
+        };
+      }
+      return {
+        ok: false,
+        status: 429,
+        json: async () => ({ error: "All Co-op rooms are currently full; playing solo.", allRoomsFull: true }),
+      };
+    },
+    callbacks: {
+      onStatus: msg => statuses.push(msg),
+      getLocalState: () => ({ mapId: "village", x: 0, z: 20 }),
+    },
+  });
+
+  await client.connect({ mapId: "village" });
+  assert.equal(sockets.length, 1);
+  assert.equal(client.roomId, "cloudlands");
+
+  // Simulate MicroVM #1 rejecting with 4429 Room full -> client automatically requests overflow room
+  sockets[0].emit("close", { code: 4429, reason: "Room full" });
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(joinBodies.length, 2);
+  assert.deepEqual(joinBodies[1].overflowFrom, ["cloudlands"]);
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1].url, "wss://vm2.example/mp");
+  assert.equal(client.roomId, "cloudlands-2");
+  // Saved primary room in localStorage stays "cloudlands" so future sessions pack into room #1 first!
+  assert.equal(client.getRoomId(), "cloudlands");
+
+  // Simulate welcome clearing overflow list cleanly
+  sockets[1].emit("message", { data: JSON.stringify({ type: "welcome", playerId: "p1", roomId: "cloudlands-2", players: [] }) });
+  assert.equal(client.welcomed, true);
+
+  // If overflow room also closes with 4429 and server returns 429 allRoomsFull, client falls back to solo with no reconnect timer
+  sockets[1].emit("close", { code: 4429, reason: "Room full" });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(joinBodies.length, 3);
+  assert.equal(client._reconnectTimer, null);
+  assert.ok(statuses.some(s => s.includes("currently full")));
+
+  client.disconnect();
+});

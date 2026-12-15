@@ -452,3 +452,57 @@ test("CoopWorldSim and MultiplayerServer separate overlapping player spawns on j
     await srv.close();
   }
 });
+
+test("MultiplayerServer enforces snapshot backpressure guard and adaptive crowded-map throttling", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    devSecret: "bp-secret",
+    devRoomId: "cloudlands",
+    tickMs: 80,
+    maxSnapshotBufferedBytes: 1024,
+    crowdedMapPlayers: 1,
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const ticket1 = signJoinTicket({ playerId: "bp-1", displayName: "One", roomId: "cloudlands", exp }, "bp-secret");
+  const ticket2 = signJoinTicket({ playerId: "bp-2", displayName: "Two", roomId: "cloudlands", exp }, "bp-secret");
+
+  try {
+    const ws1 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w1P = nextMessage(ws1, m => m.type === "welcome");
+    ws1.send(JSON.stringify({ type: "hello", joinTicket: ticket1, mapId: "village" }));
+    await w1P;
+
+    const ws2 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w2P = nextMessage(ws2, m => m.type === "welcome");
+    ws2.send(JSON.stringify({ type: "hello", joinTicket: ticket2, mapId: "village" }));
+    await w2P;
+
+    // 1. Adaptive crowded-map throttling (2 players > crowdedMapPlayers=1, tickMs=80 -> ~160ms snapshot interval)
+    const s1 = await nextMessage(ws1, m => m.type === "snapshot");
+    const s2 = await nextMessage(ws1, m => m.type === "snapshot");
+    assert.ok(s2.ts - s1.ts >= 130, `expected throttled interval >= 130ms, got ${s2.ts - s1.ts}ms`);
+
+    // 2. Backpressure guard skips volatile snapshots when bufferedAmount > threshold,
+    //    while non-volatile pong still succeeds immediately.
+    const serverSockets = [...srv.wss.clients];
+    assert.ok(serverSockets.length >= 2);
+    const backedUp = serverSockets[0];
+    Object.defineProperty(backedUp, "bufferedAmount", { get: () => 256 * 1024, configurable: true });
+    const beforeSkipped = srv.getState().skippedSnapshots;
+    await new Promise(r => setTimeout(r, 220));
+    assert.ok(srv.getState().skippedSnapshots > beforeSkipped, "expected skippedSnapshots to increment under backpressure");
+
+    const pongP = nextMessage(ws1, m => m.type === "pong");
+    ws1.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+    const pong = await pongP;
+    assert.equal(pong.type, "pong");
+
+    ws1.close();
+    ws2.close();
+  } finally {
+    await srv.close();
+  }
+});
