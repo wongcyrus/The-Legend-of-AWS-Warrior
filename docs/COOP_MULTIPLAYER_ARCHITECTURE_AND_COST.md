@@ -140,22 +140,34 @@ All rates below reflect **US East (N. Virginia / `us-east-1`)** pricing with ARM
 | **Default (`1024 MiB`)** | `0.5 vCPU + 1.0 GB RAM` | **`$0.06305 / hr`** | **`$1.01 / mo`** | **`$10.09 / mo`** | **`$45.40 / mo`** | `$0.2522 / hr` (`$181.58 / mo`) |
 | **Economy (`512 MiB`)** | `0.25 vCPU + 0.5 GB RAM` | **`$0.03153 / hr`** | **`$0.50 / mo`** | **`$5.04 / mo`** | **`$22.70 / mo`** | `$0.1261 / hr` (`$90.79 / mo`) |
 
-> **Why single-room Node.js stays near baseline:** `CoopWorldSim` is a single-threaded event loop processing JSON coordinates for at most `50` players in one map (`~100-150 MB` RSS in Node 22 Alpine). It cannot saturate 2 vCPUs or exceed 1 GB RAM, so real compute billing tracks the baseline rate closely. Each active session is also capped at `4 hours` (`MP_MAX_DURATION_SECONDS=14400` = **`$0.252`** @ `1024 MiB` / **`$0.126`** @ `512 MiB`).
+> **Why single-room Node.js stays near baseline (even at 100–150 students):** `CoopWorldSim` is a single-threaded event loop processing JSON coordinates for up to **`150` players** in one room (`MAX_PLAYERS_PER_ROOM = 150`, live-benchmarked at `105.4 MiB` RSS and `10.0%` of 1 CPU core at 150 crowded bots). Real compute billing tracks the baseline rate closely, and each active session is capped at `4 hours` (`MP_MAX_DURATION_SECONDS=14400` = **`$0.252`** @ `1024 MiB` / **`$0.126`** @ `512 MiB`).
 
-### 4.3 Measured Wire Bandwidth & Data Transfer (`10 Hz` Tick)
+### 4.2.1 Official AWS Lambda MicroVMs `HTTP_INGRESS` Bandwidth & Connection Quotas
 
-Measured directly against `CoopWorldSim.getMapSnapshot()` and `MultiplayerClient.sendState()` payloads:
-- **Client -> Server (`sendState`):** `176 B` per moving frame (suppressed automatically when stationary after sending state), max `1.76 KB/s` (~`6.34 MB/hr` per active player). **Inbound AWS data transfer is `$0.00`.**
-- **Server -> Client (`snapshot` every `100ms` = `10 Hz`):** Broadcasts **only players and monsters on that player's current map** (`village` = `25` monsters / `4,151 B`; `mountains` = `15` monsters / `2,508 B`; plus `~194 B` per player on the same map):
+Per AWS Lambda MicroVMs documentation, `HTTP_INGRESS` enforces **`2 MB/s` sustained** (`10 MB` burst) **per peak vCPU** (inbound + outbound combined) and **`150 + 50/additional peak vCPU`** concurrent connections (up to **`600`** max):
 
-| Map Crowd Scenario (on Village, 25 monsters) | Bytes / Snapshot / Player | Aggregate Outbound @ 10 Hz | Egress / Hour (All Players) | Egress Cost If Above 100 GB/mo (`$0.09/GB`) |
+| `mpMinMemoryMiB` (Baseline) | Peak Memory / vCPU (`4x`) | `HTTP_INGRESS` Sustained Cap | Burst | Max Concurrent Connections | Option B Capacity (`v18.0` Compact + Spatial AOI) |
+|---|---|---|---|---|---|
+| **`512 MiB`** (`0.25 vCPU`) | `2 GB` / `1 vCPU` | **`2 MB/s`** | `10 MB` | **`150`** | Up to **~90** crowded / **~110** split |
+| **`1024 MiB`** (`0.5 vCPU`, default) | `4 GB` / `2 vCPU` | **`4 MB/s`** | `20 MB` | **`200`** | **`100`–`150`** crowded in **1 room** (`2.07 MB/s` live-verified @ `100`!) |
+| **`2048 MiB`** (`1 vCPU`) | `8 GB` / `4 vCPU` | **`8 MB/s`** | `40 MB` | **`300`** | Up to **`250+`** (raise `MP_MAX_PLAYERS_PER_ROOM`) |
+| **`4096 MiB`** (`2 vCPU`) | `16 GB` / `8 vCPU` | **`16 MB/s`** | `80 MB` | **`500`** | Up to **`450+`** |
+| **`8192 MiB`** (`4 vCPU`) | `32 GB` / `16 vCPU` | **`32 MB/s`** | `160 MB` | **`600`** *(hard ceiling)* | Up to **`550+`** |
+
+### 4.3 Measured Wire Bandwidth & Data Transfer (Option B: Compact Snapshots + Nearest-25 Spatial AOI)
+
+Measured directly against live `AwsWarriorDev` (`v18.0`, `1024 MiB`) and isolated local server runs:
+- **Client -> Server (`sendState`):** `176 B` per moving frame (suppressed automatically when stationary), max `1.76 KB/s` (~`6.34 MB/hr` per active player). **Inbound AWS data transfer is `$0.00`.**
+- **Server -> Client (`snapshot`):** Small maps (`<= 15` players) send full `10 Hz` snapshots; maps `> 15` send compact player/monster payloads; maps `> 20` adapt to `5 Hz` snapshots (keeping `10 Hz` physics); maps `> 25` apply **per-client nearest-`25` Spatial AOI** plus `1 Hz` minimap dots and `ws.bufferedAmount > 64 KiB` backpressure skipping:
+
+| Map Crowd Scenario (Option B `v18.0`) | Bytes / Snapshot / Player | Aggregate Outbound | Egress / Hour (All Players) | Live AWS Ping RTT (`p50` / `p99`) |
 |---|---|---|---|---|
-| **5 students on same map** (realistic split across 4 maps) | `5,196 B` | `259.8 KB/s` | **`0.94 GB / hr`** | `$0.084 / hr` (or **`$0`** inside 100 GB/mo free tier) |
-| **20 students on same map** | `8,103 B` | `1.62 MB/s` | **`5.83 GB / hr`** | `$0.525 / hr` (100 GB free tier covers `~17 hrs`) |
-| **50 students ALL crowded on Village simultaneously** | `13,922 B` | `6.96 MB/s` | **`25.06 GB / hr`** | **`$2.255 / hr`** once past 100 GB/mo free tier |
-| **50 students evenly split across 4 regions (~12–13/map)** | `~5,700–6,700 B` | `~3.0 MB/s` | **`~10.9 GB / hr`** | **`~$0.98 / hr`** once past 100 GB/mo free tier |
+| **5 students on same map** (`10 Hz`, full) | `5,196 B` | `0.26 MB/s` | **`0.94 GB / hr`** | `~210 ms` / `~225 ms` |
+| **100 students evenly split across 4 maps** (`5 Hz`, AOI `25`) | `3,344 B` | **`1.70 MB/s`** *(43% of `4 MB/s` cap)* | **`5.99 GB / hr`** | **`223.2 ms` / `233.5 ms`** |
+| **100 students ALL crowded on Village** (`5 Hz`, AOI `25`) | `4,235 B` | **`2.07 MB/s`** *(52% of `4 MB/s` cap)* | **`7.28 GB / hr`** | **`211.9 ms` / `231.9 ms`** |
+| **150 students evenly split across 4 maps** (`5 Hz`, AOI `25`, Level 1) | `3,515 B` | **`2.74 MB/s`** *(68% of `4 MB/s` cap)* | **`9.62 GB / hr`** | Local `1.7 ms` / `6.8 ms` |
 
-> **Key FinOps Insight from Measurements:** At **50 concurrent students crowded onto one map (`25.06 GB/hr`)**, standard AWS Internet egress (`$2.26/hr` beyond the 100 GB/month free tier) is **35x larger than MicroVM compute (`$0.063/hr`)**! For normal classes (<=20 students/map, 2–4 hrs/week), total monthly egress stays comfortably inside the **100 GB/mo AWS Free Tier (`$0`)**.
+> **Key FinOps & Capacity Insight:** Compared to naive $O(N^2)$ `10 Hz` broadcasts (`25.06 GB/hr` at 50 crowded players, throttling at AWS's `4.0 MB/s` cap with `14,325 ms` p99 RTT), Option B cuts bandwidth per player by **~85% at scale**—running **100 crowded students on Village for just `7.28 GB/hr` (`2.07 MB/s`, `231.9 ms` p99 RTT)**, fitting **13+ hours/month of 100-player classes inside AWS's `100 GB/mo` free tier (`$0` egress)**!
 
 ### 4.4 Full Classroom & Worst-Case Monthly Budget Table (`1024 MiB` vs. `512 MiB`)
 
@@ -217,19 +229,23 @@ npx cdk deploy -c voice=true -c multiplayer=true \
   -c mpNameMaxChangesPerDay=5
 ```
 
-### Egress Optimization Options (When Consistently Hosting 30–50 Students on One Map)
-1. **Adjust `TICK_INTERVAL_MS` (`server.mjs`):** Changing `100ms` (`10 Hz`) to `150ms` (`6.7 Hz`) or `200ms` (`5 Hz`) cuts egress by **33%–50%** with smooth client interpolation still active (`remote-players.js`).
-2. **Encourage regional spread or room splitting:** Splitting 50 students into 2 curated rooms (`section-a,section-b`) cuts per-player snapshot size roughly in half (`O((N/2)²)` total egress), saving ~50% of outbound transfer for just `$0.063/hr` (`$0.032/hr` @ `512 MiB`) of extra VM time.
-3. **Omit unchanged monster arrays / enable WebSocket `perMessageDeflate`:** Only broadcast `monsters` on change or compress repetitive JSON fields cleanly when optimizing further for large MOOCs.
+### Fill-First Bin-Packing Overflow & Scaling Beyond 150 Students
+1. **Default Single-Room Packing (`1` VM up to `150` students):** With `mpAllowedRooms=cloudlands` and `mpMaxActiveMicrovms=2` (or higher), all students pack into `cloudlands` first (`1` VM only, `$0` for idle overflow capacity). Only if `cloudlands` reaches `150/150` (`4429 Room full`) does `MultiplayerControlFunction` mark `cloudlands` with a `45s` `fullUntil` hint and automatically open `cloudlands-2`—without overwriting the student's primary `localStorage` room preference, so subsequent sessions pack back into `cloudlands` first while `cloudlands-2` suspends to `$0` when empty.
+2. **Client WebGL Draw-Call & Memory Budget (`remote-players.js`):** Remote peers disable `castShadow`, cap rendered models to the nearest `20` (`12` on Low quality) within `95` units, lazily instantiate FBX/GLB models/nameplates only when visible, and dispose distant peer meshes beyond `26` loaded models—keeping WebGL draw calls at `2,525` and geometries flat at `541` even at **150 players in Cloudlands Village**.
+3. **MicroVM Image Rollout Note:** After deploying a new `MultiplayerMicrovmImage` version, terminate any existing `SUSPENDED` room MicroVM (by its `MultiplayerRoomTable` ID) so the next join boots the new image version instead of resuming the older snapshot.
 
 ---
 
-## 6. Verification Suite
+## 6. Verification & 3-Level Load-Test Suite
 
 - **Offline Unit Suites:**
-  - `cd src/MultiplayerServer && npm test` (join tickets, multi-contributor boss combat, AFK `4408` timeout)
-  - `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py` (room lock/picker, `429` capacity cap, active hours, `mp_sweep`, runtime `__config__` kill-switch & `manage_multiplayer.py` CLI)
-  - `cd web-game && node --test tests/*.test.mjs` (`?solo=1` override, 3-error `MultiplayerFaultGuard`, admin pause UI, hidden-tab pause, room picker)
-  - `cd cdk && npm run check && npm test` (`mpMinMemoryMiB`, governance env vars, EventBridge rule synthesis)
-- **Layer 1 Offline 2-Browser Headless Chrome E2E:** `node web-game/tests/multiplayer-browser-integration.mjs`
-- **Layer 2 Live AWS Lambda MicroVMs E2E:** `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v`
+  - `cd src/MultiplayerServer && npm test` (**10 passed**: join tickets, multi-contributor boss combat, AFK `4408`, backpressure guard, adaptive crowding, compact snapshots, `player_meta`, and nearest-$K$ Spatial AOI)
+  - `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py --ignore=tests/test_live_multiplayer_integration.py` (**87 passed**: room lock/picker, `429` capacity cap, fill-first bin-packing overflow + `fullUntil` recovery, active hours, `mp_sweep`, runtime `__config__` kill-switch & `manage_multiplayer.py` CLI)
+  - `cd web-game && node --test tests/*.test.mjs` (**369 passed**: `?solo=1` override, 3-error `MultiplayerFaultGuard`, admin pause UI, hidden-tab pause, `4429` automatic overflow retry, Option B AOI hydration, remote shadow/culling checks)
+  - `cd cdk && npm run check && npm test` (**14 passed**: `mpMinMemoryMiB`, governance env vars, EventBridge rule synthesis, `TeacherAdminApi`)
+- **2-Browser Headless Chrome E2E:** `node web-game/tests/multiplayer-browser-integration.mjs` (**11 / 11 scenarios passed**)
+- **3-Level Load-Test Suite:**
+  - **Level 1 (Local Isolated Server, 150 Bots + 151st -> `4429`):** `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150 --duration=15 --hz=10`
+  - **Level 2 (Live AWS `AwsWarriorDev` 100-Bot Thundering Herd + Direct TLS `wss://`):** `uv run --with boto3 python3 src/StatefulGrader/scripts/load_test_multiplayer.py --stack AwsWarriorDev --bots 100 --duration 20 --hz 10`
+  - **Level 3 (Hybrid Real Chrome Three.js FPS / Draw Calls, 0 to 150 Players):** `node src/MultiplayerServer/load-test.mjs --mode=hybrid --duration=15`
+- **Live AWS E2E:** `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v`

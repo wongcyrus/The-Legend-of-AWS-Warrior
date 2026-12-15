@@ -1248,3 +1248,66 @@ test("MultiplayerClient automatically retries with overflowFrom on 4429 Room ful
 
   client.disconnect();
 });
+
+test("MultiplayerClient rehydrates compact AOI snapshots, player_meta updates, mapPlayerCount, and minimap dots", () => {
+  const snapshots = [];
+  const joins = [];
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage: memStorage({ api_key: "k1" }),
+    callbacks: {
+      onSnapshot: s => snapshots.push(s),
+      onPlayerJoin: p => joins.push(p),
+    },
+  });
+
+  client._handleServerMessage({
+    type: "welcome",
+    playerId: "p0",
+    displayName: "Me",
+    roomId: "cloudlands",
+    mapPlayerCount: 100,
+    roomPlayerCount: 100,
+    players: [
+      { id: "p0", name: "Me", hero: "daodun", weapon: "Sword", shield: "Shield_Round", finish: "plain", x: 0, z: 20, yaw: 0, hp: 100, maxHp: 100 },
+      { id: "p1", name: "Shiba1", hero: "shiba", weapon: "Axe", shield: "Shield_Heater", finish: "gold", x: 5, z: 20, yaw: 1, hp: 100, maxHp: 100 },
+    ],
+    minimap: [[80, 40], [-70, 35]],
+  });
+
+  assert.equal(client.mapPlayerCount, 100);
+  assert.equal(client.getMinimapPeers().length, 2);
+
+  // Compact snapshot omits name/hero/weapon/shield/finish -> client rehydrates from _playerMeta cache
+  client._handleServerMessage({
+    type: "snapshot",
+    mapId: "village",
+    compact: true,
+    aoi: true,
+    mapPlayerCount: 100,
+    roomPlayerCount: 100,
+    players: [
+      { id: "p0", x: 1, z: 20, yaw: 0, state: "run", hp: 100 },
+      { id: "p1", x: 6, z: 21, yaw: 1.2, state: "attack", hp: 95 },
+    ],
+    monsters: [],
+  });
+
+  const lastSnap = snapshots.at(-1);
+  const p1 = lastSnap.players.find(p => p.id === "p1");
+  assert.equal(p1.name, "Shiba1");
+  assert.equal(p1.hero, "shiba");
+  assert.equal(p1.weapon, "Axe");
+  assert.equal(p1.shield, "Shield_Heater");
+  assert.equal(p1.finish, "gold");
+  assert.equal(p1.x, 6);
+
+  // player_meta updates cached equipment live
+  client._handleServerMessage({
+    type: "player_meta",
+    player: { id: "p1", name: "Shiba1", hero: "fox", weapon: "Claymore", shield: "None", finish: "crystal", x: 6, z: 21, yaw: 1.2, hp: 95, maxHp: 120 },
+  });
+  assert.equal(joins.at(-1).weapon, "Claymore");
+  assert.equal(client.onlinePlayers.get("p1").hero, "fox");
+});

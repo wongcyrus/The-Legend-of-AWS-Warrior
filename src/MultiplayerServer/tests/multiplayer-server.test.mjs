@@ -506,3 +506,81 @@ test("MultiplayerServer enforces snapshot backpressure guard and adaptive crowde
     await srv.close();
   }
 });
+
+test("MultiplayerServer Option B: compact snapshots, player_meta, and nearest-K spatial AOI with minimap", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    devSecret: "aoi-secret",
+    devRoomId: "cloudlands",
+    tickMs: 50,
+    maxPlayers: 150,
+    compactMapPlayers: 2,
+    aoiMaxPlayers: 3,
+    crowdedMapPlayers: 100,
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const makeTicket = (id, name) => signJoinTicket({ playerId: id, displayName: name, roomId: "cloudlands", exp }, "aoi-secret");
+
+  const sockets = [];
+  try {
+    // Spawn 5 players at x = 0, 10, 20, 80, 120 (z = 20)
+    const coords = [
+      ["p0", "Zero", 0, 20],
+      ["p1", "Near1", 10, 20],
+      ["p2", "Near2", 20, 20],
+      ["p3", "Far3", 80, 20],
+      ["p4", "Far4", 120, 20],
+    ];
+    for (const [id, name, x, z] of coords) {
+      const ws = await connectWs(wsEndpoint, ["lambda-microvms"]);
+      sockets.push(ws);
+      const wP = nextMessage(ws, m => m.type === "welcome");
+      ws.send(JSON.stringify({ type: "hello", joinTicket: makeTicket(id, name), mapId: "village", x, z }));
+      await wP;
+    }
+
+    // Wait for an AOI snapshot on p0: must contain only 3 players (p0 + nearest 2: p1, p2)
+    // and report mapPlayerCount === 5 + roomPlayerCount === 5.
+    const aoiSnap = await nextMessage(
+      sockets[0],
+      m => m.type === "snapshot" && m.aoi === true && m.mapPlayerCount === 5,
+    );
+    assert.equal(aoiSnap.compact, true);
+    assert.equal(aoiSnap.players.length, 3);
+    assert.equal(aoiSnap.roomPlayerCount, 5);
+    const ids = aoiSnap.players.map(p => p.id).sort();
+    assert.deepEqual(ids, ["p0", "p1", "p2"]);
+
+    // Subsequent snapshot for already-known peers omits static fields (compact format)
+    const compactSnap = await nextMessage(
+      sockets[0],
+      m => m.type === "snapshot" && m.aoi === true && m.players.every(p => p.name === undefined),
+    );
+    assert.equal(compactSnap.players.length, 3);
+    assert.equal(compactSnap.monsters[0].kind, undefined); // compact monster omits static kind
+
+    // Gear change on p1 automatically re-hydrates p1's updated weapon in AOI snapshot without N^2 meta fan-out
+    sockets[1].send(JSON.stringify({ type: "state", mapId: "village", weapon: "Claymore", x: 10, z: 20 }));
+    const metaSnap = await nextMessage(
+      sockets[0],
+      m => m.type === "snapshot" && m.players.some(p => p.id === "p1" && p.weapon === "Claymore"),
+    );
+    assert.ok(metaSnap);
+
+    // Moving Far3 (p3) right next to p0 causes p3 to enter p0's AOI with full metadata hydrated!
+    sockets[3].send(JSON.stringify({ type: "state", mapId: "village", x: 2, z: 20, hero: "fox" }));
+    const enterSnap = await nextMessage(
+      sockets[0],
+      m => m.type === "snapshot" && m.players.some(p => p.id === "p3" && p.name === "Far3" && p.hero === "fox"),
+    );
+    assert.ok(enterSnap);
+  } finally {
+    for (const ws of sockets) {
+      try { ws.close(); } catch {}
+    }
+    await srv.close();
+  }
+});

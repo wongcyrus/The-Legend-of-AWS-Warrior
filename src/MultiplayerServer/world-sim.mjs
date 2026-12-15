@@ -28,7 +28,14 @@ export const ALLOWED_FINISHES = new Set([
 ]);
 export const ALLOWED_STATES = new Set(["idle", "walk", "run", "attack", "death", "block", "dodge"]);
 export const ALLOWED_EMOTES = new Set(["wave", "gg", "help", "boss", "cheer"]);
-export const MAX_PLAYERS_PER_ROOM = 50;
+export const MAX_PLAYERS_PER_ROOM = Math.max(
+  50,
+  Number(process.env.MP_MAX_PLAYERS_PER_ROOM || 150),
+);
+export const DEFAULT_AOI_MAX_PLAYERS = Math.max(
+  10,
+  Number(process.env.MP_AOI_MAX_PLAYERS || 25),
+);
 export const PLAYER_SPAWN_MIN_SPACING = 4.5;
 export const CONTRIBUTOR_WINDOW_MS = 30_000;
 export const ULTIMATE_COOLDOWN_MS = 50_000;
@@ -41,6 +48,9 @@ const PLAYER_SPAWN_RINGS = Object.freeze([
   { r: 13.5, slots: 16 },
   { r: 17.5, slots: 20 },
   { r: 22.0, slots: 24 },
+  { r: 26.5, slots: 28 },
+  { r: 31.0, slots: 32 },
+  { r: 36.0, slots: 36 },
 ]);
 
 function hashString(text) {
@@ -73,8 +83,9 @@ function normalizeGearName(value, fallback) {
 }
 
 export class CoopWorldSim {
-  constructor({ random = Math.random } = {}) {
+  constructor({ random = Math.random, maxPlayers = MAX_PLAYERS_PER_ROOM } = {}) {
     this.random = random;
+    this.maxPlayers = Math.max(1, Number(maxPlayers) || MAX_PLAYERS_PER_ROOM);
     this.players = new Map();
     this.maps = new Map();
     const scenery = createScenery(71829);
@@ -240,7 +251,7 @@ export class CoopWorldSim {
   }
 
   addPlayer({ playerId, displayName, mapId = "village", position = null, nowMs = Date.now() }) {
-    if (!this.players.has(playerId) && this.players.size >= MAX_PLAYERS_PER_ROOM) {
+    if (!this.players.has(playerId) && this.players.size >= this.maxPlayers) {
       return { ok: false, reason: "ROOM_FULL" };
     }
     const normalizedMap = MAP_IDS.includes(mapId) ? mapId : "village";
@@ -259,6 +270,7 @@ export class CoopWorldSim {
       yaw: Math.PI,
       hp: 100,
       maxHp: 100,
+      metaVersion: 1,
       lastHitByMonster: new Map(),
       lastUltimateStartMs: 0,
       joinedAtMs: nowMs,
@@ -287,6 +299,11 @@ export class CoopWorldSim {
     if (Number.isFinite(Number(msg.yaw))) {
       player.yaw = ((Number(msg.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     }
+    const prevHero = player.hero;
+    const prevWeapon = player.weapon;
+    const prevShield = player.shield;
+    const prevFinish = player.finish;
+    const prevMaxHp = player.maxHp;
     if (typeof msg.hero === "string" && ALLOWED_HEROES.has(msg.hero)) player.hero = msg.hero;
     if (msg.weapon !== undefined) player.weapon = normalizeGearName(msg.weapon, player.weapon);
     if (msg.shield !== undefined) player.shield = normalizeGearName(msg.shield, player.shield);
@@ -299,6 +316,15 @@ export class CoopWorldSim {
     const hp = Number(msg.hp);
     if (Number.isFinite(hp) && hp >= 0) {
       player.hp = Math.min(player.maxHp, Math.round(hp));
+    }
+    if (
+      player.hero !== prevHero ||
+      player.weapon !== prevWeapon ||
+      player.shield !== prevShield ||
+      player.finish !== prevFinish ||
+      player.maxHp !== prevMaxHp
+    ) {
+      player.metaVersion = (player.metaVersion || 1) + 1;
     }
     player.updatedAtMs = nowMs;
     return player;
@@ -317,12 +343,16 @@ export class CoopWorldSim {
     return { prevMap, nextMap: mapId, player: this.serializePlayer(player), spawnAdjusted: resolved.adjusted };
   }
 
-  getPlayersOnMap(mapId) {
+  getPlayersRawOnMap(mapId) {
     const list = [];
     for (const player of this.players.values()) {
-      if (player.mapId === mapId) list.push(this.serializePlayer(player));
+      if (player.mapId === mapId) list.push(player);
     }
     return list;
+  }
+
+  getPlayersOnMap(mapId) {
+    return this.getPlayersRawOnMap(mapId).map(p => this.serializePlayer(p));
   }
 
   serializePlayer(player) {
@@ -340,6 +370,17 @@ export class CoopWorldSim {
       yaw: round3(player.yaw),
       hp: player.hp,
       maxHp: player.maxHp,
+    };
+  }
+
+  serializeCompactPlayer(player) {
+    return {
+      id: player.id,
+      state: player.state,
+      x: round2(player.x),
+      z: round2(player.z),
+      yaw: round3(player.yaw),
+      hp: player.hp,
     };
   }
 
@@ -361,18 +402,62 @@ export class CoopWorldSim {
     };
   }
 
+  serializeCompactMonster(monster) {
+    return {
+      id: monster.id,
+      x: round2(monster.x),
+      z: round2(monster.z),
+      yaw: round3(monster.yaw),
+      hp: Math.max(0, Math.ceil(monster.hp)),
+      alive: monster.alive,
+      state: monster.state,
+    };
+  }
+
   getMapMonsters(mapId) {
     const monsters = this.maps.get(mapId) || [];
     return monsters.map(m => this.serializeMonster(m));
   }
 
-  getMapSnapshot(mapId, nowMs = Date.now()) {
+  getMapCompactMonsters(mapId) {
+    const monsters = this.maps.get(mapId) || [];
+    return monsters.map(m => this.serializeCompactMonster(m));
+  }
+
+  selectNearestPlayers(viewer, mapPlayers, maxPeers = DEFAULT_AOI_MAX_PLAYERS) {
+    if (mapPlayers.length <= maxPeers) {
+      return { nearest: mapPlayers, rest: [] };
+    }
+    const vx = viewer.x;
+    const vz = viewer.z;
+    const scored = [];
+    for (const p of mapPlayers) {
+      if (p.id === viewer.id) continue;
+      const dx = p.x - vx;
+      const dz = p.z - vz;
+      scored.push({ player: p, distSq: dx * dx + dz * dz });
+    }
+    scored.sort((a, b) => a.distSq - b.distSq);
+    const peerLimit = Math.max(1, maxPeers - 1);
+    const nearest = [viewer];
+    const rest = [];
+    for (let i = 0; i < scored.length; i += 1) {
+      if (i < peerLimit) nearest.push(scored[i].player);
+      else rest.push(scored[i].player);
+    }
+    return { nearest, rest };
+  }
+
+  getMapSnapshot(mapId, nowMs = Date.now(), { compact = false } = {}) {
+    const mapPlayers = this.getPlayersRawOnMap(mapId);
     return {
       type: "snapshot",
       mapId,
       ts: nowMs,
-      players: this.getPlayersOnMap(mapId),
-      monsters: this.getMapMonsters(mapId),
+      mapPlayerCount: mapPlayers.length,
+      roomPlayerCount: this.players.size,
+      players: mapPlayers.map(p => (compact ? this.serializeCompactPlayer(p) : this.serializePlayer(p))),
+      monsters: compact ? this.getMapCompactMonsters(mapId) : this.getMapMonsters(mapId),
     };
   }
 

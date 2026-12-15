@@ -185,6 +185,10 @@ export class MultiplayerClient {
     this.roomId = this.getRoomId();
     this.microvmId = null;
     this.onlinePlayers = new Map();
+    this._playerMeta = new Map();
+    this.mapPlayerCount = 0;
+    this.roomPlayerCount = 0;
+    this.distantMinimapPeers = [];
 
     this._manualClose = false;
     this._connectSeq = 0;
@@ -678,6 +682,35 @@ export class MultiplayerClient {
     return true;
   }
 
+  _hydratePlayer(raw) {
+    if (!raw?.id) return raw;
+    const prev = this._playerMeta.get(raw.id) || {};
+    const merged = {
+      ...prev,
+      ...raw,
+      name: raw.name ?? prev.name ?? raw.id,
+      hero: raw.hero ?? prev.hero ?? "daodun",
+      weapon: raw.weapon ?? prev.weapon ?? "Sword",
+      shield: raw.shield ?? prev.shield ?? "Shield_Round",
+      finish: raw.finish ?? prev.finish ?? "plain",
+      maxHp: raw.maxHp ?? prev.maxHp ?? 100,
+    };
+    this._playerMeta.set(raw.id, {
+      id: merged.id,
+      name: merged.name,
+      hero: merged.hero,
+      weapon: merged.weapon,
+      shield: merged.shield,
+      finish: merged.finish,
+      maxHp: merged.maxHp,
+    });
+    return merged;
+  }
+
+  getMinimapPeers() {
+    return this.distantMinimapPeers;
+  }
+
   _handleServerMessage(msg) {
     switch (msg.type) {
       case "welcome": {
@@ -687,36 +720,94 @@ export class MultiplayerClient {
         this.displayName = msg.displayName || this.displayName;
         this.roomId = msg.roomId || this.roomId;
         this.onlinePlayers.clear();
+        this._playerMeta.clear();
+        const players = [];
         for (const player of msg.players || []) {
-          if (player?.id) this.onlinePlayers.set(player.id, player);
+          if (player?.id) {
+            const hydrated = this._hydratePlayer(player);
+            this.onlinePlayers.set(hydrated.id, hydrated);
+            players.push(hydrated);
+          }
         }
-        this.callbacks.onConnectionChange?.(true, msg);
-        this.callbacks.onWelcome?.(msg);
+        this.mapPlayerCount = Number(msg.mapPlayerCount) || this.onlinePlayers.size;
+        this.roomPlayerCount = Number(msg.roomPlayerCount) || this.mapPlayerCount;
+        this.distantMinimapPeers = Array.isArray(msg.minimap)
+          ? msg.minimap.map((pt, i) => ({ id: `aoi-${i}`, x: Number(pt[0]) || 0, z: Number(pt[1]) || 0 }))
+          : [];
+        const hydratedMsg = { ...msg, players };
+        this.callbacks.onConnectionChange?.(true, hydratedMsg);
+        this.callbacks.onWelcome?.(hydratedMsg);
         break;
       }
       case "map_sync": {
         this.onlinePlayers.clear();
+        this._playerMeta.clear();
+        const players = [];
         for (const player of msg.players || []) {
-          if (player?.id) this.onlinePlayers.set(player.id, player);
+          if (player?.id) {
+            const hydrated = this._hydratePlayer(player);
+            this.onlinePlayers.set(hydrated.id, hydrated);
+            players.push(hydrated);
+          }
         }
-        this.callbacks.onMapSync?.(msg);
+        this.mapPlayerCount = Number(msg.mapPlayerCount) || this.onlinePlayers.size;
+        this.roomPlayerCount = Number(msg.roomPlayerCount) || this.mapPlayerCount;
+        this.distantMinimapPeers = Array.isArray(msg.minimap)
+          ? msg.minimap.map((pt, i) => ({ id: `aoi-${i}`, x: Number(pt[0]) || 0, z: Number(pt[1]) || 0 }))
+          : [];
+        this.callbacks.onMapSync?.({ ...msg, players });
         break;
       }
       case "snapshot": {
         this.onlinePlayers.clear();
+        const players = [];
         for (const player of msg.players || []) {
-          if (player?.id) this.onlinePlayers.set(player.id, player);
+          if (player?.id) {
+            const hydrated = this._hydratePlayer(player);
+            this.onlinePlayers.set(hydrated.id, hydrated);
+            players.push(hydrated);
+          }
         }
-        this.callbacks.onSnapshot?.(msg);
+        this.mapPlayerCount = Number(msg.mapPlayerCount) || this.onlinePlayers.size;
+        this.roomPlayerCount = Number(msg.roomPlayerCount) || this.mapPlayerCount;
+        if (Array.isArray(msg.minimap)) {
+          this.distantMinimapPeers = msg.minimap.map((pt, i) => ({
+            id: `aoi-${i}`,
+            x: Number(pt[0]) || 0,
+            z: Number(pt[1]) || 0,
+          }));
+        } else if (!msg.aoi) {
+          this.distantMinimapPeers = [];
+        }
+        this.callbacks.onSnapshot?.({ ...msg, players });
         break;
       }
       case "player_join": {
-        if (msg.player?.id) this.onlinePlayers.set(msg.player.id, msg.player);
-        this.callbacks.onPlayerJoin?.(msg.player);
+        const hydrated = msg.player?.id ? this._hydratePlayer(msg.player) : msg.player;
+        if (hydrated?.id) this.onlinePlayers.set(hydrated.id, hydrated);
+        if (Number.isFinite(Number(msg.mapPlayerCount))) this.mapPlayerCount = Number(msg.mapPlayerCount);
+        if (Number.isFinite(Number(msg.roomPlayerCount))) this.roomPlayerCount = Number(msg.roomPlayerCount);
+        this.callbacks.onPlayerJoin?.(hydrated);
+        break;
+      }
+      case "player_meta": {
+        const hydrated = msg.player?.id ? this._hydratePlayer(msg.player) : msg.player;
+        if (hydrated?.id) {
+          if (this.onlinePlayers.has(hydrated.id)) {
+            this.onlinePlayers.set(hydrated.id, hydrated);
+          }
+          this.callbacks.onPlayerJoin?.(hydrated);
+        }
         break;
       }
       case "player_leave": {
-        if (msg.playerId) this.onlinePlayers.delete(msg.playerId);
+        if (msg.playerId) {
+          this.onlinePlayers.delete(msg.playerId);
+          this._playerMeta.delete(msg.playerId);
+          if (this.mapPlayerCount > this.onlinePlayers.size) {
+            this.mapPlayerCount = Math.max(this.onlinePlayers.size, this.mapPlayerCount - 1);
+          }
+        }
         this.callbacks.onPlayerLeave?.(msg);
         break;
       }
@@ -879,6 +970,10 @@ export class MultiplayerClient {
     this._clearTimers();
     this._closeSocketOnly();
     this.onlinePlayers.clear();
+    this._playerMeta.clear();
+    this.mapPlayerCount = 0;
+    this.roomPlayerCount = 0;
+    this.distantMinimapPeers = [];
     this.callbacks.onConnectionChange?.(false, { manual: true });
   }
 }

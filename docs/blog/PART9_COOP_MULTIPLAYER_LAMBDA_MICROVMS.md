@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (15 December 2026).** Parts 5–8 covered single-player hands-on AWS missions, the Serverless Durable Stateful Grader, and autonomous mission generation. This post explains how we added **optional real-time 3D Co-op Multiplayer** to [**The Legend of AWS Warrior V2**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, and a **5-layer standalone classroom safety net**—supporting up to 50 classmates in one shared 10 Hz world for **`~$1.11/month`** (`1024 MiB`) or **`~$0.60/month`** (`512 MiB`) for a weekly 4-hour class (`~$0.08/month` idle), without ever putting a single API Gateway WebSocket hop in the gameplay loop or risking student exam assignments.
+> **Scope (15 December 2026).** Parts 5–8 covered single-player hands-on AWS missions, the Serverless Durable Stateful Grader, and autonomous mission generation. This post explains how we added **optional real-time 3D Co-op Multiplayer** to [**The Legend of AWS Warrior V2**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, **Spatial AOI + Compact Snapshots (Option B)**, and a **5-layer standalone classroom safety net**—supporting **100–150 classmates in one shared room** (`2.07 MB/s` / `231.9 ms` p99 live-tested across the Pacific on a single `1024 MiB` MicroVM) for **`~$1.11/month`** (`1024 MiB`) or **`~$0.60/month`** (`512 MiB`) for a weekly 4-hour class (`~$0.08/month` idle), with automatic fill-first overflow into `cloudlands-2` only if a cohort ever exceeds a single room's cap.
 
 ![The Legend of AWS Warrior V2 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs](../images/aws_warrior_v2_blog_part9_cover.jpg)
 
@@ -126,21 +126,69 @@ Every deployment guarantees Co-op never blocks lab grading through **5 independe
 | **Daily 8h Open Lab, 1 Room** (heavy: 20 on 1 map nonstop) | `160 hrs` | `$10.09` | `$5.04` | `~$0.20` | `~$74.97` (`933 GB` total) | **`~$85.26 / mo`** | **`~$80.21 / mo`** |
 | **Worst-Case 24/7 Unguarded, 1 Room** | `720 hrs` | `$45.40` *(4x burst `$181.58`)* | `$22.70` *(4x burst `$90.79`)* | `~$1.00` | Crowd-dependent | **`~$46.40 / mo`** | **`~$23.70 / mo`** |
 
-> **Key FinOps Lesson from `10 Hz` Wire Measurements:** Broadcasts are map-scoped (`5,196 B/snapshot` at 5 players on Village = `0.94 GB/hr`; `13,922 B/snapshot` at 50 players crowded onto Village = `25.06 GB/hr`). Once traffic exceeds AWS's account-wide `100 GB/month` free tier, outbound transfer (`$0.09/GB`) dominates MicroVM compute (`$0.063/hr` @ `1024 MiB`, `$0.032/hr` @ `512 MiB`). Using `MP_ACTIVE_HOURS`, `mpShutdownCron`, hidden-tab pause, and `MP_AFK_TIMEOUT_MS` keeps real classroom courses around **`~$0.60–$1.11/month`**. Full derivation tables live in [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](../COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
+> **Key FinOps Lesson from Wire Measurements:** Before Option B, naive full-map `10 Hz` broadcasts scaled quadratically $O(N^2)$ (`13,922 B/snapshot` at 50 players crowded onto Village = `25.06 GB/hr`), saturating AWS's `4.0 MB/s` `HTTP_INGRESS` cap. With Option B's compact snapshots, adaptive `5 Hz` crowding cadence, and nearest-`25` Spatial AOI (Section 6 below), **100 crowded players on Village consume only `2.07 MB/s` (`7.28 GB/hr`)**—keeping real weekly classroom courses comfortably inside AWS's `100 GB/month` free tier at **`~$0.60–$1.11/month`**. Full derivation tables live in [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](../COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
 
 ---
 
-## 6. Deployment Recipes, Admin CLI & End-to-End Verification
+## 6. Load Testing to 100–150 Students in One Single Room (AWS `HTTP_INGRESS` Quotas, Option B & Before/After Benchmarks)
+
+We built a reusable **3-level load-test suite**—[`src/MultiplayerServer/load-test.mjs`](../../src/MultiplayerServer/load-test.mjs) (`--mode=local|live|hybrid`), [`load-test-worker.mjs`](../../src/MultiplayerServer/load-test-worker.mjs), and [`src/StatefulGrader/scripts/load_test_multiplayer.py`](../../src/StatefulGrader/scripts/load_test_multiplayer.py)—to stress-test the server, live AWS Lambda MicroVMs (`AwsWarriorDev`), and real Headless Chrome Three.js clients.
+
+### 6.1 What Live Load Testing Caught Against Official AWS Lambda MicroVM Quotas
+
+Official AWS Lambda MicroVMs documentation defines strict `HTTP_INGRESS` per-MicroVM limits scaled by peak vCPU (`4x` baseline at `2 GB : 1 vCPU`):
+
+| `mpMinMemoryMiB` (Baseline) | Peak Memory / vCPU (`4x`) | `HTTP_INGRESS` Sustained Bandwidth (`2 MB/s / vCPU`) | Burst Allowance (`10 MB / vCPU`) | Max Concurrent Connections (`150 + 50/add'l vCPU`, cap `600`) |
+| --- | --- | --- | --- | --- |
+| **`512 MiB`** (`0.25 vCPU`) | `2 GB` / **`1 vCPU`** | **`2 MB/s`** | `10 MB` | **`150`** |
+| **`1024 MiB`** (`0.5 vCPU`, default) | `4 GB` / **`2 vCPU`** | **`4 MB/s`** | `20 MB` | **`200`** |
+| **`2048 MiB`** (`1 vCPU`) | `8 GB` / **`4 vCPU`** | **`8 MB/s`** | `40 MB` | **`300`** |
+| **`4096 MiB`** (`2 vCPU`) | `16 GB` / **`8 vCPU`** | **`16 MB/s`** | `80 MB` | **`500`** |
+| **`8192 MiB`** (`4 vCPU`) | `32 GB` / **`16 vCPU`** | **`32 MB/s`** | `160 MB` | **`600`** *(hard ceiling)* |
+
+*(Control plane `CreateMicrovmAuthToken` defaults to `50 req/s` burst and `RunMicrovm` to `5 req/s`, both adjustable via Service Quotas; max MicroVM lifespan is `28,800s` = 8 hours.)*
+
+Our initial 50-player load test on `AwsWarriorDev` (`v16.0`, `1024 MiB` -> **`4.0 MB/s`** sustained cap) exposed two real bottlenecks immediately:
+1. **Server TCP Bufferbloat at `4.0 MB/s` (`HTTP_INGRESS` Throttle):** Fifty crowded players at `10 Hz` demanded `6.8 MB/s`, saturating AWS's `4.0 MB/s` cap (`4.45 MB/s` observed with burst drain). Without checking `ws.bufferedAmount`, stale snapshots queued up for seconds, driving `ping RTT p99` from `221 ms` to **`14,325 ms`**.
+2. **Client WebGL Draw-Call Explosion:** Rendering 49 remote animated heroes with `castShadow = true` scaled draw calls linearly from `254` to **`7,617` calls/frame** (~`150` draw calls per peer).
+
+### 6.2 Option B Engineering: From 50-Player $O(N^2)$ to 150-Player $O(N)$ + Fill-First Overflow
+
+To let an entire **100–150 student lecture cohort** share **one single `1024 MiB` MicroVM room** smoothly:
+
+1. **Server Backpressure Guard & Adaptive Crowding Cadence (`server.mjs`)**: Skips volatile periodic `snapshot` writes to any socket with `ws.bufferedAmount > 64 KiB` (never dropping combat, kill, `map_sync`, or `pong` frames) and automatically halves snapshot cadence from `10 Hz` to `5 Hz` when `> 20` players crowd one map (keeping `10 Hz` monster physics and `10 Hz` snapshots on normal maps).
+2. **Compact Snapshots & Metadata Separation (`world-sim.mjs`, `multiplayer-client.js`)**: Above `15` players on a map, periodic snapshots send compact players (`{ id, state, x, z, yaw, hp }`) and compact monsters (`{ id, x, z, yaw, hp, alive, state }`) while static metadata (`name`, `hero`, `weapon`, `shield`, `finish`, `maxHp`) is hydrated once via `welcome` / `map_sync` / `player_join` / `player_meta` (`_playerMeta` client cache). Room capacity raised to **`MAX_PLAYERS_PER_ROOM = 150`** (`MP_MAX_PLAYERS_PER_ROOM`) with `176` non-overlapping concentric spawn slots.
+3. **Server-Side Nearest-25 Spatial AOI (`world-sim.mjs`, `server.mjs`)**: Above `25` players on a map (`MP_AOI_MAX_PLAYERS`), each socket receives only its **nearest `25` peers** (`metaVersion`-tracked so newly entering peers or gear swaps hydrate cleanly on the very next tick without $O(N^2)$ `player_meta` fan-out), distance-filtered attacks/magic (`110` units), accurate `mapPlayerCount` / `roomPlayerCount` for the HUD badge (`Co-op: 100 Online`), and lightweight `1 Hz` `[x, z]` minimap coordinates for out-of-AOI classmates.
+4. **Client Lazy 3D Mesh Loading & Shadow Culling (`remote-players.js`, `main.js`)**: Disabled `castShadow` on remote peer meshes/equipment (keeping `receiveShadow = true`), capped visible 3D peers to the nearest **`20`** (`12` on Low quality) within `95` units, deferred FBX/GLB hero/weapon loading and nameplate canvas creation until a peer enters the visible budget, and added hysteresis disposal beyond `26` loaded models.
+5. **Fill-First Bin-Packing Overflow (`multiplayer_handler/app.py`, `multiplayer-client.js`)**: When `MP_MAX_ACTIVE_MICROVMS >= 2`, students always pack into `cloudlands` first (`1` VM = minimal cost). If `cloudlands` reaches capacity (`4429 Room full`), the Control Plane records a `45s` `fullUntil` DynamoDB hint and seamlessly routes overflow arrivals to `cloudlands-2` (without overwriting their saved primary room in `localStorage`, so future sessions pack back into `cloudlands` first while `cloudlands-2` auto-suspends to `$0` when empty).
+
+### 6.3 Measured Before vs. After Live AWS (`AwsWarriorDev`) & Chrome Benchmarks
+
+| Benchmark & Metric | Before (`v16.0`, 50 Players) | Mid-Step (`v17.0`, 50 Players, Backpressure + 5 Hz) | **After (`v18.0` Option B, 100 Live AWS / 150 Local & Chrome)** |
+| --- | --- | --- | --- |
+| **Live AWS Cold Thundering Herd (`POST /Prod/mp/join`)** | `50/50` `200` in `4.47 s` (`1` VM) | `50/50` `200` in `3.04 s` (`1` VM) | **`100/100` `200` (`0` retries) in `3.28 s`** (`p50 = 374.6 ms`, `1` VM) |
+| **Live AWS Crowded Village — Snapshot Payload** | `14,383 B` | `14,383 B` | **`4,235 B`** (`-70.6%` at `2x` players) |
+| **Live AWS Crowded Village — Ping RTT (`p50` / `p95` / `p99`)** | `221` / `10,186` / `14,325 ms` | `221` / `232` / `439 ms` | **`211.9` / `228.0` / `231.9 ms`** (**`61.8x` faster p99**, `0` drops) |
+| **Live AWS Crowded Village — Snapshot Gap p99** | `2,248.3 ms` | `602.1 ms` | **`208.0 ms`** (`5.14 Hz` steady) |
+| **Live AWS Crowded Village — Egress vs. `4.0 MB/s` Cap** | `4.45 MB/s` *(throttled)* (`15.27 GB/hr`) | `3.57 MB/s` (`12.26 GB/hr`) | **`2.07 MB/s`** *(52% of cap)* (**`7.28 GB/hr`**) |
+| **Live AWS 4-Map Split — Ping RTT (`p50` / `p99`) & Egress** | `9,144` / `18,323 ms` (`13.25 GB/hr`) | `204` / `217 ms` (`9.95 GB/hr`) | **`223.2` / `233.5 ms`** (**`1.70 MB/s` = `5.99 GB/hr`**) |
+| **Level 1 Local Server (`150` bots + 151st -> `4429`)** | `79.4 MiB` RSS, `4.1%` CPU (`50` bots) | `78.8 MiB` RSS, `2.8%` CPU (`50` bots) | **`105.4 MiB` RSS, `10.0%` CPU** (`4.6%` split @ **`150` bots**) |
+| **Level 3 Real Chrome WebGL Calls / Geometries / Heap** | `7,617` calls / `791` geom / `169 MiB` (`50` players) | `3,185` calls / `740` geom / `142 MiB` (`50` players) | **`2,525` calls / `541` geom** *(flat `20` loaded models @ **`150` players**, `0` exceptions)* |
+| **Level 3 Real Chrome Frame Time p99 (SwiftShader)** | `983.3 ms` (`50` players) | `400.0 ms` (`50` players) | **`366.7 ms`** (`150` players — `2.68x` faster at `3x` players) |
+
+---
+
+## 7. Deployment Recipes, Admin CLI & End-to-End Verification
 
 ```bash
 cd cdk
 npm run build -- --voice --multiplayer
 
-# Classroom single-room deploy with Bedrock Guardrail + custom term list
+# Classroom single-room deploy (100-150 students in 'cloudlands', automatic fill-first overflow to 'cloudlands-2' if >150)
 npx cdk deploy -c voice=true -c multiplayer=true \
-  -c mpMinMemoryMiB=512 \
+  -c mpMinMemoryMiB=1024 \
   -c mpAllowedRooms=cloudlands \
-  -c mpMaxActiveMicrovms=1 \
+  -c mpMaxActiveMicrovms=2 \
   -c mpNameBlocklist="customword1,exact:tutor2" \
   -c mpNameMaxChangesPerDay=5 \
   -c mpActiveHours=08:00-22:00+08:00 \
@@ -160,12 +208,12 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 
 | Layer | Command | Verified Result |
 | --- | --- | --- |
-| **MicroVM Room Server** | `cd src/MultiplayerServer && npm test` | **8 passed** (tickets, spawn separation, shield sync, boss multi-contributor kill, `4408` AFK, `4409` eviction, display-name sanitization) |
-| **Python Control Plane & Grader** | `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py` | **82 passed, 1 skipped** (per-key caching, 3-layer configurable blocklist, `429` daily quota, `ApplyGuardrail` mock/fail-open/close, CLI `blocklist` & `reset-name`) |
-| **Frontend V2 & Portal** | `cd web-game && node --test tests/*.test.mjs` | **362 passed** (3D hero/weapon/shield/Cloud Arts remote sync, Settings modal, camera viewports, front-of-sign `G`, `400`/`429` inline errors, zero-`innerHTML` audit) |
-| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | `tsc --noEmit` clean, **13 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`) |
+| **MicroVM Room Server** | `cd src/MultiplayerServer && npm test` | **10 passed** (tickets, spawn separation, shield sync, boss multi-contributor kill, `4408` AFK, `4409` eviction, backpressure guard + adaptive crowding, Option B compact snapshots + `player_meta` + nearest-$K$ Spatial AOI) |
+| **Python Control Plane & Grader** | `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py --ignore=tests/test_live_multiplayer_integration.py` | **87 passed** (per-key caching, 3-layer configurable blocklist, `429` daily quota, `ApplyGuardrail` mock/fail-open/close, CLI `blocklist` & `reset-name`, fill-first bin-packing overflow + `fullUntil` recovery) |
+| **Frontend V2 & Portal** | `cd web-game && node --test tests/*.test.mjs` | **369 passed** (3D hero/weapon/shield/Cloud Arts remote sync, Settings modal, camera viewports, front-of-sign `G`, `400`/`429` inline errors, zero-`innerHTML` audit, `4429` automatic overflow retry, Option B compact AOI hydration + shadow/culling checks) |
+| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | `tsc --noEmit` clean, **14 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`, `TeacherAdminApi`) |
 | **2-Browser Headless Chrome E2E** | `node web-game/tests/multiplayer-browser-integration.mjs` | **11 / 11 scenarios passed** (non-overlapping spawns, live 3D weapons/shields/Cloud Arts, `CO-OP KILL!`, map isolation, `?solo=1`, Safe Solo breaker, session takeover, inline XSS/blocklist rejection) |
-| **Live `AwsWarriorDev` AWS E2E** | `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v` + live `ApplyGuardrail` smoke check | **Passed** (`CloudFront` `?v=20261215-mp-sync-8`, live `wss://` 2-player MicroVM suspend/resume, live Bedrock Guardrail `cc0z3wzmohtz` v`1` blocking insults while allowing clean CJK names, live `manage_multiplayer.py blocklist` `--add`/`--remove`) |
+| **3-Level Load Test Suite (Local 150 / Live AWS 100 / Chrome 150)** | `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150` + `load_test_multiplayer.py --stack AwsWarriorDev --bots 100` + `load-test.mjs --mode=hybrid` | **Passed** (`100/100` live AWS `AwsWarriorDev` `v18.0` single-room `2.07 MB/s`, `231.9 ms` p99 RTT, `0` drops/errors; `150/150` local `10%` CPU / `105 MiB` RSS; `150` players in Chrome `2,525` draw calls / `541` flat geometries) |
 
 ---
 

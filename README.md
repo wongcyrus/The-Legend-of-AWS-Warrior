@@ -44,7 +44,7 @@
   6. [**Part 6 — Inside the Serverless Stateful Grader**](docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md): *Browser-to-WebSocket Lifecycle, Python 3.14 Lambda Durable Execution (`$0` Idle Wait), Async Cost Optimization & Deadlock-Free Exception Handling*
   7. [**Part 7 — Autonomous AWS Mission Generation**](docs/blog/PART7_AWS_GAME_RULE_GENERATION.md): *The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification*
   8. [**Part 8 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART8_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Hardening Both Strands JS & Strands Python Multi-Agent Loops, Bedrock Model Routing & Titan Embed V2, Real Per-Role Economics (`$46.99` → `$0.79–$1.22/task`) & 18 Bug-Fix Stories*
-  9. [**Part 9 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs**](docs/blog/PART9_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md): *Direct TLS WebSockets (`HTTP_INGRESS`), 5-Layer Classroom Safety, Amazon Bedrock Guardrail Display-Name Moderation & Monthly FinOps Economics (`~$1.11/mo` or `~$0.60/mo`)*
+  9. [**Part 9 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs**](docs/blog/PART9_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md): *Direct TLS WebSockets (`HTTP_INGRESS`), 100–150 Players in One Room (Spatial AOI, Compact Snapshots, Lazy WebGL & 3-Level Live AWS Load Tests), Fill-First Room Overflow, Bedrock Guardrail Name Moderation & Monthly FinOps Economics (`~$1.11/mo` or `~$0.60/mo`)*
   10. [**Part 10 — Zero-Secret Teacher Admin Portal, 7-Sheet Excel Moderation & Academic Integrity**](docs/blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md): *Fail-Closed `AdminPassword` Auth, Default-ON PII Email Masking, Stdlib OOXML `.xlsx` Exports, 7 Anti-Cheating Detectors & Private Voice Q&A Backups*
 - **V1 Background Articles**:
   - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
@@ -136,7 +136,7 @@ flowchart TB
         MpControl["Python 3.14 Lambda<br/>MultiplayerControlFunction (/mp/join, /mp/status)<br/>Per-Key Name Cache & 3-Layer Blocklist"]
         MpGuardrail["Amazon Bedrock Guardrail<br/>ApplyGuardrail (immutable v1, changed names only)"]
         MpDB["DynamoDB MultiplayerRoomTable<br/>__config__, __profile__#*, roomId -> microvmId"]
-        MpVM["AWS Lambda MicroVM (ARM64 Node.js 22)<br/>10 Hz CoopWorldSim, max 50/room, zero DB/S3 IAM"]
+        MpVM["AWS Lambda MicroVM (ARM64 Node.js 22)<br/>Spatial AOI & Compact Snapshots, max 150/room, zero DB/S3 IAM"]
         API -.->|1 req per session| MpControl
         MpControl --> Identity
         MpControl --> MpDB

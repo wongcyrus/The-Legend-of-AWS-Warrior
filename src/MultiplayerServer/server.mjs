@@ -3,7 +3,13 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { verifyJoinTicket } from "./auth.mjs";
-import { ALLOWED_EMOTES, CoopWorldSim, MAP_IDS } from "./world-sim.mjs";
+import {
+  ALLOWED_EMOTES,
+  CoopWorldSim,
+  DEFAULT_AOI_MAX_PLAYERS,
+  MAP_IDS,
+  MAX_PLAYERS_PER_ROOM,
+} from "./world-sim.mjs";
 
 const HELLO_TIMEOUT_MS = 10_000;
 const TICK_INTERVAL_MS = 100;
@@ -16,6 +22,14 @@ const DEFAULT_MAX_SNAPSHOT_BUFFERED_BYTES = Math.max(
 const DEFAULT_CROWDED_MAP_PLAYERS = Math.max(
   5,
   Number(process.env.MP_CROWDED_MAP_PLAYERS || 20),
+);
+const DEFAULT_COMPACT_MAP_PLAYERS = Math.max(
+  5,
+  Number(process.env.MP_COMPACT_MAP_PLAYERS || 15),
+);
+const DEFAULT_EVENT_AOI_RANGE = Math.max(
+  40,
+  Number(process.env.MP_EVENT_AOI_RANGE || 110),
 );
 const rawAfkTimeout = process.env.MP_AFK_TIMEOUT_MS;
 const DEFAULT_AFK_TIMEOUT_MS = rawAfkTimeout !== undefined && rawAfkTimeout.trim() !== "" && Number.isFinite(Number(rawAfkTimeout))
@@ -100,8 +114,12 @@ export function createMultiplayerServer({
   keepaliveMs = KEEPALIVE_INTERVAL_MS,
   maxSnapshotBufferedBytes = DEFAULT_MAX_SNAPSHOT_BUFFERED_BYTES,
   crowdedMapPlayers = DEFAULT_CROWDED_MAP_PLAYERS,
+  maxPlayers = MAX_PLAYERS_PER_ROOM,
+  aoiMaxPlayers = DEFAULT_AOI_MAX_PLAYERS,
+  compactMapPlayers = DEFAULT_COMPACT_MAP_PLAYERS,
+  eventAoiRange = DEFAULT_EVENT_AOI_RANGE,
 } = {}) {
-  const sim = new CoopWorldSim();
+  const sim = new CoopWorldSim({ maxPlayers });
   const socketsByPlayerId = new Map();
   let roomSecret = devSecret || "";
   let roomId = devRoomId || (devSecret ? "cloudlands" : "");
@@ -120,12 +138,23 @@ export function createMultiplayerServer({
     handleProtocols: protocols => (protocols.size ? [...protocols][0] : false),
   });
 
-  function broadcastToMap(mapId, payload, excludePlayerId = null, { volatile = false } = {}) {
+  function broadcastToMap(
+    mapId,
+    payload,
+    excludePlayerId = null,
+    { volatile = false, origin = null, maxRange = 0 } = {},
+  ) {
     const encoded = JSON.stringify(payload);
+    const rangeSq = origin && maxRange > 0 ? maxRange * maxRange : 0;
     for (const [pid, client] of socketsByPlayerId.entries()) {
       if (excludePlayerId && pid === excludePlayerId) continue;
       const player = sim.players.get(pid);
       if (!player || player.mapId !== mapId) continue;
+      if (rangeSq > 0) {
+        const dx = player.x - origin.x;
+        const dz = player.z - origin.z;
+        if (dx * dx + dz * dz > rangeSq) continue;
+      }
       if (client.readyState === WebSocket.OPEN) {
         if (volatile && maxSnapshotBufferedBytes > 0 && (client.bufferedAmount || 0) > maxSnapshotBufferedBytes) {
           skippedSnapshots += 1;
@@ -136,6 +165,102 @@ export function createMultiplayerServer({
         } catch {
           // Ignore write failures; keepalive or close handler cleans up.
         }
+      }
+    }
+  }
+
+  function broadcastMapSnapshots(mapId, now) {
+    const mapPlayers = sim.getPlayersRawOnMap(mapId);
+    const mapCount = mapPlayers.length;
+    if (!mapCount) return;
+
+    // Adaptive cadence: keep full 10 Hz for normal maps (<= crowdedMapPlayers),
+    // halve snapshot broadcast cadence to 5 Hz on crowded maps (> crowdedMapPlayers).
+    if (tickMs >= 80 && crowdedMapPlayers > 0 && mapCount > crowdedMapPlayers && tickCount % 2 === 1) {
+      return;
+    }
+
+    // Small maps (<= compactMapPlayers): 1 shared full snapshot (100% backward compatible).
+    if (mapCount <= compactMapPlayers) {
+      broadcastToMap(mapId, sim.getMapSnapshot(mapId, now, { compact: false }), null, { volatile: true });
+      return;
+    }
+
+    const compactMonsters = sim.getMapCompactMonsters(mapId);
+    const roomCount = sim.players.size;
+
+    // Medium maps (compactMapPlayers < N <= aoiMaxPlayers): 1 shared compact snapshot.
+    if (mapCount <= aoiMaxPlayers) {
+      const compactPlayers = mapPlayers.map(p => sim.serializeCompactPlayer(p));
+      const payload = {
+        type: "snapshot",
+        mapId,
+        ts: now,
+        compact: true,
+        mapPlayerCount: mapCount,
+        roomPlayerCount: roomCount,
+        players: compactPlayers,
+        monsters: compactMonsters,
+      };
+      broadcastToMap(mapId, payload, null, { volatile: true });
+      return;
+    }
+
+    // Large crowded maps (N > aoiMaxPlayers): per-client Spatial AOI (nearest K peers)
+    // with automatic full-metadata hydration on AOI entry or metaVersion change, plus
+    // lightweight 1 Hz minimap coordinates for out-of-AOI classmates.
+    const includeMinimap = tickCount % 10 === 0;
+    const compactById = new Map();
+    for (const p of mapPlayers) {
+      compactById.set(p.id, sim.serializeCompactPlayer(p));
+    }
+    const fullById = new Map();
+
+    for (const viewer of mapPlayers) {
+      const client = socketsByPlayerId.get(viewer.id);
+      if (!client || client.readyState !== WebSocket.OPEN) continue;
+      if (maxSnapshotBufferedBytes > 0 && (client.bufferedAmount || 0) > maxSnapshotBufferedBytes) {
+        skippedSnapshots += 1;
+        continue;
+      }
+      const { nearest, rest } = sim.selectNearestPlayers(viewer, mapPlayers, aoiMaxPlayers);
+      if (!client._aoiMetaVersions) client._aoiMetaVersions = new Map();
+      const nextVersions = new Map();
+      const playersOut = [];
+      for (const peer of nearest) {
+        const ver = peer.metaVersion || 1;
+        nextVersions.set(peer.id, ver);
+        if (client._aoiMetaVersions.get(peer.id) !== ver) {
+          let full = fullById.get(peer.id);
+          if (!full) {
+            full = sim.serializePlayer(peer);
+            fullById.set(peer.id, full);
+          }
+          playersOut.push(full);
+        } else {
+          playersOut.push(compactById.get(peer.id));
+        }
+      }
+      client._aoiMetaVersions = nextVersions;
+
+      const msg = {
+        type: "snapshot",
+        mapId,
+        ts: now,
+        compact: true,
+        aoi: true,
+        mapPlayerCount: mapCount,
+        roomPlayerCount: roomCount,
+        players: playersOut,
+        monsters: compactMonsters,
+      };
+      if (includeMinimap && rest.length) {
+        msg.minimap = rest.map(p => [Math.round(p.x), Math.round(p.z)]);
+      }
+      try {
+        client.send(JSON.stringify(msg));
+      } catch {
+        // Ignore write failures; keepalive or close handler cleans up.
       }
     }
   }
@@ -167,17 +292,7 @@ export function createMultiplayerServer({
       for (const atk of attacks) broadcastToMap(atk.mapId, atk);
       for (const rsp of respawns) broadcastToMap(rsp.mapId, rsp);
       for (const mapId of sim.activeMapIds()) {
-        // Adaptive cadence: keep full 10 Hz for normal maps (<= 20 players),
-        // halve snapshot broadcast cadence to 5 Hz on crowded maps (> 20 players)
-        // to avoid saturating classroom Wi-Fi and halve peak egress cost.
-        if (tickMs >= 80 && crowdedMapPlayers > 0 && tickCount % 2 === 1) {
-          let mapPlayers = 0;
-          for (const p of sim.players.values()) {
-            if (p.mapId === mapId) mapPlayers += 1;
-          }
-          if (mapPlayers > crowdedMapPlayers) continue;
-        }
-        broadcastToMap(mapId, sim.getMapSnapshot(mapId, now), null, { volatile: true });
+        broadcastMapSnapshots(mapId, now);
       }
     }, tickMs);
     tickTimer.unref?.();
@@ -347,7 +462,15 @@ export function createMultiplayerServer({
         clearTimeout(authTimer);
         startTickLoop();
 
-        const serialized = sim.serializePlayer(sim.players.get(verified.playerId));
+        const currentPlayer = sim.players.get(verified.playerId);
+        const serialized = sim.serializePlayer(currentPlayer);
+        const allOnMap = sim.getPlayersRawOnMap(serialized.mapId);
+        const { nearest: welcomeNearest, rest: welcomeRest } = sim.selectNearestPlayers(
+          currentPlayer,
+          allOnMap,
+          aoiMaxPlayers,
+        );
+        ws._aoiMetaVersions = new Map(welcomeNearest.map(p => [p.id, p.metaVersion || 1]));
         const welcomePayload = {
           type: "welcome",
           playerId: serialized.id,
@@ -355,17 +478,23 @@ export function createMultiplayerServer({
           roomId: verified.roomId,
           mapId: serialized.mapId,
           spawnAdjusted: Boolean(added.spawnAdjusted),
-          players: sim.getPlayersOnMap(serialized.mapId),
+          mapPlayerCount: allOnMap.length,
+          roomPlayerCount: sim.players.size,
+          players: welcomeNearest.map(p => sim.serializePlayer(p)),
           monsters: sim.getMapMonsters(serialized.mapId),
         };
+        if (welcomeRest.length) {
+          welcomePayload.minimap = welcomeRest.map(p => [Math.round(p.x), Math.round(p.z)]);
+        }
         if (added.spawnAdjusted) {
           welcomePayload.spawnPosition = { x: serialized.x, z: serialized.z };
         }
         sendWs(ws, welcomePayload);
         broadcastToMap(
           serialized.mapId,
-          { type: "player_join", player: serialized },
+          { type: "player_join", player: serialized, mapPlayerCount: allOnMap.length, roomPlayerCount: sim.players.size },
           serialized.id,
+          allOnMap.length > aoiMaxPlayers ? { origin: currentPlayer, maxRange: eventAoiRange } : {},
         );
         return;
       }
@@ -376,6 +505,7 @@ export function createMultiplayerServer({
 
       switch (msg.type) {
         case "state": {
+          const prevMetaVersion = player.metaVersion || 1;
           const updated = sim.updatePlayerState(playerId, msg, now);
           if (updated) {
             const prev = ws._lastStateSig;
@@ -393,12 +523,25 @@ export function createMultiplayerServer({
               ws._lastActivityAt = now;
               ws._lastStateSig = stateSignature(updated);
             }
+            if ((updated.metaVersion || 1) !== prevMetaVersion) {
+              const mapCount = sim.getPlayersRawOnMap(updated.mapId).length;
+              // When AOI is active (mapCount > aoiMaxPlayers), per-client AOI snapshots already
+              // hydrate changed metaVersion on the very next tick, avoiding N^2 meta fan-out.
+              if (mapCount <= aoiMaxPlayers) {
+                broadcastToMap(
+                  updated.mapId,
+                  { type: "player_meta", player: sim.serializePlayer(updated) },
+                  playerId,
+                );
+              }
+            }
           }
           break;
         }
         case "attack": {
           ws._lastActivityAt = now;
           const weapon = typeof msg.weapon === "string" ? msg.weapon.slice(0, 24) : player.weapon;
+          const mapCount = sim.getPlayersRawOnMap(player.mapId).length;
           broadcastToMap(
             player.mapId,
             {
@@ -408,6 +551,7 @@ export function createMultiplayerServer({
               yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
             },
             playerId,
+            mapCount > aoiMaxPlayers ? { origin: player, maxRange: eventAoiRange } : {},
           );
           break;
         }
@@ -419,6 +563,11 @@ export function createMultiplayerServer({
           if (!spells.length) break;
           const rawLevel = Math.round(Number(msg.level) || 1);
           const level = Math.max(1, Math.min(3, rawLevel));
+          const origin = {
+            x: Number.isFinite(Number(msg.x)) ? Number(msg.x) : player.x,
+            z: Number.isFinite(Number(msg.z)) ? Number(msg.z) : player.z,
+          };
+          const mapCount = sim.getPlayersRawOnMap(player.mapId).length;
           broadcastToMap(
             player.mapId,
             {
@@ -430,13 +579,11 @@ export function createMultiplayerServer({
               comboId: typeof msg.comboId === "string" ? msg.comboId.slice(0, 32) : null,
               rumbling: Boolean(msg.rumbling),
               level,
-              origin: {
-                x: Number.isFinite(Number(msg.x)) ? Number(msg.x) : player.x,
-                z: Number.isFinite(Number(msg.z)) ? Number(msg.z) : player.z,
-              },
+              origin,
               yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
             },
             playerId,
+            mapCount > aoiMaxPlayers ? { origin, maxRange: eventAoiRange } : {},
           );
           break;
         }
@@ -483,21 +630,34 @@ export function createMultiplayerServer({
             playerId,
             mapId: prevMap,
           });
+          const nextMapPlayers = sim.getPlayersRawOnMap(changed.nextMap);
+          const { nearest: syncNearest, rest: syncRest } = sim.selectNearestPlayers(
+            player,
+            nextMapPlayers,
+            aoiMaxPlayers,
+          );
+          ws._aoiMetaVersions = new Map(syncNearest.map(p => [p.id, p.metaVersion || 1]));
           const mapSyncPayload = {
             type: "map_sync",
             mapId: changed.nextMap,
             spawnAdjusted: Boolean(changed.spawnAdjusted),
-            players: sim.getPlayersOnMap(changed.nextMap),
+            mapPlayerCount: nextMapPlayers.length,
+            roomPlayerCount: sim.players.size,
+            players: syncNearest.map(p => sim.serializePlayer(p)),
             monsters: sim.getMapMonsters(changed.nextMap),
           };
+          if (syncRest.length) {
+            mapSyncPayload.minimap = syncRest.map(p => [Math.round(p.x), Math.round(p.z)]);
+          }
           if (changed.spawnAdjusted) {
             mapSyncPayload.spawnPosition = { x: changed.player.x, z: changed.player.z };
           }
           sendWs(ws, mapSyncPayload);
           broadcastToMap(
             changed.nextMap,
-            { type: "player_join", player: changed.player },
+            { type: "player_join", player: changed.player, mapPlayerCount: nextMapPlayers.length, roomPlayerCount: sim.players.size },
             playerId,
+            nextMapPlayers.length > aoiMaxPlayers ? { origin: player, maxRange: eventAoiRange } : {},
           );
           break;
         }

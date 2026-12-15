@@ -5988,13 +5988,16 @@ class Game {
   }
 
   drawMap() {
+    const aoiPeers = this.remotePlayers?.getMinimapPositions?.() || [];
+    const distantPeers = this.multiplayer?.getMinimapPeers?.() || [];
+    const allPeers = distantPeers.length ? [...aoiPeers, ...distantPeers] : aoiPeers;
     drawMinimap(
       document.getElementById("map").getContext("2d"),
       this.map,
       this.markers,
       this.player._position,
       null,
-      this.remotePlayers?.getMinimapPositions?.() || [],
+      allPeers,
     );
   }
 
@@ -6555,7 +6558,9 @@ class Game {
     }
     const active = Boolean(!this.sessionLocked && !this.mpSafeMode && !this.standaloneForced && this.multiplayer?.isCoopActive?.());
     const connecting = Boolean(!this.sessionLocked && !this.mpSafeMode && !this.standaloneForced && this.multiplayer?.connecting);
-    const count = active ? this.multiplayer.onlinePlayers.size : 0;
+    const count = active
+      ? Math.max(this.multiplayer.onlinePlayers.size, this.multiplayer.mapPlayerCount || 0)
+      : 0;
     const isSafeSolo = Boolean(this.standaloneForced || this.mpSafeMode);
     if (mpBtn) {
       mpBtn.hidden = false;
@@ -6917,7 +6922,7 @@ class Game {
     for (const m of snapshot.monsters || []) {
       const actor = this.enemies?.[m.id];
       const npc = actor?.GetComponent?.("NPCController");
-      if (npc) npc._mpServerState = m;
+      if (npc) npc._mpServerState = { ...(npc._mpServerState || {}), ...m };
       const health = actor?.GetComponent?.("HealthComponent");
       if (health) {
         if (Number.isFinite(Number(m.maxHp))) health._maxHealth = Math.max(1, m.maxHp);

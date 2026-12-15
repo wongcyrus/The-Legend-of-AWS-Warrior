@@ -148,7 +148,40 @@ export class RemotePlayerManager {
       ? Number(cullDistance)
       : 95;
     this.visiblePeerCount = 0;
+    this.loadedModelCount = 0;
     this.magicEffects = new MagicEffects(scene, { low, cpuSkinning, maxActive: 80 });
+  }
+
+  _countLoadedOrLoadingModels() {
+    let count = 0;
+    for (const e of this.players.values()) {
+      if (e.model || e._loadingModel) count += 1;
+    }
+    return count;
+  }
+
+  _ensureNameplate(entry) {
+    if (entry.nameplate) return entry.nameplate;
+    const profile = getHeroProfile(entry.heroId);
+    entry.nameplate = makeNameplateSprite(entry.name, profile.shortLabel);
+    entry.nameplate.position.set(entry.x, 7.6, entry.z);
+    this.scene.add(entry.nameplate);
+    return entry.nameplate;
+  }
+
+  _disposeNameplate(entry) {
+    if (!entry.nameplate) return;
+    this.scene.remove(entry.nameplate);
+    entry.nameplate.material?.map?.dispose?.();
+    entry.nameplate.material?.dispose?.();
+    entry.nameplate = null;
+  }
+
+  _disposeEntryVisuals(entry) {
+    entry.loadToken = (entry.loadToken || 0) + 1;
+    entry._loadingModel = false;
+    this._disposeVisualModel(entry);
+    this._disposeNameplate(entry);
   }
 
   _characterAdapter(playerId) {
@@ -550,10 +583,15 @@ export class RemotePlayerManager {
   _instantiateHero(entry, heroId) {
     const token = (entry.loadToken = (entry.loadToken || 0) + 1);
     entry.heroId = getHeroProfile(heroId).id;
+    entry._loadingModel = true;
 
     this._loadHeroAsset(entry.heroId)
       .then(asset => {
-        if (token !== entry.loadToken || !this.players.has(entry.id)) return;
+        if (token !== entry.loadToken || !this.players.has(entry.id)) {
+          if (token === entry.loadToken) entry._loadingModel = false;
+          return;
+        }
+        entry._loadingModel = false;
         this._disposeVisualModel(entry);
 
         const { profile } = asset;
@@ -617,6 +655,7 @@ export class RemotePlayerManager {
 
         model.position.set(entry.x, profile.yOffset || 0, entry.z);
         model.rotation.set(0, entry.yaw, 0);
+        model.visible = !entry._culled;
         this.scene.add(model);
         model.updateMatrixWorld?.(true);
 
@@ -632,6 +671,7 @@ export class RemotePlayerManager {
         this._syncEquipment(entry);
       })
       .catch(() => {
+        if (token === entry.loadToken) entry._loadingModel = false;
         // Ignore model load failures for remote classmates; nameplate still renders.
       });
   }
@@ -727,26 +767,27 @@ export class RemotePlayerManager {
         activeState: "idle",
         nameplate: null,
         emoteSprite: null,
+        _loadingModel: false,
+        _culled: false,
       };
       this.players.set(id, entry);
-      const profile = getHeroProfile(nextHero);
-      entry.nameplate = makeNameplateSprite(nextName, profile.shortLabel);
-      entry.nameplate.position.set(entry.x, 7.6, entry.z);
-      this.scene.add(entry.nameplate);
-      this._instantiateHero(entry, nextHero);
+      const maxVisible = this._maxVisiblePeers ?? (this._low() ? 12 : 20);
+      if (this._countLoadedOrLoadingModels() < maxVisible) {
+        this._ensureNameplate(entry);
+        this._instantiateHero(entry, nextHero);
+      } else {
+        entry._culled = true;
+      }
       return entry;
     }
 
-    if (entry.name !== nextName || entry.heroId !== nextHero) {
+    const metaChanged = entry.name !== nextName || entry.heroId !== nextHero;
+    if (metaChanged) {
       entry.name = nextName;
       if (entry.nameplate) {
-        this.scene.remove(entry.nameplate);
-        entry.nameplate.material?.map?.dispose?.();
-        entry.nameplate.material?.dispose?.();
+        this._disposeNameplate(entry);
+        this._ensureNameplate(entry);
       }
-      const profile = getHeroProfile(nextHero);
-      entry.nameplate = makeNameplateSprite(nextName, profile.shortLabel);
-      this.scene.add(entry.nameplate);
     }
 
     const equipChanged = entry.weapon !== nextWeapon || entry.shield !== nextShield || entry.finish !== nextFinish;
@@ -755,7 +796,11 @@ export class RemotePlayerManager {
     entry.finish = nextFinish;
 
     if (entry.heroId !== nextHero) {
-      this._instantiateHero(entry, nextHero);
+      if (entry.model || entry._loadingModel) {
+        this._instantiateHero(entry, nextHero);
+      } else {
+        entry.heroId = nextHero;
+      }
     } else if (equipChanged && entry.model) {
       this._syncEquipment(entry);
     }
@@ -989,13 +1034,20 @@ export class RemotePlayerManager {
     }
 
     let visibleCount = 0;
+    const maxLoadedModels = maxVisible + 6;
     for (let idx = 0; idx < ranked.length; idx += 1) {
       const { entry, distSq } = ranked[idx];
       const withinBudget = idx < maxVisible;
       const withinRange = !hasViewer || distSq <= cullDistSq;
       const isVisible = withinBudget && withinRange;
       entry._culled = !isVisible;
-      if (isVisible) visibleCount += 1;
+      if (isVisible) {
+        visibleCount += 1;
+        if (!entry.model && !entry._loadingModel) {
+          this._ensureNameplate(entry);
+          this._instantiateHero(entry, entry.heroId);
+        }
+      }
 
       if (entry.model) {
         entry.model.visible = isVisible;
@@ -1053,6 +1105,22 @@ export class RemotePlayerManager {
       }
     }
     this.visiblePeerCount = visibleCount;
+
+    // Hysteresis disposal: if total loaded 3D models exceeds maxLoadedModels (visible + 6),
+    // dispose the farthest culled peers' meshes/nameplates to keep browser JS heap flat
+    // even with 100-200 classmates in one room.
+    let loadedCount = this._countLoadedOrLoadingModels();
+    if (loadedCount > maxLoadedModels) {
+      for (let idx = ranked.length - 1; idx >= 0 && loadedCount > maxLoadedModels; idx -= 1) {
+        const { entry } = ranked[idx];
+        if (!entry._culled) continue;
+        if (entry.model || entry._loadingModel || entry.nameplate) {
+          this._disposeEntryVisuals(entry);
+          loadedCount -= 1;
+        }
+      }
+    }
+    this.loadedModelCount = loadedCount;
 
     for (let i = this._pendingWaves.length - 1; i >= 0; i -= 1) {
       const seq = this._pendingWaves[i];

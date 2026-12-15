@@ -420,9 +420,9 @@ async function runLevel1Local(opts) {
     const connectAllMs = Number((performance.now() - connectStart).toFixed(1));
     const connectedCount = bots.filter(b => b.ws.readyState === WebSocket.OPEN).length;
 
-    // Verify 51st player rejection (4429 Room full) when bots == 50
+    // Verify (N+1)st overflow rejection (4429 Room full) when testing at room cap (default 150)
     let overflowResult = null;
-    if (opts.bots >= 50) {
+    if (opts.bots >= 150) {
       const overflowBot = await openBotSocket(makeCfg(opts.bots + 1), "village", opts.bots);
       overflowResult = {
         closedCode: overflowBot.closedCode,
@@ -479,7 +479,7 @@ async function runLevel2Live(opts) {
   const openBots = bots.filter(b => b.ws.readyState === WebSocket.OPEN);
 
   let overflowResult = null;
-  if (overflowJoin && openBots.length >= 50) {
+  if (overflowJoin && openBots.length >= 150) {
     const overflowBot = await openBotSocket(overflowJoin, "village", joins.length);
     overflowResult = {
       closedCode: overflowBot.closedCode,
@@ -746,7 +746,7 @@ async function runLevel3Hybrid(opts) {
       throw new Error(`Browser failed to boot into live Co-op: ${JSON.stringify(diag)} | exceptions=${JSON.stringify(cdp.exceptions)}`);
     }
 
-    const stages = [0, 15, 30, 49];
+    const stages = [0, 20, 50, 99, 149];
     const results = [];
 
     const makeBotCfg = (idx) => {
@@ -817,6 +817,7 @@ async function runLevel3Hybrid(opts) {
               const mpText = document.querySelector("#mp-button")?.textContent?.trim() || "";
               const remoteRendered = globalThis.__game?.remotePlayers?.players?.size ?? -1;
               const remoteVisible = globalThis.__game?.remotePlayers?.visiblePeerCount ?? -1;
+              const remoteLoaded = globalThis.__game?.remotePlayers?.loadedModelCount ?? -1;
               const info = globalThis.__game?.renderer?.info || globalThis.__game?._renderer?.info || null;
               const webgl = info ? {
                 calls: info.render?.calls,
@@ -828,7 +829,7 @@ async function runLevel3Hybrid(opts) {
                 usedHeapMiB: Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)),
                 totalHeapMiB: Number((performance.memory.totalJSHeapSize / (1024 * 1024)).toFixed(1)),
               } : null;
-              resolve({ deltas, mpText, remoteRendered, remoteVisible, webgl, mem, elapsedMs: now - start });
+              resolve({ deltas, mpText, remoteRendered, remoteVisible, remoteLoaded, webgl, mem, elapsedMs: now - start });
               return;
             }
             requestAnimationFrame(step);
@@ -848,6 +849,7 @@ async function runLevel3Hybrid(opts) {
           hudBadge: metrics.mpText,
           remotePeersRendered3D: metrics.remoteRendered,
           remotePeersVisible3D: metrics.remoteVisible,
+          remotePeersLoadedModels: metrics.remoteLoaded,
           webgl: metrics.webgl,
           renderer: "Headless Chrome SwiftShader (Software WebGL)",
           framesSampled: deltas.length,
