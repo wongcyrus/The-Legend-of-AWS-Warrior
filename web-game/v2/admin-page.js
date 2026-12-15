@@ -208,7 +208,7 @@ function initAdminApp() {
     overview: null,
     gradebook: null,
     users: [],
-    whitelist: { config: {}, entries: [] },
+    generatedCredentials: [],
     graderConfig: null,
     mpStatus: null,
     voiceData: null,
@@ -321,7 +321,7 @@ function initAdminApp() {
       if (panel) panel.hidden = !selected;
     }
     if (state.activeTab === "gradebook" && !state.gradebook) void loadGradebook();
-    if (state.activeTab === "keys" && !state.users.length) void loadUsersAndWhitelist();
+    if (state.activeTab === "keys" && !state.users.length) void loadUsers();
     if (state.activeTab === "packs" && !state.graderConfig) void loadPacks();
     if (state.activeTab === "coop" && !state.mpStatus) void loadMultiplayer();
     if (state.activeTab === "voice" && !state.voiceData) void loadVoice();
@@ -767,53 +767,53 @@ function initAdminApp() {
   document.getElementById("sd-close-x").onclick = () => document.getElementById("student-drilldown-dialog").close();
   document.getElementById("sd-close-btn").onclick = () => document.getElementById("student-drilldown-dialog").close();
 
-  // Tab 3: Cognito Users & Registration Whitelist
-  async function loadUsersAndWhitelist() {
-    const [{ data: uData }, { data: wData }] = await Promise.all([
-      apiFetch("/users"),
-      apiFetch("/whitelist"),
-    ]);
+  // Tab 3: Instructor-Provisioned Cognito User Accounts (No Public Self-Registration)
+  async function loadUsers() {
+    const { data: uData } = await apiFetch("/users");
     state.users = uData.users || [];
-    state.whitelist = wData || { config: {}, entries: [] };
-    renderWhitelist();
     renderUsers();
   }
 
-  function renderWhitelist() {
-    const cfg = state.whitelist?.config || {};
-    const modeEl = document.getElementById("wl-mode");
-    const stuEl = document.getElementById("wl-student-domains");
-    const teaEl = document.getElementById("wl-teacher-domains");
-    const autoEl = document.getElementById("wl-auto-teacher");
-    if (modeEl && cfg.mode) modeEl.value = cfg.mode;
-    if (stuEl) stuEl.value = (cfg.studentDomains || []).join(", ");
-    if (teaEl) teaEl.value = (cfg.teacherDomains || []).join(", ");
-    if (autoEl) autoEl.checked = Boolean(cfg.autoApproveTeacherDomains);
-
-    const tbody = document.getElementById("wl-entries-tbody");
-    if (!tbody) return;
-    const entries = state.whitelist?.entries || [];
-    const rows = entries.map(entry => {
+  function renderGeneratedCredentials() {
+    const card = document.getElementById("provision-results-card");
+    const tbody = document.getElementById("prov-creds-tbody");
+    if (!card || !tbody) return;
+    const creds = state.generatedCredentials || [];
+    card.hidden = creds.length === 0;
+    const rows = creds.map(item => {
       const tr = el("tr");
-      const shownEmail = displayEmail(entry.email);
-      const rmBtn = el("button", { type: "button", className: "admin-btn-danger" }, "Remove");
-      rmBtn.onclick = async () => {
-        await apiFetch(`/whitelist/emails/${encodeURIComponent(entry.email)}`, { method: "DELETE" });
-        showBanner(`Removed ${shownEmail} from exact whitelist.`);
-        await loadUsersAndWhitelist();
-      };
-      const actCell = el("td");
-      actCell.appendChild(rmBtn);
       tr.append(
-        el("th", { scope: "row" }, shownEmail),
-        el("td", {}, pill(entry.role === "teacher" ? "TEACHER" : "STUDENT", entry.role === "teacher" ? "is-ok" : "")),
-        el("td", {}, entry.invited ? "Yes" : "Self-signup"),
-        el("td", {}, entry.addedBy ? displayEmail(entry.addedBy) : "-"),
-        actCell,
+        el("th", { scope: "row" }, item.email),
+        el("td", {}, el("code", {}, item.password)),
+        el("td", {}, pill(item.role === "teacher" ? "TEACHER" : "STUDENT", item.role === "teacher" ? "is-ok" : "")),
+        el("td", {}, item.temporary ? "Must change password (+ optional Passkey)" : "Permanent password"),
       );
       return tr;
     });
     tbody.replaceChildren(...rows);
+  }
+
+  function downloadCredentialsCsv() {
+    const creds = state.generatedCredentials || [];
+    if (!creds.length) return;
+    const lines = [
+      ["Login", "Password", "Role", "FirstSignIn"].map(csvCell).join(","),
+      ...creds.map(c => [
+        c.email,
+        c.password,
+        c.role || "student",
+        c.temporary ? "Must change password" : "Permanent",
+      ].map(csvCell).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aws-warrior-credentials-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function renderUsers() {
@@ -823,7 +823,7 @@ function initAdminApp() {
     );
     const statusNote = document.getElementById("key-orphan-status");
     if (statusNote) {
-      statusNote.textContent = `Showing ${list.length} of ${state.users.length} Cognito users · Mode: ${state.whitelist?.config?.mode || "hybrid"}`;
+      statusNote.textContent = `Showing ${list.length} of ${state.users.length} Cognito users · Admin-provisioned only (Passkeys enabled)`;
     }
     const tbody = document.getElementById("key-tbody");
     const rows = list.map(u => {
@@ -840,14 +840,38 @@ function initAdminApp() {
 
       const actCell = el("td");
       const runAct = async (action, extra = {}) => {
-        await apiFetch("/users/action", {
+        const { data } = await apiFetch("/users/action", {
           method: "POST",
           jsonBody: { username: u.username, email: u.email, action, ...extra },
         });
-        showBanner(`Applied "${action}" to ${shownEmail}.`);
-        await loadUsersAndWhitelist();
+        if (action === "reset_password" && data?.temporaryPassword) {
+          state.generatedCredentials = [
+            {
+              email: data.email || u.email,
+              password: data.temporaryPassword,
+              role: u.isTeacher ? "teacher" : "student",
+              temporary: data.temporary !== false,
+            },
+            ...(state.generatedCredentials || []).filter(c => c.email !== (data.email || u.email)),
+          ];
+          renderGeneratedCredentials();
+          showBanner(`Temporary password issued for ${shownEmail} (shown in One-Time Generated Credentials above).`);
+        } else {
+          showBanner(`Applied "${action}" to ${shownEmail}.`);
+        }
+        await loadUsers();
       };
       if (!isSelf) {
+        const resetPwBtn = el("button", { type: "button", className: "admin-btn-secondary" }, "Reset Password");
+        resetPwBtn.onclick = async () => {
+          const ok = await openConfirmDialog({
+            title: `Reset Password for ${shownEmail}`,
+            message: "Generates a new one-time temporary password (forces password change on next sign-in) and signs out existing sessions.",
+            keyword: "RESET",
+          });
+          if (!ok) return;
+          await runAct("reset_password");
+        };
         const toggleBtn = el("button", { type: "button", className: "admin-btn-secondary" }, u.enabled ? "Disable" : "Enable");
         toggleBtn.onclick = () => void runAct(u.enabled ? "disable" : "enable");
         const roleBtn = el("button", { type: "button", className: "admin-btn-secondary" }, u.isTeacher ? "Demote" : "Make Teacher");
@@ -864,7 +888,7 @@ function initAdminApp() {
           if (!ok) return;
           await runAct("delete", { confirm: "DELETE" });
         };
-        actCell.append(toggleBtn, " ", roleBtn, " ", signOutBtn, " ", delBtn);
+        actCell.append(resetPwBtn, " ", toggleBtn, " ", roleBtn, " ", signOutBtn, " ", delBtn);
       } else {
         actCell.append(el("span", { className: "admin-muted" }, "Current teacher"));
       }
@@ -882,41 +906,56 @@ function initAdminApp() {
   }
 
   document.getElementById("key-search").oninput = () => renderUsers();
-  document.getElementById("key-refresh-btn").onclick = () => void loadUsersAndWhitelist();
-  document.getElementById("wl-refresh-btn").onclick = () => void loadUsersAndWhitelist();
-  document.getElementById("wl-config-form").onsubmit = async evt => {
+  document.getElementById("key-refresh-btn").onclick = () => void loadUsers();
+  document.getElementById("prov-download-csv-btn").onclick = () => downloadCredentialsCsv();
+  document.getElementById("prov-clear-creds-btn").onclick = () => {
+    state.generatedCredentials = [];
+    renderGeneratedCredentials();
+  };
+  document.getElementById("provision-ids-form").onsubmit = async evt => {
     evt.preventDefault();
-    const resEl = document.getElementById("wl-config-status");
+    const resEl = document.getElementById("prov-ids-status");
     try {
-      const mode = document.getElementById("wl-mode").value;
-      const studentDomains = document.getElementById("wl-student-domains").value.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
-      const teacherDomains = document.getElementById("wl-teacher-domains").value.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
-      const autoApproveTeacherDomains = document.getElementById("wl-auto-teacher").checked;
-      await apiFetch("/whitelist/config", {
-        method: "PUT",
-        jsonBody: { mode, studentDomains, teacherDomains, autoApproveTeacherDomains },
+      const raw = document.getElementById("prov-ids").value;
+      const identifiers = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
+      const emailDomain = document.getElementById("prov-domain").value.trim();
+      const role = document.getElementById("prov-role").value;
+      const permanentPassword = !document.getElementById("prov-force-change").checked;
+      const { data } = await apiFetch("/users/provision", {
+        method: "POST",
+        jsonBody: { identifiers, emailDomain, role, permanentPassword },
       });
-      setStatus(resEl, "Registration whitelist policy saved.");
-      await loadUsersAndWhitelist();
+      document.getElementById("prov-ids").value = "";
+      if (data.credentials?.length) {
+        state.generatedCredentials = [...data.credentials, ...(state.generatedCredentials || [])];
+        renderGeneratedCredentials();
+      }
+      setStatus(resEl, `Created: ${data.createdCount}, Skipped existing: ${data.skippedCount}, Failed: ${data.failedCount}`);
+      await loadUsers();
     } catch (err) {
       setStatus(resEl, err.message, true);
     }
   };
-  document.getElementById("wl-add-form").onsubmit = async evt => {
+  document.getElementById("provision-batch-form").onsubmit = async evt => {
     evt.preventDefault();
-    const resEl = document.getElementById("wl-add-status");
+    const resEl = document.getElementById("prov-batch-status");
     try {
-      const raw = document.getElementById("wl-add-emails").value;
-      const emails = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
-      const role = document.getElementById("wl-add-role").value;
-      const sendInvite = document.getElementById("wl-send-invite").checked;
-      const { data } = await apiFetch("/whitelist/emails", {
+      const prefix = document.getElementById("batch-prefix").value.trim();
+      const startNumber = Number(document.getElementById("batch-start").value);
+      const count = Number(document.getElementById("batch-count").value);
+      const emailDomain = document.getElementById("batch-domain").value.trim();
+      const role = document.getElementById("batch-role").value;
+      const permanentPassword = !document.getElementById("batch-force-change").checked;
+      const { data } = await apiFetch("/users/provision", {
         method: "POST",
-        jsonBody: { emails, role, sendInvite },
+        jsonBody: { prefix, startNumber, count, emailDomain, role, permanentPassword },
       });
-      document.getElementById("wl-add-emails").value = "";
-      setStatus(resEl, `Added: ${data.added}, Invited: ${data.invited}, Existing: ${data.existing}, Failed: ${data.failed}`);
-      await loadUsersAndWhitelist();
+      if (data.credentials?.length) {
+        state.generatedCredentials = [...data.credentials, ...(state.generatedCredentials || [])];
+        renderGeneratedCredentials();
+      }
+      setStatus(resEl, `Created: ${data.createdCount}, Skipped existing: ${data.skippedCount}, Failed: ${data.failedCount}`);
+      await loadUsers();
     } catch (err) {
       setStatus(resEl, err.message, true);
     }
@@ -1377,7 +1416,6 @@ function initAdminApp() {
       }
       renderAudit();
       renderGradebook();
-      renderWhitelist();
       renderUsers();
       const dd = document.getElementById("student-drilldown-dialog");
       if (dd?.open && state.activeDrilldownEmail) {

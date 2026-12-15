@@ -59,11 +59,6 @@ export interface WarriorStackProps extends StackProps {
   readonly mpNameGuardrail?: boolean;
   readonly mpNameBlocklist?: string;
   readonly mpNameMaxChangesPerDay?: number;
-  readonly authRegistrationMode?: string;
-  readonly authStudentDomains?: string;
-  readonly authTeacherDomains?: string;
-  readonly authBootstrapTeachers?: string;
-  readonly authAutoTeacherDomains?: boolean;
   readonly cognitoDomainPrefix?: string;
 }
 
@@ -418,22 +413,6 @@ export class WarriorStack extends Stack {
         globalIndexes: name === 'AwsAccountTable' ? ['AwsAccountNumberIndex'] : undefined,
       });
     }
-    const authWhitelistTable = new dynamodb.Table(this, 'AuthWhitelistTable', {
-      partitionKey: { name: 'scope_key', type: dynamodb.AttributeType.STRING },
-      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      removalPolicy: RemovalPolicy.RETAIN,
-    });
-    logicalId(authWhitelistTable, 'AuthWhitelistTable');
-    tables.AuthWhitelistTable = authWhitelistTable;
-
-    const authEnv: Record<string, string> = {
-      AUTH_WHITELIST_TABLE: authWhitelistTable.tableName,
-      AUTH_REGISTRATION_MODE: props.authRegistrationMode ?? 'hybrid',
-      AUTH_STUDENT_DOMAINS: props.authStudentDomains ?? '',
-      AUTH_TEACHER_DOMAINS: props.authTeacherDomains ?? '',
-      AUTH_BOOTSTRAP_TEACHERS: props.authBootstrapTeachers ?? '',
-      AUTH_AUTO_TEACHER_DOMAINS: props.authAutoTeacherDomains ? 'true' : 'false',
-    };
 
     const reports = new s3.Bucket(this, 'TestResultBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -459,42 +438,14 @@ export class WarriorStack extends Stack {
     });
     const statefulCode = lambda.Code.fromAsset(join(assetRoot, 'stateful-grader'));
 
-    const preSignUpFn = new lambda.Function(this, 'CognitoPreSignUpFunction', {
-      code: statefulCode,
-      handler: 'auth.cognito_triggers.pre_signup_handler',
-      runtime: lambda.Runtime.PYTHON_3_14,
-      architecture: lambda.Architecture.X86_64,
-      memorySize: 256,
-      timeout: Duration.seconds(10),
-      tracing: lambda.Tracing.ACTIVE,
-      environment: authEnv,
-    });
-    logicalId(preSignUpFn, 'CognitoPreSignUpFunction');
-    authWhitelistTable.grantReadData(preSignUpFn);
+    const domainPrefix = buildCognitoDomainPrefix(this.stackName, this.account, props.cognitoDomainPrefix);
 
-    const postConfirmationFn = new lambda.Function(this, 'CognitoPostConfirmationFunction', {
-      code: statefulCode,
-      handler: 'auth.cognito_triggers.post_confirmation_handler',
-      runtime: lambda.Runtime.PYTHON_3_14,
-      architecture: lambda.Architecture.X86_64,
-      memorySize: 256,
-      timeout: Duration.seconds(10),
-      tracing: lambda.Tracing.ACTIVE,
-      environment: authEnv,
-    });
-    logicalId(postConfirmationFn, 'CognitoPostConfirmationFunction');
-    authWhitelistTable.grantReadData(postConfirmationFn);
-    // Scoped by account/region userpool/* to avoid a circular CloudFormation dependency with WarriorUserPool.
-    postConfirmationFn.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['cognito-idp:AdminAddUserToGroup'],
-      resources: [`arn:${this.partition}:cognito-idp:${this.region}:${this.account}:userpool/*`],
-    }));
-
+    // Admin-provisioned accounts only (no public self-registration, no outbound emails).
+    // Supports synthetic/non-routable logins (e.g. student01@example.org) + Passkeys (WebAuthn).
     const userPool = new cognito.UserPool(this, 'WarriorUserPool', {
       userPoolName: `${this.stackName}-users`,
-      selfSignUpEnabled: true,
+      selfSignUpEnabled: false,
       signInAliases: { email: true },
-      autoVerify: { email: true },
       standardAttributes: {
         email: { required: true, mutable: true },
       },
@@ -504,15 +455,21 @@ export class WarriorStack extends Stack {
         requireUppercase: true,
         requireDigits: true,
         requireSymbols: false,
+        tempPasswordValidity: Duration.days(90),
       },
-      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      accountRecovery: cognito.AccountRecovery.NONE,
       removalPolicy: RemovalPolicy.RETAIN,
-      lambdaTriggers: {
-        preSignUp: preSignUpFn,
-        postConfirmation: postConfirmationFn,
-      },
     });
     logicalId(userPool, 'WarriorUserPool');
+    const cfnUserPool = userPool.node.defaultChild as cognito.CfnUserPool;
+    cfnUserPool.userPoolTier = 'ESSENTIALS';
+    cfnUserPool.webAuthnUserVerification = 'preferred';
+    cfnUserPool.addPropertyOverride('Policies.SignInPolicy', {
+      AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN'],
+    });
+    cfnUserPool.addPropertyOverride('AccountRecoverySetting', {
+      RecoveryMechanisms: [{ Name: 'admin_only', Priority: 1 }],
+    });
 
     new cognito.CfnUserPoolGroup(this, 'CognitoTeachersGroup', {
       userPoolId: userPool.userPoolId,
@@ -523,11 +480,10 @@ export class WarriorStack extends Stack {
     new cognito.CfnUserPoolGroup(this, 'CognitoStudentsGroup', {
       userPoolId: userPool.userPoolId,
       groupName: 'students',
-      description: 'Approved course participants',
+      description: 'Instructor-provisioned course participants',
       precedence: 10,
     });
 
-    const domainPrefix = buildCognitoDomainPrefix(this.stackName, this.account, props.cognitoDomainPrefix);
     const userPoolDomain = userPool.addDomain('CognitoDomain', {
       cognitoDomain: { domainPrefix },
       managedLoginVersion: cognito.ManagedLoginVersion.NEWER_MANAGED_LOGIN,
@@ -713,9 +669,9 @@ export class WarriorStack extends Stack {
     });
     logicalId(userPoolClient, 'WarriorWebClient');
     const cfnUserPoolClient = userPoolClient.node.defaultChild as cognito.CfnUserPoolClient;
-    // Refresh token rotation is incompatible with ALLOW_REFRESH_TOKEN_AUTH (CDK adds it by default);
-    // the SPA refreshes via the OAuth /oauth2/token endpoint (grant_type=refresh_token).
-    cfnUserPoolClient.addPropertyOverride('ExplicitAuthFlows', ['ALLOW_USER_SRP_AUTH']);
+    // Enable ALLOW_USER_AUTH for Passkeys (WebAuthn) alongside ALLOW_USER_SRP_AUTH.
+    // Omit ALLOW_REFRESH_TOKEN_AUTH (incompatible with refresh token rotation; SPA refreshes via /oauth2/token).
+    cfnUserPoolClient.addPropertyOverride('ExplicitAuthFlows', ['ALLOW_USER_AUTH', 'ALLOW_USER_SRP_AUTH']);
     cfnUserPoolClient.addPropertyOverride('RefreshTokenRotation', {
       Feature: 'ENABLED',
       RetryGracePeriodSeconds: 10,
@@ -752,8 +708,6 @@ export class WarriorStack extends Stack {
       distribution,
       userPool,
       userPoolClient,
-      authWhitelistTable,
-      authEnv,
       voiceEnabled: Boolean(props.voiceEnabled),
       statefulResources,
       mpResources,
@@ -794,7 +748,6 @@ export class WarriorStack extends Stack {
       CognitoUserPoolId: userPool.userPoolId,
       CognitoClientId: userPoolClient.userPoolClientId,
       CognitoDomain: cognitoHostedBaseUrl,
-      AuthWhitelistTableName: authWhitelistTable.tableName,
       TestResultBucket: reports.bucketName,
       PassedTestTable: tables.PassedTestTable.tableName,
       FailedTestTable: tables.FailedTestTable.tableName,
@@ -1637,8 +1590,6 @@ export class WarriorStack extends Stack {
     distribution: cloudfront.Distribution;
     userPool: cognito.UserPool;
     userPoolClient: cognito.UserPoolClient;
-    authWhitelistTable: dynamodb.Table;
-    authEnv: Record<string, string>;
     voiceEnabled: boolean;
     statefulResources: {
       gameSourceBucket: s3.Bucket;
@@ -1682,7 +1633,6 @@ export class WarriorStack extends Stack {
         REST_API_ID: cfg.api.restApiId,
         COGNITO_USER_POOL_ID: cfg.userPool.userPoolId,
         COGNITO_CLIENT_ID: cfg.userPoolClient.userPoolClientId,
-        ...cfg.authEnv,
         ADMIN_AUDIT_TABLE: auditTable.tableName,
         AWS_ACCOUNT_TABLE: cfg.tables.AwsAccountTable.tableName,
         PASSED_TEST_TABLE: cfg.tables.PassedTestTable.tableName,
@@ -1711,7 +1661,6 @@ export class WarriorStack extends Stack {
     cfg.tables.AwsAccountTable.grantReadData(adminFn);
     cfg.reports.grantRead(adminFn);
     auditTable.grantReadWriteData(adminFn);
-    cfg.authWhitelistTable.grantReadWriteData(adminFn);
     cfg.tables.PassedTestTable.grantReadWriteData(adminFn);
     cfg.tables.FailedTestTable.grantReadWriteData(adminFn);
     statefulResources.taskStateTable.grantReadWriteData(adminFn);
@@ -1727,6 +1676,7 @@ export class WarriorStack extends Stack {
         'cognito-idp:ListUsersInGroup',
         'cognito-idp:AdminGetUser',
         'cognito-idp:AdminCreateUser',
+        'cognito-idp:AdminSetUserPassword',
         'cognito-idp:AdminDisableUser',
         'cognito-idp:AdminEnableUser',
         'cognito-idp:AdminDeleteUser',

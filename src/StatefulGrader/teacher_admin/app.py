@@ -25,16 +25,6 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from auth.jwt_verify import AuthError, extract_verified_user, is_teacher
-from auth.whitelist import (
-    CONFIG_SCOPE_KEY,
-    EMAIL_PREFIX,
-    VALID_MODES,
-    VALID_ROLES,
-    load_whitelist_config,
-    normalize_email,
-    parse_csv_domains,
-    parse_csv_emails,
-)
 from common.database.repositories import (
     ExecutionGuardRepository,
     GameSourceRepository,
@@ -403,12 +393,6 @@ def _cfg(deps: Dict[str, Any]) -> Dict[str, Any]:
         "rest_api_id": deps.get("rest_api_id") or os.getenv("REST_API_ID", ""),
         "cognito_user_pool_id": deps.get("cognito_user_pool_id") if deps.get("cognito_user_pool_id") is not None else os.getenv("COGNITO_USER_POOL_ID", ""),
         "cognito_client_id": deps.get("cognito_client_id") if deps.get("cognito_client_id") is not None else os.getenv("COGNITO_CLIENT_ID", ""),
-        "auth_whitelist_table": deps.get("auth_whitelist_table_name") if deps.get("auth_whitelist_table_name") is not None else os.getenv("AUTH_WHITELIST_TABLE", ""),
-        "auth_registration_mode": deps.get("auth_registration_mode") if deps.get("auth_registration_mode") is not None else os.getenv("AUTH_REGISTRATION_MODE", "hybrid"),
-        "auth_student_domains": deps.get("auth_student_domains") if deps.get("auth_student_domains") is not None else os.getenv("AUTH_STUDENT_DOMAINS", ""),
-        "auth_teacher_domains": deps.get("auth_teacher_domains") if deps.get("auth_teacher_domains") is not None else os.getenv("AUTH_TEACHER_DOMAINS", ""),
-        "auth_bootstrap_teachers": deps.get("auth_bootstrap_teachers") if deps.get("auth_bootstrap_teachers") is not None else os.getenv("AUTH_BOOTSTRAP_TEACHERS", ""),
-        "auth_auto_teacher_domains": deps.get("auth_auto_teacher_domains") if deps.get("auth_auto_teacher_domains") is not None else os.getenv("AUTH_AUTO_TEACHER_DOMAINS", "false"),
         "audit_table": deps.get("audit_table_name") or os.getenv("ADMIN_AUDIT_TABLE", "AdminAuditTable"),
         "aws_account_table": deps.get("aws_account_table_name") or os.getenv("AWS_ACCOUNT_TABLE", "AwsAccountTable"),
         "passed_table": deps.get("passed_table_name") or os.getenv("PASSED_TEST_TABLE", "PassedTestTable"),
@@ -430,14 +414,42 @@ def _cfg(deps: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _whitelist_env(cfg: Dict[str, Any]) -> Dict[str, str]:
-    return {
-        "AUTH_REGISTRATION_MODE": str(cfg.get("auth_registration_mode") or "hybrid"),
-        "AUTH_STUDENT_DOMAINS": str(cfg.get("auth_student_domains") or ""),
-        "AUTH_TEACHER_DOMAINS": str(cfg.get("auth_teacher_domains") or ""),
-        "AUTH_BOOTSTRAP_TEACHERS": str(cfg.get("auth_bootstrap_teachers") or ""),
-        "AUTH_AUTO_TEACHER_DOMAINS": str(cfg.get("auth_auto_teacher_domains") or "false"),
-    }
+_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+_LOCAL_PART_RE = re.compile(r"^[a-zA-Z0-9._+-]{1,64}$")
+_PREFIX_RE = re.compile(r"^[a-zA-Z0-9._-]{1,32}$")
+_VALID_ROLES = ("student", "teacher")
+
+
+def _normalize_email(raw: Any) -> str:
+    text = str(raw or "").strip().lower()
+    if not text or "@" not in text or not _EMAIL_RE.match(text):
+        return ""
+    return text
+
+
+def _normalize_domain(raw: Any, *, default: str) -> str:
+    text = str(raw or "").strip().lower().lstrip("@")
+    if not text:
+        return default
+    return text if _DOMAIN_RE.match(text) else ""
+
+
+def _generate_temp_password(length: int = 14) -> str:
+    """Generate a high-entropy password meeting Cognito policy without ambiguous chars."""
+    upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    lower = "abcdefghijkmnopqrstuvwxyz"
+    digits = "23456789"
+    symbols = "!@#$%^&*_+"
+    body = [
+        secrets.choice(upper),
+        secrets.choice(lower),
+        secrets.choice(lower),
+        secrets.choice(digits),
+        secrets.choice(digits),
+        secrets.choice(symbols),
+    ] + [secrets.choice(upper + lower + digits + symbols) for _ in range(max(4, length - 7))]
+    secrets.SystemRandom().shuffle(body)
+    return secrets.choice(upper) + "".join(body)
 
 
 def _cognito_attr(user_obj: Dict[str, Any], name: str) -> str:
@@ -557,15 +569,6 @@ def _handle_overview(ddb: Any, cognito_client: Any, cfg: Dict[str, Any], vm_clie
     failed_rows = _scan_all(ddb.Table(cfg["failed_table"]))
     cred_map = _scan_aws_account_statuses(ddb, cfg["aws_account_table"], now_dt)
 
-    whitelisted_count = 0
-    wl_mode = str(cfg.get("auth_registration_mode") or "hybrid")
-    if cfg.get("auth_whitelist_table"):
-        wl_tbl = ddb.Table(cfg["auth_whitelist_table"])
-        wl_cfg = load_whitelist_config(wl_tbl, env=_whitelist_env(cfg))
-        wl_mode = wl_cfg["mode"]
-        wl_rows = _scan_all(wl_tbl)
-        whitelisted_count = sum(1 for r in wl_rows if str(r.get("scope_key") or "").startswith(EMAIL_PREFIX))
-
     cred_counts = {"valid": 0, "expiringSoon": 0, "expired": 0, "unknown": 0}
     for info in cred_map.values():
         st = info["status"]
@@ -629,8 +632,8 @@ def _handle_overview(ddb: Any, cognito_client: Any, cfg: Dict[str, Any], vm_clie
             "studentsCount": len(known_emails),
             "usersCount": len(cognito_users) if cognito_users else len(known_emails),
             "teachersCount": teachers_count,
-            "whitelistedEmailsCount": whitelisted_count,
-            "registrationMode": wl_mode,
+            "selfSignUpEnabled": False,
+            "passkeysEnabled": True,
             "awsCredentials": cred_counts,
             "missions": {
                 "totalPassed": len(passed_rows),
@@ -1865,19 +1868,23 @@ def _handle_user_action(
         return _json_response(503, {"error": "COGNITO_USER_POOL_ID is not configured"})
     action = str(body.get("action") or "").strip().lower()
     username = str(body.get("username") or "").strip()
-    target_email = normalize_email(body.get("email"))
+    target_email = _normalize_email(body.get("email"))
     if not username and target_email:
         username = target_email
     if not username:
         return _json_response(400, {"error": "username or email is required"})
-    if action not in ("disable", "enable", "signout", "promote", "demote", "delete"):
-        return _json_response(400, {"error": "action must be disable, enable, signout, promote, demote, or delete"})
+    if action not in ("disable", "enable", "signout", "promote", "demote", "delete", "reset_password"):
+        return _json_response(
+            400,
+            {"error": "action must be disable, enable, signout, promote, demote, reset_password, or delete"},
+        )
 
     is_self = bool(target_email and target_email == actor_email.lower()) or username.lower() == actor_email.lower()
-    if is_self and action in ("disable", "demote", "delete"):
+    if is_self and action in ("disable", "demote", "delete", "reset_password"):
         return _json_response(400, {"error": f"You cannot {action} your own teacher account."})
 
     client = _cognito(cognito_client)
+    response_extra: Dict[str, Any] = {}
     try:
         if action == "disable":
             client.admin_disable_user(UserPoolId=pool_id, Username=username)
@@ -1894,6 +1901,24 @@ def _handle_user_action(
             client.admin_add_user_to_group(UserPoolId=pool_id, Username=username, GroupName="students")
         elif action == "demote":
             client.admin_remove_user_from_group(UserPoolId=pool_id, Username=username, GroupName="teachers")
+        elif action == "reset_password":
+            permanent = bool(body.get("permanent", False))
+            new_pw = _generate_temp_password()
+            client.admin_set_user_password(
+                UserPoolId=pool_id,
+                Username=username,
+                Password=new_pw,
+                Permanent=permanent,
+            )
+            try:
+                client.admin_user_global_sign_out(UserPoolId=pool_id, Username=username)
+            except Exception:
+                pass
+            response_extra = {
+                "email": target_email or username,
+                "temporaryPassword": new_pw,
+                "temporary": not permanent,
+            }
         elif action == "delete":
             if str(body.get("confirm") or "").strip() != "DELETE":
                 return _json_response(400, {"error": "Type DELETE in confirm to delete a user"})
@@ -1910,84 +1935,10 @@ def _handle_user_action(
         details={"username": username, "action": action},
         ip_hash=ip_hash,
     )
-    return _json_response(200, {"ok": True, "username": username, "action": action})
+    return _json_response(200, {"ok": True, "username": username, "action": action, **response_extra})
 
 
-def _handle_get_whitelist(ddb: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    wl_name = cfg["auth_whitelist_table"]
-    wl_tbl = ddb.Table(wl_name) if wl_name else None
-    wl_cfg = load_whitelist_config(wl_tbl, env=_whitelist_env(cfg))
-    entries: List[Dict[str, Any]] = []
-    if wl_tbl is not None:
-        for row in _scan_all(wl_tbl):
-            sk = str(row.get("scope_key") or "")
-            if not sk.startswith(EMAIL_PREFIX):
-                continue
-            em = sk[len(EMAIL_PREFIX) :]
-            entries.append(
-                {
-                    "email": em,
-                    "role": str(row.get("role") or "student"),
-                    "enabled": row.get("enabled", True) is not False,
-                    "invited": bool(row.get("invited", False)),
-                    "addedBy": str(row.get("addedBy") or ""),
-                    "createdAt": str(row.get("createdAt") or ""),
-                }
-            )
-    entries.sort(key=lambda r: (0 if r["role"] == "teacher" else 1, r["email"]))
-    return _json_response(200, {"config": wl_cfg, "entries": entries})
-
-
-def _handle_put_whitelist_config(
-    ddb: Any,
-    audit_table: Any,
-    cfg: Dict[str, Any],
-    body: Dict[str, Any],
-    *,
-    actor_email: str,
-    ip_hash: str,
-) -> Dict[str, Any]:
-    wl_name = cfg["auth_whitelist_table"]
-    if not wl_name:
-        return _json_response(503, {"error": "AUTH_WHITELIST_TABLE is not configured"})
-    mode = str(body.get("mode") or "hybrid").strip().lower()
-    if mode not in VALID_MODES:
-        return _json_response(400, {"error": f"mode must be one of {', '.join(VALID_MODES)}"})
-    student_domains = parse_csv_domains(body.get("studentDomains", []))
-    teacher_domains = parse_csv_domains(body.get("teacherDomains", []))
-    auto_teacher = bool(body.get("autoApproveTeacherDomains", False))
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    wl_tbl = ddb.Table(wl_name)
-    wl_tbl.put_item(
-        Item={
-            "scope_key": CONFIG_SCOPE_KEY,
-            "mode": mode,
-            "studentDomains": student_domains,
-            "teacherDomains": teacher_domains,
-            "autoApproveTeacherDomains": auto_teacher,
-            "updatedAt": now_iso,
-            "updatedBy": actor_email,
-        }
-    )
-    write_audit(
-        audit_table,
-        action="UPDATE_AUTH_WHITELIST_CONFIG",
-        target=CONFIG_SCOPE_KEY,
-        actor=actor_email,
-        details={
-            "mode": mode,
-            "studentDomains": student_domains,
-            "teacherDomains": teacher_domains,
-            "autoApproveTeacherDomains": auto_teacher,
-        },
-        ip_hash=ip_hash,
-    )
-    return _json_response(200, {"config": load_whitelist_config(wl_tbl, env=_whitelist_env(cfg))})
-
-
-def _handle_add_whitelist_emails(
-    ddb: Any,
+def _handle_provision_users(
     cognito_client: Any,
     audit_table: Any,
     cfg: Dict[str, Any],
@@ -1996,126 +1947,147 @@ def _handle_add_whitelist_emails(
     actor_email: str,
     ip_hash: str,
 ) -> Dict[str, Any]:
-    wl_name = cfg["auth_whitelist_table"]
-    if not wl_name:
-        return _json_response(503, {"error": "AUTH_WHITELIST_TABLE is not configured"})
-    raw_emails = body.get("emails")
-    if isinstance(raw_emails, str):
-        emails = parse_csv_emails(raw_emails)
-    elif isinstance(raw_emails, list):
-        emails = parse_csv_emails(raw_emails)
-    else:
-        return _json_response(400, {"error": "emails array or CSV string is required"})
-    if not emails:
-        return _json_response(400, {"error": "No valid email addresses provided"})
-    if len(emails) > 200:
-        return _json_response(400, {"error": "Maximum 200 emails per batch"})
+    """Admin-only bulk provisioning with synthetic or custom emails (MessageAction=SUPPRESS, zero outbound email)."""
+    pool_id = cfg["cognito_user_pool_id"]
+    if not pool_id:
+        return _json_response(503, {"error": "COGNITO_USER_POOL_ID is not configured"})
 
     role = str(body.get("role") or "student").strip().lower()
-    if role not in VALID_ROLES:
+    if role not in _VALID_ROLES:
         return _json_response(400, {"error": "role must be student or teacher"})
-    send_invite = bool(body.get("sendInvite", False))
 
-    wl_tbl = ddb.Table(wl_name)
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    pool_id = cfg["cognito_user_pool_id"]
-    client = _cognito(cognito_client) if (send_invite and pool_id) else None
+    default_domain = "teacher.invalid" if role == "teacher" else "student.invalid"
+    domain = _normalize_domain(body.get("emailDomain"), default=default_domain)
+    if not domain:
+        return _json_response(400, {"error": "emailDomain must be a valid synthetic or institutional domain (e.g. student.invalid)"})
 
-    results: List[Dict[str, Any]] = []
-    added_cnt = invited_cnt = existing_cnt = failed_cnt = 0
-    for em in emails:
-        invited_flag = False
-        status = "whitelisted"
-        err_msg = ""
-        if client is not None:
-            try:
-                created = client.admin_create_user(
-                    UserPoolId=pool_id,
-                    Username=em,
-                    UserAttributes=[
-                        {"Name": "email", "Value": em},
-                        {"Name": "email_verified", "Value": "true"},
-                    ],
-                    DesiredDeliveryMediums=["EMAIL"],
-                )
-                uname = str((created.get("User") or {}).get("Username") or em)
-                groups = ["teachers", "students"] if role == "teacher" else ["students"]
-                for grp in groups:
-                    client.admin_add_user_to_group(UserPoolId=pool_id, Username=uname, GroupName=grp)
-                invited_flag = True
-                invited_cnt += 1
-                status = "invited"
-            except ClientError as exc:
-                code = exc.response.get("Error", {}).get("Code", "")
-                if code == "UsernameExistsException":
-                    existing_cnt += 1
-                    status = "existing_user"
-                else:
-                    failed_cnt += 1
-                    status = "invite_failed"
-                    err_msg = exc.response.get("Error", {}).get("Message") or code
+    permanent = bool(body.get("permanentPassword", False))
+    emails: List[str] = []
+    seen: set[str] = set()
+    invalid_entries: List[str] = []
 
-        wl_tbl.put_item(
-            Item={
-                "scope_key": f"{EMAIL_PREFIX}{em}",
-                "email": em,
-                "role": role,
-                "enabled": True,
-                "invited": invited_flag,
-                "addedBy": actor_email,
-                "createdAt": now_iso,
-            }
+    raw_ids = body.get("identifiers")
+    if raw_ids is None:
+        raw_ids = body.get("emails")
+
+    if raw_ids is not None:
+        if isinstance(raw_ids, str):
+            tokens = [t.strip() for t in re.split(r"[\n,;]+", raw_ids) if t.strip()]
+        elif isinstance(raw_ids, list):
+            tokens = [str(t or "").strip() for t in raw_ids if str(t or "").strip()]
+        else:
+            return _json_response(400, {"error": "identifiers must be a list or newline/comma-separated string"})
+        for tok in tokens:
+            if "@" in tok:
+                em = _normalize_email(tok)
+            elif _LOCAL_PART_RE.match(tok):
+                em = _normalize_email(f"{tok.lower()}@{domain}")
+            else:
+                em = ""
+            if not em:
+                invalid_entries.append(tok)
+                continue
+            if em not in seen:
+                seen.add(em)
+                emails.append(em)
+    else:
+        prefix = str(body.get("prefix") or "").strip().lower()
+        count = _to_int(body.get("count"), 0)
+        start_num = _to_int(body.get("startNumber"), 1)
+        if not prefix or not _PREFIX_RE.match(prefix):
+            return _json_response(400, {"error": "Provide identifiers or a valid batch prefix (a-z, 0-9, ., _, -)"})
+        if count < 1 or count > 200:
+            return _json_response(400, {"error": "Batch count must be between 1 and 200"})
+        if start_num < 0 or start_num > 999_999:
+            return _json_response(400, {"error": "startNumber must be between 0 and 999999"})
+        width = max(3, len(str(start_num + count - 1)))
+        for idx in range(start_num, start_num + count):
+            em = _normalize_email(f"{prefix}{idx:0{width}d}@{domain}")
+            if em and em not in seen:
+                seen.add(em)
+                emails.append(em)
+
+    if invalid_entries:
+        return _json_response(
+            400,
+            {"error": f"Invalid student ID or login format: {', '.join(invalid_entries[:5])}"},
         )
-        added_cnt += 1
-        rec: Dict[str, Any] = {"email": em, "role": role, "status": status}
-        if err_msg:
-            rec["error"] = err_msg
-        results.append(rec)
+    if not emails:
+        return _json_response(400, {"error": "Provide at least one student ID/email or a batch prefix + count"})
+    if len(emails) > 200:
+        return _json_response(400, {"error": "Maximum 200 accounts per provisioning batch"})
+
+    client = _cognito(cognito_client)
+    groups = ["teachers", "students"] if role == "teacher" else ["students"]
+    credentials: List[Dict[str, Any]] = []
+    skipped_existing: List[str] = []
+    failed: List[Dict[str, str]] = []
+
+    for em in emails:
+        pw = _generate_temp_password()
+        try:
+            created = client.admin_create_user(
+                UserPoolId=pool_id,
+                Username=em,
+                TemporaryPassword=pw,
+                UserAttributes=[
+                    {"Name": "email", "Value": em},
+                    {"Name": "email_verified", "Value": "true"},
+                ],
+                MessageAction="SUPPRESS",
+            )
+            uname = str((created.get("User") or {}).get("Username") or em)
+            if permanent:
+                client.admin_set_user_password(
+                    UserPoolId=pool_id,
+                    Username=uname,
+                    Password=pw,
+                    Permanent=True,
+                )
+            for grp in groups:
+                client.admin_add_user_to_group(UserPoolId=pool_id, Username=uname, GroupName=grp)
+            credentials.append(
+                {
+                    "email": em,
+                    "password": pw,
+                    "role": role,
+                    "temporary": not permanent,
+                }
+            )
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code == "UsernameExistsException":
+                skipped_existing.append(em)
+            else:
+                msg = exc.response.get("Error", {}).get("Message") or code or str(exc)
+                failed.append({"email": em, "error": msg})
 
     write_audit(
         audit_table,
-        action="ADD_WHITELIST_EMAILS",
-        target=f"{len(emails)} emails",
+        action="PROVISION_COGNITO_USERS",
+        target=f"{len(credentials)} {role} account(s)",
         actor=actor_email,
-        details={"role": role, "sendInvite": send_invite, "added": added_cnt, "invited": invited_cnt, "existing": existing_cnt, "failed": failed_cnt},
+        details={
+            "role": role,
+            "domain": domain,
+            "permanentPassword": permanent,
+            "createdCount": len(credentials),
+            "skippedCount": len(skipped_existing),
+            "failedCount": len(failed),
+        },
         ip_hash=ip_hash,
     )
     return _json_response(
         200,
         {
-            "added": added_cnt,
-            "invited": invited_cnt,
-            "existing": existing_cnt,
-            "failed": failed_cnt,
-            "results": results,
+            "createdCount": len(credentials),
+            "skippedCount": len(skipped_existing),
+            "failedCount": len(failed),
+            "credentials": credentials,
+            "skippedExisting": skipped_existing,
+            "failed": failed,
         },
     )
-
-
-def _handle_delete_whitelist_email(
-    ddb: Any,
-    audit_table: Any,
-    cfg: Dict[str, Any],
-    raw_email: str,
-    *,
-    actor_email: str,
-    ip_hash: str,
-) -> Dict[str, Any]:
-    wl_name = cfg["auth_whitelist_table"]
-    if not wl_name:
-        return _json_response(503, {"error": "AUTH_WHITELIST_TABLE is not configured"})
-    em = normalize_email(raw_email)
-    if not em:
-        return _json_response(400, {"error": "Valid email is required"})
-    ddb.Table(wl_name).delete_item(Key={"scope_key": f"{EMAIL_PREFIX}{em}"})
-    write_audit(
-        audit_table,
-        action="REMOVE_WHITELIST_EMAIL",
-        target=em,
-        actor=actor_email,
-        ip_hash=ip_hash,
-    )
-    return _json_response(200, {"removed": True, "email": em})
 
 
 def _inspect_pack_tasks(zip_bytes: bytes, game: str) -> List[Dict[str, Any]]:
@@ -2781,32 +2753,19 @@ def handle_request(
             return _handle_reset_marks(ddb, audit_table, cfg, email, body, ip_hash)
         return _handle_reset_voice_cooldown(ddb, audit_table, cfg, email, body, ip_hash)
 
-    # Tab 3: Cognito Users & Registration Whitelist
+    # Tab 3: Instructor-Provisioned Cognito User Accounts (no public self-registration)
     if method == "GET" and path == "/users":
         return _handle_list_users(ddb, cognito_client, cfg, now_dt)
+    if method == "POST" and path == "/users/provision":
+        body = _json_body(event)
+        if body is None:
+            return _json_response(400, {"error": "Invalid JSON body"})
+        return _handle_provision_users(cognito_client, audit_table, cfg, body, actor_email=actor_email, ip_hash=ip_hash)
     if method == "POST" and path == "/users/action":
         body = _json_body(event)
         if body is None:
             return _json_response(400, {"error": "Invalid JSON body"})
         return _handle_user_action(cognito_client, audit_table, cfg, body, actor_email=actor_email, ip_hash=ip_hash)
-    if method == "GET" and path == "/whitelist":
-        return _handle_get_whitelist(ddb, cfg)
-    if method in ("PUT", "POST") and path == "/whitelist/config":
-        body = _json_body(event)
-        if body is None:
-            return _json_response(400, {"error": "Invalid JSON body"})
-        return _handle_put_whitelist_config(ddb, audit_table, cfg, body, actor_email=actor_email, ip_hash=ip_hash)
-    if method == "POST" and path == "/whitelist/emails":
-        body = _json_body(event)
-        if body is None:
-            return _json_response(400, {"error": "Invalid JSON body"})
-        return _handle_add_whitelist_emails(ddb, cognito_client, audit_table, cfg, body, actor_email=actor_email, ip_hash=ip_hash)
-    if method == "POST" and path == "/whitelist/emails/remove":
-        body = _json_body(event) or {}
-        return _handle_delete_whitelist_email(ddb, audit_table, cfg, str(body.get("email") or ""), actor_email=actor_email, ip_hash=ip_hash)
-    m_wl_del = re.match(r"^/whitelist/emails/([^/]+)$", path)
-    if m_wl_del and method == "DELETE":
-        return _handle_delete_whitelist_email(ddb, audit_table, cfg, unquote(m_wl_del.group(1)), actor_email=actor_email, ip_hash=ip_hash)
 
     # Tab 4: Lab Packs & Grader Configuration
     if method == "GET" and path == "/grader-config":

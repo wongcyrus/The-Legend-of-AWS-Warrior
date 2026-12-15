@@ -158,6 +158,8 @@ class _FakeCognito:
         self.users: Dict[str, Dict[str, Any]] = {}
         self.groups: Dict[str, set[str]] = {"teachers": set(), "students": set()}
         self.signed_out: List[str] = []
+        self.passwords: Dict[str, Dict[str, Any]] = {}
+        self.create_calls: List[Dict[str, Any]] = []
 
     def add_user(
         self,
@@ -199,12 +201,22 @@ class _FakeCognito:
         Username: str,
         UserAttributes: List[Dict[str, str]],
         DesiredDeliveryMediums: Optional[List[str]] = None,
+        TemporaryPassword: Optional[str] = None,
+        MessageAction: Optional[str] = None,
     ) -> Dict[str, Any]:
         if Username in self.users:
             raise ClientError(
                 {"Error": {"Code": "UsernameExistsException", "Message": "User already exists"}},
                 "AdminCreateUser",
             )
+        self.create_calls.append(
+            {
+                "Username": Username,
+                "MessageAction": MessageAction,
+                "TemporaryPassword": TemporaryPassword,
+                "DesiredDeliveryMediums": DesiredDeliveryMediums,
+            }
+        )
         rec = {
             "Username": Username,
             "Attributes": list(UserAttributes),
@@ -214,7 +226,25 @@ class _FakeCognito:
             "UserLastModifiedDate": datetime(2026, 12, 15, 6, 0, 0, tzinfo=timezone.utc),
         }
         self.users[Username] = rec
+        if TemporaryPassword:
+            self.passwords[Username] = {"password": TemporaryPassword, "permanent": False}
         return {"User": dict(rec)}
+
+    def admin_set_user_password(
+        self,
+        UserPoolId: str,
+        Username: str,
+        Password: str,
+        Permanent: bool = False,
+    ) -> Dict[str, Any]:
+        if Username not in self.users:
+            raise ClientError(
+                {"Error": {"Code": "UserNotFoundException", "Message": "User does not exist"}},
+                "AdminSetUserPassword",
+            )
+        self.passwords[Username] = {"password": Password, "permanent": Permanent}
+        self.users[Username]["UserStatus"] = "CONFIRMED" if Permanent else "FORCE_CHANGE_PASSWORD"
+        return {}
 
     def admin_add_user_to_group(self, UserPoolId: str, Username: str, GroupName: str) -> Dict[str, Any]:
         self.groups.setdefault(GroupName, set()).add(Username)
@@ -478,7 +508,8 @@ def test_overview_gradebook_xlsx_and_student_drilldown_never_leak_aws_creds():
     ov_json = json.loads(ov["body"])
     assert ov_json["awsCredentials"]["valid"] == 1
     assert ov_json["teachersCount"] == 1
-    assert ov_json["registrationMode"] == "hybrid"
+    assert ov_json["selfSignUpEnabled"] is False
+    assert ov_json["passkeysEnabled"] is True
 
     # Formula injection neutralization in Excel export (returns .xlsx)
     evil_user = "=cmd|'/c calc'!a0@example.net"
@@ -533,69 +564,97 @@ def test_overview_gradebook_xlsx_and_student_drilldown_never_leak_aws_creds():
     assert json.loads(ok_reset["body"])["deletedPassed"] == 1
 
 
-def test_users_whitelist_lab_packs_multiplayer_and_voice_qa_workflows():
+def test_users_provision_reset_lab_packs_multiplayer_and_voice_qa_workflows():
     ddb, s3, cognito = _FakeDdb(), _FakeS3(), _FakeCognito()
     deps = _base_deps(ddb, s3, cognito)
     cognito.add_user("teacher@example.edu", is_teacher=True)
     cognito.add_user("existing@example.org")
 
-    # Tab 3: Whitelist config GET/PUT + add/invite emails + remove email
-    wl_get = admin_app.handle_request(_admin_event("GET", "/Admin/whitelist"), **deps)
-    assert wl_get["statusCode"] == 200
-    assert json.loads(wl_get["body"])["config"]["mode"] == "hybrid"
-
-    wl_put = admin_app.handle_request(
+    # Tab 3: Bulk provision from Student IDs + synthetic domain (MessageAction=SUPPRESS, skips existing safely)
+    prov_ids = admin_app.handle_request(
         _admin_event(
-            "PUT",
-            "/Admin/whitelist/config",
+            "POST",
+            "/Admin/users/provision",
             body={
-                "mode": "invite-only",
-                "studentDomains": ["example.org"],
-                "teacherDomains": ["example.edu"],
-                "autoApproveTeacherDomains": False,
+                "identifiers": ["240123456", "existing@example.org", "newstudent@example.com"],
+                "emailDomain": "example.org",
+                "role": "student",
+                "permanentPassword": False,
             },
         ),
         **deps,
     )
-    assert wl_put["statusCode"] == 200
-    assert json.loads(wl_put["body"])["config"]["mode"] == "invite-only"
+    assert prov_ids["statusCode"] == 200
+    prov_data = json.loads(prov_ids["body"])
+    assert prov_data["createdCount"] == 2
+    assert prov_data["skippedCount"] == 1
+    assert prov_data["skippedExisting"] == ["existing@example.org"]
+    assert {c["email"] for c in prov_data["credentials"]} == {"240123456@example.org", "newstudent@example.com"}
+    assert all(c["temporary"] is True and len(c["password"]) >= 12 for c in prov_data["credentials"])
+    assert all(call["MessageAction"] == "SUPPRESS" for call in cognito.create_calls)
+    assert "newstudent@example.com" in cognito.users
+    assert "newstudent@example.com" in cognito.groups["students"]
+    # Generated passwords must NEVER be written to AdminAuditTable!
+    audit_dump = json.dumps(ddb.Table("AdminAuditTable").scan().get("Items", []), default=str)
+    for c in prov_data["credentials"]:
+        assert c["password"] not in audit_dump
 
-    wl_add = admin_app.handle_request(
+    # Tab 3: Quick sequential batch generator
+    prov_batch = admin_app.handle_request(
         _admin_event(
             "POST",
-            "/Admin/whitelist/emails",
-            body={"emails": ["newstudent@example.com", "existing@example.org"], "role": "student", "sendInvite": True},
+            "/Admin/users/provision",
+            body={
+                "prefix": "stu",
+                "startNumber": 1,
+                "count": 2,
+                "emailDomain": "example.org",
+                "role": "student",
+                "permanentPassword": True,
+            },
         ),
         **deps,
     )
-    assert wl_add["statusCode"] == 200
-    add_data = json.loads(wl_add["body"])
-    assert add_data["added"] == 2
-    assert add_data["invited"] == 1
-    assert add_data["existing"] == 1
-    assert "newstudent@example.com" in cognito.users
-    assert "newstudent@example.com" in cognito.groups["students"]
+    assert prov_batch["statusCode"] == 200
+    batch_data = json.loads(prov_batch["body"])
+    assert [c["email"] for c in batch_data["credentials"]] == ["stu001@example.org", "stu002@example.org"]
+    assert all(c["temporary"] is False for c in batch_data["credentials"])
+    assert cognito.passwords["stu001@example.org"]["permanent"] is True
 
-    # Tab 3: Cognito users list & user actions (disable, enable, signout, promote, demote, delete, self-guard)
+    # Tab 3: Cognito users list & user actions (reset_password, disable, enable, signout, promote, demote, delete, self-guard)
     users_resp = admin_app.handle_request(_admin_event("GET", "/Admin/users"), **deps)
     assert users_resp["statusCode"] == 200
     users_data = json.loads(users_resp["body"])
-    assert users_data["count"] == 3
+    assert users_data["count"] == 6
 
-    # Self-protection: teacher cannot disable/demote/delete their own account
-    for forbidden_act in ("disable", "demote", "delete"):
+    # Self-protection: teacher cannot disable/demote/delete/reset_password their own account
+    for forbidden_act in ("disable", "demote", "delete", "reset_password"):
         self_res = admin_app.handle_request(
             _admin_event("POST", "/Admin/users/action", body={"action": forbidden_act, "email": "teacher@example.edu", "confirm": "DELETE"}),
             **deps,
         )
         assert self_res["statusCode"] == 400
 
+    # 1-click Reset Password issues a fresh one-time temporary password, signs out user, and never logs password in audit
+    rst_pw = admin_app.handle_request(
+        _admin_event("POST", "/Admin/users/action", body={"action": "reset_password", "username": "newstudent@example.com"}),
+        **deps,
+    )
+    assert rst_pw["statusCode"] == 200
+    rst_data = json.loads(rst_pw["body"])
+    assert rst_data["temporary"] is True
+    assert len(rst_data["temporaryPassword"]) >= 12
+    assert cognito.passwords["newstudent@example.com"]["password"] == rst_data["temporaryPassword"]
+    assert cognito.passwords["newstudent@example.com"]["permanent"] is False
+    assert "newstudent@example.com" in cognito.signed_out
+    audit_dump2 = json.dumps(ddb.Table("AdminAuditTable").scan().get("Items", []), default=str)
+    assert rst_data["temporaryPassword"] not in audit_dump2
+
     assert admin_app.handle_request(
         _admin_event("POST", "/Admin/users/action", body={"action": "disable", "username": "newstudent@example.com"}),
         **deps,
     )["statusCode"] == 200
     assert cognito.users["newstudent@example.com"]["Enabled"] is False
-    assert "newstudent@example.com" in cognito.signed_out
 
     assert admin_app.handle_request(
         _admin_event("POST", "/Admin/users/action", body={"action": "enable", "username": "newstudent@example.com"}),
@@ -631,13 +690,8 @@ def test_users_whitelist_lab_packs_multiplayer_and_voice_qa_workflows():
     )["statusCode"] == 200
     assert "newstudent@example.com" not in cognito.users
 
-    # DELETE /whitelist/emails/{email}
-    wl_del = admin_app.handle_request(
-        _admin_event("DELETE", "/Admin/whitelist/emails/newstudent@example.com"),
-        **deps,
-    )
-    assert wl_del["statusCode"] == 200
-    assert json.loads(wl_del["body"]) == {"removed": True, "email": "newstudent@example.com"}
+    # Removed whitelist endpoints return 404
+    assert admin_app.handle_request(_admin_event("GET", "/Admin/whitelist"), **deps)["statusCode"] == 404
 
     # Lab packs: upload URL + zip-slip rejection + valid pack registration
     up_url = admin_app.handle_request(
@@ -733,9 +787,8 @@ def test_users_whitelist_lab_packs_multiplayer_and_voice_qa_workflows():
     audit = admin_app.handle_request(_admin_event("GET", "/Admin/audit"), **deps)
     actions = {e["action"] for e in json.loads(audit["body"])["entries"]}
     assert {
-        "UPDATE_AUTH_WHITELIST_CONFIG",
-        "ADD_WHITELIST_EMAILS",
-        "REMOVE_WHITELIST_EMAIL",
+        "PROVISION_COGNITO_USERS",
+        "COGNITO_USER_RESET_PASSWORD",
         "COGNITO_USER_PROMOTE",
         "COGNITO_USER_DELETE",
         "REGISTER_LAB_PACK",

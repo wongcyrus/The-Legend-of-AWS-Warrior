@@ -26,14 +26,6 @@ const mpNameGuardrail = app.node.tryGetContext('mpNameGuardrail') ?? 'true';
 if (mpNameGuardrail !== 'true' && mpNameGuardrail !== 'false') {
   throw new Error('mpNameGuardrail must be true or false');
 }
-const authRegistrationMode = app.node.tryGetContext('authRegistrationMode') ?? 'hybrid';
-if (!['hybrid', 'invite-only', 'domain-whitelist'].includes(authRegistrationMode)) {
-  throw new Error('authRegistrationMode must be hybrid, invite-only, or domain-whitelist');
-}
-const authAutoTeacherDomains = app.node.tryGetContext('authAutoTeacherDomains') ?? 'false';
-if (authAutoTeacherDomains !== 'true' && authAutoTeacherDomains !== 'false') {
-  throw new Error('authAutoTeacherDomains must be true or false');
-}
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
@@ -76,10 +68,5 @@ new WarriorStack(app, stackName, {
   mpNameGuardrail: mpNameGuardrail === 'true',
   mpNameBlocklist: strCtx('mpNameBlocklist'),
   mpNameMaxChangesPerDay: intCtx('mpNameMaxChangesPerDay'),
-  authRegistrationMode,
-  authStudentDomains: strCtx('authStudentDomains'),
-  authTeacherDomains: strCtx('authTeacherDomains'),
-  authBootstrapTeachers: strCtx('authBootstrapTeachers'),
-  authAutoTeacherDomains: authAutoTeacherDomains === 'true',
   cognitoDomainPrefix: strCtx('cognitoDomainPrefix'),
 });

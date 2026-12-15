@@ -11,10 +11,12 @@ import {
   sortGradebookStudents,
 } from "../v2/admin-page.js";
 
-test("admin.html includes noindex, Cognito teacher login, whitelist controls, all 6 accessible tabs, and modals", () => {
+test("admin.html includes noindex, Cognito teacher login, bulk provisioning controls, all 6 accessible tabs, and modals", () => {
   const html = readFileSync(new URL("../admin.html", import.meta.url), "utf8");
   assert.ok(html.includes('name="robots" content="noindex, nofollow"'), "admin.html must have noindex");
   assert.ok(!html.includes("admin-passphrase"), "Legacy passphrase input should be removed");
+  assert.ok(!html.includes("wl-config-form"), "Self-signup whitelist form should be removed");
+  assert.ok(!html.includes("wl-add-form"), "Self-signup whitelist add form should be removed");
   for (const id of [
     "admin-login-form",
     "admin-login-submit",
@@ -31,9 +33,11 @@ test("admin.html includes noindex, Cognito teacher login, whitelist controls, al
     "panel-packs",
     "panel-coop",
     "panel-voice",
-    "wl-config-form",
-    "wl-add-form",
-    "wl-entries-tbody",
+    "provision-ids-form",
+    "provision-batch-form",
+    "provision-results-card",
+    "prov-creds-tbody",
+    "prov-download-csv-btn",
     "key-tbody",
     "student-drilldown-dialog",
     "voice-editor-dialog",

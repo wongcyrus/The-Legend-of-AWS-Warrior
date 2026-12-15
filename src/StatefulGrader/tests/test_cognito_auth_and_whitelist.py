@@ -1,16 +1,14 @@
-"""Comprehensive unit tests for Cognito RS256 JWKS verification, hybrid whitelist, and triggers."""
+"""Unit tests for Amazon Cognito RS256 JWKS verification and API Gateway claims extraction."""
 from __future__ import annotations
 
 import base64
 import json
-import time
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from auth.cognito_triggers import post_confirmation_handler, pre_signup_handler
 from auth.jwt_verify import (
     AuthError,
     _JWKS_CACHE,
@@ -18,12 +16,6 @@ from auth.jwt_verify import (
     is_teacher,
     parse_cognito_groups,
     verify_cognito_jwt,
-)
-from auth.whitelist import (
-    CONFIG_SCOPE_KEY,
-    EMAIL_PREFIX,
-    evaluate_registration,
-    load_whitelist_config,
 )
 
 
@@ -198,126 +190,3 @@ def test_extract_verified_user_from_apigw_claims_and_group_formats():
     # Missing claims and no Authorization header -> AuthError
     with pytest.raises(AuthError):
         extract_verified_user({"headers": {}})
-
-
-def test_hybrid_whitelist_fails_closed_by_default_and_prevents_teacher_escalation():
-    # Empty config -> fails closed for everyone
-    empty_table = FakeTable()
-    denied = evaluate_registration("anyone@example.edu", table=empty_table, env={})
-    assert denied["allowed"] is False
-
-    # Configured open-source domains & bootstrap teacher via env (zero hardcoded school domains)
-    env = {
-        "AUTH_REGISTRATION_MODE": "hybrid",
-        "AUTH_STUDENT_DOMAINS": "example.org",
-        "AUTH_TEACHER_DOMAINS": "example.edu",
-        "AUTH_BOOTSTRAP_TEACHERS": "lead-instructor@example.edu",
-        "AUTH_AUTO_TEACHER_DOMAINS": "false",
-    }
-    # Bootstrap teacher gets teacher role
-    d_boot = evaluate_registration("Lead-Instructor@Example.Edu", table=empty_table, env=env)
-    assert d_boot["allowed"] is True and d_boot["role"] == "teacher"
-
-    # Non-bootstrap staff on teacher domain does NOT self-escalate to teacher unless autoApproveTeacherDomains=true
-    d_staff = evaluate_registration("random-staff@example.edu", table=empty_table, env=env)
-    assert d_staff["allowed"] is True and d_staff["role"] == "student"
-
-    # Student domain gets student role
-    d_stu = evaluate_registration("alice@example.org", table=empty_table, env=env)
-    assert d_stu["allowed"] is True and d_stu["role"] == "student"
-
-    # Outsider rejected
-    d_out = evaluate_registration("outsider@example.net", table=empty_table, env=env)
-    assert d_out["allowed"] is False
-
-    # Exact email override in DynamoDB allows guest student and explicit co-teacher
-    table = FakeTable(
-        {
-            f"{EMAIL_PREFIX}guest@example.net": {"scope_key": f"{EMAIL_PREFIX}guest@example.net", "role": "student", "enabled": True},
-            f"{EMAIL_PREFIX}co-teacher@example.edu": {"scope_key": f"{EMAIL_PREFIX}co-teacher@example.edu", "role": "teacher", "enabled": True},
-            f"{EMAIL_PREFIX}blocked@example.org": {"scope_key": f"{EMAIL_PREFIX}blocked@example.org", "role": "student", "enabled": False},
-        }
-    )
-    assert evaluate_registration("guest@example.net", table=table, env=env)["allowed"] is True
-    assert evaluate_registration("co-teacher@example.edu", table=table, env=env)["role"] == "teacher"
-    assert evaluate_registration("blocked@example.org", table=table, env=env)["allowed"] is False
-
-    # Invite-only mode overrides domains
-    table.put_item({"scope_key": CONFIG_SCOPE_KEY, "mode": "invite-only", "studentDomains": ["example.org"]})
-    assert evaluate_registration("alice@example.org", table=table, env=env)["allowed"] is False
-    assert evaluate_registration("guest@example.net", table=table, env=env)["allowed"] is True
-    assert load_whitelist_config(table, env=env)["mode"] == "invite-only"
-
-
-def test_pre_signup_and_post_confirmation_triggers():
-    table = FakeTable(
-        {
-            f"{EMAIL_PREFIX}invited-teacher@example.edu": {
-                "scope_key": f"{EMAIL_PREFIX}invited-teacher@example.edu",
-                "role": "teacher",
-                "enabled": True,
-            }
-        }
-    )
-    ddb = FakeDdb(table)
-    env = {
-        "AUTH_WHITELIST_TABLE": "AuthWhitelistTable",
-        "AUTH_REGISTRATION_MODE": "hybrid",
-        "AUTH_STUDENT_DOMAINS": "example.org",
-    }
-
-    # PreSignUp allows whitelisted student and NEVER auto-verifies email
-    ev_ok = {
-        "triggerSource": "PreSignUp_SignUp",
-        "request": {"userAttributes": {"email": "s1@example.org"}},
-        "response": {},
-    }
-    res = pre_signup_handler(ev_ok, dynamodb=ddb, env=env)
-    assert res["response"]["autoConfirmUser"] is False
-    assert res["response"]["autoVerifyEmail"] is False
-
-    # PreSignUp rejects outsider
-    ev_deny = {
-        "triggerSource": "PreSignUp_SignUp",
-        "request": {"userAttributes": {"email": "stranger@example.net"}},
-        "response": {},
-    }
-    with pytest.raises(ValueError, match="restricted"):
-        pre_signup_handler(ev_deny, dynamodb=ddb, env=env)
-
-    # PreSignUp always allows instructor AdminCreateUser invitations
-    ev_admin = {
-        "triggerSource": "PreSignUp_AdminCreateUser",
-        "request": {"userAttributes": {"email": "special@example.net"}},
-        "response": {},
-    }
-    assert pre_signup_handler(ev_admin, dynamodb=ddb, env=env) is ev_admin
-
-    # PostConfirmation assigns students group for student, teachers+students for whitelisted teacher
-    cognito = FakeCognito()
-    post_confirmation_handler(
-        {
-            "triggerSource": "PostConfirmation_ConfirmSignUp",
-            "userPoolId": "us-east-1_Pool",
-            "userName": "u-student",
-            "request": {"userAttributes": {"email": "s1@example.org"}},
-        },
-        dynamodb=ddb,
-        cognito_client=cognito,
-        env=env,
-    )
-    assert cognito.group_calls == [{"UserPoolId": "us-east-1_Pool", "Username": "u-student", "GroupName": "students"}]
-
-    cognito.group_calls.clear()
-    post_confirmation_handler(
-        {
-            "triggerSource": "PostConfirmation_ConfirmSignUp",
-            "userPoolId": "us-east-1_Pool",
-            "userName": "u-teacher",
-            "request": {"userAttributes": {"email": "invited-teacher@example.edu"}},
-        },
-        dynamodb=ddb,
-        cognito_client=cognito,
-        env=env,
-    )
-    assert [c["GroupName"] for c in cognito.group_calls] == ["teachers", "students"]

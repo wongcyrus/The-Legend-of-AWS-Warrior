@@ -213,7 +213,7 @@ test('deploys native Python backend, Cognito auth, and website without legacy AP
   template.resourceCountIs('AWS::StepFunctions::StateMachine', 0);
   template.resourceCountIs('AWS::Scheduler::Schedule', 0);
   template.resourceCountIs('AWS::ApiGateway::Account', 0);
-  template.resourceCountIs('AWS::DynamoDB::Table', 11);
+  template.resourceCountIs('AWS::DynamoDB::Table', 10);
   template.hasResourceProperties('Custom::CDKBucketDeployment', {
     DestinationBucketName: { Ref: 'WebAppS3Bucket' },
     DistributionId: { Ref: 'CloudFrontDistribution' },
@@ -225,29 +225,41 @@ test('deploys native Python backend, Cognito auth, and website without legacy AP
   assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws', 'Admin/*']);
 });
 
-test('provisions Cognito User Pool, Managed Login v2, groups, whitelist triggers, and AuthSessionFunction', () => {
+test('provisions admin-only Cognito User Pool, Managed Login v2, Passkeys, groups, and AuthSessionFunction', () => {
   const template = synth(false, false, true, false, {
-    authRegistrationMode: 'hybrid',
-    authStudentDomains: 'students.example.edu,example.com',
-    authTeacherDomains: 'faculty.example.edu',
-    authBootstrapTeachers: 'instructor@example.edu',
-    authAutoTeacherDomains: true,
     cognitoDomainPrefix: 'warrior-test-portal',
   });
   const json = template.toJSON();
 
-  // User Pool & groups
+  // User Pool: admin-provisioned only (no public self-signup, no outbound recovery emails, Passkeys enabled)
   assert.ok(json.Resources.WarriorUserPool, 'Missing WarriorUserPool');
   template.hasResourceProperties('AWS::Cognito::UserPool', {
     UserPoolName: 'TestWarrior-users',
-    AutoVerifiedAttributes: ['email'],
+    UserPoolTier: 'ESSENTIALS',
+    AdminCreateUserConfig: {
+      AllowAdminCreateUserOnly: true,
+    },
+    AccountRecoverySetting: {
+      RecoveryMechanisms: [{ Name: 'admin_only', Priority: 1 }],
+    },
     UsernameAttributes: ['email'],
-    LambdaConfig: {
-      PreSignUp: { 'Fn::GetAtt': ['CognitoPreSignUpFunction', 'Arn'] },
-      PostConfirmation: { 'Fn::GetAtt': ['CognitoPostConfirmationFunction', 'Arn'] },
+    WebAuthnUserVerification: 'preferred',
+    Policies: {
+      PasswordPolicy: {
+        TemporaryPasswordValidityDays: 90,
+      },
+      SignInPolicy: {
+        AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN'],
+      },
     },
   });
   assert.equal(json.Resources.WarriorUserPool.DeletionPolicy, 'Retain');
+  assert.equal(json.Resources.WarriorUserPool.Properties.LambdaConfig, undefined);
+
+  // No self-signup triggers or AuthWhitelistTable
+  assert.equal(json.Resources.AuthWhitelistTable, undefined);
+  assert.equal(json.Resources.CognitoPreSignUpFunction, undefined);
+  assert.equal(json.Resources.CognitoPostConfirmationFunction, undefined);
 
   assert.ok(json.Resources.CognitoTeachersGroup, 'Missing CognitoTeachersGroup');
   template.hasResourceProperties('AWS::Cognito::UserPoolGroup', {
@@ -272,14 +284,14 @@ test('provisions Cognito User Pool, Managed Login v2, groups, whitelist triggers
     ManagedLoginVersion: 2,
   });
 
-  // WarriorWebClient (SPA public client + RefreshTokenRotation ENABLED without ALLOW_REFRESH_TOKEN_AUTH)
+  // WarriorWebClient (SPA public client + Passkeys ALLOW_USER_AUTH + RefreshTokenRotation without ALLOW_REFRESH_TOKEN_AUTH)
   assert.ok(json.Resources.WarriorWebClient, 'Missing WarriorWebClient');
   template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
     UserPoolId: { Ref: 'WarriorUserPool' },
     GenerateSecret: false,
     EnableTokenRevocation: true,
     PreventUserExistenceErrors: 'ENABLED',
-    ExplicitAuthFlows: ['ALLOW_USER_SRP_AUTH'],
+    ExplicitAuthFlows: ['ALLOW_USER_AUTH', 'ALLOW_USER_SRP_AUTH'],
     RefreshTokenRotation: {
       Feature: 'ENABLED',
       RetryGracePeriodSeconds: 10,
@@ -294,43 +306,6 @@ test('provisions Cognito User Pool, Managed Login v2, groups, whitelist triggers
     UseCognitoProvidedValues: true,
   });
 
-  // AuthWhitelistTable
-  assert.ok(json.Resources.AuthWhitelistTable, 'Missing AuthWhitelistTable');
-  assert.equal(json.Resources.AuthWhitelistTable.DeletionPolicy, 'Retain');
-  assert.equal(json.Resources.AuthWhitelistTable.UpdateReplacePolicy, 'Retain');
-  template.hasResourceProperties('AWS::DynamoDB::Table', {
-    KeySchema: [{ AttributeName: 'scope_key', KeyType: 'HASH' }],
-    BillingMode: 'PAY_PER_REQUEST',
-  });
-
-  // CognitoPreSignUpFunction & CognitoPostConfirmationFunction
-  const expectedAuthEnv = {
-    AUTH_WHITELIST_TABLE: { Ref: 'AuthWhitelistTable' },
-    AUTH_REGISTRATION_MODE: 'hybrid',
-    AUTH_STUDENT_DOMAINS: 'students.example.edu,example.com',
-    AUTH_TEACHER_DOMAINS: 'faculty.example.edu',
-    AUTH_BOOTSTRAP_TEACHERS: 'instructor@example.edu',
-    AUTH_AUTO_TEACHER_DOMAINS: 'true',
-  };
-  const preFn = json.Resources.CognitoPreSignUpFunction;
-  assert.ok(preFn, 'Missing CognitoPreSignUpFunction');
-  assert.equal(preFn.Properties.Handler, 'auth.cognito_triggers.pre_signup_handler');
-  assert.equal(preFn.Properties.Runtime, 'python3.14');
-  assert.deepEqual(preFn.Properties.Environment.Variables, expectedAuthEnv);
-
-  const postFn = json.Resources.CognitoPostConfirmationFunction;
-  assert.ok(postFn, 'Missing CognitoPostConfirmationFunction');
-  assert.equal(postFn.Properties.Handler, 'auth.cognito_triggers.post_confirmation_handler');
-  assert.equal(postFn.Properties.Runtime, 'python3.14');
-  assert.deepEqual(postFn.Properties.Environment.Variables, expectedAuthEnv);
-
-  const postPolicyEntry = Object.entries(template.findResources('AWS::IAM::Policy'))
-    .find(([id]) => id.startsWith('CognitoPostConfirmationFunctionServiceRoleDefaultPolicy'));
-  assert.ok(postPolicyEntry, 'Missing IAM policy for CognitoPostConfirmationFunction');
-  const postPolicyStr = JSON.stringify(postPolicyEntry[1]);
-  assert.match(postPolicyStr, /cognito-idp:AdminAddUserToGroup/);
-  assert.match(postPolicyStr, /AuthWhitelistTable/);
-
   // AuthSessionFunction (/auth/me, /game-session)
   const authSessionFn = json.Resources.AuthSessionFunction;
   assert.ok(authSessionFn, 'Missing AuthSessionFunction');
@@ -341,9 +316,10 @@ test('provisions Cognito User Pool, Managed Login v2, groups, whitelist triggers
   });
 
   // Outputs
-  for (const outName of ['CognitoUserPoolId', 'CognitoClientId', 'CognitoDomain', 'AuthWhitelistTableName']) {
+  for (const outName of ['CognitoUserPoolId', 'CognitoClientId', 'CognitoDomain']) {
     assert.ok(json.Outputs?.[outName], `Missing output ${outName}`);
   }
+  assert.equal(json.Outputs?.AuthWhitelistTableName, undefined);
 });
 
 test('buildCognitoDomainPrefix strips reserved Cognito words and rejects invalid overrides', () => {
@@ -611,7 +587,7 @@ test('rejects assets built for a different deployment mode', () => {
 test('deploys Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws route', () => {
   const template = synth(false, false, true);
   const json = template.toJSON();
-  template.resourceCountIs('AWS::DynamoDB::Table', 11);
+  template.resourceCountIs('AWS::DynamoDB::Table', 10);
   template.resourceCountIs('AWS::ApiGatewayV2::Api', 1);
   template.hasResourceProperties('AWS::ApiGatewayV2::Api', {
     ProtocolType: 'WEBSOCKET',
@@ -1003,12 +979,6 @@ test('detaches StatefulGraderLayer from lightweight platform REST Lambdas and bu
     assert.equal(fn.Properties.Layers, undefined, `${id} must not mount heavy StatefulGraderLayer`);
   }
 
-  for (const id of ['CognitoPreSignUpFunction', 'CognitoPostConfirmationFunction']) {
-    const fn = json.Resources[id];
-    assert.ok(fn, `Missing resource ${id}`);
-    assert.equal(fn.Properties.Layers, undefined, `${id} must not mount heavy StatefulGraderLayer`);
-  }
-
   for (const id of ['TeacherAdminFunction', 'StatefulGameWebSocketHandlerFunction', 'StatefulGameCommandFunction']) {
     const fn = json.Resources[id];
     assert.ok(fn, `Missing resource ${id}`);
@@ -1229,7 +1199,7 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   noGrTpl.resourceCountIs('AWS::Bedrock::GuardrailVersion', 0);
 });
 
-test('provisions Teacher Admin API with Cognito authorizer, Cognito/whitelist IAM, AdminAuditTable, and CloudFront Admin/* route', () => {
+test('provisions Teacher Admin API with Cognito authorizer, Cognito admin IAM, AdminAuditTable, and CloudFront Admin/* route', () => {
   const template = synth(false, true, true, true);
   const json = template.toJSON();
   assert.equal(json.Parameters?.AdminPassword, undefined);
@@ -1247,9 +1217,9 @@ test('provisions Teacher Admin API with Cognito authorizer, Cognito/whitelist IA
   assert.equal(adminFn.Properties.Handler, 'teacher_admin.app.lambda_handler');
   assert.equal(adminFn.Properties.Environment?.Variables?.ADMIN_PASSWORD, undefined);
   assert.equal(adminFn.Properties.Environment?.Variables?.SECRET_HASH, undefined);
+  assert.equal(adminFn.Properties.Environment?.Variables?.AUTH_WHITELIST_TABLE, undefined);
   assert.deepEqual(adminFn.Properties.Environment?.Variables?.COGNITO_USER_POOL_ID, { Ref: 'WarriorUserPool' });
   assert.deepEqual(adminFn.Properties.Environment?.Variables?.COGNITO_CLIENT_ID, { Ref: 'WarriorWebClient' });
-  assert.deepEqual(adminFn.Properties.Environment?.Variables?.AUTH_WHITELIST_TABLE, { Ref: 'AuthWhitelistTable' });
 
   template.hasResourceProperties('AWS::ApiGateway::RestApi', {
     Name: 'TestWarrior-teacher-admin-api',
@@ -1301,7 +1271,7 @@ test('provisions Teacher Admin API with Cognito authorizer, Cognito/whitelist IA
   const adminPolicyText = JSON.stringify(adminPolicies);
   assert.ok(!adminPolicyText.includes('apigateway:'), 'TeacherAdminFunction must not have legacy apigateway IAM permissions');
   assert.ok(!adminPolicyText.includes('/apikeys'), 'TeacherAdminFunction must not reference /apikeys');
-  assert.match(adminPolicyText, /AuthWhitelistTable/);
+  assert.ok(!adminPolicyText.includes('AuthWhitelistTable'), 'TeacherAdminFunction must not reference removed AuthWhitelistTable');
 
   const adminStmts = adminPolicies.flatMap(([, policy]) =>
     (policy as {
@@ -1316,6 +1286,7 @@ test('provisions Teacher Admin API with Cognito authorizer, Cognito/whitelist IA
     'cognito-idp:ListUsersInGroup',
     'cognito-idp:AdminGetUser',
     'cognito-idp:AdminCreateUser',
+    'cognito-idp:AdminSetUserPassword',
     'cognito-idp:AdminDisableUser',
     'cognito-idp:AdminEnableUser',
     'cognito-idp:AdminDeleteUser',
