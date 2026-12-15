@@ -25,6 +25,23 @@ if (enableFaultInjection !== 'true' && enableFaultInjection !== 'false') {
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
+const strCtx = (name: string): string | undefined => {
+  const raw = app.node.tryGetContext(name);
+  if (raw === undefined || raw === null) return undefined;
+  const text = String(raw).trim();
+  return text || undefined;
+};
+
+const intCtx = (name: string): number | undefined => {
+  const raw = app.node.tryGetContext(name);
+  if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`${name} must be a non-negative integer`);
+  }
+  return parsed;
+};
+
 new WarriorStack(app, stackName, {
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
@@ -35,4 +52,12 @@ new WarriorStack(app, stackName, {
   multiplayerEnabled: mode !== 'exam' && multiplayer === 'true',
   deploySampleRules: deploySample === 'true',
   enableFaultInjection: enableFaultInjection === 'true',
+  mpAllowedRooms: strCtx('mpAllowedRooms'),
+  mpMaxActiveMicrovms: intCtx('mpMaxActiveMicrovms'),
+  mpMaxIdleSeconds: intCtx('mpMaxIdleSeconds'),
+  mpSuspendedSeconds: intCtx('mpSuspendedSeconds'),
+  mpMaxDurationSeconds: intCtx('mpMaxDurationSeconds'),
+  mpActiveHours: strCtx('mpActiveHours'),
+  mpShutdownCron: strCtx('mpShutdownCron'),
+  mpAfkTimeoutSeconds: intCtx('mpAfkTimeoutSeconds'),
 });

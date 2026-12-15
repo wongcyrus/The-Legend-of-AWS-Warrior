@@ -9,6 +9,29 @@ const HELLO_TIMEOUT_MS = 10_000;
 const TICK_INTERVAL_MS = 100;
 const KEEPALIVE_INTERVAL_MS = 25_000;
 const MAX_PAYLOAD_BYTES = 8192;
+const rawAfkTimeout = process.env.MP_AFK_TIMEOUT_MS;
+const DEFAULT_AFK_TIMEOUT_MS = rawAfkTimeout !== undefined && rawAfkTimeout.trim() !== "" && Number.isFinite(Number(rawAfkTimeout))
+  ? Math.max(0, Number(rawAfkTimeout))
+  : 900_000;
+
+function stateSignature(player) {
+  return {
+    mapId: player.mapId,
+    x: player.x,
+    z: player.z,
+    yaw: player.yaw,
+    hero: player.hero,
+    weapon: player.weapon,
+    shield: player.shield,
+    finish: player.finish,
+    state: player.state,
+  };
+}
+
+function yawDiff(a, b) {
+  const diff = (((Number(a) || 0) - (Number(b) || 0)) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+  return Math.abs(diff);
+}
 
 function readJsonBody(req) {
   return new Promise((resolveBody, rejectBody) => {
@@ -65,6 +88,8 @@ export function createMultiplayerServer({
   devRoomId = process.env.MP_DEV_ROOM_ID || "",
   tickMs = TICK_INTERVAL_MS,
   helloTimeoutMs = HELLO_TIMEOUT_MS,
+  afkTimeoutMs = DEFAULT_AFK_TIMEOUT_MS,
+  keepaliveMs = KEEPALIVE_INTERVAL_MS,
 } = {}) {
   const sim = new CoopWorldSim();
   const socketsByPlayerId = new Map();
@@ -132,7 +157,16 @@ export function createMultiplayerServer({
 
     if (!keepaliveTimer) {
       keepaliveTimer = setInterval(() => {
+        const now = Date.now();
         for (const ws of wss.clients) {
+          if (afkTimeoutMs > 0 && ws._playerId && now - (ws._lastActivityAt || now) >= afkTimeoutMs) {
+            try {
+              ws.close(4408, "Idle timeout");
+            } catch {
+              ws.terminate();
+            }
+            continue;
+          }
           if (ws._isAlive === false) {
             ws.terminate();
             continue;
@@ -144,7 +178,7 @@ export function createMultiplayerServer({
             ws.terminate();
           }
         }
-      }, KEEPALIVE_INTERVAL_MS);
+      }, keepaliveMs);
       keepaliveTimer.unref?.();
     }
   }
@@ -182,6 +216,8 @@ export function createMultiplayerServer({
     ws._playerId = null;
     ws._tokens = 30;
     ws._lastTokenRefill = Date.now();
+    ws._lastActivityAt = ws._lastTokenRefill;
+    ws._lastStateSig = null;
 
     const authTimer = setTimeout(() => {
       if (!ws._playerId) {
@@ -269,8 +305,11 @@ export function createMultiplayerServer({
           ws.close(4429, "Room full");
           return;
         }
+        const livePlayer = sim.players.get(verified.playerId);
         sim.updatePlayerState(verified.playerId, msg, now);
         ws._playerId = verified.playerId;
+        ws._lastActivityAt = now;
+        ws._lastStateSig = livePlayer ? stateSignature(livePlayer) : null;
         socketsByPlayerId.set(verified.playerId, ws);
         clearTimeout(authTimer);
         startTickLoop();
@@ -299,10 +338,28 @@ export function createMultiplayerServer({
 
       switch (msg.type) {
         case "state": {
-          sim.updatePlayerState(playerId, msg, now);
+          const updated = sim.updatePlayerState(playerId, msg, now);
+          if (updated) {
+            const prev = ws._lastStateSig;
+            const moved = !prev ||
+              Math.abs(updated.x - prev.x) > 0.05 ||
+              Math.abs(updated.z - prev.z) > 0.05 ||
+              yawDiff(updated.yaw, prev.yaw) > 0.02 ||
+              updated.mapId !== prev.mapId ||
+              updated.hero !== prev.hero ||
+              updated.weapon !== prev.weapon ||
+              updated.shield !== prev.shield ||
+              updated.finish !== prev.finish ||
+              updated.state !== prev.state;
+            if (moved) {
+              ws._lastActivityAt = now;
+              ws._lastStateSig = stateSignature(updated);
+            }
+          }
           break;
         }
         case "attack": {
+          ws._lastActivityAt = now;
           const weapon = typeof msg.weapon === "string" ? msg.weapon.slice(0, 24) : player.weapon;
           broadcastToMap(
             player.mapId,
@@ -317,6 +374,7 @@ export function createMultiplayerServer({
           break;
         }
         case "magic": {
+          ws._lastActivityAt = now;
           const spells = Array.isArray(msg.spells)
             ? msg.spells.filter(s => typeof s === "string").slice(0, 5).map(s => s.slice(0, 24))
             : [];
@@ -341,6 +399,7 @@ export function createMultiplayerServer({
           break;
         }
         case "emote": {
+          ws._lastActivityAt = now;
           const emote = typeof msg.emote === "string" ? msg.emote.trim() : "";
           if (!ALLOWED_EMOTES.has(emote)) break;
           broadcastToMap(player.mapId, {
@@ -353,6 +412,7 @@ export function createMultiplayerServer({
           break;
         }
         case "mission_pass": {
+          ws._lastActivityAt = now;
           const taskTitle = typeof msg.taskTitle === "string"
             ? msg.taskTitle.replace(/[<>]/g, "").trim().slice(0, 48)
             : "AWS Mission";
@@ -370,10 +430,12 @@ export function createMultiplayerServer({
           break;
         }
         case "map_change": {
+          ws._lastActivityAt = now;
           const targetMap = typeof msg.mapId === "string" ? msg.mapId : "";
           const prevMap = player.mapId;
           const changed = sim.changePlayerMap(playerId, targetMap, { x: msg.x, z: msg.z }, now);
           if (!changed) break;
+          ws._lastStateSig = stateSignature(player);
           broadcastToMap(prevMap, {
             type: "player_leave",
             playerId,
@@ -393,6 +455,7 @@ export function createMultiplayerServer({
           break;
         }
         case "monster_hit": {
+          ws._lastActivityAt = now;
           const result = sim.applyMonsterHit(playerId, msg, now);
           if (!result.ok) break;
           broadcastToMap(player.mapId, result.damagedEvent);

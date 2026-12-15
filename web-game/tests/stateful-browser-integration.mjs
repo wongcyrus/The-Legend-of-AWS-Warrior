@@ -299,7 +299,9 @@ const server = createServer(async (req, res) => {
       body = Buffer.from(
         `export const baseUrl = new URL('/Prod/', window.location.origin).href;\n` +
         `export const wsUrl = \`ws://\${window.location.host}/ws\`;\n` +
-        `export const statefulGameId = 'sample';\n`,
+        `export const statefulGameId = 'sample';\n` +
+        `export const examMode = false;\n` +
+        `export const multiplayerEnabled = false;\n`,
       );
     }
     res.writeHead(200, { "Content-Type": mime[extname(file)] || "application/octet-stream" });

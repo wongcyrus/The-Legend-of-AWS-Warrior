@@ -2,6 +2,7 @@ export const MP_PREF_KEY = "aws_warrior_mp_enabled_v1";
 export const MP_NAME_KEY = "aws_warrior_mp_name_v1";
 export const MP_ROOM_KEY = "aws_warrior_mp_room_v1";
 export const DEFAULT_MP_ROOM = "cloudlands";
+export const HIDDEN_PAUSE_MS = 120_000;
 
 export const MP_EMOTES = Object.freeze({
   wave: { id: "wave", label: "Wave", text: "Hello!" },
@@ -30,14 +31,16 @@ export class MultiplayerClient {
     baseUrl = "",
     enabled = false,
     examMode = false,
+    hiddenPauseMs = HIDDEN_PAUSE_MS,
     storage = globalThis.localStorage,
-    fetchImpl = globalThis.fetch,
+    fetchImpl = (...args) => globalThis.fetch(...args),
     WebSocketImpl = globalThis.WebSocket,
     callbacks = {},
   } = {}) {
     this.baseUrl = baseUrl ? (baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`) : "";
     this.enabled = Boolean(enabled) && !examMode;
     this.examMode = Boolean(examMode);
+    this.hiddenPauseMs = Math.max(0, Number(hiddenPauseMs) || 0);
     this.storage = storage;
     this.fetchImpl = fetchImpl;
     this.WebSocketImpl = WebSocketImpl;
@@ -46,6 +49,9 @@ export class MultiplayerClient {
     this.socket = null;
     this.welcomed = false;
     this.connecting = false;
+    this.idlePaused = false;
+    this.closedBySchedule = false;
+    this.serverConfig = null;
     this.playerId = null;
     this.displayName = this.getDisplayName();
     this.roomId = this.getRoomId();
@@ -57,6 +63,7 @@ export class MultiplayerClient {
     this._backoffIndex = 0;
     this._reconnectTimer = null;
     this._pingTimer = null;
+    this._hiddenTimer = null;
     this._lastStateSentAt = 0;
     this._lastDiscreteKey = "";
   }
@@ -131,6 +138,67 @@ export class MultiplayerClient {
       clearInterval(this._pingTimer);
       this._pingTimer = null;
     }
+    if (this._hiddenTimer) {
+      clearTimeout(this._hiddenTimer);
+      this._hiddenTimer = null;
+    }
+  }
+
+  _applyServerConfig(config) {
+    if (!config || typeof config !== "object") return this.serverConfig;
+    const next = { ...(this.serverConfig || {}), ...config };
+    this.serverConfig = next;
+    const mode = next.roomSelectionMode;
+    const allowed = Array.isArray(next.allowedRooms) ? next.allowedRooms : null;
+    if (mode && mode !== "open" && allowed?.length) {
+      const current = this.getRoomId();
+      if (!allowed.includes(current)) {
+        this.setRoomId(allowed[0]);
+      }
+    }
+    this.callbacks.onServerConfig?.(next);
+    return next;
+  }
+
+  _fetch(url, init) {
+    const fn = this.fetchImpl;
+    return fn === globalThis.fetch && typeof globalThis.fetch === "function"
+      ? globalThis.fetch(url, init)
+      : fn(url, init);
+  }
+
+  async fetchStatus() {
+    if (this.examMode || !this.enabled || !this.baseUrl || !this.fetchImpl) {
+      return null;
+    }
+    const apiKey = (this._readStorage("api_key") || "").trim();
+    if (!apiKey) return null;
+    try {
+      const url = `${this.baseUrl}mp/status?roomId=${encodeURIComponent(this.getRoomId())}`;
+      const response = await this._fetch(url, {
+        method: "GET",
+        headers: { "x-api-key": apiKey },
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (data && typeof data === "object") {
+        this._applyServerConfig(data);
+        if (data.open === false) {
+          this.closedBySchedule = true;
+          this.callbacks.onStatus?.(
+            data.activeHours
+              ? `Co-op multiplayer is open ${data.activeHours}. Playing in solo mode.`
+              : "Co-op multiplayer is currently closed. Playing in solo mode.",
+          );
+        } else {
+          this.closedBySchedule = false;
+        }
+        return this.serverConfig;
+      }
+    } catch {
+      // Ignore background status probe failures.
+    }
+    return null;
   }
 
   _closeSocketOnly() {
@@ -175,18 +243,20 @@ export class MultiplayerClient {
     }
 
     this._manualClose = false;
+    this.idlePaused = false;
+    this.closedBySchedule = false;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
     }
-    this._closeSocketOnly();
     const seq = (this._connectSeq += 1);
+    this._closeSocketOnly();
     this.connecting = true;
     this.callbacks.onStatus?.("Joining Co-op world...");
 
     let joinData;
     try {
-      const response = await this.fetchImpl(`${this.baseUrl}mp/join`, {
+      const response = await this._fetch(`${this.baseUrl}mp/join`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -199,21 +269,34 @@ export class MultiplayerClient {
       });
       if (!response.ok) {
         let message = `HTTP ${response.status}`;
+        let closedBySchedule = false;
+        const noRetry = response.status === 403 || response.status === 429;
         try {
           const errJson = await response.json();
           if (errJson?.error) message = String(errJson.error);
+          if (errJson?.closed) closedBySchedule = true;
         } catch {
           // Ignore non-JSON error body.
         }
-        throw new Error(message);
+        const err = new Error(message);
+        err.closedBySchedule = closedBySchedule;
+        err.noRetry = noRetry;
+        throw err;
       }
       joinData = await response.json();
     } catch (error) {
       if (seq !== this._connectSeq) return false;
       this.connecting = false;
-      this.callbacks.onStatus?.(`Co-op unavailable (${error?.message || "retry pending"})`);
+      this.closedBySchedule = Boolean(error?.closedBySchedule);
+      this.callbacks.onStatus?.(
+        error?.noRetry
+          ? String(error?.message || "Co-op unavailable")
+          : `Co-op unavailable (${error?.message || "retry pending"})`,
+      );
       this.callbacks.onConnectionChange?.(false);
-      this._scheduleReconnect();
+      if (!error?.noRetry) {
+        this._scheduleReconnect();
+      }
       return false;
     }
 
@@ -222,7 +305,17 @@ export class MultiplayerClient {
       return false;
     }
 
+    if (joinData.roomId && joinData.roomId !== this.getRoomId()) {
+      this.setRoomId(joinData.roomId);
+    }
     this.roomId = joinData.roomId || this.getRoomId();
+    if (joinData.roomSelectionMode || Array.isArray(joinData.allowedRooms)) {
+      this._applyServerConfig({
+        roomId: this.roomId,
+        allowedRooms: joinData.allowedRooms,
+        roomSelectionMode: joinData.roomSelectionMode,
+      });
+    }
     this.playerId = joinData.playerId || null;
     this.displayName = joinData.displayName || this.getDisplayName();
     this.microvmId = joinData.microvmId || null;
@@ -292,11 +385,23 @@ export class MultiplayerClient {
         clearInterval(this._pingTimer);
         this._pingTimer = null;
       }
+      const code = event?.code;
+      if (code === 4408) {
+        this.idlePaused = true;
+      }
       if (wasWelcomed || seq === this._connectSeq) {
         this.onlinePlayers.clear();
-        this.callbacks.onConnectionChange?.(false, { code: event?.code });
+        this.callbacks.onConnectionChange?.(false, { code, idlePaused: this.idlePaused });
       }
-      if (!this._manualClose && seq === this._connectSeq && event?.code !== 4409) {
+      if (code === 4408) {
+        this.callbacks.onStatus?.("Paused Co-op due to inactivity. Move or click to rejoin.");
+        return;
+      }
+      if (code === 4429) {
+        this.callbacks.onStatus?.("Co-op room is currently full; playing solo.");
+        return;
+      }
+      if (!this._manualClose && seq === this._connectSeq && code !== 4409) {
         this._scheduleReconnect();
       }
     };
@@ -465,8 +570,51 @@ export class MultiplayerClient {
     });
   }
 
+  pauseForIdle(reason = "Paused Co-op while idle. Move or click to rejoin.") {
+    if (!this.isPreferenceEnabled() || this.idlePaused) return false;
+    this.idlePaused = true;
+    this._manualClose = true;
+    this._connectSeq += 1;
+    this.connecting = false;
+    this._clearTimers();
+    this._closeSocketOnly();
+    this.onlinePlayers.clear();
+    this.callbacks.onStatus?.(reason);
+    this.callbacks.onConnectionChange?.(false, { idlePaused: true });
+    return true;
+  }
+
+  resumeFromIdle(localState = {}) {
+    if (!this.idlePaused || !this.isPreferenceEnabled()) return false;
+    this.idlePaused = false;
+    this.connect(localState).catch(() => {});
+    return true;
+  }
+
+  handleVisibilityChange(hidden, getLocalState) {
+    if (this._hiddenTimer) {
+      clearTimeout(this._hiddenTimer);
+      this._hiddenTimer = null;
+    }
+    if (hidden) {
+      if (this.hiddenPauseMs > 0 && (this.isCoopActive() || this.connecting)) {
+        this._hiddenTimer = setTimeout(() => {
+          this._hiddenTimer = null;
+          this.pauseForIdle("Paused Co-op while tab was hidden. Return to rejoin.");
+        }, this.hiddenPauseMs);
+        this._hiddenTimer.unref?.();
+      }
+      return;
+    }
+    if (this.idlePaused) {
+      const state = typeof getLocalState === "function" ? (getLocalState() || {}) : {};
+      this.resumeFromIdle(state);
+    }
+  }
+
   disconnect() {
     this._manualClose = true;
+    this.idlePaused = false;
     this._connectSeq += 1;
     this.connecting = false;
     this._clearTimers();

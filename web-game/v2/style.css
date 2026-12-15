@@ -583,6 +583,12 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .mp-dialog { width: min(460px, calc(100vw - 24px)); }
 .mp-toggle-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; cursor: pointer; font-size: 13px; color: #f4ebd4; }
 .mp-toggle-row input { width: auto; accent-color: #5cf2ff; }
+.mp-room-field { margin-top: 6px; }
+.mp-room-locked { padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(92, 242, 255, 0.3); background: rgba(15, 39, 44, 0.85); color: #d9f6f8; font-size: 13px; line-height: 1.45; }
+.mp-room-locked[hidden] { display: none; }
+.mp-room-locked strong { color: #5cf2ff; }
+.mp-room-select { width: 100%; padding: 10px; background: #0f272c; color: #fff; border: 1px solid #74938b; border-radius: 5px; font-size: 13.5px; }
+.mp-room-select[hidden], .mp-room-field input[hidden] { display: none; }
 .mp-roster-box { margin-top: 14px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(92, 242, 255, 0.25); background: rgba(10, 24, 29, 0.72); }
 .mp-roster-list { margin: 8px 0 0; padding-left: 18px; max-height: 130px; overflow-y: auto; font-size: 12.5px; color: #d7eff2; }
 .mp-roster-list li { margin: 3px 0; }

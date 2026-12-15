@@ -1,0 +1,630 @@
+/**
+ * Offline 2-Browser Headless Chrome E2E Co-op Multiplayer Test ($0, zero AWS calls).
+ *
+ * Spins up an in-process Node MultiplayerServer (src/MultiplayerServer/server.mjs) + local HTTP
+ * server serving web-game/ and launches two isolated Headless Chrome instances via raw CDP.
+ *
+ * Scenarios verified:
+ *   1. 3D boot & automatic Co-op join across 2 browsers ("Co-op: 2 Online", remote peer visible)
+ *   2. Single-room lock UI (#mp-room-locked) & display name update ("ShibaAlpha") synced to peer
+ *   3. Instructor-curated multi-room picker UI (#mp-room-select) rendered from /Prod/mp/status
+ *   4. Emote "gg" -> toast & floating 3D emoteSprite on remote browser
+ *   5. Shared monster #0 dual-contributor kill -> "#defeated === 1" & "CO-OP KILL!" on both browsers
+ *   6. Portal travel to Frostpeak Highlands -> remote peer clears & 15 Highland monsters load
+ *   7. Manual Co-op toggle Off -> falls back to solo ("Co-op: Off")
+ */
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { existsSync, mkdtempSync } from "node:fs";
+import { readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import { spawn } from "node:child_process";
+import { createServer as createNetServer } from "node:net";
+import { signJoinTicket } from "../../src/MultiplayerServer/auth.mjs";
+import { createMultiplayerServer } from "../../src/MultiplayerServer/server.mjs";
+
+const repoRoot = resolve(new URL("../..", import.meta.url).pathname);
+const webGameRoot = resolve(repoRoot, "web-game");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".json": "application/json",
+  ".txt": "text/plain",
+  ".fbx": "application/octet-stream",
+  ".glb": "model/gltf-binary",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+};
+
+function getFreePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const srv = createNetServer();
+    srv.once("error", rejectPort);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolvePort(port));
+    });
+  });
+}
+
+function readJsonBody(req) {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolveBody({});
+      try {
+        resolveBody(JSON.parse(raw));
+      } catch (err) {
+        rejectBody(err);
+      }
+    });
+    req.on("error", rejectBody);
+  });
+}
+
+class Cdp {
+  constructor(socket) {
+    this.socket = socket;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.exceptions = [];
+    socket.addEventListener("message", event => {
+      const msg = JSON.parse(event.data);
+      if (msg.id) {
+        const entry = this.pending.get(msg.id);
+        if (entry) {
+          this.pending.delete(msg.id);
+          if (msg.error) entry.reject(new Error(JSON.stringify(msg.error)));
+          else entry.resolve(msg.result);
+        }
+      } else if (msg.method === "Runtime.exceptionThrown") {
+        const details = msg.params?.exceptionDetails;
+        const text = details?.exception?.description || details?.text || JSON.stringify(details);
+        this.exceptions.push(text);
+      }
+    });
+  }
+
+  static async connect(wsUrl) {
+    const socket = new WebSocket(wsUrl);
+    await new Promise((resolveOpen, rejectOpen) => {
+      socket.addEventListener("open", resolveOpen, { once: true });
+      socket.addEventListener("error", rejectOpen, { once: true });
+    });
+    const client = new Cdp(socket);
+    await client.call("Page.enable");
+    await client.call("Runtime.enable");
+    return client;
+  }
+
+  call(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolveCall, rejectCall) => {
+      this.pending.set(id, { resolve: resolveCall, reject: rejectCall });
+      this.socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.call("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+      userGesture: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Browser eval failed: ${JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res.result?.value;
+  }
+
+  async waitFor(predicateExpr, timeoutMs = 20000, label = predicateExpr, debugExpr = null) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const val = await this.eval(predicateExpr);
+        if (val) return val;
+      } catch {
+        // Ignore transient navigation/parse timing errors.
+      }
+      await new Promise(r => setTimeout(r, 80));
+    }
+    let diag = "";
+    if (debugExpr) {
+      try {
+        diag = ` | state=${JSON.stringify(await this.eval(debugExpr))}`;
+      } catch (err) {
+        diag = ` | diagErr=${err.message}`;
+      }
+    }
+    throw new Error(`Timed out waiting for: ${label}${diag} | exceptions=${JSON.stringify(this.exceptions)}`);
+  }
+
+  close() {
+    try {
+      this.socket.close();
+    } catch {
+      // Ignore close errors.
+    }
+  }
+}
+
+async function launchChrome(chromeBin, debugPort, profileDir) {
+  const proc = spawn(chromeBin, [
+    "--headless=new",
+    "--no-sandbox",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--disable-dev-shm-usage",
+    `--remote-debugging-port=${debugPort}`,
+    `--user-data-dir=${profileDir}`,
+    "--window-size=1280,800",
+    "about:blank",
+  ], { stdio: "ignore" });
+
+  let target = null;
+  for (let i = 0; i < 80; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+      target = list.find(t => t.type === "page");
+      if (target?.webSocketDebuggerUrl) break;
+    } catch {
+      // Wait for Chrome DevTools endpoint.
+    }
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.ok(target?.webSocketDebuggerUrl, `Chrome DevTools target not ready on port ${debugPort}`);
+  const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+  return { proc, cdp };
+}
+
+async function killChrome(entry) {
+  if (!entry) return;
+  entry.cdp?.close();
+  if (entry.proc) {
+    const exited = new Promise(resolveExit => entry.proc.once("exit", resolveExit));
+    entry.proc.kill("SIGKILL");
+    await Promise.race([exited, new Promise(r => setTimeout(r, 2000))]);
+  }
+}
+
+async function run() {
+  const roomSecret = "offline-e2e-room-secret-0123456789";
+  const mpState = {
+    mode: "locked",
+    allowedRooms: ["cloudlands"],
+  };
+
+  const mpSrv = createMultiplayerServer({ port: 0, hooksPort: 0, tickMs: 40 });
+  const mpInfo = await mpSrv.start();
+  const readyRes = await fetch(`http://127.0.0.1:${mpInfo.hooksPort}/aws/lambda-microvms/runtime/v1/ready`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(readyRes.status, 200);
+  const runRes = await fetch(`http://127.0.0.1:${mpInfo.hooksPort}/aws/lambda-microvms/runtime/v1/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      microvmId: "local-it-vm",
+      runHookPayload: JSON.stringify({ roomId: "cloudlands", roomSecret }),
+    }),
+  });
+  assert.equal(runRes.status, 200);
+
+  const playersByKey = {
+    "key-alpha": { playerId: "alpha0000001", defaultName: "WarriorAlpha" },
+    "key-beta": { playerId: "beta00000002", defaultName: "WarriorBeta" },
+  };
+
+  const httpServer = createServer(async (req, res) => {
+    const host = req.headers.host || "127.0.0.1";
+    const url = new URL(req.url || "/", `http://${host}`);
+    if (url.pathname.startsWith("/Prod/")) {
+      const endpoint = url.pathname.slice("/Prod/".length);
+      const sendJson = (body, status = 200) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      if (endpoint === "grader-options") {
+        return sendJson({
+          backends: [{
+            id: "python",
+            label: "Stateful CloudFormation Lab (Python)",
+            wsPath: "/ws",
+            sources: [{ id: "sample", label: "AWS Sample Pack", order: 5 }],
+          }],
+          defaultBackend: "python",
+          defaultSource: "sample",
+        });
+      }
+      if (endpoint === "awsaccount") {
+        return sendJson({ status: "valid", expiresInSeconds: 14400 });
+      }
+      if (endpoint === "game/save") {
+        return sendJson({ revision: 1, state: { version: 1, passed: [] } });
+      }
+      if (endpoint === "getpassedtest") return sendJson([]);
+      if (endpoint === "getthelastfailedtest") return sendJson({});
+      if (endpoint === "voice/wallet") return sendJson({ balance: 0, max: 100, revision: 0 });
+      if (endpoint === "voice/completions") return sendJson({ services: [], activities: [], completed: 0, total: 0 });
+      if (endpoint === "mp/status" && req.method === "GET") {
+        const requested = (url.searchParams.get("roomId") || "").trim().toLowerCase();
+        const effectiveRoom = mpState.allowedRooms.includes(requested)
+          ? requested
+          : mpState.allowedRooms[0];
+        return sendJson({
+          enabled: true,
+          open: true,
+          activeHours: "",
+          roomId: effectiveRoom,
+          defaultRoom: mpState.allowedRooms[0],
+          allowedRooms: [...mpState.allowedRooms],
+          roomSelectionMode: mpState.mode,
+          maxActiveMicrovms: mpState.allowedRooms.length,
+          state: "RUNNING",
+          active: true,
+          rooms: mpState.allowedRooms.map(rid => ({
+            roomId: rid,
+            state: rid === "cloudlands" ? "RUNNING" : "NONE",
+            active: rid === "cloudlands",
+          })),
+        });
+      }
+      if (endpoint === "mp/join" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const key = String(req.headers["x-api-key"] || "").trim();
+        const identity = playersByKey[key];
+        if (!identity) return sendJson({ error: "Invalid API key" }, 401);
+        const requested = String(body.roomId || "").trim().toLowerCase();
+        const valid = mpState.allowedRooms.includes(requested);
+        const roomId = valid ? requested : mpState.allowedRooms[0];
+        const roomCoerced = mpState.mode !== "open" && Boolean(requested) && !valid;
+        const displayName = String(body.displayName || "").trim().slice(0, 20) || identity.defaultName;
+        const joinTicket = signJoinTicket(
+          {
+            playerId: identity.playerId,
+            displayName,
+            roomId,
+            exp: Math.floor(Date.now() / 1000) + 3600,
+          },
+          roomSecret,
+        );
+        return sendJson({
+          roomId,
+          roomCoerced,
+          allowedRooms: [...mpState.allowedRooms],
+          roomSelectionMode: mpState.mode,
+          microvmId: "local-it-vm",
+          wsUrl: `ws://127.0.0.1:${mpInfo.port}/mp`,
+          protocols: ["lambda-microvms"],
+          joinTicket,
+          playerId: identity.playerId,
+          displayName,
+          expiresInSeconds: 3600,
+        });
+      }
+      return sendJson({ ok: true });
+    }
+
+    let pathname = decodeURIComponent(url.pathname);
+    if (pathname === "/") pathname = "/game-v2.html";
+    if (pathname === "/src/constant.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+      res.end(
+        "export const baseUrl = new URL('/Prod/', window.location.origin).href;\n" +
+        "export const wsUrl = `ws://${window.location.host}/ws`;\n" +
+        "export const statefulGameId = 'sample';\n" +
+        "export const examMode = false;\n" +
+        "export const multiplayerEnabled = true;\n",
+      );
+      return;
+    }
+
+    const file = resolve(webGameRoot, `.${pathname}`);
+    if (file !== webGameRoot && !file.startsWith(`${webGameRoot}${sep}`)) {
+      res.writeHead(403).end();
+      return;
+    }
+    try {
+      const info = await stat(file);
+      if (!info.isFile()) throw new Error("not file");
+      let body = await readFile(file);
+      if (pathname === "/v2/main.js") {
+        body = Buffer.from(body.toString("utf8").replace(
+          "const game = new Game();",
+          "const game = new Game(); globalThis.__game = game;",
+        ));
+      }
+      res.writeHead(200, { "Content-Type": MIME[extname(file).toLowerCase()] || "application/octet-stream" });
+      res.end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+
+  await new Promise(resolveListen => httpServer.listen(0, "127.0.0.1", resolveListen));
+  const httpPort = httpServer.address().port;
+  const gameUrl = `http://127.0.0.1:${httpPort}/game-v2.html`;
+
+  const chromeBin = existsSync("/opt/google/chrome/chrome") ? "/opt/google/chrome/chrome" : "google-chrome";
+  const profileA = mkdtempSync(join(tmpdir(), "aws-warrior-mp-a-"));
+  const profileB = mkdtempSync(join(tmpdir(), "aws-warrior-mp-b-"));
+  const [debugPortA, debugPortB] = await Promise.all([getFreePort(), getFreePort()]);
+
+  let chromeA = null;
+  let chromeB = null;
+  try {
+    [chromeA, chromeB] = await Promise.all([
+      launchChrome(chromeBin, debugPortA, profileA),
+      launchChrome(chromeBin, debugPortB, profileB),
+    ]);
+
+    for (const [chrome, key] of [[chromeA, "key-alpha"], [chromeB, "key-beta"]]) {
+      await chrome.cdp.call("Page.addScriptToEvaluateOnNewDocument", {
+        source: `
+          localStorage.setItem('api_key', ${JSON.stringify(key)});
+          window.confirm = () => true;
+        `,
+      });
+    }
+
+    await Promise.all([
+      chromeA.cdp.call("Page.navigate", { url: gameUrl }),
+      chromeB.cdp.call("Page.navigate", { url: gameUrl }),
+    ]);
+
+    // Scenario 1: Boot & automatic Co-op join across both browsers.
+    const readyExpr = `
+      document.body?.dataset?.ready === "true" &&
+      Boolean(globalThis.__game?.mapActorsReady?.()) &&
+      Boolean(globalThis.__game?.multiplayer?.isCoopActive?.()) &&
+      document.getElementById("mp-button")?.textContent === "Co-op: 2 Online" &&
+      globalThis.__game?.remotePlayers?.players?.size === 1
+    `;
+    const readyDebugExpr = `({
+      ready: document.body?.dataset?.ready,
+      mapReady: globalThis.__game?.mapActorsReady?.(),
+      mpActive: globalThis.__game?.multiplayer?.isCoopActive?.(),
+      mpConnecting: globalThis.__game?.multiplayer?.connecting,
+      mpBtn: document.getElementById("mp-button")?.textContent,
+      mpOnlineSize: globalThis.__game?.multiplayer?.onlinePlayers?.size,
+      remoteSize: globalThis.__game?.remotePlayers?.players?.size,
+      status: document.getElementById("status")?.textContent,
+      mpDialogStatus: document.getElementById("mp-dialog-status")?.textContent,
+    })`;
+    await Promise.all([
+      chromeA.cdp.waitFor(readyExpr, 35000, "Browser A 3D boot & Co-op 2 Online", readyDebugExpr),
+      chromeB.cdp.waitFor(readyExpr, 35000, "Browser B 3D boot & Co-op 2 Online", readyDebugExpr),
+    ]);
+    assert.equal(await chromeA.cdp.eval(`globalThis.__game.isCoopMonstersActive()`), true);
+    assert.equal(await chromeB.cdp.eval(`globalThis.__game.isCoopMonstersActive()`), true);
+    console.log("PASS Scenario 1: 2-browser 3D boot + auto-join (Co-op: 2 Online, remote peer synced)");
+
+    // Scenario 2: Locked single-room UI + display name update ("ShibaAlpha") propagates to Browser B.
+    await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-dialog")?.open &&
+       globalThis.__game?.multiplayer?.serverConfig?.roomSelectionMode === "locked" &&
+       document.getElementById("mp-room-locked")?.hidden === false`,
+      10000,
+      "Locked room UI rendered in #mp-dialog",
+    );
+    const lockedCheck = await chromeA.cdp.eval(`({
+      lockedHidden: document.getElementById("mp-room-locked").hidden,
+      lockedName: document.getElementById("mp-room-locked-name").textContent,
+      selectHidden: document.getElementById("mp-room-select").hidden,
+      inputHidden: document.getElementById("mp-room-input").hidden,
+    })`);
+    assert.deepEqual(lockedCheck, {
+      lockedHidden: false,
+      lockedName: "cloudlands",
+      selectHidden: true,
+      inputHidden: true,
+    });
+
+    await chromeA.cdp.eval(`
+      document.getElementById("mp-display-name").value = "ShibaAlpha";
+      document.getElementById("mp-save").click();
+    `);
+    await chromeA.cdp.waitFor(
+      `!document.getElementById("mp-dialog").open && globalThis.__game.multiplayer.isCoopActive()`,
+      12000,
+      "Browser A reconnect after name change",
+    );
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.multiplayer.onlinePlayers.values()].some(p => p.name === "ShibaAlpha")`,
+      12000,
+      "Browser B sees peer display name ShibaAlpha",
+    );
+    console.log("PASS Scenario 2: Single-room lock UI verified & display name ShibaAlpha synced to peer");
+
+    // Scenario 3: Multi-room dropdown picker UI rendered when server configures multiple allowed rooms.
+    mpState.mode = "picker";
+    mpState.allowedRooms = ["cloudlands", "section-b"];
+    await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-dialog")?.open &&
+       document.getElementById("mp-room-select")?.hidden === false &&
+       document.getElementById("mp-room-select")?.options?.length === 2`,
+      10000,
+      "Picker #mp-room-select populated with 2 rooms",
+    );
+    const pickerCheck = await chromeA.cdp.eval(`({
+      selectHidden: document.getElementById("mp-room-select").hidden,
+      lockedHidden: document.getElementById("mp-room-locked").hidden,
+      values: [...document.getElementById("mp-room-select").options].map(o => o.value),
+    })`);
+    assert.deepEqual(pickerCheck, {
+      selectHidden: false,
+      lockedHidden: true,
+      values: ["cloudlands", "section-b"],
+    });
+    await chromeA.cdp.eval(`document.getElementById("mp-close").click()`);
+    await chromeA.cdp.waitFor(`!document.getElementById("mp-dialog").open`, 5000);
+    mpState.mode = "locked";
+    mpState.allowedRooms = ["cloudlands"];
+    console.log("PASS Scenario 3: Multi-room picker dropdown renders approved room options cleanly");
+
+    // Scenario 4: Emote "gg" from Browser A -> toast + 3D emoteSprite on Browser B.
+    await chromeB.cdp.eval(`
+      if (!document.getElementById("mp-emotes").hidden) {
+        globalThis.__capturedToasts = [];
+        const obs = new MutationObserver(muts => {
+          for (const m of muts) {
+            for (const n of m.addedNodes) {
+              if (n.textContent) globalThis.__capturedToasts.push(n.textContent);
+            }
+          }
+        });
+        obs.observe(document.getElementById("mp-toasts"), { childList: true });
+      }
+    `);
+    await chromeA.cdp.waitFor(`document.getElementById("mp-emotes").hidden === false`, 8000);
+    await chromeA.cdp.eval(`document.querySelector('#mp-emotes [data-mp-emote="gg"]').click()`);
+    await chromeB.cdp.waitFor(
+      `((globalThis.__capturedToasts || []).some(t => t.includes("ShibaAlpha") && t.includes("GG!")) ||
+        [...document.querySelectorAll("#mp-toasts .mp-toast")].some(el => el.textContent.includes("ShibaAlpha") && el.textContent.includes("GG!"))) &&
+       [...globalThis.__game.remotePlayers.players.values()].some(r => Boolean(r.emoteSprite))`,
+      10000,
+      "Browser B receives ShibaAlpha GG emote toast and 3D sprite",
+    );
+    console.log("PASS Scenario 4: Emote toast & 3D overhead emoteSprite replicated to remote browser");
+
+    // Scenario 5: Shared monster #0 dual-contributor kill -> #defeated === "1" & CO-OP KILL! on both browsers.
+    const installFeedbackCapture = `
+      globalThis.__coopFeedbackTexts = [];
+      const fbEl = document.getElementById("combat-feedback");
+      if (fbEl && !globalThis.__fbObserved) {
+        globalThis.__fbObserved = true;
+        new MutationObserver(muts => {
+          for (const m of muts) {
+            for (const n of m.addedNodes) {
+              if (n.textContent) globalThis.__coopFeedbackTexts.push(n.textContent);
+            }
+          }
+        }).observe(fbEl, { childList: true });
+      }
+    `;
+    await Promise.all([
+      chromeA.cdp.eval(installFeedbackCapture),
+      chromeB.cdp.eval(installFeedbackCapture),
+    ]);
+
+    const m0Pos = await chromeA.cdp.eval(`({
+      x: globalThis.__game.enemies[0]._position.x,
+      z: globalThis.__game.enemies[0]._position.z,
+    })`);
+    const moveNearMonster = (x, z) => `(() => {
+      const g = globalThis.__game;
+      const ctrl = g.player.GetComponent("BasicCharacterController");
+      ctrl._target.position.set(${x}, 0, ${z});
+      ctrl._position?.set?.(${x}, 0, ${z});
+      ctrl._velocity.set(0, 0, 0);
+      g.player.SetPosition(ctrl._target.position);
+      g.multiplayer.sendState({ ...g.getMultiplayerLocalState(), x: ${x}, z: ${z} }, Date.now() + 5000);
+      return true;
+    })()`;
+    await Promise.all([
+      chromeA.cdp.eval(moveNearMonster(m0Pos.x, m0Pos.z + 1)),
+      chromeB.cdp.eval(moveNearMonster(m0Pos.x - 1, m0Pos.z)),
+    ]);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.multiplayer.onlinePlayers.values()].filter(p => Math.hypot(p.x - ${m0Pos.x}, p.z - ${m0Pos.z}) < 8).length === 2`,
+      10000,
+      "Server synced both players near monster #0",
+    );
+
+    await chromeA.cdp.eval(`
+      globalThis.__game.enemies[0].Broadcast({ topic: "health.damage", value: 45, attacker: globalThis.__game.player });
+    `);
+    await chromeB.cdp.waitFor(
+      `globalThis.__game.enemies[0].GetComponent("HealthComponent")._health === 35`,
+      10000,
+      "Browser B receives partial monster HP = 35 from Browser A hit",
+    );
+
+    await chromeB.cdp.eval(`
+      globalThis.__game.enemies[0].Broadcast({ topic: "health.damage", value: 50, attacker: globalThis.__game.player });
+    `);
+    const killExpr = `
+      document.getElementById("defeated")?.textContent === "1" &&
+      (globalThis.__coopFeedbackTexts || []).some(t => t.includes("CO-OP KILL!"))
+    `;
+    await Promise.all([
+      chromeA.cdp.waitFor(killExpr, 12000, "Browser A receives dual-contributor CO-OP KILL!"),
+      chromeB.cdp.waitFor(killExpr, 12000, "Browser B receives dual-contributor CO-OP KILL!"),
+    ]);
+    console.log("PASS Scenario 5: Shared monster dual-contributor kill awards #defeated=1 & CO-OP KILL! on both browsers");
+
+    // Scenario 6: Map travel on Browser B clears peer in Browser A and loads 15 Highland monsters.
+    await chromeB.cdp.eval(`globalThis.__game.switchMap("mountains")`);
+    await chromeB.cdp.waitFor(
+      `globalThis.__game.map?.id === "mountains" &&
+       !globalThis.__game.traveling &&
+       globalThis.__game.mapActorsReady() &&
+       globalThis.__game.multiplayer.onlinePlayers.size === 1`,
+      30000,
+      "Browser B finishes switchMap to mountains",
+    );
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-button").textContent === "Co-op: 1 Online" &&
+       globalThis.__game.remotePlayers.players.size === 0`,
+      12000,
+      "Browser A sees peer leave village upon mountains transition",
+    );
+    const highlands = await chromeB.cdp.eval(`({
+      activeCount: globalThis.__game.enemies.filter(e => Boolean(e.GetComponent("NPCController")?._target?.visible)).length,
+      eliteLabel: globalThis.__game.enemies[14]?.GetComponent("NPCController")?.profile?.label || null,
+    })`);
+    assert.equal(highlands.activeCount, 15);
+    assert.equal(highlands.eliteLabel, "Frostpeak Titan");
+    console.log("PASS Scenario 6: Map change isolates village peers & loads Frostpeak Highlands (15 monsters)");
+
+    // Scenario 7: Toggle Co-op Off in Browser A -> solo fallback.
+    await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
+    await chromeA.cdp.waitFor(`document.getElementById("mp-dialog")?.open`, 8000);
+    await chromeA.cdp.eval(`
+      document.getElementById("mp-enabled-toggle").checked = false;
+      document.getElementById("mp-save").click();
+    `);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-button").textContent === "Co-op: Off" &&
+       globalThis.__game.isCoopMonstersActive() === false`,
+      10000,
+      "Browser A switches to solo mode (Co-op: Off)",
+    );
+    console.log("PASS Scenario 7: Co-op toggle off cleanly falls back to solo mode");
+
+    assert.deepEqual(chromeA.cdp.exceptions, [], `Browser A exceptions: ${chromeA.cdp.exceptions.join("; ")}`);
+    assert.deepEqual(chromeB.cdp.exceptions, [], `Browser B exceptions: ${chromeB.cdp.exceptions.join("; ")}`);
+    console.log("\nALL 7 OFFLINE 2-BROWSER CO-OP E2E SCENARIOS PASSED!");
+  } finally {
+    await Promise.all([killChrome(chromeA), killChrome(chromeB)]);
+    await new Promise(resolveClose => httpServer.close(() => resolveClose()));
+    await mpSrv.close();
+    await Promise.all([
+      rm(profileA, { recursive: true, force: true }).catch(() => {}),
+      rm(profileB, { recursive: true, force: true }).catch(() => {}),
+    ]);
+  }
+}
+
+run().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { WARRIOR_RESOURCES } from '../lib/warrior-resources';
-import { WarriorStack, validateRulePackMetadata, validateRulePackZip } from '../lib/warrior-stack';
+import { WarriorStack, WarriorStackProps, validateRulePackMetadata, validateRulePackZip } from '../lib/warrior-stack';
 
 function writeStoredZip(zipPath: string, entries: Record<string, string>): void {
   const localParts: Buffer[] = [];
@@ -132,7 +132,13 @@ function verifyReferences(template: Template) {
   for (const id of edges.keys()) check(id, new Set());
 }
 
-function synth(exam: boolean, voice: boolean, deploySample = true, multiplayer = false) {
+function synth(
+  exam: boolean,
+  voice: boolean,
+  deploySample = true,
+  multiplayer = false,
+  extraProps: Partial<WarriorStackProps> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), 'warrior-cdk-'));
   try {
     const assetDirs = [
@@ -158,6 +164,7 @@ function synth(exam: boolean, voice: boolean, deploySample = true, multiplayer =
       env: { account: '111111111111', region: 'us-east-1' },
       examMode: exam, voiceEnabled: voice, multiplayerEnabled: multiplayer,
       deploySampleRules: deploySample, assetRoot: directory,
+      ...extraProps,
     });
     const template = Template.fromStack(stack);
     app.synth();
@@ -729,6 +736,20 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   assert.equal(mpFn.Properties.Runtime, 'python3.14');
   assert.equal(mpFn.Properties.Handler, 'multiplayer_handler.app.lambda_handler');
   assert.equal(mpFn.Properties.Environment?.Variables?.MP_ENABLED, 'true');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_ALLOWED_ROOMS, 'cloudlands');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_MAX_ACTIVE_MICROVMS, '1');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_MAX_IDLE_SECONDS, '600');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_SUSPENDED_SECONDS, '1800');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_MAX_DURATION_SECONDS, '14400');
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_ACTIVE_HOURS, '');
+  template.resourceCountIs('AWS::Events::Rule', 0);
+  template.hasResourceProperties('AWS::Lambda::MicrovmImage', {
+    EnvironmentVariables: [
+      { Key: 'PORT', Value: '8080' },
+      { Key: 'HOOKS_PORT', Value: '9000' },
+      { Key: 'MP_AFK_TIMEOUT_MS', Value: '900000' },
+    ],
+  });
 
   // Verify API Gateway /mp/join (POST) and /mp/status (GET) with apiKeyRequired.
   const routePath = (resourceId: { Ref?: string }): string => {
@@ -786,4 +807,31 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+
+  // Custom multi-room picker, active hours, AFK timeout, and scheduled shutdown cron.
+  const customTpl = synth(false, true, true, true, {
+    mpAllowedRooms: 'cloudlands,section-a,section-b',
+    mpMaxIdleSeconds: 180,
+    mpSuspendedSeconds: 600,
+    mpMaxDurationSeconds: 7200,
+    mpActiveHours: '08:00-22:00+08:00',
+    mpShutdownCron: 'cron(0 15 * * ? *)',
+    mpAfkTimeoutSeconds: 450,
+  });
+  const customJson = customTpl.toJSON();
+  const customEnv = customJson.Resources.MultiplayerControlFunction.Properties.Environment?.Variables;
+  assert.equal(customEnv?.MP_ALLOWED_ROOMS, 'cloudlands,section-a,section-b');
+  assert.equal(customEnv?.MP_MAX_ACTIVE_MICROVMS, '3');
+  assert.equal(customEnv?.MP_MAX_IDLE_SECONDS, '180');
+  assert.equal(customEnv?.MP_SUSPENDED_SECONDS, '600');
+  assert.equal(customEnv?.MP_MAX_DURATION_SECONDS, '7200');
+  assert.equal(customEnv?.MP_ACTIVE_HOURS, '08:00-22:00+08:00');
+  customTpl.resourceCountIs('AWS::Events::Rule', 1);
+  customTpl.hasResourceProperties('AWS::Lambda::MicrovmImage', {
+    EnvironmentVariables: [
+      { Key: 'PORT', Value: '8080' },
+      { Key: 'HOOKS_PORT', Value: '9000' },
+      { Key: 'MP_AFK_TIMEOUT_MS', Value: '450000' },
+    ],
+  });
 });

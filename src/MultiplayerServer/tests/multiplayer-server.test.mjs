@@ -242,3 +242,62 @@ test("MultiplayerServer handles MicroVM hooks, auth rejection, two-player co-op 
     await srv.close();
   }
 });
+
+test("MultiplayerServer disconnects AFK players with 4408 despite pings and stationary state updates", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    tickMs: 40,
+    keepaliveMs: 40,
+    afkTimeoutMs: 140,
+    devSecret: "afk-secret",
+    devRoomId: "cloudlands",
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const ticketIdle = signJoinTicket({ playerId: "idle-u", displayName: "Idle", roomId: "cloudlands", exp }, "afk-secret");
+  const ticketActive = signJoinTicket({ playerId: "active-u", displayName: "Active", roomId: "cloudlands", exp }, "afk-secret");
+
+  try {
+    const idleWs = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const activeWs = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const wIdle = nextMessage(idleWs, m => m.type === "welcome");
+    const wActive = nextMessage(activeWs, m => m.type === "welcome");
+    idleWs.send(JSON.stringify({ type: "hello", joinTicket: ticketIdle, mapId: "village", x: 10, z: 10 }));
+    activeWs.send(JSON.stringify({ type: "hello", joinTicket: ticketActive, mapId: "village", x: 20, z: 20 }));
+    await Promise.all([wIdle, wActive]);
+
+    let activeClosed = false;
+    activeWs.once("close", () => {
+      activeClosed = true;
+    });
+    const idleClose = new Promise(resolve => {
+      idleWs.once("close", (code, reason) => resolve({ code, reason: reason.toString("utf8") }));
+    });
+
+    // Periodically send pings + identical stationary state for idleWs, while activeWs moves.
+    let step = 0;
+    const spamTimer = setInterval(() => {
+      step += 1;
+      if (idleWs.readyState === WebSocket.OPEN) {
+        idleWs.send(JSON.stringify({ type: "ping" }));
+        idleWs.send(JSON.stringify({ type: "state", mapId: "village", x: 10, z: 10, yaw: 0, state: "idle" }));
+      }
+      if (activeWs.readyState === WebSocket.OPEN) {
+        activeWs.send(JSON.stringify({ type: "state", mapId: "village", x: 20 + step, z: 20, yaw: 0, state: "run" }));
+      }
+    }, 35);
+
+    try {
+      const closed = await idleClose;
+      assert.equal(closed.code, 4408);
+      assert.equal(activeClosed, false);
+    } finally {
+      clearInterval(spamTimer);
+    }
+    activeWs.close();
+  } finally {
+    await srv.close();
+  }
+});

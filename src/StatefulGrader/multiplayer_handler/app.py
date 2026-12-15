@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import hmac
@@ -11,7 +12,7 @@ import os
 import re
 import secrets
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import boto3
@@ -28,12 +29,21 @@ DEFAULT_MICROVM_PORT = 8080
 TICKET_TTL_SECONDS = 3600
 PROXY_TOKEN_MINUTES = 60
 ROOM_RECORD_TTL_SECONDS = 36000
+DEFAULT_MAX_IDLE_SECONDS = 600
+DEFAULT_SUSPENDED_SECONDS = 1800
+DEFAULT_MAX_DURATION_SECONDS = 14400
+ACTIVE_MICROVM_STATES = ("PENDING", "RUNNING", "SUSPENDED", "SUSPENDING")
 LOCK_TTL_SECONDS = 25
 POLL_TIMEOUT_SECONDS = 20.0
 POLL_INTERVAL_SECONDS = 0.5
 
 _ROOM_ID_RE = re.compile(r"^[a-z0-9-]{2,24}$")
 _UNSAFE_DISPLAY_RE = re.compile(r"[\x00-\x1f\x7f<>`\"'\\]")
+_ACTIVE_HOURS_RE = re.compile(r"^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})(?:([Zz])|([+-])(\d{2}):?(\d{2}))?$")
+
+
+class RoomCapacityError(RuntimeError):
+    """Raised when launching another room would exceed MP_MAX_ACTIVE_MICROVMS."""
 
 CORS_HEADERS: Dict[str, str] = {
     "Content-Type": "application/json",
@@ -129,6 +139,116 @@ def _to_int(value: Any, default: int = 0) -> int:
 def derive_player_id(email: str) -> str:
     canonical = f"{email.strip().lower()}:aws-warrior-mp"
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+
+def _int_env(
+    name: str,
+    default: int,
+    *,
+    min_value: int,
+    max_value: Optional[int] = None,
+) -> int:
+    raw = os.getenv(name)
+    value = default
+    if raw is not None and raw.strip():
+        try:
+            value = int(raw.strip())
+        except ValueError:
+            logger.warning("Invalid integer env %s=%r; using %d", name, raw, default)
+            value = default
+    value = max(min_value, value)
+    if max_value is not None:
+        value = min(max_value, value)
+    return value
+
+
+def _max_idle_seconds() -> int:
+    return _int_env("MP_MAX_IDLE_SECONDS", DEFAULT_MAX_IDLE_SECONDS, min_value=60)
+
+
+def _suspended_seconds() -> int:
+    return _int_env("MP_SUSPENDED_SECONDS", DEFAULT_SUSPENDED_SECONDS, min_value=0)
+
+
+def _max_duration_seconds() -> int:
+    return _int_env(
+        "MP_MAX_DURATION_SECONDS",
+        DEFAULT_MAX_DURATION_SECONDS,
+        min_value=60,
+        max_value=28800,
+    )
+
+
+def parse_allowed_rooms(raw: Optional[str] = None) -> Tuple[str, List[str]]:
+    source = os.getenv("MP_ALLOWED_ROOMS", DEFAULT_ROOM_ID) if raw is None else raw
+    text = str(source or "").strip()
+    if text == "*":
+        return ("open", [DEFAULT_ROOM_ID])
+    rooms: List[str] = []
+    seen = set()
+    for part in text.split(","):
+        candidate = part.strip().lower()
+        if candidate and _ROOM_ID_RE.match(candidate) and candidate not in seen:
+            seen.add(candidate)
+            rooms.append(candidate)
+    if not rooms:
+        rooms = [DEFAULT_ROOM_ID]
+    mode = "locked" if len(rooms) == 1 else "picker"
+    return (mode, rooms)
+
+
+def resolve_requested_room(raw_room: Any) -> Tuple[str, bool, str, List[str]]:
+    mode, allowed_rooms = parse_allowed_rooms()
+    if mode == "open":
+        return (sanitize_room_id(raw_room), False, mode, allowed_rooms)
+    candidate = str(raw_room or "").strip().lower()
+    if candidate in allowed_rooms:
+        return (candidate, False, mode, allowed_rooms)
+    return (allowed_rooms[0], bool(candidate), mode, allowed_rooms)
+
+
+def _max_active_microvms(mode: str, allowed_rooms: List[str]) -> int:
+    default = len(allowed_rooms) if mode in ("locked", "picker") else 1
+    return _int_env("MP_MAX_ACTIVE_MICROVMS", default, min_value=1)
+
+
+def is_within_active_hours(spec: Optional[str], now_sec: float) -> Tuple[bool, str]:
+    text = str(spec or "").strip()
+    if not text:
+        return (True, "")
+    match = _ACTIVE_HOURS_RE.match(text)
+    if not match:
+        logger.warning("Ignoring malformed MP_ACTIVE_HOURS=%r", text)
+        return (True, "")
+    sh, sm, eh, em = (int(match.group(i)) for i in range(1, 5))
+    if sh > 23 or sm > 59 or eh > 23 or em > 59:
+        logger.warning("Out-of-range hour/minute in MP_ACTIVE_HOURS=%r", text)
+        return (True, "")
+    z_flag = match.group(5)
+    sign = match.group(6)
+    oh_s = match.group(7)
+    om_s = match.group(8)
+    if z_flag or not sign:
+        tz = timezone.utc
+        tz_label = "UTC"
+    else:
+        oh, om = int(oh_s), int(om_s)
+        if oh > 23 or om > 59:
+            logger.warning("Out-of-range timezone offset in MP_ACTIVE_HOURS=%r", text)
+            return (True, "")
+        offset_min = (oh * 60 + om) * (-1 if sign == "-" else 1)
+        tz = timezone(timedelta(minutes=offset_min))
+        tz_label = "UTC" if offset_min == 0 else f"UTC{sign}{oh:02d}:{om:02d}"
+    dt = datetime.fromtimestamp(float(now_sec), tz=tz)
+    cur = dt.hour * 60 + dt.minute
+    start = sh * 60 + sm
+    end = eh * 60 + em
+    label = f"{sh:02d}:{sm:02d}-{eh:02d}:{em:02d} {tz_label}"
+    if start == end:
+        return (True, label)
+    if start < end:
+        return (start <= cur < end, label)
+    return (cur >= start or cur < end, label)
 
 
 def sanitize_room_id(raw_room: Any) -> str:
@@ -254,6 +374,27 @@ def _release_room_lock(room_table: Any, room_id: str) -> None:
         pass
 
 
+def _list_active_microvms(microvm_client: Any, image_arn: str) -> List[Dict[str, Any]]:
+    if not microvm_client or not hasattr(microvm_client, "list_microvms"):
+        return []
+    active: List[Dict[str, Any]] = []
+    next_token: Optional[str] = None
+    while True:
+        kwargs: Dict[str, Any] = {}
+        if image_arn:
+            kwargs["imageIdentifier"] = image_arn
+        if next_token:
+            kwargs["nextToken"] = next_token
+        resp = microvm_client.list_microvms(**kwargs)
+        for item in resp.get("items") or []:
+            if str(item.get("state") or "") in ACTIVE_MICROVM_STATES:
+                active.append(item)
+        next_token = resp.get("nextToken")
+        if not next_token:
+            break
+    return active
+
+
 def _ensure_room_microvm(
     *,
     room_id: str,
@@ -261,6 +402,7 @@ def _ensure_room_microvm(
     microvm_client: Any,
     sleep_fn: Callable[[float], None],
     now_fn: Callable[[], float],
+    max_active_microvms: int = 1,
 ) -> Dict[str, str]:
     now_sec = int(now_fn())
     existing = room_table.get_item(Key={"roomId": room_id}).get("Item") or {}
@@ -349,6 +491,16 @@ def _ensure_room_microvm(
         if not image_arn or not exec_role_arn:
             raise RuntimeError("Missing MP_MICROVM_IMAGE_ARN or MP_MICROVM_EXEC_ROLE_ARN configuration")
 
+        active_vms = _list_active_microvms(microvm_client, image_arn)
+        if len(active_vms) >= max(1, int(max_active_microvms)):
+            raise RoomCapacityError(
+                f"Co-op room limit reached ({len(active_vms)}/{max_active_microvms} active MicroVMs). "
+                "Join an active room or wait for an idle room to close."
+            )
+
+        idle_seconds = _max_idle_seconds()
+        suspended_seconds = _suspended_seconds()
+        max_duration_seconds = _max_duration_seconds()
         new_secret = secrets.token_hex(32)
         run_kwargs: Dict[str, Any] = {
             "imageIdentifier": image_arn,
@@ -357,10 +509,10 @@ def _ensure_room_microvm(
             "egressNetworkConnectors": [egress_arn],
             "idlePolicy": {
                 "autoResumeEnabled": True,
-                "maxIdleDurationSeconds": 900,
-                "suspendedDurationSeconds": 3600,
+                "maxIdleDurationSeconds": idle_seconds,
+                "suspendedDurationSeconds": suspended_seconds,
             },
-            "maximumDurationInSeconds": 28800,
+            "maximumDurationInSeconds": max_duration_seconds,
             "runHookPayload": json.dumps({"roomId": room_id, "roomSecret": new_secret}),
         }
         if image_version:
@@ -385,6 +537,7 @@ def _ensure_room_microvm(
             endpoint = ready["endpoint"]
 
         ts_now = int(now_fn())
+        record_ttl = max(ROOM_RECORD_TTL_SECONDS, max_duration_seconds + suspended_seconds + 3600)
         room_table.put_item(
             Item={
                 "roomId": room_id,
@@ -392,13 +545,25 @@ def _ensure_room_microvm(
                 "endpoint": endpoint,
                 "roomSecret": new_secret,
                 "updatedAt": ts_now,
-                "expiresAt": ts_now + ROOM_RECORD_TTL_SECONDS,
+                "expiresAt": ts_now + record_ttl,
             }
         )
         return {"microvmId": launched_id, "endpoint": endpoint, "roomSecret": new_secret}
     except Exception:
         _release_room_lock(room_table, room_id)
         raise
+
+
+def _get_room_vm_state(room_table: Any, vm_client: Any, room_id: str) -> str:
+    item = room_table.get_item(Key={"roomId": room_id}).get("Item") or {}
+    microvm_id = str(item.get("microvmId") or "")
+    if not microvm_id:
+        return "NONE"
+    try:
+        vm = vm_client.get_microvm(microvmIdentifier=microvm_id)
+        return str(vm.get("state") or "UNKNOWN")
+    except ClientError:
+        return "NONE"
 
 
 def handle_event(
@@ -411,6 +576,32 @@ def handle_event(
     lookup_table_name: Optional[str] = None,
     room_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
+    if event.get("source") == "aws.events" or event.get("action") == "mp_sweep":
+        force = bool(event.get("forceTerminate"))
+        is_open, hours_label = is_within_active_hours(os.getenv("MP_ACTIVE_HOURS", ""), now_fn())
+        if not force and is_open:
+            return {
+                "swept": 0,
+                "skipped": True,
+                "reason": "within_active_hours",
+                "activeHours": hours_label,
+            }
+        image_arn = os.getenv("MP_MICROVM_IMAGE_ARN", "").strip()
+        vm_client = _get_microvm_client(microvm_client)
+        terminated: List[str] = []
+        for item in _list_active_microvms(vm_client, image_arn):
+            vm_id = str(item.get("microvmId") or "")
+            if not vm_id:
+                continue
+            try:
+                vm_client.terminate_microvm(microvmIdentifier=vm_id)
+                terminated.append(vm_id)
+            except ClientError as exc:
+                code = exc.response.get("Error", {}).get("Code", "")
+                if code not in ("ResourceNotFoundException", "NotFoundException"):
+                    logger.warning("Failed terminating microvm=%s: %s", vm_id, type(exc).__name__)
+        return {"swept": len(terminated), "terminated": terminated}
+
     method = _method(event)
     if method == "OPTIONS":
         return _json_response(200, {"ok": True})
@@ -433,24 +624,32 @@ def handle_event(
     path = _path(event)
 
     if method == "GET" and path.endswith("/mp/status"):
-        room_id = sanitize_room_id(_query(event, "roomId"))
-        item = room_table.get_item(Key={"roomId": room_id}).get("Item") or {}
-        state = "NONE"
-        microvm_id = str(item.get("microvmId") or "")
-        if microvm_id:
-            try:
-                vm = _get_microvm_client(microvm_client).get_microvm(microvmIdentifier=microvm_id)
-                state = str(vm.get("state") or "UNKNOWN")
-            except ClientError:
-                state = "NONE"
+        room_id, _, mode, allowed_rooms = resolve_requested_room(_query(event, "roomId"))
+        max_vms = _max_active_microvms(mode, allowed_rooms)
+        is_open, hours_label = is_within_active_hours(os.getenv("MP_ACTIVE_HOURS", ""), now_fn())
+        vm_client = _get_microvm_client(microvm_client)
+        probe_rooms = [room_id] if mode == "open" else allowed_rooms
+        rooms = []
+        state_by_room: Dict[str, str] = {}
+        for rid in probe_rooms:
+            st = _get_room_vm_state(room_table, vm_client, rid)
+            state_by_room[rid] = st
+            rooms.append({"roomId": rid, "state": st, "active": st in ACTIVE_MICROVM_STATES})
+        state = state_by_room.get(room_id, "NONE")
         return _json_response(
             200,
             {
                 "enabled": True,
+                "open": is_open,
+                "activeHours": hours_label,
                 "roomId": room_id,
-                "defaultRoom": DEFAULT_ROOM_ID,
+                "defaultRoom": allowed_rooms[0],
+                "allowedRooms": allowed_rooms,
+                "roomSelectionMode": mode,
+                "maxActiveMicrovms": max_vms,
                 "state": state,
-                "active": state in ("RUNNING", "PENDING", "SUSPENDED", "SUSPENDING"),
+                "active": state in ACTIVE_MICROVM_STATES,
+                "rooms": rooms,
             },
         )
 
@@ -462,7 +661,19 @@ def handle_event(
         except json.JSONDecodeError:
             body = {}
 
-        room_id = sanitize_room_id(body.get("roomId"))
+        is_open, hours_label = is_within_active_hours(os.getenv("MP_ACTIVE_HOURS", ""), now_fn())
+        if not is_open:
+            return _json_response(
+                403,
+                {
+                    "error": f"Co-op multiplayer is open {hours_label}. Playing in solo mode.",
+                    "closed": True,
+                    "activeHours": hours_label,
+                },
+            )
+
+        room_id, room_coerced, mode, allowed_rooms = resolve_requested_room(body.get("roomId"))
+        max_vms = _max_active_microvms(mode, allowed_rooms)
         display_name = sanitize_display_name(body.get("displayName"), player_id)
         vm_client = _get_microvm_client(microvm_client)
 
@@ -473,6 +684,7 @@ def handle_event(
                 microvm_client=vm_client,
                 sleep_fn=sleep_fn,
                 now_fn=now_fn,
+                max_active_microvms=max_vms,
             )
             ws_url = normalize_ws_url(room["endpoint"])
             if not ws_url:
@@ -486,6 +698,9 @@ def handle_event(
             proxy_token = _extract_proxy_token(auth_resp)
             if not proxy_token:
                 raise RuntimeError("CreateMicrovmAuthToken returned an empty token")
+        except RoomCapacityError as exc:
+            logger.warning("MicroVM capacity reached joining room=%s: %s", room_id, exc)
+            return _json_response(429, {"error": str(exc), "maxActiveMicrovms": max_vms})
         except TimeoutError as exc:
             logger.warning("Timed out preparing MicroVM room=%s: %s", room_id, exc)
             return _json_response(503, {"error": "Co-op world is starting up. Retry in a moment."})
@@ -512,6 +727,9 @@ def handle_event(
             200,
             {
                 "roomId": room_id,
+                "roomCoerced": room_coerced,
+                "allowedRooms": allowed_rooms,
+                "roomSelectionMode": mode,
                 "microvmId": room["microvmId"],
                 "wsUrl": ws_url,
                 "protocols": protocols,

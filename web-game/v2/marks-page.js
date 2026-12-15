@@ -9,7 +9,7 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261214-mp-coop-1";
+} from "./account-api.js?v=20261215-mp-gov-1";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");

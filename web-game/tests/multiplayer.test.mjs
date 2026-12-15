@@ -179,7 +179,152 @@ test("drawMinimap plots remote classmates alongside local player and HTML contai
   assert.ok(fills.includes("#ffffff"), "Minimap must render local player in #ffffff");
 
   const html = readFileSync(new URL("../game-v2.html", import.meta.url), "utf8");
-  for (const needle of ['id="mp-button"', 'id="mp-dialog"', 'id="mp-emotes"', 'id="mp-toasts"']) {
+  for (const needle of ['id="mp-button"', 'id="mp-dialog"', 'id="mp-emotes"', 'id="mp-toasts"', 'id="mp-room-select"', 'id="mp-room-locked"']) {
     assert.ok(html.includes(needle), `Missing Co-op UI element ${needle} in game-v2.html`);
   }
+});
+
+test("MultiplayerClient handles fetchStatus room modes, 4408 AFK pause/resume, hidden-tab timer, and 403 schedule gate", async () => {
+  const storage = memStorage({
+    api_key: "key-abc",
+    [MP_ROOM_KEY]: "old-room",
+  });
+  let fetchMode = "locked";
+  let joinStatus = 200;
+  let fetchCalls = 0;
+  const wsInstances = [];
+
+  class MockWs {
+    static OPEN = 1;
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 1;
+      this._listeners = {};
+      wsInstances.push(this);
+      queueMicrotask(() => {
+        for (const fn of this._listeners.open || []) fn();
+      });
+    }
+    addEventListener(type, fn) {
+      (this._listeners[type] ||= []).push(fn);
+    }
+    send() {}
+    emitClose(code) {
+      this.readyState = 3;
+      for (const fn of this._listeners.close || []) fn({ code });
+    }
+    close(code = 1000) {
+      this.emitClose(code);
+    }
+  }
+
+  let latestConfig = null;
+  let latestStatus = "";
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.invalid/Prod/",
+    enabled: true,
+    examMode: false,
+    hiddenPauseMs: 40,
+    storage,
+    fetchImpl: async url => {
+      fetchCalls += 1;
+      if (url.includes("/mp/status")) {
+        if (fetchMode === "locked") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              enabled: true,
+              open: true,
+              roomSelectionMode: "locked",
+              allowedRooms: ["cloudlands"],
+              rooms: [{ roomId: "cloudlands", state: "RUNNING", active: true }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            enabled: true,
+            open: true,
+            roomSelectionMode: "picker",
+            allowedRooms: ["cloudlands", "section-b"],
+            rooms: [
+              { roomId: "cloudlands", state: "RUNNING", active: true },
+              { roomId: "section-b", state: "NONE", active: false },
+            ],
+          }),
+        };
+      }
+      if (joinStatus === 403) {
+        return {
+          ok: false,
+          status: 403,
+          json: async () => ({ error: "Co-op multiplayer is open 08:00-22:00 UTC+08:00.", closed: true }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          roomId: "cloudlands",
+          microvmId: "mvm-1",
+          wsUrl: "wss://mvm-1.microvms.us-east-1.amazonaws.com/mp",
+          protocols: ["lambda-microvms"],
+          joinTicket: "t.sig",
+          playerId: "p1",
+          displayName: "Hero",
+        }),
+      };
+    },
+    WebSocketImpl: MockWs,
+    callbacks: {
+      onServerConfig: cfg => { latestConfig = cfg; },
+      onStatus: msg => { latestStatus = msg; },
+    },
+  });
+
+  // 1. Locked mode heals stale localStorage room back to cloudlands.
+  await client.fetchStatus();
+  assert.equal(latestConfig.roomSelectionMode, "locked");
+  assert.equal(storage.getItem(MP_ROOM_KEY), "cloudlands");
+
+  // 2. Picker mode preserves allowed rooms list.
+  fetchMode = "picker";
+  await client.fetchStatus();
+  assert.deepEqual(latestConfig.allowedRooms, ["cloudlands", "section-b"]);
+
+  // 3. Connect and receive 4408 idle timeout -> sets idlePaused without scheduling reconnect.
+  await client.connect({ mapId: "village" });
+  await new Promise(r => setTimeout(r, 10));
+  const callsBeforeIdleClose = fetchCalls;
+  wsInstances[0].emitClose(4408);
+  assert.equal(client.idlePaused, true);
+  assert.match(latestStatus, /inactivity/i);
+
+  // Resume from idle reconnects cleanly.
+  assert.equal(client.resumeFromIdle({ mapId: "village" }), true);
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(fetchCalls, callsBeforeIdleClose + 1);
+  assert.equal(client.idlePaused, false);
+
+  // Hidden-tab timer pauses active connection after hiddenPauseMs and visibility regain resumes.
+  client.welcomed = true;
+  wsInstances[1].readyState = 1;
+  client.handleVisibilityChange(true, () => ({ mapId: "village" }));
+  await new Promise(r => setTimeout(r, 65));
+  assert.equal(client.idlePaused, true);
+  const callsBeforeWake = fetchCalls;
+  client.handleVisibilityChange(false, () => ({ mapId: "village" }));
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(fetchCalls, callsBeforeWake + 1);
+
+  // 4. 403 schedule-closed stops reconnect loop cleanly.
+  joinStatus = 403;
+  await client.connect({ mapId: "village" });
+  assert.equal(client.closedBySchedule, true);
+  assert.equal(client._reconnectTimer, null);
+  client.disconnect();
 });

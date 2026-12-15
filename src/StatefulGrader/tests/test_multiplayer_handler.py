@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
@@ -14,7 +15,7 @@ from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from multiplayer_handler.app import derive_player_id, handle_event, normalize_ws_url
+from multiplayer_handler.app import derive_player_id, handle_event, is_within_active_hours, normalize_ws_url
 
 
 class FakeTable:
@@ -81,6 +82,7 @@ class FakeMicrovmClient:
         self.vms: Dict[str, Dict[str, Any]] = {}
         self.run_calls: list[dict] = []
         self.resume_calls: list[str] = []
+        self.terminate_calls: list[str] = []
         self.token_calls: list[dict] = []
         self._seq = 0
 
@@ -104,6 +106,15 @@ class FakeMicrovmClient:
                 "GetMicrovm",
             )
         return dict(vm)
+
+    def list_microvms(self, **kwargs) -> Dict[str, Any]:
+        return {"items": [dict(v) for v in self.vms.values()]}
+
+    def terminate_microvm(self, microvmIdentifier: str) -> Dict[str, Any]:
+        self.terminate_calls.append(microvmIdentifier)
+        if microvmIdentifier in self.vms:
+            self.vms[microvmIdentifier]["state"] = "TERMINATED"
+        return {}
 
     def resume_microvm(self, microvmIdentifier: str) -> Dict[str, Any]:
         self.resume_calls.append(microvmIdentifier)
@@ -279,10 +290,16 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
     status_body = json.loads(status_res["body"])
     assert status_body == {
         "enabled": True,
+        "open": True,
+        "activeHours": "",
         "roomId": "cloudlands",
         "defaultRoom": "cloudlands",
+        "allowedRooms": ["cloudlands"],
+        "roomSelectionMode": "locked",
+        "maxActiveMicrovms": 1,
         "state": "RUNNING",
         "active": True,
+        "rooms": [{"roomId": "cloudlands", "state": "RUNNING", "active": True}],
     }
 
 
@@ -330,3 +347,196 @@ def test_normalize_ws_url():
     assert normalize_ws_url("https://abc.microvms.us-east-1.amazonaws.com") == "wss://abc.microvms.us-east-1.amazonaws.com/mp"
     assert normalize_ws_url("abc.microvms.us-east-1.amazonaws.com/") == "wss://abc.microvms.us-east-1.amazonaws.com/mp"
     assert normalize_ws_url("") == ""
+
+
+def test_mp_room_governance_locked_picker_and_capacity_cap(monkeypatch):
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands")
+    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu1@example.com"}})
+    vm = FakeMicrovmClient()
+
+    # Locked mode coerces unapproved roomId back to cloudlands.
+    locked_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "secret-room"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_000.0,
+        sleep_fn=lambda _: None,
+    )
+    assert locked_res["statusCode"] == 200
+    locked_body = json.loads(locked_res["body"])
+    assert locked_body["roomId"] == "cloudlands"
+    assert locked_body["roomCoerced"] is True
+    assert locked_body["roomSelectionMode"] == "locked"
+    assert locked_body["allowedRooms"] == ["cloudlands"]
+
+    # Picker mode lists approved rooms and enforces MP_MAX_ACTIVE_MICROVMS (ignoring TERMINATED VMs).
+    monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands,section-a,section-b")
+    monkeypatch.setenv("MP_MAX_ACTIVE_MICROVMS", "2")
+    ddb2 = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu1@example.com"}})
+    vm2 = FakeMicrovmClient()
+
+    join_a = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "section-a"}),
+        },
+        dynamodb=ddb2,
+        microvm_client=vm2,
+        now_fn=lambda: 1_800_000_000.0,
+        sleep_fn=lambda _: None,
+    )
+    assert join_a["statusCode"] == 200
+    body_a = json.loads(join_a["body"])
+    assert body_a["roomId"] == "section-a"
+    assert body_a["roomCoerced"] is False
+    assert body_a["roomSelectionMode"] == "picker"
+    assert body_a["allowedRooms"] == ["cloudlands", "section-a", "section-b"]
+
+    status_res = handle_event(
+        {
+            "httpMethod": "GET",
+            "path": "/Prod/mp/status",
+            "headers": {"x-api-key": "k1"},
+            "queryStringParameters": {"roomId": "section-a"},
+        },
+        dynamodb=ddb2,
+        microvm_client=vm2,
+    )
+    assert status_res["statusCode"] == 200
+    status_body = json.loads(status_res["body"])
+    assert status_body["rooms"] == [
+        {"roomId": "cloudlands", "state": "NONE", "active": False},
+        {"roomId": "section-a", "state": "RUNNING", "active": True},
+        {"roomId": "section-b", "state": "NONE", "active": False},
+    ]
+
+    # Join second room succeeds up to cap=2.
+    join_b = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "section-b"}),
+        },
+        dynamodb=ddb2,
+        microvm_client=vm2,
+        now_fn=lambda: 1_800_000_010.0,
+        sleep_fn=lambda _: None,
+    )
+    assert join_b["statusCode"] == 200
+
+    # Joining a third distinct room exceeds active cap=2 -> 429.
+    join_c = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands"}),
+        },
+        dynamodb=ddb2,
+        microvm_client=vm2,
+        now_fn=lambda: 1_800_000_020.0,
+        sleep_fn=lambda _: None,
+    )
+    assert join_c["statusCode"] == 429
+    assert json.loads(join_c["body"])["maxActiveMicrovms"] == 2
+
+    # Terminated VMs do not count toward active cap.
+    vm2.vms["mvm-1"]["state"] = "TERMINATED"
+    join_c2 = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands"}),
+        },
+        dynamodb=ddb2,
+        microvm_client=vm2,
+        now_fn=lambda: 1_800_000_030.0,
+        sleep_fn=lambda _: None,
+    )
+    assert join_c2["statusCode"] == 200
+
+
+def test_mp_custom_idle_duration_active_hours_and_sweep(monkeypatch):
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("MP_MAX_IDLE_SECONDS", "120")
+    monkeypatch.setenv("MP_SUSPENDED_SECONDS", "300")
+    monkeypatch.setenv("MP_MAX_DURATION_SECONDS", "7200")
+    monkeypatch.setenv("MP_ACTIVE_HOURS", "08:00-22:00+08:00")
+
+    open_ts = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc).timestamp()  # 10:00 +08:00
+    closed_ts = datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc).timestamp()  # 23:00 +08:00
+
+    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu@example.com"}})
+    vm = FakeMicrovmClient()
+
+    res_open = handle_event(
+        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: open_ts,
+        sleep_fn=lambda _: None,
+    )
+    assert res_open["statusCode"] == 200
+    assert vm.run_calls[0]["idlePolicy"] == {
+        "autoResumeEnabled": True,
+        "maxIdleDurationSeconds": 120,
+        "suspendedDurationSeconds": 300,
+    }
+    assert vm.run_calls[0]["maximumDurationInSeconds"] == 7200
+
+    # Sweep inside active hours skips without forceTerminate.
+    sweep_skip = handle_event(
+        {"action": "mp_sweep"},
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: open_ts,
+    )
+    assert sweep_skip["skipped"] is True
+    assert sweep_skip["swept"] == 0
+
+    # Join outside active hours returns 403 closed; status stays 200 with open=False.
+    res_closed = handle_event(
+        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: closed_ts,
+    )
+    assert res_closed["statusCode"] == 403
+    closed_body = json.loads(res_closed["body"])
+    assert closed_body["closed"] is True
+    assert "08:00-22:00 UTC+08:00" in closed_body["error"]
+
+    status_closed = handle_event(
+        {"httpMethod": "GET", "path": "/Prod/mp/status", "headers": {"x-api-key": "k1"}},
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: closed_ts,
+    )
+    assert status_closed["statusCode"] == 200
+    assert json.loads(status_closed["body"])["open"] is False
+
+    # Sweep outside hours terminates active MicroVMs.
+    sweep_close = handle_event(
+        {"source": "aws.events"},
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: closed_ts,
+    )
+    assert sweep_close == {"swept": 1, "terminated": ["mvm-1"]}
+    assert vm.vms["mvm-1"]["state"] == "TERMINATED"
+
+    # Overnight window 22:00-06:00Z checks midnight wrap cleanly.
+    ts_23z = datetime(2026, 12, 15, 23, 0, tzinfo=timezone.utc).timestamp()
+    ts_12z = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc).timestamp()
+    assert is_within_active_hours("22:00-06:00Z", ts_23z) == (True, "22:00-06:00 UTC")
+    assert is_within_active_hours("22:00-06:00Z", ts_12z) == (False, "22:00-06:00 UTC")

@@ -8,6 +8,7 @@ import {
   aws_apigatewayv2_integrations as apigatewayv2Integrations,
   aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins, aws_dynamodb as dynamodb,
+  aws_events as events, aws_events_targets as targets,
   aws_iam as iam, aws_lambda as lambda, aws_logs as logs, aws_s3 as s3,
   aws_s3_assets as assets, aws_s3_deployment as deployment,
   custom_resources as cr,
@@ -42,6 +43,14 @@ export interface WarriorStackProps extends StackProps {
   readonly sampleRulePackRoot?: string;
   readonly enableFaultInjection?: boolean;
   readonly assetRoot?: string;
+  readonly mpAllowedRooms?: string;
+  readonly mpMaxActiveMicrovms?: number;
+  readonly mpMaxIdleSeconds?: number;
+  readonly mpSuspendedSeconds?: number;
+  readonly mpMaxDurationSeconds?: number;
+  readonly mpActiveHours?: string;
+  readonly mpShutdownCron?: string;
+  readonly mpAfkTimeoutSeconds?: number;
 }
 
 const REQUIRED_TIMING_KEYS = [
@@ -558,7 +567,7 @@ export class WarriorStack extends Stack {
       this.addVoice(template.Resources, assetRoot, api);
     }
     if (props.multiplayerEnabled && !props.examMode) {
-      this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api);
+      this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, props);
     }
     for (const name of ['ApplicationResourceGroup', 'ApplicationInsightsMonitoring']) {
       const definition = template.Resources[name];
@@ -1084,6 +1093,7 @@ export class WarriorStack extends Stack {
     statefulLayer: lambda.ILayerVersion,
     tables: Record<string, dynamodb.ITable>,
     api: apigateway.RestApi,
+    props: WarriorStackProps,
   ): void {
     const mpRoomTable = new dynamodb.Table(this, 'MultiplayerRoomTable', {
       partitionKey: { name: 'roomId', type: dynamodb.AttributeType.STRING },
@@ -1153,6 +1163,10 @@ export class WarriorStack extends Stack {
       environmentVariables: [
         { key: 'PORT', value: '8080' },
         { key: 'HOOKS_PORT', value: '9000' },
+        {
+          key: 'MP_AFK_TIMEOUT_MS',
+          value: String(Math.max(0, Math.round(props.mpAfkTimeoutSeconds ?? 900)) * 1000),
+        },
       ],
       hooks: {
         port: 9000,
@@ -1175,6 +1189,16 @@ export class WarriorStack extends Stack {
     if (mpBuildPolicy) mpImage.node.addDependency(mpBuildPolicy);
     mpImage.node.addDependency(mpImageLogGroup);
 
+    const allowedRoomsEnv = (props.mpAllowedRooms ?? 'cloudlands').trim() || 'cloudlands';
+    const defaultMaxVms = allowedRoomsEnv === '*'
+      ? 1
+      : Math.max(1, allowedRoomsEnv.split(',').map((s: string) => s.trim()).filter(Boolean).length);
+    const maxActiveVms = Math.max(1, Math.round(props.mpMaxActiveMicrovms ?? defaultMaxVms));
+    const maxIdleSec = Math.max(60, Math.round(props.mpMaxIdleSeconds ?? 600));
+    const suspendedSec = Math.max(0, Math.round(props.mpSuspendedSeconds ?? 1800));
+    const maxDurationSec = Math.max(60, Math.min(28800, Math.round(props.mpMaxDurationSeconds ?? 14400)));
+    const activeHours = (props.mpActiveHours ?? '').trim();
+
     const mpControlFn = new lambda.Function(this, 'MultiplayerControlFunction', {
       code: statefulCode,
       handler: 'multiplayer_handler.app.lambda_handler',
@@ -1196,6 +1220,12 @@ export class WarriorStack extends Stack {
         MP_INTERNET_EGRESS_ARN: internetEgressArn,
         MP_RUNTIME_LOG_GROUP: mpRuntimeLogGroup.logGroupName,
         MP_MICROVM_PORT: '8080',
+        MP_ALLOWED_ROOMS: allowedRoomsEnv,
+        MP_MAX_ACTIVE_MICROVMS: String(maxActiveVms),
+        MP_MAX_IDLE_SECONDS: String(maxIdleSec),
+        MP_SUSPENDED_SECONDS: String(suspendedSec),
+        MP_MAX_DURATION_SECONDS: String(maxDurationSec),
+        MP_ACTIVE_HOURS: activeHours,
       },
     });
     logicalId(mpControlFn, 'MultiplayerControlFunction');
@@ -1236,6 +1266,19 @@ export class WarriorStack extends Stack {
     const mpIntegration = new apigateway.LambdaIntegration(mpControlFn);
     api.root.resourceForPath('/mp/join').addMethod('POST', mpIntegration, { apiKeyRequired: true });
     api.root.resourceForPath('/mp/status').addMethod('GET', mpIntegration, { apiKeyRequired: true });
+
+    const shutdownCron = props.mpShutdownCron?.trim();
+    if (shutdownCron) {
+      new events.Rule(this, 'MultiplayerShutdownRule', {
+        description: 'Terminate active Co-op Multiplayer MicroVMs on schedule to control lab hours',
+        schedule: events.Schedule.expression(shutdownCron),
+        targets: [
+          new targets.LambdaFunction(mpControlFn, {
+            event: events.RuleTargetInput.fromObject({ action: 'mp_sweep', forceTerminate: true }),
+          }),
+        ],
+      });
+    }
 
     for (const [name, value] of Object.entries({
       MultiplayerRoomTableName: mpRoomTable.tableName,
