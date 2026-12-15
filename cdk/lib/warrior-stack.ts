@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -6,6 +7,7 @@ import {
   RemovalPolicy, Stack, StackProps,
   aws_apigateway as apigateway, aws_apigatewayv2 as apigatewayv2,
   aws_apigatewayv2_integrations as apigatewayv2Integrations,
+  aws_bedrock as bedrock,
   aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins, aws_dynamodb as dynamodb,
   aws_events as events, aws_events_targets as targets,
@@ -52,6 +54,9 @@ export interface WarriorStackProps extends StackProps {
   readonly mpShutdownCron?: string;
   readonly mpAfkTimeoutSeconds?: number;
   readonly mpMinMemoryMiB?: number;
+  readonly mpNameGuardrail?: boolean;
+  readonly mpNameBlocklist?: string;
+  readonly mpNameMaxChangesPerDay?: number;
 }
 
 const REQUIRED_TIMING_KEYS = [
@@ -1217,6 +1222,59 @@ export class WarriorStack extends Stack {
     const suspendedSec = Math.max(0, Math.round(props.mpSuspendedSeconds ?? 1800));
     const maxDurationSec = Math.max(60, Math.min(28800, Math.round(props.mpMaxDurationSeconds ?? 14400)));
     const activeHours = (props.mpActiveHours ?? '').trim();
+    const maxNameChanges = Math.max(1, Math.min(100, Math.round(props.mpNameMaxChangesPerDay ?? 5)));
+    const mpBlocklistTerms: string[] = [];
+    const seenBlocklistTerms = new Set<string>();
+    for (const line of String(props.mpNameBlocklist ?? '').split(/\r?\n/)) {
+      const cleanedLine = line.trim();
+      if (!cleanedLine || cleanedLine.startsWith('#')) continue;
+      for (const rawPart of cleanedLine.split(',')) {
+        const normalized = rawPart.trim().replace(/\s+/g, ' ').toLowerCase();
+        if (!normalized || normalized.length > 100 || seenBlocklistTerms.has(normalized)) continue;
+        seenBlocklistTerms.add(normalized);
+        mpBlocklistTerms.push(normalized);
+      }
+    }
+    const mpNameBlocklistEnv = mpBlocklistTerms.join(',');
+
+    let mpGuardrail: bedrock.CfnGuardrail | undefined;
+    let mpGuardrailVersion: bedrock.CfnGuardrailVersion | undefined;
+    if (props.mpNameGuardrail !== false) {
+      const guardrailSlug = `${this.stackName.replace(/[^0-9A-Za-z-_]/g, '-')}-mp-name-guardrail`.slice(0, 50);
+      const customGuardrailWords = mpBlocklistTerms
+        .filter(term => !term.startsWith('exact:'))
+        .slice(0, 1000)
+        .map(text => ({ text }));
+      const guardrailProps: bedrock.CfnGuardrailProps = {
+        name: guardrailSlug,
+        description: 'AWS Warrior V2 Co-op display-name moderation guardrail',
+        blockedInputMessaging: 'That display name is not allowed. Please choose another name.',
+        blockedOutputsMessaging: 'Blocked.',
+        contentPolicyConfig: {
+          filtersConfig: (['HATE', 'INSULTS', 'SEXUAL', 'VIOLENCE', 'MISCONDUCT'] as const).map(type => ({
+            type,
+            inputStrength: 'HIGH',
+            outputStrength: 'NONE',
+          })),
+        },
+        wordPolicyConfig: {
+          managedWordListsConfig: [{ type: 'PROFANITY' }],
+          ...(customGuardrailWords.length > 0 ? { wordsConfig: customGuardrailWords } : {}),
+        },
+        sensitiveInformationPolicyConfig: {
+          piiEntitiesConfig: (
+            ['EMAIL', 'PHONE', 'CREDIT_DEBIT_CARD_NUMBER', 'AWS_ACCESS_KEY', 'AWS_SECRET_KEY'] as const
+          ).map(type => ({ type, action: 'BLOCK' })),
+        },
+      };
+      mpGuardrail = new bedrock.CfnGuardrail(this, 'MultiplayerNameGuardrail', guardrailProps);
+      const specHash = createHash('sha256').update(JSON.stringify(guardrailProps)).digest('hex').slice(0, 8);
+      mpGuardrailVersion = new bedrock.CfnGuardrailVersion(this, 'MultiplayerNameGuardrailVersion', {
+        guardrailIdentifier: mpGuardrail.attrGuardrailId,
+        description: `Pinned immutable version (${specHash})`,
+      });
+      mpGuardrailVersion.addResourceDependency(mpGuardrail);
+    }
 
     const mpControlFn = new lambda.Function(this, 'MultiplayerControlFunction', {
       code: statefulCode,
@@ -1245,6 +1303,10 @@ export class WarriorStack extends Stack {
         MP_SUSPENDED_SECONDS: String(suspendedSec),
         MP_MAX_DURATION_SECONDS: String(maxDurationSec),
         MP_ACTIVE_HOURS: activeHours,
+        MP_NAME_GUARDRAIL_ID: mpGuardrail ? mpGuardrail.attrGuardrailId : '',
+        MP_NAME_GUARDRAIL_VERSION: mpGuardrailVersion ? mpGuardrailVersion.attrVersion : '',
+        MP_NAME_BLOCKLIST: mpNameBlocklistEnv,
+        MP_NAME_MAX_CHANGES_PER_DAY: String(maxNameChanges),
         GAME_SESSION_TABLE: tables.WebSocketThrottleTable?.tableName ?? '',
       },
     });
@@ -1253,6 +1315,12 @@ export class WarriorStack extends Stack {
     tables.ApiKeyLookupTable.grantReadData(mpControlFn);
     mpRoomTable.grantReadWriteData(mpControlFn);
     tables.WebSocketThrottleTable?.grantReadWriteData(mpControlFn);
+    if (mpGuardrail) {
+      mpControlFn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['bedrock:ApplyGuardrail'],
+        resources: [mpGuardrail.attrGuardrailArn],
+      }));
+    }
     mpControlFn.addToRolePolicy(new iam.PolicyStatement({
       actions: [
         'lambda:RunMicrovm',
@@ -1305,6 +1373,12 @@ export class WarriorStack extends Stack {
       MultiplayerRoomTableName: mpRoomTable.tableName,
       MultiplayerMicrovmImageArn: mpImage.attrImageArn,
       MultiplayerJoinEndpoint: `${api.url}mp/join`,
+      ...(mpGuardrail && mpGuardrailVersion
+        ? {
+            MultiplayerNameGuardrailId: mpGuardrail.attrGuardrailId,
+            MultiplayerNameGuardrailVersion: mpGuardrailVersion.attrVersion,
+          }
+        : {}),
     })) {
       new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
     }

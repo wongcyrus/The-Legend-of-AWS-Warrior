@@ -7,17 +7,17 @@ import {
   selectAnimationClip,
   computeAnimalAttackSlash,
   computeRobotAttackSlash,
-} from "./heroes.js?v=20261215-mp-sync-3";
+} from "./heroes.js?v=20261215-mp-sync-8";
 import {
   SPELLS,
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261215-mp-sync-3";
-import { WEAPONS, FINISHES } from "./adventure.js?v=20261215-mp-sync-3";
-import { SHIELDS } from "./shields.js?v=20261215-mp-sync-3";
-import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-3";
-import { MP_EMOTES } from "./multiplayer-client.js?v=20261215-mp-sync-3";
+} from "./magic.js?v=20261215-mp-sync-8";
+import { WEAPONS, FINISHES } from "./adventure.js?v=20261215-mp-sync-8";
+import { SHIELDS } from "./shields.js?v=20261215-mp-sync-8";
+import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-8";
+import { MP_EMOTES } from "./multiplayer-client.js?v=20261215-mp-sync-8";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -94,13 +94,17 @@ function makeEmoteSprite(text) {
   return sprite;
 }
 
-function disposeObjectSubtree(root) {
-  if (!root) return;
+function disposeObjectSubtree(root, { disposeGeometry = true, disposeMaterial = true } = {}) {
+  if (!root || (!disposeGeometry && !disposeMaterial)) return;
   root.traverse?.(node => {
     if (node.isMesh) {
-      node.geometry?.dispose?.();
-      for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
-        mat?.dispose?.();
+      if (disposeGeometry) {
+        node.geometry?.dispose?.();
+      }
+      if (disposeMaterial) {
+        for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
+          mat?.dispose?.();
+        }
       }
     }
   });
@@ -256,11 +260,14 @@ export class RemotePlayerManager {
     const tokenKey = `${slot}Token`;
     const meshKey = `${slot}Mesh`;
     const mountedKey = `${slot}MountedKey`;
+    const pendingKey = `${slot}PendingKey`;
     entry[tokenKey] = (entry[tokenKey] || 0) + 1;
+    entry[pendingKey] = "";
     const mesh = entry[meshKey];
     if (mesh) {
       mesh.parent?.remove?.(mesh);
-      disposeObjectSubtree(mesh);
+      const ownGeometry = slot === "weapon" && Boolean(entry.isCustomWeapon);
+      disposeObjectSubtree(mesh, { disposeGeometry: ownGeometry, disposeMaterial: true });
       entry[meshKey] = null;
     }
     entry[mountedKey] = "";
@@ -268,12 +275,16 @@ export class RemotePlayerManager {
       entry.isCustomWeapon = false;
       entry._animalSlashActive = false;
       entry._robotSlashActive = false;
+    } else if (slot === "shield") {
+      entry.shieldNormal = null;
+      entry._shieldGuardActive = false;
     }
   }
 
   _mountEquipmentSlot(entry, slot, itemName, profile, anchorBoneName, isValid, isCustomFn) {
     const meshKey = `${slot}Mesh`;
     const mountedKey = `${slot}MountedKey`;
+    const pendingKey = `${slot}PendingKey`;
     const tokenKey = `${slot}Token`;
     const isShield = slot === "shield";
 
@@ -293,6 +304,7 @@ export class RemotePlayerManager {
 
     const desiredKey = `${entry.heroId}|${itemName}`;
     if (entry[mountedKey] === desiredKey && entry[meshKey]) {
+      entry[pendingKey] = "";
       if (entry[meshKey].parent !== bone) {
         entry[meshKey].parent?.remove?.(entry[meshKey]);
         this._applyEquipmentTransform(entry[meshKey], bone, entry.model, profile, {
@@ -304,11 +316,16 @@ export class RemotePlayerManager {
       this._applyFinish(entry[meshKey], entry.finish);
       return;
     }
+    if (entry[pendingKey] === desiredKey) {
+      return;
+    }
 
     this._disposeEquipmentSlot(entry, slot);
     const token = (entry[tokenKey] = (entry[tokenKey] || 0) + 1);
+    entry[pendingKey] = desiredKey;
 
     if (!isShield && isCustomFn()) {
+      entry[pendingKey] = "";
       const customMesh = profile.buildDefaultWeapon(THREE);
       customMesh.traverse?.(obj => {
         obj.castShadow = true;
@@ -329,6 +346,7 @@ export class RemotePlayerManager {
     this._loadEquipmentAsset(itemName)
       .then(template => {
         if (token !== entry[tokenKey] || !this.players.has(entry.id) || !entry.model) return;
+        entry[pendingKey] = "";
         const targetBone = entry.bones?.[anchorBoneName]
           || (isShield ? entry.bones?.LeftHand : entry.bones?.RightHandIndex1)
           || null;
@@ -338,7 +356,26 @@ export class RemotePlayerManager {
           obj.castShadow = true;
           obj.receiveShadow = true;
         });
-        if (!isShield) entry.isCustomWeapon = false;
+        if (isShield) {
+          let normal = { x: 0, y: 0, z: 1 };
+          if (typeof THREE?.Box3 === "function" && typeof THREE?.Vector3 === "function") {
+            try {
+              const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
+              if (size) {
+                normal = size.x < size.y && size.x < size.z
+                  ? { x: 1, y: 0, z: 0 }
+                  : size.y < size.z
+                    ? { x: 0, y: 1, z: 0 }
+                    : { x: 0, y: 0, z: 1 };
+              }
+            } catch {
+              normal = { x: 0, y: 0, z: 1 };
+            }
+          }
+          entry.shieldNormal = normal;
+        } else {
+          entry.isCustomWeapon = false;
+        }
         this._applyEquipmentTransform(mesh, targetBone, entry.model, profile, {
           isShield,
           isCustomWeapon: false,
@@ -349,7 +386,7 @@ export class RemotePlayerManager {
         entry[mountedKey] = desiredKey;
       })
       .catch(() => {
-        // Ignore individual remote weapon/shield load failures.
+        if (token === entry[tokenKey]) entry[pendingKey] = "";
       });
   }
 
@@ -449,6 +486,50 @@ export class RemotePlayerManager {
     }
   }
 
+  _applyShieldGuard(entry, profile) {
+    const shieldMesh = entry.shieldMesh;
+    if (!shieldMesh) return;
+    const hand = shieldMesh.parent;
+    if (entry.targetState === "block" && hand && entry.model) {
+      const dist = profile?.guardDistance ?? 1.4;
+      const side = profile?.guardSideOffset ?? 0.6;
+      const guardY = profile?.guardY ?? 3;
+      const fx = Math.sin(entry.yaw);
+      const fz = Math.cos(entry.yaw);
+      const px = entry.x + fx * dist + fz * side;
+      const py = guardY;
+      const pz = entry.z + fz * dist - fx * side;
+      entry.model.updateMatrixWorld?.(true);
+      hand.updateWorldMatrix?.(true, false);
+      if (typeof THREE?.Vector3 === "function" && typeof hand.worldToLocal === "function") {
+        shieldMesh.position?.copy?.(hand.worldToLocal(new THREE.Vector3(px, py, pz)));
+      }
+      if (typeof hand.getWorldQuaternion === "function" &&
+          typeof THREE?.Quaternion === "function" && typeof THREE?.Vector3 === "function") {
+        const parentQuat = new THREE.Quaternion();
+        hand.getWorldQuaternion(parentQuat);
+        const normal = entry.shieldNormal
+          ? new THREE.Vector3(entry.shieldNormal.x, entry.shieldNormal.y, entry.shieldNormal.z)
+          : new THREE.Vector3(0, 0, 1);
+        const forward = new THREE.Vector3(fx, 0, fz);
+        const targetQuat = new THREE.Quaternion().setFromUnitVectors(normal, forward);
+        shieldMesh.quaternion?.copy?.(parentQuat.inverse().multiply(targetQuat));
+      }
+      entry._shieldGuardActive = true;
+      return;
+    }
+    if (entry._shieldGuardActive) {
+      entry._shieldGuardActive = false;
+      if ((profile?.format === "glb" || profile?.format === "procedural") && profile?.shieldMount) {
+        if (profile.shieldMount.position) shieldMesh.position?.set?.(...profile.shieldMount.position);
+        if (profile.shieldMount.rotation) shieldMesh.rotation?.set?.(...profile.shieldMount.rotation);
+      } else {
+        shieldMesh.position?.set?.(0, 0, 0);
+        shieldMesh.rotation?.set?.(Math.PI / 2, 0, Math.PI / 2);
+      }
+    }
+  }
+
   _instantiateHero(entry, heroId) {
     const token = (entry.loadToken = (entry.loadToken || 0) + 1);
     entry.heroId = getHeroProfile(heroId).id;
@@ -523,6 +604,7 @@ export class RemotePlayerManager {
         model.updateMatrixWorld?.(true);
 
         entry.model = model;
+        entry.ownsModelResources = profile.format === "procedural";
         entry.bones = bones;
         entry.clipMap = clipMap;
         entry.mixer = mixer;
@@ -547,9 +629,12 @@ export class RemotePlayerManager {
     }
     if (entry.model) {
       this.scene.remove(entry.model);
-      disposeObjectSubtree(entry.model);
+      if (entry.ownsModelResources) {
+        disposeObjectSubtree(entry.model, { disposeGeometry: true, disposeMaterial: true });
+      }
       entry.model = null;
     }
+    entry.ownsModelResources = false;
     entry.bones = null;
     entry.clipMap = {};
     entry.animations = {};
@@ -609,11 +694,16 @@ export class RemotePlayerManager {
         shieldMesh: null,
         weaponMountedKey: "",
         shieldMountedKey: "",
+        weaponPendingKey: "",
+        shieldPendingKey: "",
         weaponToken: 0,
         shieldToken: 0,
         isCustomWeapon: false,
+        ownsModelResources: false,
+        shieldNormal: null,
         _animalSlashActive: false,
         _robotSlashActive: false,
+        _shieldGuardActive: false,
         mixer: null,
         animations: {},
         activeAction: null,
@@ -884,7 +974,9 @@ export class RemotePlayerManager {
           entry.activeState = animKey;
         }
         entry.mixer?.update?.(safeDt);
-        this._applySlashMotion(entry, getHeroProfile(entry.heroId));
+        const profile = getHeroProfile(entry.heroId);
+        this._applySlashMotion(entry, profile);
+        this._applyShieldGuard(entry, profile);
       }
 
       if (entry.nameplate) {

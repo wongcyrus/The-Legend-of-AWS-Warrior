@@ -22,6 +22,10 @@ const enableFaultInjection = app.node.tryGetContext('enableFaultInjection') ?? '
 if (enableFaultInjection !== 'true' && enableFaultInjection !== 'false') {
   throw new Error('enableFaultInjection must be true or false');
 }
+const mpNameGuardrail = app.node.tryGetContext('mpNameGuardrail') ?? 'true';
+if (mpNameGuardrail !== 'true' && mpNameGuardrail !== 'false') {
+  throw new Error('mpNameGuardrail must be true or false');
+}
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
@@ -61,4 +65,7 @@ new WarriorStack(app, stackName, {
   mpShutdownCron: strCtx('mpShutdownCron'),
   mpAfkTimeoutSeconds: intCtx('mpAfkTimeoutSeconds'),
   mpMinMemoryMiB: intCtx('mpMinMemoryMiB'),
+  mpNameGuardrail: mpNameGuardrail === 'true',
+  mpNameBlocklist: strCtx('mpNameBlocklist'),
+  mpNameMaxChangesPerDay: intCtx('mpNameMaxChangesPerDay'),
 });

@@ -83,6 +83,34 @@ If students report any issue with shared monsters or remote rendering during an 
   - Once all players disconnect/pause, AWS suspends compute after `MP_MAX_IDLE_SECONDS` (`600`s = 10 min; `$0` compute while suspended) and terminates after `MP_SUSPENDED_SECONDS` (`1800`s = 30 min), with a hard session lifetime ceiling of `MP_MAX_DURATION_SECONDS` (`14400`s = 4 hours).
 - **Lab Hours & Nightly Sweep:** `-c mpActiveHours=08:00-22:00+08:00` blocks off-hours joins (`403` `closed: true`, stopping client retries), and `-c 'mpShutdownCron=cron(0 15 * * ? *)'` attaches an EventBridge Rule triggering `mp_sweep` (`forceTerminate: true`).
 
+### 3.1 Display-Name XSS Protection, Per-Key Caching & Configurable Blocklist (Option C)
+
+Student Co-op display names are protected in three layers inside [`multiplayer_handler/app.py`](../../src/StatefulGrader/multiplayer_handler/app.py) and re-sanitized in the MicroVM (`auth.mjs` / `world-sim.mjs`) and UI (`.textContent` + Canvas `fillText`, zero `innerHTML`):
+
+1. **Per-Key Persistent Profile Cache (`MultiplayerRoomTable["__profile__#<playerId>"]`, no TTL, no raw email):**
+   - When a student reconnects with their existing approved display name or omits `displayName`, `POST /mp/join` returns the saved approved name immediately (`0` Bedrock calls, `$0`) and restores it automatically across browsers/devices.
+2. **Layer 1 (`$0` Local Allowlist, Configurable 3-Layer Blocklist & Daily Quota):**
+   - Unicode NFC normalizes input, rejects control/BiDi/zero-width/combining Zalgo marks, restricts characters to `2–20` `[A-Za-z0-9 _-]` + CJK Ideographs, blocks URL/script keywords and AWS key shapes, and applies leetspeak/separator folding against **three merged blocklist sources**:
+     1. Built-in reserved-role (`admin`, `instructor`, `teacher`, `staff`, etc.) and profanity defaults (unless `replaceDefaultBlocklist` is enabled).
+     2. Deploy-time `-c mpNameBlocklist="term1,term2"` (`MP_NAME_BLOCKLIST` env var).
+     3. Runtime DynamoDB `MultiplayerRoomTable["__config__"].blockedNameTerms` updated live in ~2 seconds via `manage_multiplayer.py blocklist`.
+   - Prefixing any custom term with `exact:` enforces whole-word matching only. Rate-limits name changes per student (`MP_NAME_MAX_CHANGES_PER_DAY=5`, HTTP `429` when exceeded).
+3. **Layer 2 (Amazon Bedrock Guardrails `ApplyGuardrail` — Changed Names Only):**
+   - When `-c mpNameGuardrail=true` (default when `multiplayer=true`), CDK provisions `AWS::Bedrock::Guardrail` + an immutable numbered `AWS::Bedrock::GuardrailVersion` (NEVER `DRAFT`) filtering `HATE`/`INSULTS`/`SEXUAL`/`VIOLENCE`/`MISCONDUCT` (`HIGH`), `PROFANITY`, custom non-`exact:` `mpNameBlocklist` words, and PII (`EMAIL`, `PHONE`, `CREDIT_DEBIT_CARD_NUMBER`, `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`). `outputScope="INTERVENTIONS"` keeps logs clean.
+   - `MultiplayerControlFunction` calls standalone `ApplyGuardrail` **only when a student submits a new/changed display name that passes Layer 1**, costing `<$0.01/month` class-wide (`$0` on normal reconnects). Pass `-c mpNameGuardrail=false` on restricted accounts.
+
+```bash
+# View current runtime blocklist and saved profile count
+python3 src/StatefulGrader/scripts/manage_multiplayer.py blocklist --stack AwsWarrior --show
+
+# Add / remove live custom terms (~2s effective immediately across all rooms, invalidating matching cached names)
+python3 src/StatefulGrader/scripts/manage_multiplayer.py blocklist --stack AwsWarrior --add "customterm1,exact:tutor2"
+python3 src/StatefulGrader/scripts/manage_multiplayer.py blocklist --stack AwsWarrior --remove "customterm1"
+
+# Reset (and optionally lock) an abusive student's saved display name back to Warrior-XXXX
+python3 src/StatefulGrader/scripts/manage_multiplayer.py reset-name --stack AwsWarrior --email student@example.edu --lock
+```
+
 ---
 
 ## 4. Deep Costing Analysis (`us-east-1`)
@@ -99,7 +127,8 @@ All rates below reflect **US East (N. Virginia / `us-east-1`)** pricing with ARM
 | **Lambda MicroVMs** | Snapshot Read / Write | **`$0.00155 / GB`** read · **`$0.0038 / GB`** write | Start/resume reads image snapshot; suspend writes state snapshot (tiny fractions of a cent per session). |
 | **API Gateway REST** | `/Prod/mp/join`, `/Prod/mp/status` | **`$3.50 / 1M` requests** | Join/reconnect + dialog open ONLY. **Gameplay sync does NOT traverse API Gateway.** |
 | **AWS Lambda** | `MultiplayerControlFunction` (512 MB) | `$0.20 / 1M` req + `$0.0000166667 / GB-s` | Invoked once per join/status/sweep (~50-200 ms warm). Negligible (`<$0.01 / month`). |
-| **DynamoDB** | `MultiplayerRoomTable` (On-Demand) | `$0.125 / 1M` RRU · `$0.625 / 1M` WRU | 1 Read per join/status; 1 Write per cold MicroVM launch (`<$0.001 / month`). |
+| **Amazon Bedrock Guardrails** | `ApplyGuardrail` (`mpNameGuardrail=true`) | `$0.07 / 1K` units content + `$0.10 / 1K` units PII (`$0` word filters; `1` unit/call) | Called **only on new/changed names** (`$0` on repeat joins via `__profile__#*` cache). `<$0.01 / mo`. |
+| **DynamoDB** | `MultiplayerRoomTable` (On-Demand) | `$0.125 / 1M` RRU · `$0.625 / 1M` WRU | 1–2 Reads per join/status; 1 Write per cold MicroVM launch or approved name change (`<$0.001 / month`). |
 | **CloudWatch Logs** | Log ingestion + storage (14-day retention) | `$0.50 / GB` ingest · `$0.03 / GB-month` | Startup/join/termination lifecycle logs (`<1 MB / lab` = `<$0.01 / month`). |
 | **AWS Data Transfer Out** | MicroVM -> Internet egress | **`$0.00`** (first 100 GB/mo account-wide free tier) · **`$0.09 / GB`** above 100 GB/mo | `10 Hz` WebSocket snapshots from `server.mjs`. **Dominant variable cost only if many players crowd one map simultaneously.** |
 | **EventBridge Scheduler / Rule** | Optional `mpShutdownCron` | `$0.00` (1 rule/day = ~30 invocations/mo) | Nightly termination sweep. |
@@ -180,10 +209,12 @@ npx cdk deploy -c voice=true -c multiplayer=true \
   -c mpActiveHours=08:00-22:00+08:00 \
   -c 'mpShutdownCron=cron(0 15 * * ? *)'
 
-# 3. Curated Multi-Section Dropdown Picker (3 rooms, max 3 VMs; ~$30.76/mo @ 1024 MiB or ~$15.63/mo @ 512 MiB for daily 8h light use)
+# 3. Curated Multi-Section Dropdown Picker + Custom Name Blocklist (3 rooms, max 3 VMs; ~$30.76/mo @ 1024 MiB or ~$15.63/mo @ 512 MiB for daily 8h light use)
 npx cdk deploy -c voice=true -c multiplayer=true \
   -c mpAllowedRooms=cloudlands,section-a,section-b \
-  -c mpMaxActiveMicrovms=3
+  -c mpMaxActiveMicrovms=3 \
+  -c mpNameBlocklist="customword1,customword2" \
+  -c mpNameMaxChangesPerDay=5
 ```
 
 ### Egress Optimization Options (When Consistently Hosting 30–50 Students on One Map)

@@ -329,7 +329,22 @@ async function run() {
         const valid = mpState.allowedRooms.includes(requested);
         const roomId = valid ? requested : mpState.allowedRooms[0];
         const roomCoerced = mpState.mode !== "open" && Boolean(requested) && !valid;
-        const displayName = String(body.displayName || "").trim().slice(0, 20) || identity.defaultName;
+        const rawDisplay = String(body.displayName || "").trim();
+        if (rawDisplay) {
+          if (/[<>"'`\\]/.test(rawDisplay) || rawDisplay.length < 2 || rawDisplay.toLowerCase().includes("badterm")) {
+            return sendJson(
+              {
+                error: "That display name is not allowed. Please choose another name.",
+                nameRejected: true,
+                displayName: mpState.savedNames?.[identity.playerId] || identity.defaultName,
+              },
+              400,
+            );
+          }
+          mpState.savedNames ||= {};
+          mpState.savedNames[identity.playerId] = rawDisplay.slice(0, 20);
+        }
+        const displayName = (mpState.savedNames && mpState.savedNames[identity.playerId]) || identity.defaultName;
         const joinTicket = signJoinTicket(
           {
             playerId: identity.playerId,
@@ -448,6 +463,15 @@ async function run() {
     ]);
     assert.equal(await chromeA.cdp.eval(`globalThis.__game.isCoopMonstersActive()`), true);
     assert.equal(await chromeB.cdp.eval(`globalThis.__game.isCoopMonstersActive()`), true);
+    const [posA, posB] = await Promise.all([
+      chromeA.cdp.eval(`({ x: globalThis.__game.player._position.x, z: globalThis.__game.player._position.z })`),
+      chromeB.cdp.eval(`({ x: globalThis.__game.player._position.x, z: globalThis.__game.player._position.z })`),
+    ]);
+    const bootSeparation = Math.hypot(posA.x - posB.x, posA.z - posB.z);
+    assert.ok(
+      bootSeparation >= 4.0,
+      `Expected Co-op players to spawn apart, got separation=${bootSeparation} (A=${JSON.stringify(posA)}, B=${JSON.stringify(posB)})`,
+    );
     console.log("PASS Scenario 1: 2-browser 3D boot + auto-join (Co-op: 2 Online, remote peer synced)");
 
     // Scenario 2: Locked single-room UI + display name update ("ShibaAlpha") propagates to Browser B.
@@ -540,6 +564,123 @@ async function run() {
       12000,
       "Browser B restores remote daodun + Sword cleanly",
     );
+
+    // Shield swaps: None -> re-equip Shield_Round (non-disposed cached geometry) -> Shield_Celtic_Golden + block guard pose.
+    await chromeA.cdp.eval(`globalThis.__game.selectShield("None")`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r.shieldMountedKey === "" && r.shieldMesh === null)`,
+      12000,
+      "Browser B unequips remote shield on None",
+    );
+    await chromeA.cdp.eval(`globalThis.__game.selectShield("Shield_Round")`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => {
+        if (r.shieldMountedKey !== "daodun|Shield_Round" || !r.shieldMesh) return false;
+        let hasPos = false;
+        r.shieldMesh.traverse?.(n => {
+          if (n.isMesh && (n.geometry?.attributes?.position?.count || 0) > 0) hasPos = true;
+        });
+        return hasPos;
+      })`,
+      12000,
+      "Browser B remounts cached Shield_Round with intact BufferGeometry",
+    );
+    await chromeA.cdp.eval(`globalThis.__game.selectShield("Shield_Celtic_Golden")`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r.shieldMountedKey === "daodun|Shield_Celtic_Golden" && Boolean(r.shieldMesh))`,
+      12000,
+      "Browser B swaps remote shield to Shield_Celtic_Golden",
+    );
+    await chromeA.cdp.eval(`globalThis.__game.guard.press()`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r._shieldGuardActive === true)`,
+      12000,
+      "Browser B raises remote shield on block guard pose",
+    );
+    await chromeA.cdp.eval(`globalThis.__game.guard.release()`);
+    await chromeB.cdp.waitFor(
+      `[...globalThis.__game.remotePlayers.players.values()].some(r => r._shieldGuardActive === false)`,
+      12000,
+      "Browser B lowers remote shield when block guard releases",
+    );
+
+    // Top-bar Combat Guide label + Settings modal (volume, voice, quality) + Sound On/Off sync.
+    const topNavUi = await chromeA.cdp.eval(`({
+      manualText: document.getElementById("manual-button")?.textContent?.trim(),
+      soundText: document.getElementById("sound-button")?.textContent?.trim(),
+      settingsText: document.getElementById("settings-button")?.textContent?.trim(),
+      navHasVolume: Boolean(document.querySelector('nav #sound-volume')),
+      navHasVoice: Boolean(document.querySelector('nav #attack-voice')),
+      navHasQuality: Boolean(document.querySelector('nav #quality')),
+    })`);
+    assert.deepEqual(topNavUi, {
+      manualText: "Combat Guide",
+      soundText: "Sound: On",
+      settingsText: "Settings",
+      navHasVolume: false,
+      navHasVoice: false,
+      navHasQuality: false,
+    });
+    await chromeA.cdp.eval(`document.getElementById("settings-button").click()`);
+    await chromeA.cdp.waitFor(`document.getElementById("settings-dialog")?.open === true`, 5000, "Settings dialog opens");
+    const settingsModalCheck = await chromeA.cdp.eval(`(() => {
+      const toggle = document.getElementById("settings-sound-toggle");
+      const vol = document.getElementById("sound-volume");
+      const out = document.getElementById("sound-volume-value");
+      const quality = document.getElementById("quality");
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      const offText = document.getElementById("sound-button").textContent.trim();
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      const onText = document.getElementById("sound-button").textContent.trim();
+      vol.value = "40";
+      vol.dispatchEvent(new Event("input", { bubbles: true }));
+      const outText = out.textContent.trim();
+      quality.value = "high";
+      quality.dispatchEvent(new Event("change", { bubbles: true }));
+      return { offText, onText, outText, gameQuality: globalThis.__game.quality };
+    })()`);
+    assert.deepEqual(settingsModalCheck, {
+      offText: "Sound: Off",
+      onText: "Sound: On",
+      outText: "40%",
+      gameQuality: "high",
+    });
+    await chromeA.cdp.eval(`document.getElementById("settings-close").click()`);
+    await chromeA.cdp.waitFor(`!document.getElementById("settings-dialog").open`, 5000, "Settings dialog closes cleanly");
+
+    // Predefined camera viewports: E shortcut / footer click cycles views & resets custom orbit/zoom back to Default.
+    const cameraCheck = await chromeA.cdp.eval(`(() => {
+      const g = globalThis.__game;
+      const lbl = document.getElementById("camera-view-label");
+      const sel = document.getElementById("camera-view");
+      document.querySelector('[data-control-action="camera"]').click();
+      const afterClick = { label: lbl.textContent.trim(), distance: g.cameraDistance, select: sel.value };
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE", key: "e", bubbles: true }));
+      const afterKeyE = { label: lbl.textContent.trim(), distance: g.cameraDistance, select: sel.value };
+      g.cameraYaw = 1.25;
+      g.cameraDistance = 40;
+      g.cameraViewportCustom = true;
+      g.syncCameraViewportUI();
+      const customLabel = lbl.textContent.trim();
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE", key: "e", bubbles: true }));
+      const afterReset = {
+        label: lbl.textContent.trim(),
+        distance: g.cameraDistance,
+        yaw: g.cameraYaw,
+        pitch: g.cameraPitch,
+        custom: g.cameraViewportCustom,
+        select: sel.value,
+      };
+      return { afterClick, afterKeyE, customLabel, afterReset };
+    })()`);
+    assert.deepEqual(cameraCheck, {
+      afterClick: { label: "View: Close", distance: 19, select: "close" },
+      afterKeyE: { label: "View: Wide", distance: 42, select: "wide" },
+      customLabel: "View: Custom",
+      afterReset: { label: "View: Default", distance: 29, yaw: 0, pitch: 0.65, custom: false, select: "default" },
+    });
     console.log("PASS Scenario 4: #mp-emotes removed & remote 3D weapons/shields synced across hero/weapon switches");
 
     // Scenario 5: Shared monster #0 dual-contributor kill -> #defeated === "1" & CO-OP KILL! on both browsers.
@@ -799,9 +940,50 @@ async function run() {
       await rm(profileC, { recursive: true, force: true }).catch(() => {});
     }
 
+    // Scenario 11: XSS / blocked display-name rejection keeps Co-op open and triggers zero alerts.
+    await chromeA.cdp.eval(`
+      window.__xssAlertCount = 0;
+      window.alert = () => { window.__xssAlertCount += 1; };
+      document.getElementById("mp-button").click();
+    `);
+    await chromeA.cdp.waitFor(`document.getElementById("mp-dialog")?.open`, 8000);
+    await chromeA.cdp.eval(`
+      document.getElementById("mp-display-name").value = "<script>alert(1)</script>";
+      document.getElementById("mp-save").click();
+    `);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-dialog")?.open === true && document.getElementById("mp-dialog-status")?.classList?.contains("is-error")`,
+      5000,
+      "XSS name rejected inline without closing Co-op dialog",
+    );
+    await chromeA.cdp.eval(`
+      document.getElementById("mp-display-name").value = "badterm";
+      document.getElementById("mp-save").click();
+    `);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-dialog")?.open === true && document.getElementById("mp-dialog-status")?.textContent?.includes("not allowed") && document.getElementById("mp-dialog-status")?.classList?.contains("is-error")`,
+      5000,
+      "Server-blocked term rejected inline without closing Co-op dialog or dropping connection",
+    );
+    const xssCheck = await chromeA.cdp.eval(`({
+      dialogOpen: document.getElementById("mp-dialog").open,
+      coopActive: globalThis.__game.multiplayer.isCoopActive(),
+      displayName: globalThis.__game.multiplayer.displayName,
+      xssAlertCount: window.__xssAlertCount,
+    })`);
+    assert.deepEqual(xssCheck, {
+      dialogOpen: true,
+      coopActive: true,
+      displayName: "ShibaAlpha",
+      xssAlertCount: 0,
+    });
+    await chromeA.cdp.eval(`document.getElementById("mp-close").click()`);
+    await chromeA.cdp.waitFor(`!document.getElementById("mp-dialog").open`, 5000);
+    console.log("PASS Scenario 11: Display-name XSS & blocklist rejections stay inline and preserve live Co-op");
+
     assert.deepEqual(chromeA.cdp.exceptions, [], `Browser A exceptions: ${chromeA.cdp.exceptions.join("; ")}`);
     assert.deepEqual(chromeB.cdp.exceptions, [], `Browser B exceptions: ${chromeB.cdp.exceptions.join("; ")}`);
-    console.log("\nALL 10 OFFLINE MULTI-BROWSER CO-OP E2E SCENARIOS PASSED!");
+    console.log("\nALL 11 OFFLINE MULTI-BROWSER CO-OP E2E SCENARIOS PASSED!");
   } finally {
     await Promise.all([killChrome(chromeA), killChrome(chromeB)]);
     await new Promise(resolveClose => httpServer.close(() => resolveClose()));

@@ -45,11 +45,12 @@ You can use keyboard/mouse shortcuts or click the interactive action chips in th
 | **`3` `4` `5` `6` `7`** | Toggle Cloud Arts *(Manual)* | Toggles individual Base Cloud Arts manually (`Base` tab / advanced combos) |
 | **`Z` / `Shift + Z`** *(or `[` / `]`)* | Cycle Available Cloud Arts | Steps smoothly through all Cloud Arts your current MP can cast (all 18 in Free Mode) |
 | **`X`** *(or click `Cast` / `X Magic`)* | Cast Cloud Arts | Unleashes the armed Cloud Art or selected combination |
-| **`G`** *(or click `G Get task` / `#explore-hint`)* | Talk to Guide / Open Nearby AWS Sign | Within `12` units of a guide (or `16` units of an AWS sign): starts a mission on a golden guide, opens the RPG chat bar on a cooldown/completed guide, or opens **Voice Practice** on an AWS sign whenever the sign is closer than a nearby guide; use **Mission details** on the Quest Card to reopen active instructions from anywhere |
+| **`G`** *(or click `G Get task` / `#explore-hint`)* | Talk to Guide / Open Nearby AWS Sign | Within `12` units of a guide (or standing in front of an AWS sign within `7.5` units): starts a mission on a golden guide, opens the RPG chat bar on a cooldown/completed guide, or opens **Voice Practice** on an AWS sign whenever the sign is closer than a nearby guide; use **Mission details** on the Quest Card to reopen active instructions from anywhere |
 | **`Ctrl + Alt + M`** | Toggle Infinitive Magic Mode | Enables practice **Infinitive Magic Mode** (`∞ / 100` gold/cyan MP bar + floating cue) for zero-MP spell testing |
 | **`Esc`** | Close Dialogue Bar | Closes the non-blocking bottom RPG dialogue bar |
 | **`F`** *(or click `F Open chest`)* | Open Hidden Cache | Opens a nearby glowing treasure chest in Cloudlands Village |
 | **Walk into Gate** *(or press `T`)* | Region Travel | Teleports between Cloudlands Village and the three outer realms |
+| **`E` / `Shift + E`** *(or click `E View` / Double-click canvas)* | Switch / Reset Camera View | Cycles through 5 predefined viewports (`Default`, `Close`, `Wide`, `Overhead`, `Front`), or resets immediately back to `Default` after manual mouse orbit/zoom |
 | **`Mouse Scroll`** | Camera Zoom | Smoothly zooms the 3D camera in or out |
 
 ---
@@ -184,6 +185,7 @@ Across the four maps, you will battle **16 animated creature species** from the 
 When Co-op Multiplayer is enabled on your environment:
 - **Co-op Pill (`Co-op: N Online`)**: Shows teammates in your realm with live 3D weapons, shields, and Cloud Arts visuals, broadcasts passed missions, and credits shared monster and Cloudlands Guardian boss kills (`CO-OP KILL!`) to all contributors who dealt damage within 30 seconds.
 - **Single Active Game Session per Key**: Opening the game with the same API key in a second browser tab or device transfers control to the newest window and locks the earlier window (**Session Active Elsewhere** with **Take Over Here** or **Switch API Key**). Standalone `/marks.html` and `/tasks.html` pages can still be opened alongside your active game.
+- **Display Names & Persistent Preferences**: Your Co-op display name supports `2–20` characters (`letters`, `numbers`, `CJK`, `spaces`, `-`, and `_`; HTML/control/BiDi characters and blocked terms are rejected) and is saved with your API key so it carries over across devices (subject to a daily change limit). Leave it blank to keep your saved name or default `Warrior-XXXX` tag.
 - **Room Settings & Idle Auto-Pause**: Click the Co-op pill to set your display name or choose a room (when your instructor enables multiple sections). Inactive background tabs pause after 2 minutes (`Co-op: Paused`) and automatically rejoin when you return or move.
 - **Switch to Standalone Solo Anytime**:
   1. Click the Co-op pill, uncheck **Enable Co-op Multiplayer**, and click **Save & Connect**.

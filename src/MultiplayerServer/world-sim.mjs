@@ -1,3 +1,4 @@
+import { sanitizeDisplayName } from "./auth.mjs";
 import {
   BOSS,
   CHESTS,
@@ -28,11 +29,29 @@ export const ALLOWED_FINISHES = new Set([
 export const ALLOWED_STATES = new Set(["idle", "walk", "run", "attack", "death", "block", "dodge"]);
 export const ALLOWED_EMOTES = new Set(["wave", "gg", "help", "boss", "cheer"]);
 export const MAX_PLAYERS_PER_ROOM = 50;
+export const PLAYER_SPAWN_MIN_SPACING = 4.5;
 export const CONTRIBUTOR_WINDOW_MS = 30_000;
 export const ULTIMATE_COOLDOWN_MS = 50_000;
 export const ULTIMATE_WAVE_WINDOW_MS = 6_000;
 const HIT_COOLDOWN_MS = 80;
 const GEAR_NAME_RE = /^[A-Za-z0-9 _-]{1,28}$/;
+const PLAYER_SPAWN_RINGS = Object.freeze([
+  { r: 5.5, slots: 8 },
+  { r: 9.5, slots: 12 },
+  { r: 13.5, slots: 16 },
+  { r: 17.5, slots: 20 },
+  { r: 22.0, slots: 24 },
+]);
+
+function hashString(text) {
+  let h = 2166136261;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
 
 function round2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -172,23 +191,71 @@ export class CoopWorldSim {
     return true;
   }
 
-  addPlayer({ playerId, displayName, mapId = "village", nowMs = Date.now() }) {
+  resolvePlayerSpawn(mapId, anchor = null, excludePlayerId = null) {
+    const map = MAPS[mapId];
+    if (!map) return { x: 0, z: 20, adjusted: false };
+    const [defX, defZ] = map.spawn || [0, 20];
+    const limit = map.limit ?? 165;
+    const ax = Number.isFinite(Number(anchor?.x)) ? clampCoord(anchor.x, limit) : defX;
+    const az = Number.isFinite(Number(anchor?.z)) ? clampCoord(anchor.z, limit) : defZ;
+
+    const others = [];
+    for (const p of this.players.values()) {
+      if (p.mapId === mapId && p.id !== excludePlayerId) others.push(p);
+    }
+    const guides = Array.isArray(map.guides) ? map.guides : [];
+    const nearDefaultSpawn = Math.hypot(ax - defX, az - defZ) <= 2.0;
+
+    const isClear = (cx, cz, spacing, requireSafe, checkGuides) => (
+      this.canWalk(mapId, cx, cz) &&
+      (!requireSafe || this.isSafe(mapId, cx, cz)) &&
+      others.every(p => Math.hypot(cx - p.x, cz - p.z) >= spacing) &&
+      (!checkGuides || guides.every(g => Math.hypot(cx - g.x, cz - g.z) >= 3.0))
+    );
+
+    if (isClear(ax, az, PLAYER_SPAWN_MIN_SPACING, false, nearDefaultSpawn)) {
+      return { x: round2(ax), z: round2(az), adjusted: false };
+    }
+
+    const anchorSafe = this.isSafe(mapId, ax, az);
+    const seed = hashString(excludePlayerId);
+    for (const [spacing, requireSafe] of [
+      [PLAYER_SPAWN_MIN_SPACING, anchorSafe],
+      [2.5, anchorSafe],
+      [2.5, false],
+    ]) {
+      for (const ring of PLAYER_SPAWN_RINGS) {
+        const startSlot = seed % ring.slots;
+        for (let i = 0; i < ring.slots; i += 1) {
+          const angle = ((startSlot + i) / ring.slots) * Math.PI * 2;
+          const cx = round2(clampCoord(ax + Math.cos(angle) * ring.r, limit));
+          const cz = round2(clampCoord(az + Math.sin(angle) * ring.r, limit));
+          if (isClear(cx, cz, spacing, requireSafe, true)) {
+            return { x: cx, z: cz, adjusted: true };
+          }
+        }
+      }
+    }
+    return { x: round2(ax), z: round2(az), adjusted: false };
+  }
+
+  addPlayer({ playerId, displayName, mapId = "village", position = null, nowMs = Date.now() }) {
     if (!this.players.has(playerId) && this.players.size >= MAX_PLAYERS_PER_ROOM) {
       return { ok: false, reason: "ROOM_FULL" };
     }
     const normalizedMap = MAP_IDS.includes(mapId) ? mapId : "village";
-    const spawn = MAPS[normalizedMap].spawn;
+    const resolved = this.resolvePlayerSpawn(normalizedMap, position, playerId);
     const player = {
       id: playerId,
-      name: String(displayName || playerId).slice(0, 20),
+      name: sanitizeDisplayName(displayName, playerId),
       mapId: normalizedMap,
       hero: "daodun",
       weapon: "Sword",
       shield: "Shield_Round",
       finish: "plain",
       state: "idle",
-      x: spawn[0],
-      z: spawn[1],
+      x: resolved.x,
+      z: resolved.z,
       yaw: Math.PI,
       hp: 100,
       maxHp: 100,
@@ -198,7 +265,7 @@ export class CoopWorldSim {
       updatedAtMs: nowMs,
     };
     this.players.set(playerId, player);
-    return { ok: true, player: this.serializePlayer(player) };
+    return { ok: true, player: this.serializePlayer(player), spawnAdjusted: resolved.adjusted };
   }
 
   removePlayer(playerId) {
@@ -241,16 +308,13 @@ export class CoopWorldSim {
     const player = this.players.get(playerId);
     if (!player || !MAP_IDS.includes(mapId)) return null;
     const prevMap = player.mapId;
-    const map = MAPS[mapId];
-    const [sx, sz] = map.spawn;
-    const nextX = Number.isFinite(Number(position?.x)) ? clampCoord(position.x, map.limit) : sx;
-    const nextZ = Number.isFinite(Number(position?.z)) ? clampCoord(position.z, map.limit) : sz;
+    const resolved = this.resolvePlayerSpawn(mapId, position, playerId);
     player.mapId = mapId;
-    player.x = nextX;
-    player.z = nextZ;
+    player.x = resolved.x;
+    player.z = resolved.z;
     player.state = "idle";
     player.updatedAtMs = nowMs;
-    return { prevMap, nextMap: mapId, player: this.serializePlayer(player) };
+    return { prevMap, nextMap: mapId, player: this.serializePlayer(player), spawnAdjusted: resolved.adjusted };
   }
 
   getPlayersOnMap(mapId) {

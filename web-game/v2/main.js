@@ -15,10 +15,16 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261215-mp-sync-3";
-import { MultiplayerClient, MP_EMOTES, isStandaloneUrlOverride, MultiplayerFaultGuard } from "./multiplayer-client.js?v=20261215-mp-sync-3";
-import { RemotePlayerManager } from "./remote-players.js?v=20261215-mp-sync-3";
-import { GameSessionGuard } from "./game-session.js?v=20261215-mp-sync-3";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261215-mp-sync-8";
+import {
+  MultiplayerClient,
+  MP_EMOTES,
+  isStandaloneUrlOverride,
+  MultiplayerFaultGuard,
+  validateDisplayNameInput,
+} from "./multiplayer-client.js?v=20261215-mp-sync-8";
+import { RemotePlayerManager } from "./remote-players.js?v=20261215-mp-sync-8";
+import { GameSessionGuard } from "./game-session.js?v=20261215-mp-sync-8";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -31,7 +37,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261215-mp-sync-3";
+} from "./account-api.js?v=20261215-mp-sync-8";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -42,7 +48,7 @@ import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261215-mp-sync-3";
+import { drawMinimap } from "./minimap.js?v=20261215-mp-sync-8";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -50,22 +56,22 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261215-mp-sync-3";
-import { SoundEffects } from "./audio.js?v=20261215-mp-sync-3";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261215-mp-sync-3";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261215-mp-sync-8";
+import { SoundEffects } from "./audio.js?v=20261215-mp-sync-8";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261215-mp-sync-8";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-3";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-8";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261215-mp-sync-3";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261215-mp-sync-8";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261215-mp-sync-3";
-import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-3";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261215-mp-sync-8";
+import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-8";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -156,6 +162,11 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
       (currentStateName === "walk" || currentStateName === "run") && this._animations[currentStateName]
         ? currentStateName : "idle";
     this._stateMachine?.SetState?.(nextState);
+
+    const game = this._params?.game;
+    if (game?._pendingCoopSpawn && game._pendingCoopSpawn.mapId === game.map?.id) {
+      game.applyCoopSpawnPosition(game._pendingCoopSpawn, game._pendingCoopSpawn.mapId);
+    }
   }
 
   _LoadModels(heroId) {
@@ -436,6 +447,12 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (game.progressChanging) return;
       const step = event.code === "BracketLeft" || (event.code === "KeyZ" && event.shiftKey) ? -1 : 1;
       game.cycleCloudArt?.(step);
+      return;
+    }
+    if (!event.repeat && (event.code === "KeyE" || event.key?.toLowerCase() === "e") &&
+        !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      this._params.game.cycleCameraViewport?.(event.shiftKey ? -1 : 1);
       return;
     }
     if (event.target?.closest?.("button, a, summary")) return;
@@ -1335,6 +1352,14 @@ class SoundComponent extends entity.Component {
 }
 
 class Game {
+  static CAMERA_VIEWPORTS = Object.freeze([
+    Object.freeze({ id: "default", label: "Default", distance: 29, yaw: 0, pitch: 0.65 }),
+    Object.freeze({ id: "close", label: "Close", distance: 19, yaw: 0, pitch: 0.42 }),
+    Object.freeze({ id: "wide", label: "Wide", distance: 42, yaw: 0, pitch: 0.88 }),
+    Object.freeze({ id: "overhead", label: "Overhead", distance: 36, yaw: 0, pitch: 1.28 }),
+    Object.freeze({ id: "front", label: "Front", distance: 20, yaw: Math.PI, pitch: 0.36 }),
+  ]);
+
   constructor() {
     this.api = new GameApi({
       baseUrl,
@@ -1402,6 +1427,8 @@ class Game {
     this.cameraDistance = 29;
     this.cameraYaw = 0;
     this.cameraPitch = 0.65;
+    this.cameraViewportIndex = 0;
+    this.cameraViewportCustom = false;
     this.clock = new THREE.Clock();
     this.voiceWallet = new MagicWallet({
       baseUrl, readKey: () => localStorage.getItem("api_key"),
@@ -2218,7 +2245,10 @@ class Game {
     try {
       if (this.map.id !== state.checkpoint && !this.switchMap(state.checkpoint, true)) return;
       const controller = this.player.GetComponent("BasicCharacterController");
-      controller._target.position.set(this.map.spawn[0], 0, this.map.spawn[1]);
+      const spawnCoords = this.remotePlayers?.players?.size > 0
+        ? this.findClearLocalSpawn(this.map.spawn)
+        : this.map.spawn;
+      controller._target.position.set(spawnCoords[0], 0, spawnCoords[1]);
       controller._velocity.set(0, 0, 0);
       controller._stateMachine.SetState("idle");
       this.player.SetPosition(controller._target.position);
@@ -2254,6 +2284,7 @@ class Game {
     document.querySelectorAll("[data-weapon]").forEach(button =>
       button.setAttribute("aria-pressed", String(button.dataset.weapon === name)));
     this.saveCheckpoint();
+    this.syncMultiplayerEquipState?.();
     return true;
   }
 
@@ -2266,6 +2297,7 @@ class Game {
       button.setAttribute("aria-pressed", String(button.dataset.shield === name)));
     this.sound.play("equip");
     this.saveCheckpoint();
+    this.syncMultiplayerEquipState?.();
     return true;
   }
 
@@ -2282,6 +2314,7 @@ class Game {
       this.sound?.play?.("equip");
       this.status(`Hero: ${profile.label}`);
     }
+    this.syncMultiplayerEquipState?.();
     return true;
   }
 
@@ -2359,7 +2392,62 @@ class Game {
     if (action === "gate") return this.useGate();
     if (action === "weapon") return this.cycleWeapon(1);
     if (action === "shield") return this.cycleShield(1);
+    if (action === "camera") return Boolean(this.cycleCameraViewport?.(1));
     return false;
+  }
+
+  syncCameraViewportUI() {
+    const list = Game.CAMERA_VIEWPORTS;
+    const idx = Number.isInteger(this.cameraViewportIndex) && this.cameraViewportIndex >= 0
+      ? this.cameraViewportIndex % list.length : 0;
+    const preset = list[idx] || list[0];
+    const labelEl = typeof document !== "undefined" ? document.getElementById?.("camera-view-label") : null;
+    if (labelEl) {
+      labelEl.textContent = this.cameraViewportCustom ? "View: Custom" : `View: ${preset.label}`;
+    }
+    const selectEl = typeof document !== "undefined" ? document.getElementById?.("camera-view") : null;
+    if (selectEl && selectEl.value !== preset.id) {
+      selectEl.value = preset.id;
+    }
+    return preset;
+  }
+
+  setCameraViewport(indexOrId, { announce = true } = {}) {
+    const list = Game.CAMERA_VIEWPORTS;
+    let idx = 0;
+    if (typeof indexOrId === "number" && Number.isFinite(indexOrId)) {
+      idx = ((Math.trunc(indexOrId) % list.length) + list.length) % list.length;
+    } else if (typeof indexOrId === "string") {
+      const found = list.findIndex(v => v.id === indexOrId);
+      idx = found >= 0 ? found : 0;
+    }
+    const preset = list[idx];
+    this.cameraViewportIndex = idx;
+    this.cameraViewportCustom = false;
+    this.cameraDistance = preset.distance;
+    this.cameraYaw = preset.yaw;
+    this.cameraPitch = preset.pitch;
+    this.syncCameraViewportUI();
+    if (announce) {
+      this.sound?.play?.("uiClick");
+      this.status?.(`Camera view: ${preset.label} (${idx + 1}/${list.length}) — press E to cycle`);
+    }
+    return preset;
+  }
+
+  cycleCameraViewport(step = 1) {
+    if (this.cameraViewportCustom) {
+      return this.setCameraViewport(0);
+    }
+    const list = Game.CAMERA_VIEWPORTS;
+    const current = Number.isInteger(this.cameraViewportIndex) ? this.cameraViewportIndex : 0;
+    const delta = step < 0 ? -1 : 1;
+    const nextIdx = (current + delta + list.length) % list.length;
+    return this.setCameraViewport(nextIdx);
+  }
+
+  resetCameraViewport({ announce = true } = {}) {
+    return this.setCameraViewport(0, { announce });
   }
 
   scrollEquipment(event) {
@@ -2368,6 +2456,8 @@ class Game {
     event.preventDefault();
     if (!event.shiftKey) {
       this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance + event.deltaY * 0.02, 18, 46);
+      this.cameraViewportCustom = true;
+      this.syncCameraViewportUI?.();
       return;
     }
     const now = performance.now();
@@ -2534,7 +2624,22 @@ class Game {
     });
     const soundButton = document.getElementById("sound-button");
     const soundVolume = document.getElementById("sound-volume");
+    const soundVolumeValue = document.getElementById("sound-volume-value");
+    const settingsSoundToggle = document.getElementById("settings-sound-toggle");
     const voiceSelect = document.getElementById("attack-voice");
+    const settingsButton = document.getElementById("settings-button");
+    const settingsDialog = document.getElementById("settings-dialog");
+    const settingsClose = document.getElementById("settings-close");
+    const settingsCloseX = document.getElementById("settings-close-x");
+    const cameraViewSelect = document.getElementById("camera-view");
+    if (cameraViewSelect) {
+      this.syncCameraViewportUI();
+      cameraViewSelect.onchange = () => {
+        this.setCameraViewport(cameraViewSelect.value);
+        cameraViewSelect.blur?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
     const updateVoices = () => {
       const automatic = document.createElement("option");
       automatic.value = "";
@@ -2563,7 +2668,13 @@ class Game {
         ? this.sound.muted ? "Sound: Off" : "Sound: On" : "Sound: N/A";
       soundButton.setAttribute("aria-pressed", String(this.sound.muted));
       soundButton.disabled = soundVolume.disabled = !this.sound.available;
-      soundVolume.value = Math.round(this.sound.volume * 100);
+      if (settingsSoundToggle) {
+        settingsSoundToggle.checked = Boolean(this.sound.available && !this.sound.muted);
+        settingsSoundToggle.disabled = !this.sound.available;
+      }
+      const pct = Math.round(this.sound.volume * 100);
+      soundVolume.value = pct;
+      if (soundVolumeValue) soundVolumeValue.textContent = `${pct}%`;
     };
     const unlockSound = () => this.sound.unlock().then(updateSound);
     soundButton.onclick = () => {
@@ -2572,8 +2683,17 @@ class Game {
       updateSound();
       this.renderer?.domElement.focus();
     };
+    if (settingsSoundToggle) {
+      settingsSoundToggle.onchange = () => {
+        this.sound.setMuted(!settingsSoundToggle.checked);
+        unlockSound();
+        updateSound();
+      };
+    }
     soundVolume.oninput = () => {
-      this.sound.setVolume(Number(soundVolume.value) / 100);
+      const pct = Number(soundVolume.value);
+      this.sound.setVolume(pct / 100);
+      if (soundVolumeValue) soundVolumeValue.textContent = `${Math.round(pct)}%`;
       unlockSound();
     };
     soundVolume.onchange = () => {
@@ -2584,6 +2704,37 @@ class Game {
       soundVolume.blur?.();
       this.renderer?.domElement?.focus?.();
     };
+    if (settingsButton && settingsDialog) {
+      const closeSettings = () => {
+        if (settingsDialog.open) settingsDialog.close();
+      };
+      settingsButton.onclick = () => {
+        this.guard?.release?.();
+        if (this.player) {
+          const keys = this.player.GetComponent?.("BasicCharacterControllerInput")?._keys;
+          if (keys) Object.keys(keys).forEach(key => { keys[key] = false; });
+        }
+        updateVoices();
+        updateSound();
+        this.syncCameraViewportUI();
+        if (!settingsDialog.open) {
+          settingsDialog.showModal?.();
+          this.sound?.play?.("dialogOpen");
+        }
+      };
+      if (settingsClose) settingsClose.onclick = closeSettings;
+      if (settingsCloseX) settingsCloseX.onclick = closeSettings;
+      settingsDialog.addEventListener("close", () => this.renderer?.domElement?.focus?.());
+      if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+        const outside = e => {
+          const r = settingsDialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        settingsDialog.addEventListener("pointerdown", e => { pressedOutside = outside(e); });
+        settingsDialog.addEventListener("pointerup", e => { if (pressedOutside && outside(e)) closeSettings(); });
+      }
+    }
     document.addEventListener("pointerdown", unlockSound, { passive: true });
     document.addEventListener("keydown", unlockSound);
     window.addEventListener("keydown", event => this.toggleInfinitiveMagic(event), true);
@@ -2904,7 +3055,10 @@ class Game {
         button.type = "button";
         button.dataset[kind] = name;
         button.setAttribute("aria-label", label);
-        button.setAttribute("aria-pressed", String(kind === "weapon" && name === this.weapon));
+        button.setAttribute("aria-pressed", String(
+          (kind === "weapon" && name === this.weapon) ||
+          (kind === "shield" && name === this.shield),
+        ));
         button.title = label;
         button.innerHTML = equipmentIcon(name);
         const shortcut = { Sword: "1", Axe: "2", Unarmed: "0" }[name];
@@ -2961,6 +3115,8 @@ class Game {
       this.cameraDrag.y = event.clientY;
       this.cameraYaw = (this.cameraYaw || 0) - dx * 0.007;
       this.cameraPitch = THREE.MathUtils.clamp((this.cameraPitch ?? 0.65) + dy * 0.005, 0.12, 1.35);
+      this.cameraViewportCustom = true;
+      this.syncCameraViewportUI();
     });
     const endDrag = event => {
       if (this.cameraDrag && (!event?.pointerId || this.cameraDrag.id === event.pointerId)) this.cameraDrag = null;
@@ -2968,8 +3124,7 @@ class Game {
     viewport?.addEventListener("pointerup", endDrag);
     viewport?.addEventListener("pointercancel", endDrag);
     viewport?.addEventListener("dblclick", () => {
-      this.cameraYaw = 0;
-      this.cameraPitch = 0.65;
+      this.resetCameraViewport();
     });
     viewport?.addEventListener("contextmenu", event => event.preventDefault());
     this.showQuest();
@@ -4638,23 +4793,45 @@ class Game {
     return guide && guide._position.distanceTo(this.player._position) < 12 ? guide : null;
   }
 
-  nearbyAwsLandmark(range = 16) {
+  nearbyAwsLandmark(range = 7.5) {
     if (!this.player || !this.map) return null;
     const pos = this.player._position;
+    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return null;
+    const q = this.player._rotation;
+    let fx = 0, fz = 0, hasForward = false;
+    if (q && [q.x, q.y, q.z, q.w].every(Number.isFinite)) {
+      const rawX = 2 * (q.x * q.z + q.w * q.y);
+      const rawZ = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const len = Math.hypot(rawX, rawZ);
+      if (len > 1e-6) {
+        fx = rawX / len;
+        fz = rawZ / len;
+        hasForward = true;
+      }
+    }
+    const isFacing = (tx, tz, dist) => {
+      if (!hasForward || dist <= 2.5) return true;
+      return ((tx - pos.x) * fx + (tz - pos.z) * fz) / dist >= 0.45;
+    };
     const landmarks = AWS_LANDMARKS[this.map.id] || [];
     let closest = null, bestDist = range;
     for (const lm of landmarks) {
-      const d = Math.hypot(pos.x - lm.x, pos.z - lm.z);
-      if (d <= bestDist) { bestDist = d; closest = lm; }
+      const d = Math.hypot(lm.x - pos.x, lm.z - pos.z);
+      if (d <= bestDist && isFacing(lm.x, lm.z, d)) { bestDist = d; closest = lm; }
     }
     if (this.map.id === "village") {
       for (let i = 0; i < BUILDINGS.length; i++) {
         const b = BUILDINGS[i];
-        const d = Math.hypot(pos.x - b.x, pos.z - b.z);
-        if (d <= bestDist) {
+        const rot = Number(b.rotation) || 0;
+        const sin = Math.sin(rot), cos = Math.cos(rot);
+        const px = b.x + (0.2 * cos + 1.1 * sin) * 8;
+        const pz = b.z + (-0.2 * sin + 1.1 * cos) * 8;
+        if ((pos.x - px) * sin + (pos.z - pz) * cos < -0.5) continue;
+        const d = Math.hypot(px - pos.x, pz - pos.z);
+        if (d <= bestDist && isFacing(px, pz, d)) {
           bestDist = d;
           const service = BUILDING_SERVICES[i];
-          closest = { service, x: b.x, z: b.z, label: AWS_SERVICES[service]?.label };
+          closest = { service, x: px, z: pz, label: AWS_SERVICES[service]?.label };
         }
       }
     }
@@ -5036,7 +5213,7 @@ class Game {
 
   talkToGuide() {
     const guide = this.nearbyGuide?.() || null;
-    const landmark = this.nearbyAwsLandmark?.(16) || null;
+    const landmark = this.nearbyAwsLandmark?.() || null;
     const pos = this.player?._position;
     const guideDist = guide?._position && pos
       ? Math.hypot(pos.x - guide._position.x, pos.z - guide._position.z)
@@ -5969,7 +6146,7 @@ class Game {
     const enemyHealth = nearbyEnemy?.GetComponent("HealthComponent");
     const eventHint = this.worldEvents?.activeZone?.label || "";
     const nearbyGuideActor = this.nearbyGuide?.() || null;
-    const landmark = this.nearbyAwsLandmark?.(16);
+    const landmark = this.nearbyAwsLandmark?.();
     const guideDist = nearbyGuideActor?._position
       ? Math.hypot(position.x - nearbyGuideActor._position.x, position.z - nearbyGuideActor._position.z)
       : Infinity;
@@ -6214,9 +6391,19 @@ class Game {
           },
           getLocalState: () => this.getMultiplayerLocalState(),
           onServerConfig: () => this.guardMultiplayer("serverConfig", () => this.refreshMultiplayerRoomControls()),
+          onNameRejected: info => {
+            const stEl = document.getElementById("mp-dialog-status");
+            if (stEl && info?.message) {
+              stEl.classList?.add?.("is-error");
+              stEl.textContent = info.message;
+            }
+          },
           onStatus: msg => {
             const stEl = document.getElementById("mp-dialog-status");
-            if (stEl) stEl.textContent = msg;
+            if (stEl) {
+              stEl.classList?.toggle?.("is-error", Boolean(this.multiplayer?.lastJoinError?.nameRejected));
+              stEl.textContent = msg;
+            }
             this.refreshMultiplayerUI();
           },
           onConnectionChange: (connected, info) => {
@@ -6233,8 +6420,18 @@ class Game {
             }
             this.refreshMultiplayerUI();
           },
-          onWelcome: msg => this.guardMultiplayer("welcome", () => this.applyCoopSnapshot(msg)),
-          onMapSync: msg => this.guardMultiplayer("mapSync", () => this.applyCoopSnapshot(msg)),
+          onWelcome: msg => this.guardMultiplayer("welcome", () => {
+            if (msg?.spawnPosition && msg.mapId === this.map?.id) {
+              this.applyCoopSpawnPosition(msg.spawnPosition, msg.mapId);
+            }
+            this.applyCoopSnapshot(msg);
+          }),
+          onMapSync: msg => this.guardMultiplayer("mapSync", () => {
+            if (msg?.spawnPosition && msg.mapId === this.map?.id) {
+              this.applyCoopSpawnPosition(msg.spawnPosition, msg.mapId);
+            }
+            this.applyCoopSnapshot(msg);
+          }),
           onSnapshot: msg => this.guardMultiplayer("snapshot", () => this.applyCoopSnapshot(msg)),
           onPlayerJoin: player => this.guardMultiplayer("playerJoin", () => {
             if (player?.id && player.id !== this.multiplayer?.playerId) {
@@ -6384,10 +6581,16 @@ class Game {
     }
     if (mpStatus) {
       if (this.standaloneForced) {
+        mpStatus.classList?.remove?.("is-error");
         mpStatus.textContent = "Standalone solo mode (?solo=1) is active. Remove ?solo=1 from the URL to re-enable Co-op.";
       } else if (this.mpSafeMode) {
+        mpStatus.classList?.remove?.("is-error");
         mpStatus.textContent = "Co-op switched to Safe Solo after repeated errors. Toggle off/on and click Save & Connect to retry.";
+      } else if (this.multiplayer?.lastJoinError?.nameRejected) {
+        mpStatus.classList?.add?.("is-error");
+        mpStatus.textContent = this.multiplayer.lastJoinError.message;
       } else if (active) {
+        mpStatus.classList?.remove?.("is-error");
         mpStatus.textContent = `Connected to room "${this.multiplayer.roomId}" as ${this.multiplayer.displayName || "Warrior"}.`;
       }
     }
@@ -6467,6 +6670,9 @@ class Game {
     const nameInput = document.getElementById("mp-display-name");
     const saveBtn = document.getElementById("mp-save");
     const roomField = document.getElementById("mp-room-field");
+    const mpStatus = document.getElementById("mp-dialog-status");
+    if (this.multiplayer) this.multiplayer.lastJoinError = null;
+    mpStatus?.classList?.remove?.("is-error");
     if (this.standaloneForced) {
       if (toggle) {
         toggle.checked = false;
@@ -6485,7 +6691,7 @@ class Game {
     }
     if (nameInput) {
       nameInput.disabled = false;
-      nameInput.value = this.multiplayer.getDisplayName();
+      nameInput.value = this.multiplayer.displayName || this.multiplayer.getDisplayName();
     }
     if (saveBtn) saveBtn.disabled = false;
     if (roomField) roomField.hidden = false;
@@ -6508,9 +6714,37 @@ class Game {
     const nameInput = document.getElementById("mp-display-name");
     const roomSelect = document.getElementById("mp-room-select");
     const roomInput = document.getElementById("mp-room-input");
+    const saveBtn = document.getElementById("mp-save");
+    const mpStatus = document.getElementById("mp-dialog-status");
     const enabled = Boolean(toggle?.checked);
-    this.multiplayer.setPreferenceEnabled(enabled);
-    if (nameInput) this.multiplayer.setDisplayName(nameInput.value);
+
+    this.multiplayer.lastJoinError = null;
+    mpStatus?.classList?.remove?.("is-error");
+
+    if (!enabled) {
+      this.multiplayer.setPreferenceEnabled(false);
+      this.multiplayer.disconnect();
+      this.refreshMultiplayerUI();
+      document.getElementById("mp-dialog")?.close?.();
+      return true;
+    }
+
+    const validation = validateDisplayNameInput(nameInput?.value ?? "");
+    if (!validation.ok) {
+      this.multiplayer.lastJoinError = {
+        status: 400,
+        message: validation.error,
+        nameRejected: true,
+        nameRateLimited: false,
+        nameLocked: false,
+        displayName: this.multiplayer.displayName || "",
+      };
+      this.refreshMultiplayerUI();
+      nameInput?.focus?.();
+      return false;
+    }
+
+    this.multiplayer.setPreferenceEnabled(true);
     const mode = this.multiplayer.serverConfig?.roomSelectionMode;
     if (mode === "picker" && roomSelect && !roomSelect.hidden) {
       this.multiplayer.setRoomId(roomSelect.value);
@@ -6520,13 +6754,33 @@ class Game {
     } else if (roomInput && !roomInput.hidden) {
       this.multiplayer.setRoomId(roomInput.value);
     }
-    if (!enabled) {
-      this.multiplayer.disconnect();
-    } else {
-      this.mpSafeMode = false;
-      this.mpGuard?.reset?.();
-      this.multiplayer.disconnect();
-      this.multiplayer.connect(this.getMultiplayerLocalState() || {}).catch(() => {});
+
+    this.mpSafeMode = false;
+    this.mpGuard?.reset?.();
+    if (saveBtn) saveBtn.disabled = true;
+    let connected = false;
+    try {
+      connected = await this.multiplayer.connect(this.getMultiplayerLocalState() || {}, {
+        displayName: validation.normalized,
+      });
+    } catch {
+      connected = false;
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+
+    if (!connected && this.multiplayer.lastJoinError?.nameRejected) {
+      if (mpStatus) {
+        mpStatus.classList?.add?.("is-error");
+        mpStatus.textContent = this.multiplayer.lastJoinError.message;
+      }
+      this.refreshMultiplayerUI();
+      nameInput?.focus?.();
+      return false;
+    }
+
+    if (nameInput && this.multiplayer.displayName) {
+      nameInput.value = this.multiplayer.displayName;
     }
     this.refreshMultiplayerUI();
     document.getElementById("mp-dialog")?.close?.();
@@ -6555,6 +6809,65 @@ class Game {
       toast.style.opacity = "0";
       setTimeout(() => toast.remove?.(), 260);
     }, 3600);
+  }
+
+  syncMultiplayerEquipState(force = false) {
+    this.guardMultiplayer?.("equipState", () => {
+      if (force && this.multiplayer) this.multiplayer._lastDiscreteKey = "";
+      const localMpState = this.getMultiplayerLocalState?.();
+      if (localMpState) this.multiplayer?.sendState?.(localMpState);
+    });
+  }
+
+  findClearLocalSpawn(anchor = this.map?.spawn) {
+    const map = this.map;
+    const def = Array.isArray(map?.spawn) ? map.spawn : [0, 20];
+    const limit = map?.limit ?? 165;
+    const ax = Number.isFinite(Number(anchor?.[0])) ? Math.max(-limit, Math.min(limit, Number(anchor[0]))) : def[0];
+    const az = Number.isFinite(Number(anchor?.[1])) ? Math.max(-limit, Math.min(limit, Number(anchor[1]))) : def[1];
+    const peers = this.remotePlayers?.players ? [...this.remotePlayers.players.values()] : [];
+    const canStep = (x, z) => (this.world?.canWalk ? this.world.canWalk(x, z) : true);
+    const isClear = (cx, cz, spacing, requireSafe) => (
+      canStep(cx, cz) &&
+      (!requireSafe || !map || isSafePosition(map, cx, cz)) &&
+      peers.every(p => Math.hypot(cx - p.x, cz - p.z) >= spacing)
+    );
+    if (isClear(ax, az, 4.5, false)) return [ax, az];
+    const anchorSafe = map ? isSafePosition(map, ax, az) : false;
+    for (const [spacing, requireSafe] of [[4.5, anchorSafe], [2.5, anchorSafe], [2.5, false]]) {
+      for (const [r, slots] of [[5.5, 8], [9.5, 12], [13.5, 16], [17.5, 20], [22, 24]]) {
+        for (let i = 0; i < slots; i += 1) {
+          const angle = (i / slots) * Math.PI * 2;
+          const cx = Math.max(-limit, Math.min(limit, ax + Math.cos(angle) * r));
+          const cz = Math.max(-limit, Math.min(limit, az + Math.sin(angle) * r));
+          if (isClear(cx, cz, spacing, requireSafe)) return [cx, cz];
+        }
+      }
+    }
+    return [ax, az];
+  }
+
+  applyCoopSpawnPosition(spawnPosition, mapId = this.map?.id) {
+    if (!spawnPosition) return false;
+    const sx = Number(spawnPosition.x);
+    const sz = Number(spawnPosition.z);
+    if (!Number.isFinite(sx) || !Number.isFinite(sz)) return false;
+    if (this.world?.canWalk && !this.world.canWalk(sx, sz)) return false;
+    const controller = this.player?.GetComponent?.("BasicCharacterController");
+    if (!this.player || !controller?._target?.position) {
+      this._pendingCoopSpawn = { x: sx, z: sz, mapId: mapId || "village" };
+      this.player?.SetPosition?.(new THREE.Vector3(sx, 0, sz));
+      return false;
+    }
+    this._pendingCoopSpawn = null;
+    controller._target.position.set(sx, 0, sz);
+    controller._velocity?.set?.(0, 0, 0);
+    this.player.SetPosition(controller._target.position);
+    const gate = nearbyGate(this.map, this.player._position);
+    this.enteredGate = gate && Math.hypot(this.player._position.x - gate.x, this.player._position.z - gate.z) < 4
+      ? gate : null;
+    this.syncMultiplayerEquipState(true);
+    return true;
   }
 
   applyCoopSnapshot(snapshot) {

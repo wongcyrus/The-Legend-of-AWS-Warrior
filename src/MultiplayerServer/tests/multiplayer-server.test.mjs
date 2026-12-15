@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WebSocket } from "ws";
-import { signJoinTicket, verifyJoinTicket } from "../auth.mjs";
-import { CoopWorldSim } from "../world-sim.mjs";
+import { sanitizeDisplayName, signJoinTicket, verifyJoinTicket } from "../auth.mjs";
+import { CoopWorldSim, PLAYER_SPAWN_MIN_SPACING } from "../world-sim.mjs";
 import { createMultiplayerServer } from "../server.mjs";
 
 function nextMessage(ws, predicate = () => true, timeoutMs = 4000) {
@@ -57,6 +57,18 @@ test("join tickets verify HMAC signatures, expiry, and room binding", () => {
   ).toString("base64url");
   assert.equal(verifyJoinTicket(`${tamperedBody}.${sig}`, secret, now + 10, "cloudlands"), null);
   assert.equal(verifyJoinTicket(`${body}.invalid`, secret, now + 10, "cloudlands"), null);
+
+  // Defense-in-depth display-name normalization strips XSS, BiDi, and Zalgo while preserving CJK.
+  assert.equal(sanitizeDisplayName("<script>Alice\u202e</script>", "abcd1234"), "scriptAlicescript");
+  assert.equal(sanitizeDisplayName("A\u0336l\u0335i\u200bce_01", "abcd1234"), "Alice_01");
+  assert.equal(sanitizeDisplayName("柴犬戰士", "abcd1234"), "柴犬戰士");
+  assert.equal(sanitizeDisplayName("<><>", "abcd1234"), "Warrior-ABCD");
+  const xssTicket = signJoinTicket(
+    { playerId: "p1", displayName: "<img src=x>Hero\u202e", roomId: "cloudlands", exp: now + 300 },
+    secret,
+  );
+  const verifiedXss = verifyJoinTicket(xssTicket, secret, now + 10, "cloudlands");
+  assert.equal(verifiedXss?.displayName, "img srcxHero");
 });
 
 test("CoopWorldSim tracks multi-contributor monster kills, AI attacks, and respawns", () => {
@@ -357,6 +369,85 @@ test("MultiplayerServer sends session_replaced before 4409, accepts gold finish,
 
     ws2.close();
     wsPeer.close();
+  } finally {
+    await srv.close();
+  }
+});
+
+test("CoopWorldSim and MultiplayerServer separate overlapping player spawns on join and map change, and sync shields/block", async () => {
+  const sim = new CoopWorldSim();
+  const a = sim.addPlayer({ playerId: "p-a", displayName: "A", mapId: "village" });
+  const b = sim.addPlayer({ playerId: "p-b", displayName: "B", mapId: "village" });
+  const c = sim.addPlayer({ playerId: "p-c", displayName: "C", mapId: "village" });
+  assert.equal(a.spawnAdjusted, false);
+  assert.equal(b.spawnAdjusted, true);
+  assert.equal(c.spawnAdjusted, true);
+
+  const distAB = Math.hypot(a.player.x - b.player.x, a.player.z - b.player.z);
+  const distAC = Math.hypot(a.player.x - c.player.x, a.player.z - c.player.z);
+  const distBC = Math.hypot(b.player.x - c.player.x, b.player.z - c.player.z);
+  assert.ok(distAB >= PLAYER_SPAWN_MIN_SPACING, `A-B too close: ${distAB}`);
+  assert.ok(distAC >= PLAYER_SPAWN_MIN_SPACING, `A-C too close: ${distAC}`);
+  assert.ok(distBC >= PLAYER_SPAWN_MIN_SPACING, `B-C too close: ${distBC}`);
+  for (const p of [a.player, b.player, c.player]) {
+    assert.equal(sim.canWalk("village", p.x, p.z), true);
+    assert.equal(sim.isSafe("village", p.x, p.z), true);
+  }
+
+  // Occupied arrival gate on map change shifts second player away without moving unoccupied custom position
+  const mA = sim.changePlayerMap("p-a", "mountains", { x: 0, z: 201 });
+  const mB = sim.changePlayerMap("p-b", "mountains", { x: 0, z: 201 });
+  assert.equal(mA.spawnAdjusted, false);
+  assert.equal(mB.spawnAdjusted, true);
+  assert.ok(Math.hypot(mA.player.x - mB.player.x, mA.player.z - mB.player.z) >= PLAYER_SPAWN_MIN_SPACING);
+  assert.equal(sim.canWalk("mountains", mB.player.x, mB.player.z), true);
+
+  // Full WS hello -> welcome spawnPosition + shield & block state propagation
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    tickMs: 35,
+    keepaliveMs: 1000,
+    afkTimeoutMs: 0,
+    devSecret: "spawn-secret",
+    devRoomId: "cloudlands",
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const ticket1 = signJoinTicket({ playerId: "sp-1", displayName: "One", roomId: "cloudlands", exp }, "spawn-secret");
+  const ticket2 = signJoinTicket({ playerId: "sp-2", displayName: "Two", roomId: "cloudlands", exp }, "spawn-secret");
+
+  try {
+    const ws1 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w1P = nextMessage(ws1, m => m.type === "welcome");
+    ws1.send(JSON.stringify({ type: "hello", joinTicket: ticket1, mapId: "village", x: 0, z: 20, shield: "Shield_Round" }));
+    const w1 = await w1P;
+    assert.equal(w1.spawnAdjusted, false);
+
+    const ws2 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w2P = nextMessage(ws2, m => m.type === "welcome");
+    ws2.send(JSON.stringify({ type: "hello", joinTicket: ticket2, mapId: "village", x: 0, z: 20, shield: "Shield_Heater", state: "block" }));
+    const w2 = await w2P;
+    assert.equal(w2.spawnAdjusted, true);
+    assert.ok(w2.spawnPosition);
+    assert.ok(Math.hypot(w2.spawnPosition.x - 0, w2.spawnPosition.z - 20) >= PLAYER_SPAWN_MIN_SPACING);
+
+    const snapBlock = await nextMessage(
+      ws1,
+      m => m.type === "snapshot" && m.players.some(p => p.id === "sp-2" && p.shield === "Shield_Heater" && p.state === "block"),
+    );
+    assert.ok(snapBlock);
+
+    ws2.send(JSON.stringify({ type: "state", mapId: "village", shield: "None", state: "idle" }));
+    const snapNone = await nextMessage(
+      ws1,
+      m => m.type === "snapshot" && m.players.some(p => p.id === "sp-2" && p.shield === "None" && p.state === "idle"),
+    );
+    assert.ok(snapNone);
+
+    ws1.close();
+    ws2.close();
   } finally {
     await srv.close();
   }

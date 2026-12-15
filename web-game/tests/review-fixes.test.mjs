@@ -111,7 +111,7 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const tag = '20261215-mp-sync-3';
+  const tag = '20261215-mp-sync-8';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${tag}`, `v2/main.js?v=${tag}`]],
     ['../marks.html', [`v2/style.css?v=${tag}`, `v2/marks-page.js?v=${tag}`]],
@@ -130,7 +130,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261215-11/);
+  assert.match(sw, /aws-warrior-assets-v20261215-16/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
@@ -600,4 +600,102 @@ test('#153-12: setSource keeps socket when wsUrl unchanged, idle close clears st
   const countAfterResolve = sock3.sent.filter(m => m.action === 'ping').length;
   await new Promise(res => setTimeout(res, 70));
   assert.equal(sock3.sent.filter(m => m.action === 'ping').length, countAfterResolve);
+});
+
+test('Top navigation shows Combat Guide label, keeps Sound toggle outside, and moves volume/voice/quality into Settings modal', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const navMatch = html.match(/<nav aria-label="Game navigation">([\s\S]*?)<\/nav>/);
+  assert.ok(navMatch, 'Game navigation bar must exist');
+  const nav = navMatch[1];
+
+  assert.match(nav, /id="manual-button"[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Combat Guide<\/span>/);
+  assert.match(nav, /id="sound-button"[^>]*>Sound: On<\/button>/);
+  assert.match(nav, /id="settings-button"[^>]*aria-haspopup="dialog"[^>]*>Settings<\/button>/);
+  assert.doesNotMatch(nav, /id="sound-volume"/);
+  assert.doesNotMatch(nav, /id="attack-voice"/);
+  assert.doesNotMatch(nav, /id="quality"/);
+
+  const modalMatch = html.match(/<dialog id="settings-dialog"[\s\S]*?<\/dialog>/);
+  assert.ok(modalMatch, '#settings-dialog modal must exist');
+  const modal = modalMatch[0];
+  assert.match(modal, /closedby="any"/);
+  assert.match(modal, /aria-labelledby="settings-title"/);
+  assert.match(modal, /id="settings-sound-toggle"/);
+  assert.match(modal, /id="sound-volume"/);
+  assert.match(modal, /id="sound-volume-value"/);
+  assert.match(modal, /id="attack-voice"/);
+  assert.match(modal, /id="quality"/);
+  assert.match(modal, /id="camera-view"/);
+  assert.match(html, /data-control-action="camera"/);
+  assert.match(html, /id="camera-view-label"[^>]*>View: Default<\/span>/);
+});
+
+test('Predefined camera viewports cycle forward/reverse via E shortcut and reset after manual orbit or zoom', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(main, /event\.code === "KeyE"[\s\S]*?cycleCameraViewport\?\.\(event\.shiftKey \? -1 : 1\)/);
+
+  const labelEl = { textContent: 'View: Default' };
+  const selectEl = { value: 'default' };
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    document: { getElementById: id => (id === 'camera-view-label' ? labelEl : id === 'camera-view' ? selectEl : null) },
+  });
+
+  const game = Object.create(Game.prototype);
+  let lastStatus = '';
+  let soundClicks = 0;
+  Object.assign(game, {
+    cameraDistance: 29,
+    cameraYaw: 0,
+    cameraPitch: 0.65,
+    cameraViewportIndex: 0,
+    cameraViewportCustom: false,
+    sound: { play: kind => { if (kind === 'uiClick') soundClicks += 1; } },
+    status: msg => { lastStatus = msg; },
+  });
+
+  assert.equal(Game.CAMERA_VIEWPORTS.length, 5);
+  assert.deepEqual(
+    Array.from(Game.CAMERA_VIEWPORTS, v => v.id),
+    ['default', 'close', 'wide', 'overhead', 'front'],
+  );
+
+  // Cycle forward through Close -> Wide -> Overhead -> Front -> Default
+  for (const expected of [
+    ['Close', 19, 0, 0.42, 'close'],
+    ['Wide', 42, 0, 0.88, 'wide'],
+    ['Overhead', 36, 0, 1.28, 'overhead'],
+    ['Front', 20, Math.PI, 0.36, 'front'],
+    ['Default', 29, 0, 0.65, 'default'],
+  ]) {
+    game.cycleCameraViewport(1);
+    assert.equal(game.cameraDistance, expected[1]);
+    assert.equal(game.cameraYaw, expected[2]);
+    assert.equal(game.cameraPitch, expected[3]);
+    assert.equal(labelEl.textContent, `View: ${expected[0]}`);
+    assert.equal(selectEl.value, expected[4]);
+  }
+  assert.match(lastStatus, /Camera view: Default/);
+  assert.ok(soundClicks >= 5);
+
+  // Reverse step wraps from Default -> Front
+  game.cycleCameraViewport(-1);
+  assert.equal(selectEl.value, 'front');
+  assert.equal(game.cameraYaw, Math.PI);
+
+  // Manual zoom/orbit marks custom view -> pressing E resets directly back to Default
+  game.cameraYaw = 1.4;
+  game.cameraPitch = 1.05;
+  game.cameraDistance = 40;
+  game.cameraViewportCustom = true;
+  game.syncCameraViewportUI();
+  assert.equal(labelEl.textContent, 'View: Custom');
+
+  game.cycleCameraViewport(1);
+  assert.equal(game.cameraViewportCustom, false);
+  assert.equal(game.cameraViewportIndex, 0);
+  assert.equal(game.cameraDistance, 29);
+  assert.equal(game.cameraYaw, 0);
+  assert.equal(game.cameraPitch, 0.65);
+  assert.equal(labelEl.textContent, 'View: Default');
+  assert.equal(selectEl.value, 'default');
 });

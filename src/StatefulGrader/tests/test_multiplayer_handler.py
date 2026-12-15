@@ -15,7 +15,22 @@ from botocore.exceptions import ClientError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from multiplayer_handler.app import derive_player_id, handle_event, is_within_active_hours, normalize_ws_url
+from multiplayer_handler.app import (
+    DEFAULT_PROFANITY_NAME_TERMS,
+    DEFAULT_RESERVED_NAME_TERMS,
+    PROFILE_ROOM_PREFIX,
+    check_display_name_blocklist,
+    default_display_name,
+    derive_player_id,
+    handle_event,
+    is_within_active_hours,
+    normalize_ws_url,
+    parse_blocklist_terms,
+    profile_record_id,
+    resolve_effective_blocklist,
+    sanitize_display_name,
+    validate_display_name_syntax,
+)
 
 
 class FakeTable:
@@ -138,6 +153,19 @@ class FakeMicrovmClient:
         return {"authToken": {"X-aws-proxy-auth": "jwe-proxy-token-secret-xyz"}}
 
 
+class FakeBedrockRuntime:
+    def __init__(self, *, action: str = "NONE", exc: Exception | None = None):
+        self.action = action
+        self.exc = exc
+        self.calls: list[dict] = []
+
+    def apply_guardrail(self, **kwargs) -> Dict[str, Any]:
+        self.calls.append(kwargs)
+        if self.exc is not None:
+            raise self.exc
+        return {"action": self.action}
+
+
 def _set_mp_env(monkeypatch, *, exam: str = "false", enabled: str = "true") -> None:
     monkeypatch.setenv("EXAM_MODE", exam)
     monkeypatch.setenv("MP_ENABLED", enabled)
@@ -190,7 +218,7 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
             "httpMethod": "POST",
             "path": "/Prod/mp/join",
             "headers": {"x-api-key": "key-123"},
-            "body": json.dumps({"roomId": "Room One!!", "displayName": "<script>Alice</script>"}),
+            "body": json.dumps({"roomId": "Room One!!", "displayName": "  Alice_01  "}),
         },
         dynamodb=ddb,
         microvm_client=vm,
@@ -200,7 +228,7 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
     assert res1["statusCode"] == 200
     body1 = json.loads(res1["body"])
     assert body1["roomId"] == "cloudlands"
-    assert body1["displayName"] == "scriptAlice/script"
+    assert body1["displayName"] == "Alice_01"
     assert body1["playerId"] == derive_player_id(student_email)
     assert student_email.lower() not in res1["body"].lower()
     assert "roomSecret" not in res1["body"]
@@ -740,3 +768,411 @@ def test_mp_join_single_session_id_conflict_and_takeover(monkeypatch):
         sleep_fn=lambda _: None,
     )
     assert rejoin["statusCode"] == 200
+
+
+def test_mp_display_name_syntax_allowlist_and_xss_rejection(monkeypatch):
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("MP_NAME_GUARDRAIL_ID", "gr-123")
+    monkeypatch.setenv("MP_NAME_GUARDRAIL_VERSION", "1")
+    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "xss@example.com"}})
+    vm = FakeMicrovmClient()
+    br = FakeBedrockRuntime()
+
+    bad_names = [
+        "<script>Alice</script>",
+        "<img src=x>",
+        "Alice\u202eBob",
+        "Alice\u200bBob",
+        "A\u0336l\u0335ice",
+        "http myname",
+        "javascript x",
+        "AKIA" + "0000000000000001",
+        "A",
+        "A" * 21,
+    ]
+    for bad in bad_names:
+        res = handle_event(
+            {
+                "httpMethod": "POST",
+                "path": "/Prod/mp/join",
+                "headers": {"x-api-key": "k1"},
+                "body": json.dumps({"roomId": "cloudlands", "displayName": bad}),
+            },
+            dynamodb=ddb,
+            microvm_client=vm,
+            bedrock_client=br,
+            now_fn=lambda: 1_800_000_000.0,
+            sleep_fn=lambda _: None,
+        )
+        assert res["statusCode"] == 400, f"Expected 400 for {bad!r}, got {res}"
+        payload = json.loads(res["body"])
+        assert payload["nameRejected"] is True
+        assert payload["displayName"].startswith("Warrior-")
+
+    assert len(br.calls) == 0
+    assert len(vm.run_calls) == 0
+    assert sanitize_display_name("<script>Alice\u202e</script>", "abcd1234") == "scriptAlicescript"
+    assert validate_display_name_syntax("柴犬戰士-01")[0] == "柴犬戰士-01"
+
+
+def test_mp_display_name_configurable_blocklist_and_leetspeak(monkeypatch):
+    _set_mp_env(monkeypatch)
+    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "filter@example.com"}})
+    vm = FakeMicrovmClient()
+
+    # Built-in defaults catch reserved roles, profanity, leetspeak, and repeated letters without false positives.
+    blocked_inputs = ["admin", "Admin01", "4dm1n", "instructor", "f_u_c_k", "fuuuuck", "仆街", "pk123"]
+    for bad in blocked_inputs:
+        res = handle_event(
+            {
+                "httpMethod": "POST",
+                "path": "/Prod/mp/join",
+                "headers": {"x-api-key": "k1"},
+                "body": json.dumps({"roomId": "cloudlands", "displayName": bad}),
+            },
+            dynamodb=ddb,
+            microvm_client=vm,
+            now_fn=lambda: 1_800_000_000.0,
+            sleep_fn=lambda _: None,
+        )
+        assert res["statusCode"] == 400, f"Expected blocklist 400 for {bad!r}, got {res}"
+
+    for safe in ["AWS Hero", "Pumpkin", "Classmate", "柴犬戰士"]:
+        assert check_display_name_blocklist(safe, resolve_effective_blocklist({})) is None
+
+    # Env MP_NAME_BLOCKLIST + runtime DynamoDB __config__.blockedNameTerms merge seamlessly.
+    monkeypatch.setenv("MP_NAME_BLOCKLIST", "envword1, exact:viper2")
+    ddb.rooms.put_item(
+        {
+            "roomId": "__config__",
+            "blockedNameTerms": ["runtimebad", "exact:boss9"],
+        }
+    )
+    for bad in ["envword1_x", "viper2", "MyRuntimeBadName", "boss9"]:
+        r = handle_event(
+            {
+                "httpMethod": "POST",
+                "path": "/Prod/mp/join",
+                "headers": {"x-api-key": "k1"},
+                "body": json.dumps({"roomId": "cloudlands", "displayName": bad}),
+            },
+            dynamodb=ddb,
+            microvm_client=vm,
+            now_fn=lambda: 1_800_000_000.0,
+            sleep_fn=lambda _: None,
+        )
+        assert r["statusCode"] == 400, f"Expected configured blocklist 400 for {bad!r}"
+
+    # exact: prefix avoids blocking substring cousins like viper20 or boss99.
+    assert check_display_name_blocklist("viper20", resolve_effective_blocklist(ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"])) is None
+    assert check_display_name_blocklist("boss99", resolve_effective_blocklist(ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"])) is None
+
+    # replaceDefaultBlocklist=True disables built-in defaults while enforcing custom list.
+    ddb.rooms.put_item(
+        {
+            "roomId": "__config__",
+            "replaceDefaultBlocklist": True,
+            "blockedNameTerms": ["onlythis"],
+        }
+    )
+    eff = resolve_effective_blocklist(ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"], env_raw="")
+    assert eff["reserved"] == [] and eff["profanity"] == []
+    assert check_display_name_blocklist("Admin01", eff) is None
+    assert check_display_name_blocklist("onlythis", eff) == "onlythis"
+
+
+def test_mp_display_name_dynamodb_cache_daily_quota_and_bedrock_guardrail(monkeypatch):
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("MP_NAME_GUARDRAIL_ID", "gr-123")
+    monkeypatch.setenv("MP_NAME_GUARDRAIL_VERSION", "2")
+    monkeypatch.setenv("MP_NAME_MAX_CHANGES_PER_DAY", "5")
+    email = "CacheUser@example.edu"
+    pid = derive_player_id(email)
+    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": email}})
+    vm = FakeMicrovmClient()
+    br = FakeBedrockRuntime(action="NONE")
+    t0 = 1_800_000_000.0
+
+    # 1. First name choice calls Bedrock ApplyGuardrail once and saves __profile__#<pid>.
+    res1 = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "Alice_01"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br,
+        now_fn=lambda: t0,
+        sleep_fn=lambda _: None,
+    )
+    assert res1["statusCode"] == 200
+    assert json.loads(res1["body"])["displayName"] == "Alice_01"
+    assert len(br.calls) == 1
+    assert br.calls[0] == {
+        "guardrailIdentifier": "gr-123",
+        "guardrailVersion": "2",
+        "source": "INPUT",
+        "content": [{"text": {"text": "Alice_01"}}],
+        "outputScope": "INTERVENTIONS",
+    }
+    profile = ddb.rooms.get_item(Key={"roomId": profile_record_id(pid)})["Item"]
+    assert profile["displayName"] == "Alice_01"
+    assert profile["changeCount"] == 1
+    assert "expiresAt" not in profile
+    assert email.lower() not in json.dumps(profile).lower()
+
+    # 2. Repeat join with identical name OR omitted displayName makes 0 Bedrock calls.
+    for body_obj in ({"roomId": "cloudlands", "displayName": "Alice_01"}, {"roomId": "cloudlands"}):
+        res_cached = handle_event(
+            {
+                "httpMethod": "POST",
+                "path": "/Prod/mp/join",
+                "headers": {"x-api-key": "k1"},
+                "body": json.dumps(body_obj),
+            },
+            dynamodb=ddb,
+            microvm_client=vm,
+            bedrock_client=br,
+            now_fn=lambda: t0 + 15,
+            sleep_fn=lambda _: None,
+        )
+        assert res_cached["statusCode"] == 200
+        assert json.loads(res_cached["body"])["displayName"] == "Alice_01"
+    assert len(br.calls) == 1
+    assert ddb.rooms.get_item(Key={"roomId": profile_record_id(pid)})["Item"]["changeCount"] == 1
+
+    # 3. Bedrock GUARDRAIL_INTERVENED rejects without overwriting saved profile.
+    br_block = FakeBedrockRuntime(action="GUARDRAIL_INTERVENED")
+    res_gr = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "Rude Phrase"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br_block,
+        now_fn=lambda: t0 + 20,
+        sleep_fn=lambda _: None,
+    )
+    assert res_gr["statusCode"] == 400
+    assert json.loads(res_gr["body"])["nameRejected"] is True
+    assert ddb.rooms.get_item(Key={"roomId": profile_record_id(pid)})["Item"]["displayName"] == "Alice_01"
+
+    # 4. Daily rate limit allows 4 more changes (total 5) then returns 429 on 6th change.
+    for idx in range(2, 6):
+        ok_res = handle_event(
+            {
+                "httpMethod": "POST",
+                "path": "/Prod/mp/join",
+                "headers": {"x-api-key": "k1"},
+                "body": json.dumps({"roomId": "cloudlands", "displayName": f"Hero_{idx}"}),
+            },
+            dynamodb=ddb,
+            microvm_client=vm,
+            bedrock_client=br,
+            now_fn=lambda idx=idx: t0 + 20 + idx,
+            sleep_fn=lambda _: None,
+        )
+        assert ok_res["statusCode"] == 200
+    assert len(br.calls) == 5
+
+    rate_limited = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "Hero_6"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br,
+        now_fn=lambda: t0 + 30,
+        sleep_fn=lambda _: None,
+    )
+    assert rate_limited["statusCode"] == 429
+    assert json.loads(rate_limited["body"])["nameRateLimited"] is True
+    assert len(br.calls) == 5
+
+    # Next UTC day resets quota cleanly.
+    next_day = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "Hero_6"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br,
+        now_fn=lambda: t0 + 86400,
+        sleep_fn=lambda _: None,
+    )
+    assert next_day["statusCode"] == 200
+    assert json.loads(next_day["body"])["displayName"] == "Hero_6"
+
+    # 5. Live blocklist addition immediately invalidates a previously cached saved name.
+    ddb.rooms.put_item({"roomId": "__config__", "blockedNameTerms": ["hero_6"]})
+    fallback_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br,
+        now_fn=lambda: t0 + 86410,
+        sleep_fn=lambda _: None,
+    )
+    assert fallback_res["statusCode"] == 200
+    assert json.loads(fallback_res["body"])["displayName"] == default_display_name(pid)
+    ddb.rooms.items.pop("__config__", None)
+
+    # 6. Bedrock ClientError fails open by default, fail-closed when flagged; DRAFT version is never called.
+    br_err = FakeBedrockRuntime(
+        exc=ClientError({"Error": {"Code": "ThrottlingException", "Message": "Slow"}}, "ApplyGuardrail")
+    )
+    open_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "ResilientName"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br_err,
+        now_fn=lambda: t0 + 86420,
+        sleep_fn=lambda _: None,
+    )
+    assert open_res["statusCode"] == 200
+
+    monkeypatch.setenv("MP_NAME_GUARDRAIL_FAIL_CLOSED", "true")
+    closed_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "BlockedFailClose"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br_err,
+        now_fn=lambda: t0 + 86430,
+        sleep_fn=lambda _: None,
+    )
+    assert closed_res["statusCode"] == 400
+    assert json.loads(closed_res["body"])["nameRejected"] is True
+
+    monkeypatch.setenv("MP_NAME_GUARDRAIL_VERSION", "DRAFT")
+    br_draft = FakeBedrockRuntime(action="GUARDRAIL_INTERVENED")
+    draft_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "DraftSkipOk"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        bedrock_client=br_draft,
+        now_fn=lambda: t0 + 86440,
+        sleep_fn=lambda _: None,
+    )
+    assert draft_res["statusCode"] == 200
+    assert len(br_draft.calls) == 0
+
+
+def test_mp_manage_cli_blocklist_and_reset_name(tmp_path: Path, monkeypatch):
+    import scripts.manage_multiplayer as cli_mod
+
+    _set_mp_env(monkeypatch)
+    email = "Student@Example.edu"
+    pid = derive_player_id(email)
+    ddb = FakeDdb(
+        {"k1": {"ApiKey": "k1", "Email": email}},
+        room_items={
+            "cloudlands": {"roomId": "cloudlands", "microvmId": "mvm-1"},
+            profile_record_id(pid): {
+                "roomId": profile_record_id(pid),
+                "playerId": pid,
+                "displayName": "ApprovedName",
+                "changeCount": 2,
+                "changeDay": "2026-12-15",
+            },
+        },
+    )
+    vm = FakeMicrovmClient()
+    monkeypatch.setattr(cli_mod.boto3, "resource", lambda *a, **kw: ddb)
+    monkeypatch.setattr(cli_mod.boto3, "client", lambda svc, **kw: vm)
+
+    # status excludes __profile__#* from rooms and reports savedProfileCount
+    st = cli_mod.get_status(room_table=ddb.rooms, microvm_client=vm, image_arn="arn:test")
+    assert [r["roomId"] for r in st["rooms"]] == ["cloudlands"]
+    assert st["savedProfileCount"] == 1
+
+    # CLI blocklist add/file/remove/replace/merge + set_enabled(--clear-overrides) preserves blocklist
+    terms_file = tmp_path / "blocklist.txt"
+    terms_file.write_text("# comment\nFileTermOne\nfiletermtwo, exact:mod9\n", encoding="utf-8")
+    assert cli_mod.main(["blocklist", "--table", "t", "--add", "TermA,TermB", "--add-file", str(terms_file)]) == 0
+    cfg = ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]
+    assert cfg["blockedNameTerms"] == ["terma", "termb", "filetermone", "filetermtwo", "exact:mod9"]
+
+    assert cli_mod.main(["enable", "--table", "t", "--clear-overrides"]) == 0
+    cfg_after_clear = ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]
+    assert cfg_after_clear["blockedNameTerms"] == ["terma", "termb", "filetermone", "filetermtwo", "exact:mod9"]
+
+    assert cli_mod.main(["blocklist", "--table", "t", "--remove", "TermB,exact:mod9", "--replace-defaults"]) == 0
+    cfg2 = ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]
+    assert cfg2["blockedNameTerms"] == ["terma", "filetermone", "filetermtwo"]
+    assert cfg2["replaceDefaultBlocklist"] is True
+
+    assert cli_mod.main(["blocklist", "--table", "t", "--merge-defaults", "--set", "OnlyCustom", "--max-changes-per-day", "3"]) == 0
+    cfg3 = ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]
+    assert cfg3["blockedNameTerms"] == ["onlycustom"]
+    assert "replaceDefaultBlocklist" not in cfg3
+    assert cfg3["maxNameChangesPerDay"] == 3
+
+    # CLI reset-name --lock resets to Warrior-XXXX without storing email/TTL and prevents changes
+    assert cli_mod.main(["reset-name", "--table", "t", "--email", email, "--lock"]) == 0
+    prof = ddb.rooms.get_item(Key={"roomId": profile_record_id(pid)})["Item"]
+    assert prof["displayName"] == default_display_name(pid)
+    assert prof["locked"] is True
+    assert "email" not in prof and "expiresAt" not in prof
+
+    locked_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "TryRename"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_000.0,
+        sleep_fn=lambda _: None,
+    )
+    assert locked_res["statusCode"] == 400
+    assert json.loads(locked_res["body"])["nameLocked"] is True
+
+    # --unlock restores ability to rename
+    assert cli_mod.main(["reset-name", "--table", "t", "--player-id", pid, "--unlock"]) == 0
+    unlocked_res = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "cloudlands", "displayName": "TryRename"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_010.0,
+        sleep_fn=lambda _: None,
+    )
+    assert unlocked_res["statusCode"] == 200
+    assert json.loads(unlocked_res["body"])["displayName"] == "TryRename"

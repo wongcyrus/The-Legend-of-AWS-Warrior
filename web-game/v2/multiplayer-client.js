@@ -16,6 +16,24 @@ const ROOM_RE = /^[a-z0-9-]{2,24}$/;
 const BACKOFF_MS = [2000, 4000, 8000, 15000];
 const PING_INTERVAL_MS = 25000;
 const STATE_INTERVAL_MS = 100;
+const FORBIDDEN_DISPLAY_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{M}]/gu;
+const DISALLOWED_DISPLAY_CHAR_RE = /[^A-Za-z0-9 _\-\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/gu;
+const RISKY_DISPLAY_TOKENS = new Set([
+  "http",
+  "https",
+  "www",
+  "javascript",
+  "vbscript",
+  "onerror",
+  "onload",
+  "onclick",
+  "onmouseover",
+  "script",
+  "iframe",
+  "eval",
+  "document",
+  "cookie",
+]);
 
 export function sanitizeRoomInput(value) {
   const cleaned = String(value || "").trim().toLowerCase();
@@ -23,7 +41,58 @@ export function sanitizeRoomInput(value) {
 }
 
 export function sanitizeNameInput(value) {
-  return String(value || "").replace(/[\x00-\x1f\x7f<>`"'\\]/g, "").trim().slice(0, 20);
+  const cleaned = String(value || "")
+    .normalize("NFC")
+    .replace(FORBIDDEN_DISPLAY_RE, "")
+    .replace(DISALLOWED_DISPLAY_CHAR_RE, "");
+  return cleaned.replace(/\s+/g, " ").trim().slice(0, 20).trim();
+}
+
+export function validateDisplayNameInput(value) {
+  const raw = value === null || value === undefined ? "" : String(value);
+  if (!raw.trim()) {
+    return { ok: true, normalized: "", error: "" };
+  }
+  const nfc = raw.normalize("NFC");
+  if (nfc.replace(FORBIDDEN_DISPLAY_RE, "") !== nfc) {
+    return {
+      ok: false,
+      normalized: "",
+      error: "Display name contains disallowed formatting or control characters.",
+    };
+  }
+  if (nfc.replace(DISALLOWED_DISPLAY_CHAR_RE, "") !== nfc) {
+    return {
+      ok: false,
+      normalized: "",
+      error: "Use only letters, numbers, CJK, spaces, - or _ (2-20 chars).",
+    };
+  }
+  const normalized = nfc.replace(/\s+/g, " ").trim();
+  if (normalized.length < 2 || normalized.length > 20) {
+    return {
+      ok: false,
+      normalized: "",
+      error: "Display name must be 2-20 characters.",
+    };
+  }
+  const squished = normalized.replace(/[\s_-]+/g, "");
+  if (/^(?:akia|asia)[0-9a-z]{16}$/i.test(squished)) {
+    return {
+      ok: false,
+      normalized: "",
+      error: "Display name cannot resemble an AWS access key.",
+    };
+  }
+  const tokens = normalized.toLowerCase().split(/[\s_-]+/).filter(Boolean);
+  if (tokens.some(tok => RISKY_DISPLAY_TOKENS.has(tok))) {
+    return {
+      ok: false,
+      normalized: "",
+      error: "That display name is not allowed. Please choose another name.",
+    };
+  }
+  return { ok: true, normalized, error: "" };
 }
 
 export function isStandaloneUrlOverride(search = "") {
@@ -109,6 +178,7 @@ export class MultiplayerClient {
     this.closedBySchedule = false;
     this.disabledByAdmin = false;
     this.replacedBySession = false;
+    this.lastJoinError = null;
     this.serverConfig = null;
     this.playerId = null;
     this.displayName = this.getDisplayName();
@@ -321,7 +391,7 @@ export class MultiplayerClient {
     return true;
   }
 
-  async connect(initialState = {}, { takeOver = false } = {}) {
+  async connect(initialState = {}, { takeOver = false, displayName = undefined } = {}) {
     if (this.examMode || !this.enabled || !this.isPreferenceEnabled()) {
       this.disconnect();
       return false;
@@ -336,15 +406,18 @@ export class MultiplayerClient {
     this.closedBySchedule = false;
     this.disabledByAdmin = false;
     this.replacedBySession = false;
+    this.lastJoinError = null;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
     }
     const seq = (this._connectSeq += 1);
-    this._closeSocketOnly();
     this.connecting = true;
     this.callbacks.onStatus?.("Joining Co-op world...");
 
+    const requestedName = displayName !== undefined
+      ? String(displayName || "").trim()
+      : this.getDisplayName();
     const sessionId = typeof this.getSessionId === "function" ? String(this.getSessionId() || "").trim() : "";
     let joinData;
     try {
@@ -356,7 +429,7 @@ export class MultiplayerClient {
         },
         body: JSON.stringify({
           roomId: this.getRoomId(),
-          displayName: this.getDisplayName(),
+          displayName: requestedName,
           ...(sessionId ? { sessionId, takeOver: Boolean(takeOver) } : {}),
         }),
       });
@@ -365,20 +438,39 @@ export class MultiplayerClient {
         let closedBySchedule = false;
         let disabledByAdmin = false;
         let sessionReplaced = response.status === 409;
-        const noRetry = response.status === 403 || response.status === 429 || response.status === 409;
+        let nameRejected = response.status === 400;
+        let nameRateLimited = false;
+        let nameLocked = false;
+        let fallbackName = "";
+        const noRetry = response.status === 400 || response.status === 403 || response.status === 429 || response.status === 409;
         try {
           const errJson = await response.json();
           if (errJson?.error) message = String(errJson.error);
           if (errJson?.closed) closedBySchedule = true;
           if (errJson?.disabledByAdmin || errJson?.standalone) disabledByAdmin = true;
           if (errJson?.sessionReplaced) sessionReplaced = true;
+          if (errJson?.nameRejected !== undefined) nameRejected = Boolean(errJson.nameRejected);
+          if (errJson?.nameRateLimited) {
+            nameRateLimited = true;
+            nameRejected = true;
+          }
+          if (errJson?.nameLocked) {
+            nameLocked = true;
+            nameRejected = true;
+          }
+          if (errJson?.displayName) fallbackName = String(errJson.displayName);
         } catch {
           // Ignore non-JSON error body.
         }
         const err = new Error(message);
+        err.status = response.status;
         err.closedBySchedule = closedBySchedule;
         err.disabledByAdmin = disabledByAdmin;
         err.sessionReplaced = sessionReplaced;
+        err.nameRejected = nameRejected;
+        err.nameRateLimited = nameRateLimited;
+        err.nameLocked = nameLocked;
+        err.displayName = fallbackName;
         err.noRetry = noRetry;
         throw err;
       }
@@ -392,6 +484,27 @@ export class MultiplayerClient {
       }
       this.closedBySchedule = Boolean(error?.closedBySchedule);
       this.disabledByAdmin = Boolean(error?.disabledByAdmin);
+      if (this.disabledByAdmin) {
+        this._clearTimers();
+        this._closeSocketOnly();
+        this.onlinePlayers.clear();
+      }
+      if (error?.nameRejected) {
+        this.lastJoinError = {
+          status: Number(error.status) || 400,
+          message: String(error.message || "That display name is not allowed."),
+          nameRejected: true,
+          nameRateLimited: Boolean(error.nameRateLimited),
+          nameLocked: Boolean(error.nameLocked),
+          displayName: error.displayName || "",
+        };
+        this.callbacks.onNameRejected?.(this.lastJoinError);
+        this.callbacks.onStatus?.(this.lastJoinError.message);
+        if (!this.welcomed) {
+          this.callbacks.onConnectionChange?.(false);
+        }
+        return false;
+      }
       this.callbacks.onStatus?.(
         error?.noRetry
           ? String(error?.message || "Co-op unavailable")
@@ -409,6 +522,8 @@ export class MultiplayerClient {
       return false;
     }
 
+    this._closeSocketOnly();
+    this.lastJoinError = null;
     if (joinData.roomId && joinData.roomId !== this.getRoomId()) {
       this.setRoomId(joinData.roomId);
     }
@@ -421,7 +536,13 @@ export class MultiplayerClient {
       });
     }
     this.playerId = joinData.playerId || null;
-    this.displayName = joinData.displayName || this.getDisplayName();
+    if (joinData.displayName) {
+      const cleanApproved = sanitizeNameInput(joinData.displayName) || String(joinData.displayName);
+      this.displayName = cleanApproved;
+      this._writeStorage(MP_NAME_KEY, cleanApproved);
+    } else {
+      this.displayName = this.getDisplayName();
+    }
     this.microvmId = joinData.microvmId || null;
 
     let socket;
@@ -482,6 +603,7 @@ export class MultiplayerClient {
       if (this.socket === socket) {
         this.socket = null;
       }
+      if (seq !== this._connectSeq) return;
       const wasWelcomed = this.welcomed;
       this.welcomed = false;
       this.connecting = false;

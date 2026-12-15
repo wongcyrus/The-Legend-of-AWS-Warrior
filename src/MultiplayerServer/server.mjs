@@ -299,10 +299,12 @@ export function createMultiplayerServer({
         }
 
         const mapId = MAP_IDS.includes(msg.mapId) ? msg.mapId : "village";
+        const hasHelloPos = Number.isFinite(Number(msg.x)) && Number.isFinite(Number(msg.z));
         const added = sim.addPlayer({
           playerId: verified.playerId,
           displayName: verified.displayName,
           mapId,
+          position: hasHelloPos ? { x: msg.x, z: msg.z } : null,
           nowMs: now,
         });
         if (!added.ok) {
@@ -310,7 +312,7 @@ export function createMultiplayerServer({
           return;
         }
         const livePlayer = sim.players.get(verified.playerId);
-        sim.updatePlayerState(verified.playerId, msg, now);
+        sim.updatePlayerState(verified.playerId, { ...msg, x: undefined, z: undefined }, now);
         ws._playerId = verified.playerId;
         ws._lastActivityAt = now;
         ws._lastStateSig = livePlayer ? stateSignature(livePlayer) : null;
@@ -319,15 +321,20 @@ export function createMultiplayerServer({
         startTickLoop();
 
         const serialized = sim.serializePlayer(sim.players.get(verified.playerId));
-        sendWs(ws, {
+        const welcomePayload = {
           type: "welcome",
           playerId: serialized.id,
           displayName: serialized.name,
           roomId: verified.roomId,
           mapId: serialized.mapId,
+          spawnAdjusted: Boolean(added.spawnAdjusted),
           players: sim.getPlayersOnMap(serialized.mapId),
           monsters: sim.getMapMonsters(serialized.mapId),
-        });
+        };
+        if (added.spawnAdjusted) {
+          welcomePayload.spawnPosition = { x: serialized.x, z: serialized.z };
+        }
+        sendWs(ws, welcomePayload);
         broadcastToMap(
           serialized.mapId,
           { type: "player_join", player: serialized },
@@ -449,12 +456,17 @@ export function createMultiplayerServer({
             playerId,
             mapId: prevMap,
           });
-          sendWs(ws, {
+          const mapSyncPayload = {
             type: "map_sync",
             mapId: changed.nextMap,
+            spawnAdjusted: Boolean(changed.spawnAdjusted),
             players: sim.getPlayersOnMap(changed.nextMap),
             monsters: sim.getMapMonsters(changed.nextMap),
-          });
+          };
+          if (changed.spawnAdjusted) {
+            mapSyncPayload.spawnPosition = { x: changed.player.x, z: changed.player.z };
+          }
+          sendWs(ws, mapSyncPayload);
           broadcastToMap(
             changed.nextMap,
             { type: "player_join", player: changed.player },

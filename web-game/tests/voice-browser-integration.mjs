@@ -976,7 +976,7 @@ try {
   assert.ok(arts.lowDetail < arts.normalDetail);
   assert.equal(arts.levels, 0);
   assert.equal(arts.title, "Domain: Infinite Storage領域展開・無量儲存");
-  assert.equal(await desktop.evaluate(`document.querySelector('#manual-button').textContent.trim()`), "");
+  assert.equal(await desktop.evaluate(`document.querySelector('#manual-button').textContent.trim()`), "Combat Guide");
   assert.equal(await desktop.evaluate(`document.querySelector('#manual-button svg').getAttribute('aria-hidden')`), "true");
 
   await desktop.call("Page.bringToFront");

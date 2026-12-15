@@ -13,9 +13,11 @@ import re
 import secrets
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+import unicodedata
 from urllib.parse import urlparse
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 logger = logging.getLogger(__name__)
@@ -23,9 +25,70 @@ logger.setLevel(logging.INFO)
 
 _DEFAULT_DYNAMODB_RESOURCE: Any = None
 _DEFAULT_MICROVM_CLIENT: Any = None
+_DEFAULT_BEDROCK_RUNTIME_CLIENT: Any = None
 
 DEFAULT_ROOM_ID = "cloudlands"
 RUNTIME_CONFIG_ROOM_ID = "__config__"
+PROFILE_ROOM_PREFIX = "__profile__#"
+DEFAULT_NAME_MAX_CHANGES_PER_DAY = 5
+DEFAULT_RESERVED_NAME_TERMS = (
+    "admin",
+    "administrator",
+    "instructor",
+    "teacher",
+    "professor",
+    "lecturer",
+    "tutor",
+    "staff",
+    "moderator",
+    "mod",
+    "system",
+    "root",
+    "superuser",
+    "official",
+    "examiner",
+    "grader",
+    "awsadmin",
+    "awsstaff",
+)
+DEFAULT_PROFANITY_NAME_TERMS = (
+    "fuck",
+    "shit",
+    "bitch",
+    "cunt",
+    "dick",
+    "cock",
+    "pussy",
+    "whore",
+    "slut",
+    "bastard",
+    "nigger",
+    "nigga",
+    "faggot",
+    "retard",
+    "nazi",
+    "hitler",
+    "porn",
+    "rape",
+    "suicide",
+    "diu",
+    "on9",
+    "pk",
+    "pokgai",
+    "hamkachan",
+    "lanjiao",
+    "dllm",
+    "dklm",
+    "仆街",
+    "屌",
+    "撚",
+    "柒",
+    "鳩",
+    "屄",
+    "操你",
+    "媽逼",
+    "肏",
+)
 DEFAULT_MICROVM_PORT = 8080
 TICKET_TTL_SECONDS = 3600
 PROXY_TOKEN_MINUTES = 60
@@ -40,7 +103,27 @@ POLL_INTERVAL_SECONDS = 0.5
 
 _ROOM_ID_RE = re.compile(r"^[a-z0-9-]{2,24}$")
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-_UNSAFE_DISPLAY_RE = re.compile(r"[\x00-\x1f\x7f<>`\"'\\]")
+_LEET_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b"})
+_AWS_KEY_SHAPE_RE = re.compile(r"^(?:akia|asia)[0-9a-z]{16}$", re.IGNORECASE)
+_RISKY_SYNTAX_TOKENS = frozenset(
+    {
+        "http",
+        "https",
+        "www",
+        "javascript",
+        "vbscript",
+        "onerror",
+        "onload",
+        "onclick",
+        "onmouseover",
+        "script",
+        "iframe",
+        "eval",
+        "document",
+        "cookie",
+    }
+)
+_FORBIDDEN_UNICODE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Mn", "Me", "Mc"})
 _ACTIVE_HOURS_RE = re.compile(r"^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})(?:([Zz])|([+-])(\d{2}):?(\d{2}))?$")
 
 
@@ -71,6 +154,22 @@ def _get_microvm_client(microvm_client: Any = None) -> Any:
     if _DEFAULT_MICROVM_CLIENT is None:
         _DEFAULT_MICROVM_CLIENT = boto3.client("lambda-microvms")
     return _DEFAULT_MICROVM_CLIENT
+
+
+def _get_bedrock_runtime_client(bedrock_client: Any = None) -> Any:
+    if bedrock_client is not None:
+        return bedrock_client
+    global _DEFAULT_BEDROCK_RUNTIME_CLIENT
+    if _DEFAULT_BEDROCK_RUNTIME_CLIENT is None:
+        _DEFAULT_BEDROCK_RUNTIME_CLIENT = boto3.client(
+            "bedrock-runtime",
+            config=Config(
+                connect_timeout=3,
+                read_timeout=5,
+                retries={"max_attempts": 2, "mode": "standard"},
+            ),
+        )
+    return _DEFAULT_BEDROCK_RUNTIME_CLIENT
 
 
 def _json_response(status_code: int, body: Any) -> Dict[str, Any]:
@@ -261,6 +360,7 @@ def _runtime_settings(room_table: Any) -> Dict[str, Any]:
         "allowed_override": allowed_override,
         "max_override": max_override,
         "active_hours_spec": active_hours_spec,
+        "raw_config": cfg,
     }
 
 
@@ -308,12 +408,382 @@ def sanitize_room_id(raw_room: Any) -> str:
     return candidate if _ROOM_ID_RE.match(candidate) else DEFAULT_ROOM_ID
 
 
+def default_display_name(player_id: str) -> str:
+    return f"Warrior-{player_id[:4].upper()}"
+
+
+def profile_record_id(player_id: str) -> str:
+    return f"{PROFILE_ROOM_PREFIX}{player_id}"
+
+
+def _is_cjk_char(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        (0x3400 <= code <= 0x4DBF)
+        or (0x4E00 <= code <= 0x9FFF)
+        or (0xF900 <= code <= 0xFAFF)
+    )
+
+
+def _is_allowed_display_char(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        (0x41 <= code <= 0x5A)
+        or (0x61 <= code <= 0x7A)
+        or (0x30 <= code <= 0x39)
+        or ch in (" ", "-", "_")
+        or _is_cjk_char(ch)
+    )
+
+
 def sanitize_display_name(raw_name: Any, player_id: str) -> str:
-    cleaned = _UNSAFE_DISPLAY_RE.sub("", str(raw_name or "")).strip()
-    cleaned = " ".join(cleaned.split())[:20].strip()
+    text = unicodedata.normalize("NFC", str(raw_name or ""))
+    filtered = "".join(
+        ch
+        for ch in text
+        if unicodedata.category(ch) not in _FORBIDDEN_UNICODE_CATEGORIES and _is_allowed_display_char(ch)
+    )
+    cleaned = " ".join(filtered.split())[:20].strip()
     if cleaned:
         return cleaned
-    return f"Warrior-{player_id[:4].upper()}"
+    return default_display_name(player_id)
+
+
+def parse_blocklist_terms(raw: Any) -> List[str]:
+    if raw is None:
+        return []
+    entries: List[str] = []
+    if isinstance(raw, (list, tuple, set)):
+        for item in raw:
+            text = str(item or "")
+            for line in text.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                entries.extend(part for part in line.split(","))
+    else:
+        for line in str(raw).splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            entries.extend(part for part in line.split(","))
+
+    terms: List[str] = []
+    seen = set()
+    for part in entries:
+        term = " ".join(unicodedata.normalize("NFC", part).strip().lower().split())
+        if not term or term in seen:
+            continue
+        seen.add(term)
+        terms.append(term)
+    return terms
+
+
+def resolve_effective_blocklist(
+    runtime_config: Dict[str, Any],
+    env_raw: Optional[str] = None,
+) -> Dict[str, Any]:
+    cfg = runtime_config if isinstance(runtime_config, dict) else {}
+    replace_defaults = cfg.get("replaceDefaultBlocklist") is True
+    reserved = [] if replace_defaults else parse_blocklist_terms(DEFAULT_RESERVED_NAME_TERMS)
+    profanity = [] if replace_defaults else parse_blocklist_terms(DEFAULT_PROFANITY_NAME_TERMS)
+    env_source = os.getenv("MP_NAME_BLOCKLIST", "") if env_raw is None else env_raw
+    custom: List[str] = []
+    seen_custom = set()
+    for term in parse_blocklist_terms(env_source) + parse_blocklist_terms(cfg.get("blockedNameTerms")):
+        if term not in seen_custom:
+            seen_custom.add(term)
+            custom.append(term)
+    all_terms: List[str] = []
+    seen_all = set()
+    for term in reserved + profanity + custom:
+        if term not in seen_all:
+            seen_all.add(term)
+            all_terms.append(term)
+    return {
+        "reserved": reserved,
+        "profanity": profanity,
+        "custom": custom,
+        "replaceDefaults": replace_defaults,
+        "allTerms": all_terms,
+    }
+
+
+def validate_display_name_syntax(raw_name: Any) -> Tuple[Optional[str], Optional[str]]:
+    if raw_name is None:
+        return (None, "Display name must be 2-20 characters.")
+    nfc = unicodedata.normalize("NFC", str(raw_name))
+    for ch in nfc:
+        if unicodedata.category(ch) in _FORBIDDEN_UNICODE_CATEGORIES:
+            return (None, "Display name contains disallowed formatting or control characters.")
+        if not _is_allowed_display_char(ch):
+            return (None, "Use only letters, numbers, CJK, spaces, - or _ (2-20 chars).")
+    candidate = " ".join(nfc.split())
+    if len(candidate) < 2 or len(candidate) > 20:
+        return (None, "Display name must be 2-20 characters.")
+    squished = re.sub(r"[\s_-]+", "", candidate)
+    if _AWS_KEY_SHAPE_RE.match(squished):
+        return (None, "Display name cannot resemble an AWS access key.")
+    tokens = [tok for tok in re.split(r"[\s_-]+", candidate.lower()) if tok]
+    if any(tok in _RISKY_SYNTAX_TOKENS for tok in tokens):
+        return (None, "That display name is not allowed. Please choose another name.")
+    return (candidate, None)
+
+
+def _collapse_repeats(text: str) -> str:
+    return re.sub(r"(.)\1+", r"\1", text)
+
+
+def check_display_name_blocklist(candidate: str, blocklist: Dict[str, Any]) -> Optional[str]:
+    lowered = unicodedata.normalize("NFC", str(candidate or "")).strip().lower()
+    if not lowered:
+        return None
+    raw_tokens = [tok for tok in re.split(r"[\s_-]+", lowered) if tok]
+    tokens = set(raw_tokens)
+    stripped_tokens = {re.sub(r"\d+$", "", tok) for tok in raw_tokens} - {""}
+    folded_tokens = {tok.translate(_LEET_MAP) for tok in raw_tokens}
+    folded_stripped_tokens = {re.sub(r"\d+$", "", tok) for tok in folded_tokens} - {""}
+    collapsed_tokens = {_collapse_repeats(tok) for tok in folded_tokens}
+    all_tokens = tokens | stripped_tokens | folded_tokens | folded_stripped_tokens | collapsed_tokens
+
+    squished_raw = re.sub(r"[\s_-]+", "", lowered)
+    squished_folded = squished_raw.translate(_LEET_MAP)
+    squished_collapsed = _collapse_repeats(squished_folded)
+    squished_stripped = re.sub(r"\d+$", "", squished_folded)
+
+    for category in ("reserved", "profanity", "custom"):
+        for entry in blocklist.get(category) or []:
+            term_text = str(entry or "").strip().lower()
+            if not term_text:
+                continue
+            exact_only = term_text.startswith("exact:")
+            raw_term = term_text[6:].strip() if exact_only else term_text
+            norm_term = re.sub(r"[\s_-]+", "", raw_term)
+            if not norm_term:
+                continue
+            folded_term = norm_term.translate(_LEET_MAP)
+            if category == "reserved" or exact_only:
+                if (
+                    norm_term in tokens
+                    or norm_term in stripped_tokens
+                    or folded_term in all_tokens
+                    or norm_term in (squished_raw, squished_stripped)
+                    or folded_term in (squished_folded, squished_stripped)
+                ):
+                    return entry
+                continue
+            has_cjk = any(_is_cjk_char(ch) for ch in norm_term)
+            if has_cjk or len(folded_term) >= 4:
+                collapsed_term = _collapse_repeats(folded_term)
+                if (
+                    norm_term in all_tokens
+                    or folded_term in all_tokens
+                    or norm_term in squished_raw
+                    or folded_term in squished_folded
+                    or (len(collapsed_term) >= 3 and collapsed_term in squished_collapsed)
+                ):
+                    return entry
+            else:
+                if (
+                    norm_term in tokens
+                    or norm_term in stripped_tokens
+                    or folded_term in all_tokens
+                    or norm_term == squished_raw
+                    or folded_term in (squished_folded, squished_stripped)
+                ):
+                    return entry
+    return None
+
+
+def _load_player_profile(room_table: Any, player_id: str) -> Dict[str, Any]:
+    if room_table is None or not player_id:
+        return {}
+    try:
+        item = room_table.get_item(Key={"roomId": profile_record_id(player_id)}).get("Item") or {}
+        return dict(item) if isinstance(item, dict) else {}
+    except Exception as exc:
+        logger.warning("Failed reading player profile: %s", type(exc).__name__)
+        return {}
+
+
+def _save_player_profile(
+    room_table: Any,
+    player_id: str,
+    display_name: str,
+    *,
+    now_sec: int,
+    change_count: int,
+    change_day: str,
+    locked: bool = False,
+) -> Dict[str, Any]:
+    # Never store raw student emails or expiresAt TTL on saved profile preferences.
+    item: Dict[str, Any] = {
+        "roomId": profile_record_id(player_id),
+        "playerId": player_id,
+        "displayName": display_name,
+        "approvedAt": int(now_sec),
+        "updatedAt": int(now_sec),
+        "changeCount": int(change_count),
+        "changeDay": str(change_day),
+        "locked": bool(locked),
+    }
+    room_table.put_item(Item=item)
+    return item
+
+
+def _evaluate_bedrock_guardrail(
+    candidate: str,
+    *,
+    bedrock_client: Any = None,
+) -> Tuple[bool, str]:
+    guardrail_id = os.getenv("MP_NAME_GUARDRAIL_ID", "").strip()
+    guardrail_version = os.getenv("MP_NAME_GUARDRAIL_VERSION", "").strip()
+    if not guardrail_id or not guardrail_version:
+        return (True, "skipped")
+    if guardrail_version.upper() == "DRAFT":
+        logger.warning("Refusing mutable DRAFT guardrail version; configure a numbered version.")
+        return (True, "draft_disallowed")
+    client = _get_bedrock_runtime_client(bedrock_client)
+    try:
+        resp = client.apply_guardrail(
+            guardrailIdentifier=guardrail_id,
+            guardrailVersion=guardrail_version,
+            source="INPUT",
+            content=[{"text": {"text": candidate}}],
+            outputScope="INTERVENTIONS",
+        )
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", type(exc).__name__)
+        logger.warning("Bedrock ApplyGuardrail error (%s)", code)
+        if _env_flag("MP_NAME_GUARDRAIL_FAIL_CLOSED", False):
+            return (False, "guardrail_unavailable")
+        return (True, "guardrail_fallback")
+    except Exception as exc:
+        logger.warning("Bedrock ApplyGuardrail failure (%s)", type(exc).__name__)
+        if _env_flag("MP_NAME_GUARDRAIL_FAIL_CLOSED", False):
+            return (False, "guardrail_unavailable")
+        return (True, "guardrail_fallback")
+
+    if str(resp.get("action") or "").upper() == "GUARDRAIL_INTERVENED":
+        return (False, "guardrail_intervened")
+    return (True, "guardrail_allowed")
+
+
+def resolve_and_moderate_display_name(
+    raw_name: Any,
+    *,
+    player_id: str,
+    room_table: Any,
+    runtime_config: Dict[str, Any],
+    now_sec: int,
+    bedrock_client: Any = None,
+) -> Tuple[int, Optional[Dict[str, Any]], str]:
+    fallback = default_display_name(player_id)
+    profile = _load_player_profile(room_table, player_id)
+    saved_name = str(profile.get("displayName") or "").strip()
+    is_locked = bool(profile.get("locked"))
+    blocklist = resolve_effective_blocklist(runtime_config)
+
+    saved_valid, _ = validate_display_name_syntax(saved_name) if saved_name else (None, None)
+    if saved_valid and check_display_name_blocklist(saved_valid, blocklist) is None:
+        current_safe_name = saved_valid
+    else:
+        current_safe_name = fallback
+
+    raw_text = "" if raw_name is None else str(raw_name)
+    if not raw_text.strip():
+        return (200, None, current_safe_name)
+
+    candidate, syntax_err = validate_display_name_syntax(raw_text)
+    if syntax_err or not candidate:
+        return (
+            400,
+            {"error": syntax_err or "Invalid display name.", "nameRejected": True, "displayName": current_safe_name},
+            current_safe_name,
+        )
+
+    if is_locked and candidate != current_safe_name:
+        return (
+            400,
+            {
+                "error": "Display name changes are locked by your instructor.",
+                "nameRejected": True,
+                "nameLocked": True,
+                "displayName": current_safe_name,
+            },
+            current_safe_name,
+        )
+
+    if check_display_name_blocklist(candidate, blocklist) is not None:
+        return (
+            400,
+            {
+                "error": "That display name is not allowed. Please choose another name.",
+                "nameRejected": True,
+                "displayName": current_safe_name,
+            },
+            current_safe_name,
+        )
+
+    # Fast path: previously approved cached name or deterministic fallback requires 0 Bedrock calls.
+    if candidate == current_safe_name or candidate == fallback:
+        return (200, None, candidate)
+
+    today_utc = datetime.fromtimestamp(float(now_sec), tz=timezone.utc).strftime("%Y-%m-%d")
+    prev_day = str(profile.get("changeDay") or "")
+    prev_count = _to_int(profile.get("changeCount"), 0) if prev_day == today_utc else 0
+    cfg_max = _to_int((runtime_config or {}).get("maxNameChangesPerDay"), 0)
+    max_changes = (
+        min(100, cfg_max)
+        if cfg_max >= 1
+        else _int_env("MP_NAME_MAX_CHANGES_PER_DAY", DEFAULT_NAME_MAX_CHANGES_PER_DAY, min_value=1, max_value=100)
+    )
+    if prev_count >= max_changes:
+        return (
+            429,
+            {
+                "error": f"Display name can only be changed {max_changes} times per day. Try again tomorrow.",
+                "nameRejected": True,
+                "nameRateLimited": True,
+                "displayName": current_safe_name,
+            },
+            current_safe_name,
+        )
+
+    allowed, reason = _evaluate_bedrock_guardrail(candidate, bedrock_client=bedrock_client)
+    if not allowed:
+        logger.info("Rejected Co-op display name for player=%s reason=%s", player_id, reason)
+        error_msg = (
+            "Display name verification is temporarily unavailable. Please try again shortly."
+            if reason == "guardrail_unavailable"
+            else "That display name is not allowed. Please choose another name."
+        )
+        return (
+            400,
+            {
+                "error": error_msg,
+                "nameRejected": True,
+                "displayName": current_safe_name,
+            },
+            current_safe_name,
+        )
+
+    _save_player_profile(
+        room_table,
+        player_id,
+        candidate,
+        now_sec=now_sec,
+        change_count=prev_count + 1,
+        change_day=today_utc,
+        locked=is_locked,
+    )
+    logger.info(
+        "Approved Co-op display name for player=%s guardrail=%s changesToday=%d",
+        player_id,
+        reason,
+        prev_count + 1,
+    )
+    return (200, None, candidate)
 
 
 def normalize_ws_url(endpoint: str) -> str:
@@ -623,6 +1093,7 @@ def handle_event(
     *,
     dynamodb: Any = None,
     microvm_client: Any = None,
+    bedrock_client: Any = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     now_fn: Callable[[], float] = time.time,
     lookup_table_name: Optional[str] = None,
@@ -772,7 +1243,6 @@ def handle_event(
             allowed_rooms_override=runtime["allowed_override"],
         )
         max_vms = _max_active_microvms(mode, allowed_rooms, max_override=runtime["max_override"])
-        display_name = sanitize_display_name(body.get("displayName"), player_id)
         raw_sid = str(body.get("sessionId") or "").strip()
         session_id = raw_sid if _SESSION_ID_RE.match(raw_sid) else ""
         take_over = bool(body.get("takeOver"))
@@ -793,6 +1263,16 @@ def handle_event(
                         "sessionReplaced": True,
                     },
                 )
+        name_status, name_err_body, display_name = resolve_and_moderate_display_name(
+            body.get("displayName"),
+            player_id=player_id,
+            room_table=room_table,
+            runtime_config=runtime.get("raw_config") or {},
+            now_sec=int(now_fn()),
+            bedrock_client=bedrock_client,
+        )
+        if name_err_body is not None:
+            return _json_response(name_status, name_err_body)
         vm_client = _get_microvm_client(microvm_client)
 
         try:

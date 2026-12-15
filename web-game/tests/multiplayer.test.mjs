@@ -9,7 +9,9 @@ import {
   MP_NAME_KEY,
   MP_ROOM_KEY,
   MP_EMOTES,
+  sanitizeNameInput,
   sanitizeRoomInput,
+  validateDisplayNameInput,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
 } from "../v2/multiplayer-client.js";
@@ -40,6 +42,18 @@ test("MultiplayerClient enforces examMode / disabled flags and sanitizes room co
 
   assert.equal(sanitizeRoomInput("Room One!"), "cloudlands");
   assert.equal(sanitizeRoomInput("  IT114-Lab1 "), "it114-lab1");
+
+  // Display-name XSS/BiDi/Zalgo sanitization + strict validation.
+  assert.equal(sanitizeNameInput("<script>Alice\u202e</script>"), "scriptAlicescript");
+  assert.equal(validateDisplayNameInput("").ok, true);
+  assert.equal(validateDisplayNameInput("  Cloud Shiba  ").normalized, "Cloud Shiba");
+  assert.equal(validateDisplayNameInput("柴犬戰士-01").ok, true);
+  assert.equal(validateDisplayNameInput("<script>alert(1)</script>").ok, false);
+  assert.equal(validateDisplayNameInput("Alice\u202eBob").ok, false);
+  assert.equal(validateDisplayNameInput("A\u0336lice").ok, false);
+  assert.equal(validateDisplayNameInput(`AKIA${"0".repeat(16)}`).ok, false);
+  assert.equal(validateDisplayNameInput("A").ok, false);
+  assert.equal(validateDisplayNameInput("http evil").ok, false);
 });
 
 test("MultiplayerClient joins MicroVM via API Gateway, passes protocols, sends hello, throttles state, and forwards kill contributors", async () => {
@@ -656,14 +670,16 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
     updateMatrixWorld() {}
     updateWorldMatrix() {}
     getWorldScale(v) { return v.set(1, 1, 1); }
+    worldToLocal(v) { return v; }
+    getWorldQuaternion(q) { return q; }
     rotateY(a) { this.rotation.y += a; }
     rotateX(a) { this.rotation.x += a; }
     clone() { return new FakeObj(this.geometry, this.material); }
   }
   class FakeMat {
-    constructor(opts = {}) { Object.assign(this, opts); this.userData = {}; }
-    clone() { return new FakeMat(this); }
-    dispose() {}
+    constructor(opts = {}) { Object.assign(this, opts); this.userData = {}; this.disposedCount = 0; }
+    clone() { return new FakeMat({ ...this, disposedCount: 0 }); }
+    dispose() { this.disposedCount += 1; }
   }
   class FakeColor {
     constructor(hex = 0) { this.hex = hex; }
@@ -671,7 +687,10 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
     copy(c) { this.hex = c.hex; }
     setHex(h) { this.hex = h; }
   }
-  class FakeRes { dispose() {} }
+  class FakeRes {
+    constructor() { this.disposedCount = 0; }
+    dispose() { this.disposedCount += 1; }
+  }
   const scene = new FakeObj();
   const fakeThree = {
     THREE_MARKER: true,
@@ -689,13 +708,22 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
     CylinderGeometry: FakeRes,
     OctahedronGeometry: FakeRes,
     CatmullRomCurve3: class {},
-    Mesh: class extends FakeObj { isMesh = true; },
+    Mesh: class extends FakeObj {
+      isMesh = true;
+      clone() { return new fakeThree.Mesh(this.geometry, this.material); }
+    },
     Line: FakeObj,
     Group: FakeObj,
     Bone: class extends FakeObj { isBone = true; },
     Vector3: FakeVec3,
     Euler: class {},
-    Quaternion: class { setFromEuler() { return this; } setFromAxisAngle() { return this; } multiply() { return this; } },
+    Quaternion: class {
+      setFromEuler() { return this; }
+      setFromAxisAngle() { return this; }
+      setFromUnitVectors() { return this; }
+      inverse() { return this; }
+      multiply() { return this; }
+    },
     AnimationMixer: class {
       clipAction(clip) {
         return { reset() { return this; }, setLoop() { return this; }, setDuration() { return this; }, play() { return this; }, clampWhenFinished: false, getClip() { return clip; }, time: 0 };
@@ -746,6 +774,14 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
   const glbAnimal = { ...getHeroProfile("shiba") };
 
   const fbxLoads = [];
+  const fbxTemplates = new Map();
+  let shieldCallbackQueue = [];
+  let holdShieldLoad = false;
+  const flushHeldShields = () => {
+    const q = shieldCallbackQueue;
+    shieldCallbackQueue = [];
+    for (const fn of q) fn();
+  };
   const ctx = {
     THREE: fakeThree,
     document: { createElement: () => canvasStub() },
@@ -794,8 +830,16 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
       setPath() {},
       load(file, onLoad) {
         fbxLoads.push(file);
-        const itemMesh = new fakeThree.Mesh(new FakeRes(), new FakeMat({ color: new FakeColor(0x111111) }));
-        queueMicrotask(() => onLoad(itemMesh));
+        const geo = new FakeRes();
+        const mat = new FakeMat({ color: new FakeColor(0x111111) });
+        const itemMesh = new fakeThree.Mesh(geo, mat);
+        fbxTemplates.set(file, { geo, mat, itemMesh });
+        const deliver = () => onLoad(itemMesh);
+        if (holdShieldLoad && file.startsWith("Shield_")) {
+          shieldCallbackQueue.push(deliver);
+        } else {
+          queueMicrotask(deliver);
+        }
       },
     }),
   });
@@ -865,4 +909,177 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
   mgr.clear();
   assert.equal(mgr.magicEffects.active.length, 0);
   assert.equal(mgr.players.size, 0);
+
+  // 5. Shield swaps, None -> re-equip, concurrent weapon updates, and block guard pose preserve cached geometry
+  const p2 = mgr.addOrUpdatePlayer({
+    id: "p-shield",
+    name: "ShieldTester",
+    hero: "daodun",
+    weapon: "Sword",
+    shield: "Shield_Round",
+    finish: "plain",
+    state: "idle",
+  });
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(p2.shieldMountedKey, "daodun|Shield_Round");
+  const shieldRoundTemplate = fbxTemplates.get("Shield_Round.fbx");
+  assert.ok(shieldRoundTemplate);
+  const firstShieldCloneMat = p2.shieldMesh.material;
+
+  // Unequip shield ("None") -> cloned material disposed, shared cached geometry untouched
+  mgr.addOrUpdatePlayer({
+    id: "p-shield",
+    hero: "daodun",
+    weapon: "Sword",
+    shield: "None",
+    finish: "plain",
+  });
+  assert.equal(p2.shieldMesh, null);
+  assert.equal(p2.shieldMountedKey, "");
+  assert.equal(firstShieldCloneMat.disposedCount, 1);
+  assert.equal(shieldRoundTemplate.geo.disposedCount, 0);
+
+  // Hold shield FBX load while changing weapon -> pending shield load is NOT canceled
+  holdShieldLoad = true;
+  mgr.addOrUpdatePlayer({
+    id: "p-shield",
+    hero: "daodun",
+    weapon: "Sword",
+    shield: "Shield_Heater",
+    finish: "plain",
+  });
+  mgr.addOrUpdatePlayer({
+    id: "p-shield",
+    hero: "daodun",
+    weapon: "Axe",
+    shield: "Shield_Heater",
+    finish: "gold",
+  });
+  await new Promise(r => setTimeout(r, 15));
+  holdShieldLoad = false;
+  flushHeldShields();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(p2.shieldMountedKey, "daodun|Shield_Heater");
+  assert.equal(p2.weaponMountedKey, "daodun|Axe");
+  assert.equal(fbxLoads.filter(f => f === "Shield_Heater.fbx").length, 1);
+
+  // Re-equip Shield_Round from cache + test block state guard raise/lower
+  mgr.addOrUpdatePlayer({
+    id: "p-shield",
+    hero: "daodun",
+    weapon: "Axe",
+    shield: "Shield_Round",
+    state: "block",
+  });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(p2.shieldMountedKey, "daodun|Shield_Round");
+  assert.equal(shieldRoundTemplate.geo.disposedCount, 0);
+  mgr.update(0.05);
+  assert.equal(p2._shieldGuardActive, true);
+  mgr.addOrUpdatePlayer({ id: "p-shield", hero: "daodun", shield: "Shield_Round", state: "idle" });
+  mgr.update(0.05);
+  assert.equal(p2._shieldGuardActive, false);
+
+  mgr.clear();
+});
+
+test("MultiplayerClient preserves live socket on 400/429 name rejection and syncs server-approved name", async () => {
+  const storage = memStorage({ api_key: "student-key", [MP_NAME_KEY]: "ApprovedOne" });
+  const joinBodies = [];
+  let nextResp = {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      roomId: "cloudlands",
+      microvmId: "vm-1",
+      wsUrl: "wss://vm-1.example.invalid/mp",
+      protocols: ["lambda-microvms"],
+      joinTicket: "t.sig",
+      playerId: "p1",
+      displayName: "ServerRestoredName",
+    }),
+  };
+
+  class LiveMockWs {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this._listeners = {};
+      this.closed = false;
+      queueMicrotask(() => {
+        for (const fn of this._listeners.open || []) fn();
+      });
+    }
+    addEventListener(type, fn) {
+      (this._listeners[type] ||= []).push(fn);
+    }
+    send() {}
+    emitMessage(payload) {
+      for (const fn of this._listeners.message || []) fn({ data: JSON.stringify(payload) });
+    }
+    close(code = 1000) {
+      this.closed = true;
+      this.readyState = 3;
+      for (const fn of this._listeners.close || []) fn({ code });
+    }
+  }
+
+  let rejectedInfo = null;
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.invalid/Prod/",
+    enabled: true,
+    examMode: false,
+    storage,
+    fetchImpl: async (_url, init) => {
+      joinBodies.push(JSON.parse(init.body));
+      return nextResp;
+    },
+    WebSocketImpl: LiveMockWs,
+    callbacks: {
+      onNameRejected: info => {
+        rejectedInfo = info;
+      },
+    },
+  });
+
+  // 1. Successful connect syncs server-returned displayName to client & storage.
+  assert.equal(await client.connect({}, { displayName: "" }), true);
+  await new Promise(r => setTimeout(r, 10));
+  client._handleServerMessage({ type: "welcome", playerId: "p1", displayName: "ServerRestoredName", roomId: "cloudlands", players: [] });
+  assert.equal(client.displayName, "ServerRestoredName");
+  assert.equal(storage.getItem(MP_NAME_KEY), "ServerRestoredName");
+  const liveSocket = client.socket;
+
+  // 2. 400 nameRejected leaves live socket open and preserves saved name.
+  nextResp = {
+    ok: false,
+    status: 400,
+    json: async () => ({ error: "That display name is not allowed.", nameRejected: true, displayName: "ServerRestoredName" }),
+  };
+  assert.equal(await client.connect({}, { displayName: "BadName" }), false);
+  assert.equal(joinBodies[1].displayName, "BadName");
+  assert.equal(liveSocket.closed, false);
+  assert.equal(client.isCoopActive(), true);
+  assert.equal(storage.getItem(MP_NAME_KEY), "ServerRestoredName");
+  assert.equal(rejectedInfo?.nameRejected, true);
+
+  // 3. 429 nameRateLimited leaves live socket open without retry loop.
+  nextResp = {
+    ok: false,
+    status: 429,
+    json: async () => ({ error: "Daily limit reached.", nameRejected: true, nameRateLimited: true, displayName: "ServerRestoredName" }),
+  };
+  assert.equal(await client.connect({}, { displayName: "AnotherName" }), false);
+  assert.equal(client.lastJoinError?.nameRateLimited, true);
+  assert.equal(liveSocket.closed, false);
+  assert.equal(client._reconnectTimer, null);
+
+  // Static audit: player name sinks never use innerHTML.
+  const mainJs = readFileSync(new URL("../v2/main.js", import.meta.url), "utf8");
+  const remoteJs = readFileSync(new URL("../v2/remote-players.js", import.meta.url), "utf8");
+  assert.doesNotMatch(mainJs, /peer\.name[\s\S]{0,80}innerHTML|player\.name[\s\S]{0,80}innerHTML|displayName[\s\S]{0,80}innerHTML/);
+  assert.doesNotMatch(remoteJs, /innerHTML/);
+
+  client.disconnect();
 });

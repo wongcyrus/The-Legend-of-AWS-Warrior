@@ -2766,14 +2766,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261215-mp-sync-3/);
-  assert.match(html, /v2\/main\.js\?v=20261215-mp-sync-3/);
+  assert.match(html, /v2\/style\.css\?v=20261215-mp-sync-8/);
+  assert.match(html, /v2\/main\.js\?v=20261215-mp-sync-8/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261215-11/);
+  assert.match(sw, /aws-warrior-assets-v20261215-16/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
@@ -2936,29 +2936,31 @@ test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My M
   assert.equal(fullMarkCell.children.length, 0);
 });
 
-test('G interaction enforces strict 12u guide and 16u AWS landmark proximity even when a quest is active', () => {
+test('G interaction enforces strict 12u guide and 7.5u front-of-sign AWS landmark proximity even when a quest is active', () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
-  assert.match(main, /const landmark = this\.nearbyAwsLandmark\?\.\(16\);/,
-    '#explore-hint landmark prompt stays synced to the 16-unit G radius');
+  assert.match(main, /const landmark = this\.nearbyAwsLandmark\?\.\(\);/,
+    '#explore-hint landmark prompt stays synced to the strict front-of-sign G radius');
 
   const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
     localStorage: storage({ api_key: 'k1' }),
     document: { getElementById: () => null },
     AWS_LANDMARKS: {
       forest: [
-        { service: 's3', x: 15, z: 0, label: 'Amazon S3' },
-        { service: 'lambda', x: 18, z: 0, label: 'AWS Lambda' },
+        { service: 's3', x: 6, z: 0, label: 'Amazon S3' },
+        { service: 'lambda', x: 10, z: 0, label: 'AWS Lambda' },
       ],
+      village: [],
     },
-    BUILDINGS: [],
-    BUILDING_SERVICES: [],
-    AWS_SERVICES: { s3: { label: 'Amazon S3' }, lambda: { label: 'AWS Lambda' } },
+    BUILDINGS: [{ x: 0, z: -20, rotation: 0 }],
+    BUILDING_SERVICES: ['iam'],
+    AWS_SERVICES: { s3: { label: 'Amazon S3' }, lambda: { label: 'AWS Lambda' }, iam: { label: 'AWS IAM' } },
   });
 
   const vec = (x, z) => ({
     x, y: 0, z,
     distanceTo(other) { return Math.hypot(this.x - other.x, this.z - other.z); },
   });
+  const facingYaw = yaw => ({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
   let guideBroadcasts = 0;
   let instructionsOpened = 0;
   const shownServices = [];
@@ -2971,7 +2973,7 @@ test('G interaction enforces strict 12u guide and 16u AWS landmark proximity eve
   };
   const game = Object.create(Game.prototype);
   Object.assign(game, {
-    player: { _position: vec(0, 0) },
+    player: { _position: vec(0, 0), _rotation: facingYaw(Math.PI / 2) },
     map: { id: 'forest' },
     manager: { Filter: fn => [guide].filter(fn) },
     api: { quest: { name: '001_sqs_queue_basic', filter: 'stateful:sample:001_sqs_queue_basic' }, grading: null },
@@ -2981,13 +2983,17 @@ test('G interaction enforces strict 12u guide and 16u AWS landmark proximity eve
     status: msg => { lastStatus = msg; },
   });
 
-  // 1. Guide at 18u is outside 12u radius; landmark at 18u is outside 16u radius; landmark at 15u is inside 16u
+  // 1. Facing +X at (0,0): landmark at 6u is detected; turning away (-X) rejects it; 10u away is outside 7.5u
   assert.equal(game.nearbyGuide(), null, 'guide at 18u must be out of 12u range');
-  assert.equal(game.nearbyAwsLandmark()?.service, 's3', 'default landmark radius includes 15u');
+  assert.equal(game.nearbyAwsLandmark()?.service, 's3', 'landmark 6u ahead within 7.5u is detected');
+  game.player._rotation = facingYaw(-Math.PI / 2);
+  assert.equal(game.nearbyAwsLandmark(), null, 'landmark 6u behind player must NOT trigger');
+  game.talkToGuide();
+  assert.deepEqual(shownServices, [], 'pressing G with back turned to sign must not open service dialog');
 
-  // Move player far from all landmarks too -> pressing G with active quest does NOT open task-dialog
-  game.player._position = vec(-50, 0);
-  assert.equal(game.nearbyAwsLandmark(), null);
+  game.player._position = vec(-4, 0);
+  game.player._rotation = facingYaw(Math.PI / 2);
+  assert.equal(game.nearbyAwsLandmark(), null, 'landmark 10u away is outside 7.5u radius');
   game.talkToGuide();
   assert.equal(instructionsOpened, 0);
   assert.equal(guideBroadcasts, 0);
@@ -2998,8 +3004,18 @@ test('G interaction enforces strict 12u guide and 16u AWS landmark proximity eve
   game.talkToGuide();
   assert.equal(lastStatus, 'Walk closer to a character with a golden marker or an AWS sign, then press G.');
 
+  // 1b. Village building plaque only triggers in front of wall within 7.5u, not behind wall
+  game.map = { id: 'village' };
+  game.player._position = vec(1.6, -13);
+  game.player._rotation = facingYaw(0);
+  assert.equal(game.nearbyAwsLandmark(), null, 'standing behind building wall must not trigger plaque');
+  game.player._position = vec(1.6, -8);
+  game.player._rotation = facingYaw(Math.PI);
+  assert.equal(game.nearbyAwsLandmark()?.service, 'iam', 'standing in front of building plaque triggers IAM');
+
   // 2. Guide at 18u vs 12u boundary vs 11u
   game.player._position = vec(0, 0);
+  game.player._rotation = facingYaw(Math.PI / 2);
   game.map = { id: 'empty' };
   guide._position = vec(18, 0);
   assert.equal(game.nearbyGuide(), null);
@@ -3019,15 +3035,15 @@ test('G interaction enforces strict 12u guide and 16u AWS landmark proximity eve
   game.talkToGuide();
   assert.equal(instructionsOpened, 1);
 
-  // 3. Active quest + AWS sign at 15u (within 16u) and closer than guide (at 18u or 11u)
+  // 3. Active quest + AWS sign at 6u facing +X beats guide when sign is strictly closer
   game.map = { id: 'forest' };
-  guide._position = vec(11, 0);
-  game.player._position = vec(12, 0); // dist to s3(15,0) = 3u, dist to guide(11,0) = 1u -> guide wins
+  guide._position = vec(2, 0);
+  game.player._position = vec(1, 0); // dist to guide(2,0) = 1u, dist to s3(6,0) = 5u -> guide wins
   game.talkToGuide();
   assert.equal(instructionsOpened, 2);
   assert.deepEqual(shownServices, []);
 
-  game.player._position = vec(14, 0); // dist to s3(15,0) = 1u < dist to guide(11,0) = 3u -> AWS sign wins!
+  game.player._position = vec(5, 0); // dist to s3(6,0) = 1u < dist to guide(2,0) = 3u -> AWS sign wins!
   game.talkToGuide();
   assert.deepEqual(shownServices, ['s3']);
   assert.equal(instructionsOpened, 2);

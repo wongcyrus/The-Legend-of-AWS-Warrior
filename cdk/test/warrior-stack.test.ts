@@ -863,4 +863,42 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
     () => synth(false, false, false, true, { mpMinMemoryMiB: 768 }),
     /mpMinMemoryMiB must be one of/,
   );
+
+  // Amazon Bedrock Guardrail + immutable GuardrailVersion + scoped ApplyGuardrail + custom blocklist.
+  template.resourceCountIs('AWS::Bedrock::Guardrail', 1);
+  template.resourceCountIs('AWS::Bedrock::GuardrailVersion', 1);
+  assert.ok(json.Outputs?.MultiplayerNameGuardrailId);
+  assert.ok(json.Outputs?.MultiplayerNameGuardrailVersion);
+  assert.match(controlPolicyStr, /bedrock:ApplyGuardrail/);
+  assert.notEqual(
+    JSON.stringify(mpFn.Properties.Environment?.Variables?.MP_NAME_GUARDRAIL_VERSION),
+    '"DRAFT"',
+  );
+  assert.equal(mpFn.Properties.Environment?.Variables?.MP_NAME_MAX_CHANGES_PER_DAY, '5');
+
+  const grTpl = synth(false, true, true, true, {
+    mpNameBlocklist: 'BadWord1, exact:mod2, BadWord2',
+    mpNameMaxChangesPerDay: 8,
+  });
+  const grJson = grTpl.toJSON();
+  const grRes = Object.values(grTpl.findResources('AWS::Bedrock::Guardrail'))[0] as {
+    Properties: { WordPolicyConfig?: { WordsConfig?: { Text: string }[] } };
+  };
+  assert.deepEqual(
+    grRes.Properties.WordPolicyConfig?.WordsConfig,
+    [{ Text: 'badword1' }, { Text: 'badword2' }],
+  );
+  assert.equal(
+    grJson.Resources.MultiplayerControlFunction.Properties.Environment?.Variables?.MP_NAME_BLOCKLIST,
+    'badword1,exact:mod2,badword2',
+  );
+  assert.equal(
+    grJson.Resources.MultiplayerControlFunction.Properties.Environment?.Variables?.MP_NAME_MAX_CHANGES_PER_DAY,
+    '8',
+  );
+
+  // Opt-out via mpNameGuardrail=false omits Bedrock Guardrail cleanly.
+  const noGrTpl = synth(false, false, false, true, { mpNameGuardrail: false });
+  noGrTpl.resourceCountIs('AWS::Bedrock::Guardrail', 0);
+  noGrTpl.resourceCountIs('AWS::Bedrock::GuardrailVersion', 0);
 });

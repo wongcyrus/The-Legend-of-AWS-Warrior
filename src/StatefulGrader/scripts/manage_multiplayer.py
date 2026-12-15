@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 import boto3
+from botocore.exceptions import ClientError
 
 _STATEFUL_ROOT = Path(__file__).resolve().parents[1]
 if str(_STATEFUL_ROOT) not in sys.path:
@@ -24,7 +25,13 @@ if str(_STATEFUL_ROOT) not in sys.path:
 
 from multiplayer_handler.app import (  # noqa: E402
     ACTIVE_MICROVM_STATES,
+    PROFILE_ROOM_PREFIX,
     RUNTIME_CONFIG_ROOM_ID,
+    default_display_name,
+    derive_player_id,
+    parse_blocklist_terms,
+    profile_record_id,
+    resolve_effective_blocklist,
 )
 
 MICROVM_VCPU_PER_HOUR = 0.0997
@@ -102,13 +109,19 @@ def get_status(
     raw_items = _scan_room_table(room_table)
     config: Dict[str, Any] = {}
     rooms: List[Dict[str, Any]] = []
+    saved_profile_count = 0
     for item in raw_items:
         sanitized = {k: v for k, v in item.items() if k != "roomSecret"}
         sanitized = _json_safe(sanitized)
-        if sanitized.get("roomId") == RUNTIME_CONFIG_ROOM_ID:
+        rid = str(sanitized.get("roomId") or "")
+        if rid == RUNTIME_CONFIG_ROOM_ID:
             config = sanitized
+        elif rid.startswith(PROFILE_ROOM_PREFIX):
+            saved_profile_count += 1
         else:
             rooms.append(sanitized)
+
+    effective_blocklist = resolve_effective_blocklist(config)
 
     active_vms: List[Dict[str, Any]] = []
     if microvm_client and image_arn and hasattr(microvm_client, "list_microvms"):
@@ -137,6 +150,10 @@ def get_status(
         "effectiveEnabled": config.get("enabled") is not False,
         "runtimeConfig": config,
         "rooms": rooms,
+        "savedProfileCount": saved_profile_count,
+        "customBlockedNameTerms": parse_blocklist_terms(config.get("blockedNameTerms")),
+        "replaceDefaultBlocklist": bool(effective_blocklist["replaceDefaults"]),
+        "effectiveBlocklistCount": len(effective_blocklist["allTerms"]),
         "activeMicrovmCount": len(active_vms),
         "activeMicrovms": active_vms,
         "estimatedHourlyBaselineUsd": round(per_vm_hourly * len(active_vms), 4),
@@ -177,7 +194,7 @@ def set_enabled(
     clear_overrides: bool = False,
     now_fn: Callable[[], float] = time.time,
 ) -> Dict[str, Any]:
-    existing = {} if clear_overrides else (room_table.get_item(Key={"roomId": RUNTIME_CONFIG_ROOM_ID}).get("Item") or {})
+    existing = room_table.get_item(Key={"roomId": RUNTIME_CONFIG_ROOM_ID}).get("Item") or {}
     item: Dict[str, Any] = {
         "roomId": RUNTIME_CONFIG_ROOM_ID,
         **existing,
@@ -213,6 +230,132 @@ def set_enabled(
 
     room_table.put_item(Item=item)
     return {"config": _json_safe(item)}
+
+
+def manage_blocklist(
+    *,
+    room_table: Any,
+    add_terms: Optional[str] = None,
+    remove_terms: Optional[str] = None,
+    set_terms: Optional[str] = None,
+    add_file: Optional[str] = None,
+    set_file: Optional[str] = None,
+    clear: bool = False,
+    replace_defaults: Optional[bool] = None,
+    max_changes_per_day: Optional[int] = None,
+    now_fn: Callable[[], float] = time.time,
+) -> Dict[str, Any]:
+    existing = room_table.get_item(Key={"roomId": RUNTIME_CONFIG_ROOM_ID}).get("Item") or {}
+    item: Dict[str, Any] = {"roomId": RUNTIME_CONFIG_ROOM_ID, **existing}
+    current_terms = parse_blocklist_terms(item.get("blockedNameTerms"))
+    mutated = False
+
+    if clear:
+        current_terms = []
+        item.pop("blockedNameTerms", None)
+        mutated = True
+
+    if set_terms is not None or set_file is not None:
+        combined: List[str] = []
+        if set_terms is not None:
+            combined.extend(parse_blocklist_terms(set_terms))
+        if set_file is not None:
+            combined.extend(parse_blocklist_terms(Path(set_file).read_text(encoding="utf-8")))
+        current_terms = parse_blocklist_terms(combined)
+        item["blockedNameTerms"] = current_terms
+        mutated = True
+
+    if add_terms is not None or add_file is not None:
+        to_add: List[str] = []
+        if add_terms is not None:
+            to_add.extend(parse_blocklist_terms(add_terms))
+        if add_file is not None:
+            to_add.extend(parse_blocklist_terms(Path(add_file).read_text(encoding="utf-8")))
+        current_terms = parse_blocklist_terms(current_terms + to_add)
+        item["blockedNameTerms"] = current_terms
+        mutated = True
+
+    if remove_terms is not None:
+        to_remove = set(parse_blocklist_terms(remove_terms))
+        current_terms = [t for t in current_terms if t not in to_remove]
+        if current_terms:
+            item["blockedNameTerms"] = current_terms
+        else:
+            item.pop("blockedNameTerms", None)
+        mutated = True
+
+    if replace_defaults is True:
+        item["replaceDefaultBlocklist"] = True
+        mutated = True
+    elif replace_defaults is False:
+        item.pop("replaceDefaultBlocklist", None)
+        mutated = True
+
+    if max_changes_per_day is not None:
+        if max_changes_per_day >= 1:
+            item["maxNameChangesPerDay"] = min(100, int(max_changes_per_day))
+        else:
+            item.pop("maxNameChangesPerDay", None)
+        mutated = True
+
+    if mutated:
+        if "blockedNameTerms" in item and not item["blockedNameTerms"]:
+            item.pop("blockedNameTerms", None)
+        item["updatedAt"] = int(now_fn())
+        room_table.put_item(Item=item)
+
+    effective = resolve_effective_blocklist(item)
+    return _json_safe(
+        {
+            "updated": mutated,
+            "customTerms": parse_blocklist_terms(item.get("blockedNameTerms")),
+            "replaceDefaultBlocklist": bool(effective["replaceDefaults"]),
+            "maxNameChangesPerDay": int(item["maxNameChangesPerDay"]) if "maxNameChangesPerDay" in item else None,
+            "effectiveBlocklistCount": len(effective["allTerms"]),
+            "effectiveTerms": effective["allTerms"],
+        }
+    )
+
+
+def reset_player_name(
+    *,
+    room_table: Any,
+    player_id: str = "",
+    email: str = "",
+    lock: bool = False,
+    unlock: bool = False,
+    now_fn: Callable[[], float] = time.time,
+) -> Dict[str, Any]:
+    if lock and unlock:
+        raise ValueError("Cannot pass both --lock and --unlock.")
+    resolved_pid = derive_player_id(email) if email.strip() else player_id.strip().lower()
+    if not resolved_pid:
+        raise ValueError("--email or --player-id is required.")
+
+    record_key = profile_record_id(resolved_pid)
+    existing = dict(room_table.get_item(Key={"roomId": record_key}).get("Item") or {})
+    fallback = default_display_name(resolved_pid)
+    now_sec = int(now_fn())
+
+    if unlock and not lock:
+        next_name = str(existing.get("displayName") or "").strip() or fallback
+        next_locked = False
+    else:
+        next_name = fallback
+        next_locked = bool(lock)
+
+    updated = {
+        "roomId": record_key,
+        "playerId": resolved_pid,
+        "displayName": next_name,
+        "approvedAt": int(existing.get("approvedAt") or now_sec),
+        "updatedAt": now_sec,
+        "changeCount": int(existing.get("changeCount") or 0),
+        "changeDay": str(existing.get("changeDay") or ""),
+        "locked": next_locked,
+    }
+    room_table.put_item(Item=updated)
+    return _json_safe({"profile": updated})
 
 
 def _add_target_flags(p: argparse.ArgumentParser, *, suppress_defaults: bool = False) -> None:
@@ -252,70 +395,142 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("sweep", parents=[sub_common], help="Terminate all active Co-op MicroVMs immediately")
 
+    p_bl = sub.add_parser("blocklist", parents=[sub_common], help="Inspect or update live Co-op display-name blocklist")
+    p_bl.add_argument("--show", action="store_true", help="Show custom and effective blocklist terms without modifying")
+    p_bl.add_argument("--add", dest="add_terms", default=None, help="CSV terms to add to runtime blocklist")
+    p_bl.add_argument("--remove", dest="remove_terms", default=None, help="CSV terms to remove from runtime blocklist")
+    p_bl.add_argument("--set", dest="set_terms", default=None, help="Replace runtime blocklist with CSV terms")
+    p_bl.add_argument("--add-file", default=None, help="Path to newline/CSV blocklist file to merge")
+    p_bl.add_argument("--set-file", default=None, help="Path to newline/CSV blocklist file to replace custom terms")
+    p_bl.add_argument("--clear", action="store_true", help="Clear custom runtime blocklist terms")
+    bl_mode = p_bl.add_mutually_exclusive_group()
+    bl_mode.add_argument(
+        "--replace-defaults",
+        dest="replace_defaults",
+        action="store_const",
+        const=True,
+        default=None,
+        help="Use ONLY MP_NAME_BLOCKLIST + custom runtime terms instead of built-in defaults",
+    )
+    bl_mode.add_argument(
+        "--merge-defaults",
+        dest="replace_defaults",
+        action="store_const",
+        const=False,
+        help="Merge built-in defaults with MP_NAME_BLOCKLIST and custom runtime terms (default)",
+    )
+    p_bl.add_argument("--max-changes-per-day", type=int, default=None, help="Daily name-change limit per student (0 clears override)")
+
+    p_rn = sub.add_parser("reset-name", parents=[sub_common], help="Reset or lock/unlock a player's saved Co-op display name")
+    rn_target = p_rn.add_mutually_exclusive_group(required=True)
+    rn_target.add_argument("--email", default="", help="Student email (hashed locally into opaque playerId)")
+    rn_target.add_argument("--player-id", default="", help="12-char opaque playerId")
+    rn_lock = p_rn.add_mutually_exclusive_group()
+    rn_lock.add_argument("--lock", action="store_true", help="Reset to Warrior-XXXX and lock further name changes")
+    rn_lock.add_argument("--unlock", action="store_true", help="Unlock name changes without erasing existing name")
+
     args = parser.parse_args(argv)
-    resolved = resolve_stack_targets(args.stack, region=args.region) if args.stack else {}
-    table_name = args.table or resolved.get("table_name", "")
-    function_name = args.function or resolved.get("function_name", "")
-    image_arn = args.image_arn or resolved.get("image_arn", "")
+    try:
+        resolved = resolve_stack_targets(args.stack, region=args.region) if args.stack else {}
+        table_name = args.table or resolved.get("table_name", "")
+        function_name = args.function or resolved.get("function_name", "")
+        image_arn = args.image_arn or resolved.get("image_arn", "")
 
-    ddb = boto3.resource("dynamodb", region_name=args.region)
-    lam = boto3.client("lambda", region_name=args.region)
-    vm_client = boto3.client("lambda-microvms", region_name=args.region)
+        ddb = boto3.resource("dynamodb", region_name=args.region)
+        lam = boto3.client("lambda", region_name=args.region)
+        vm_client = boto3.client("lambda-microvms", region_name=args.region)
 
-    if args.command == "sweep":
-        if not function_name:
-            parser.error("--function or --stack is required for sweep")
-        print(json.dumps(run_sweep(lambda_client=lam, function_name=function_name, force=True), indent=2))
-        return 0
+        if args.command == "sweep":
+            if not function_name:
+                parser.error("--function or --stack is required for sweep")
+            print(json.dumps(run_sweep(lambda_client=lam, function_name=function_name, force=True), indent=2))
+            return 0
 
-    if not table_name:
-        parser.error("--table or --stack is required")
-    room_table = ddb.Table(table_name)
+        if not table_name:
+            parser.error("--table or --stack is required")
+        room_table = ddb.Table(table_name)
 
-    if args.command == "status":
-        print(
-            json.dumps(
-                get_status(
-                    room_table=room_table,
-                    microvm_client=vm_client,
-                    image_arn=image_arn,
-                    min_memory_mib=args.min_memory_mib,
-                ),
-                indent=2,
+        if args.command == "status":
+            print(
+                json.dumps(
+                    get_status(
+                        room_table=room_table,
+                        microvm_client=vm_client,
+                        image_arn=image_arn,
+                        min_memory_mib=args.min_memory_mib,
+                    ),
+                    indent=2,
+                )
             )
-        )
-        return 0
+            return 0
 
-    if args.command == "disable":
-        print(
-            json.dumps(
-                set_disabled(
-                    room_table=room_table,
-                    notice=args.notice,
-                    sweep=not args.no_sweep,
-                    lambda_client=lam,
-                    function_name=function_name,
-                ),
-                indent=2,
+        if args.command == "disable":
+            print(
+                json.dumps(
+                    set_disabled(
+                        room_table=room_table,
+                        notice=args.notice,
+                        sweep=not args.no_sweep,
+                        lambda_client=lam,
+                        function_name=function_name,
+                    ),
+                    indent=2,
+                )
             )
-        )
-        return 0
+            return 0
 
-    if args.command == "enable":
-        print(
-            json.dumps(
-                set_enabled(
-                    room_table=room_table,
-                    rooms=args.rooms,
-                    max_vms=args.max_vms,
-                    active_hours=args.active_hours,
-                    notice=args.notice,
-                    clear_overrides=bool(args.clear_overrides),
-                ),
-                indent=2,
+        if args.command == "enable":
+            print(
+                json.dumps(
+                    set_enabled(
+                        room_table=room_table,
+                        rooms=args.rooms,
+                        max_vms=args.max_vms,
+                        active_hours=args.active_hours,
+                        notice=args.notice,
+                        clear_overrides=bool(args.clear_overrides),
+                    ),
+                    indent=2,
+                )
             )
-        )
-        return 0
+            return 0
+
+        if args.command == "blocklist":
+            print(
+                json.dumps(
+                    manage_blocklist(
+                        room_table=room_table,
+                        add_terms=args.add_terms,
+                        remove_terms=args.remove_terms,
+                        set_terms=args.set_terms,
+                        add_file=args.add_file,
+                        set_file=args.set_file,
+                        clear=bool(args.clear),
+                        replace_defaults=args.replace_defaults,
+                        max_changes_per_day=args.max_changes_per_day,
+                    ),
+                    indent=2,
+                )
+            )
+            return 0
+
+        if args.command == "reset-name":
+            print(
+                json.dumps(
+                    reset_player_name(
+                        room_table=room_table,
+                        player_id=args.player_id,
+                        email=args.email,
+                        lock=bool(args.lock),
+                        unlock=bool(args.unlock),
+                    ),
+                    indent=2,
+                )
+            )
+            return 0
+    except (ClientError, OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     return 1
 

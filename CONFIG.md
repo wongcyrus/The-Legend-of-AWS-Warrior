@@ -10,7 +10,7 @@ explicit CDK context:
 - Exam mode stack: `AwsWarriorExam` (`-c mode=exam`, lightweight vanilla `tasks.html` served directly at `/`, 3D assets excluded)
 - Opt out of built-in public sample pack: `--no-sample` and `-c deploySample=false`
 - Optional voice practice: `--voice` and `-c voice=true`
-- Optional Co-op Multiplayer (`Lambda MicroVMs`): `--multiplayer` and `-c multiplayer=true` (optional flags: `-c mpMinMemoryMiB=512|1024`, `-c mpAllowedRooms=...`, `-c mpMaxActiveMicrovms=...`, `-c mpMaxIdleSeconds=...`, `-c mpSuspendedSeconds=...`, `-c mpMaxDurationSeconds=...`, `-c mpAfkTimeoutSeconds=...`, `-c mpActiveHours=...`, `-c 'mpShutdownCron=cron(...)'`). Cannot be combined with `-c mode=exam` (`~$0.08/mo` idle; `~$1.11/mo` @ `1024 MiB` or `~$0.60/mo` @ `512 MiB` for a `16 hrs/mo` weekly class; see [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md)).
+- Optional Co-op Multiplayer (`Lambda MicroVMs`): `--multiplayer` and `-c multiplayer=true` (optional flags: `-c mpMinMemoryMiB=512|1024`, `-c mpAllowedRooms=...`, `-c mpMaxActiveMicrovms=...`, `-c mpMaxIdleSeconds=...`, `-c mpSuspendedSeconds=...`, `-c mpMaxDurationSeconds=...`, `-c mpAfkTimeoutSeconds=...`, `-c mpActiveHours=...`, `-c 'mpShutdownCron=cron(...)'`, `-c mpNameGuardrail=true|false`, `-c mpNameBlocklist=...`, `-c mpNameMaxChangesPerDay=5`). Cannot be combined with `-c mode=exam` (`~$0.08/mo` idle; `~$1.11/mo` @ `1024 MiB` or `~$0.60/mo` @ `512 MiB` for a `16 hrs/mo` weekly class; see [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md)).
 - Enable staging fault injection: `-c enableFaultInjection=true` (keep `false` in production)
 - Custom stack name: `-c stackName=MyCustomStack`
 
@@ -149,7 +149,7 @@ In production mode:
 - Bare domain `/` serves `game-v2.html` (with self-hosted Three.js + offline Service Worker `sw.js`).
 - Append `?solo=1` (or `?mp=0` / `?coop=0`) to launch V2 directly in standalone solo mode without loading Co-op sockets.
 - Standalone portals `/marks` (`marks.html`), `/playground` / `/tasks` (`tasks.html`), and `/voice-marks.html` remain directly accessible.
-- Instructors can pause or reconfigure Co-op live without redeploying via `python3 src/StatefulGrader/scripts/manage_multiplayer.py disable|enable|status|sweep --stack <StackName>`.
+- Instructors can pause Co-op, manage the live display-name blocklist, or reset/lock student names without redeploying via `python3 src/StatefulGrader/scripts/manage_multiplayer.py disable|enable|status|sweep|blocklist|reset-name --stack <StackName>`.
 
 ### Exam Mode (`AwsWarriorExam` / `CloudProjectMarkerCdkExam`)
 Deploy a dedicated exam stack where students select tasks, run grading tests, and review marks directly without loading 3D game assets:
