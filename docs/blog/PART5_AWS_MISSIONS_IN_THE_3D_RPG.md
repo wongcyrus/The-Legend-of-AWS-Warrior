@@ -116,6 +116,9 @@ Once your AWS resources are ready, you don't click a gray "Submit Assignment" bu
 
 - **15 Melee Weapons & 5 Shields + Timed Perfect Parry**: Swap freely (`C` / `V` or `Shift + Scroll`) between fast blades (`Dagger`, `Cutlass`, `Scimitar`), balanced axes/maces, and heavy long-reach weapons (`Spear`, `Claymore`, `Hammer_Double`, `Scythe`). Hold **`R`** to block frontal attacks—or press **`R` within `0.25s`** of impact to trigger a **Timed Perfect Parry** that negates even heavy boss strikes with zero guard break, reflects desert Cactus spikes back for **`2×` damage**, and staggers melee attackers for `2.5s` (**`+25%`** bonus counter-damage)!
 - **MP-Driven Cloud Arts (`Ready` / `Base` / `Combos` / `Ult` + `Z`/`[`/`]`)**: No combo memorization required—the **`Ready`** tab automatically filters all **18 unique Anime × AWS Cloud Arts** (`5` Base + `12` Awakening Combos auto-mapped to their cheapest MP recipes `27–72 MP` + the `87 MP` 5-Art Ultimates) to what your current MP can cast right now (unlocking all 18 as **`FREE`** under `Ctrl+Alt+M` Infinitive Magic Mode!). Press **`Z`** (or **`[` / `]`**) to cycle affordable arts, click a card to arm and click again or press **`X`** to cast—or open **`Base`** / press **`3`–`7`** to toggle runes manually for a 50/50 shot at **Global Deployment / 全域部署** or **Hyperscale Rumbling / 地鳴・超大規模踏境**!
+
+![Cloud Arts Combos picker in Cloudlands Village with INFINITIVE MAGIC MODE active on 我的刀盾](../images/part5_screen_07_cloud_arts_picker.jpg)
+*MP-driven Cloud Arts `Combos` picker inside Cloudlands Village: `Ctrl+Alt+M` activates `INFINITIVE MAGIC MODE` (`∞ / 100` MP) so all 18 unique Cloud Arts and Awakening Combos unlock as `FREE` right on the bottom action bar.*
 - **40 Bundled CC0 Kenney.nl Sound Effects**: Sword swings, axe cleaves, perfect parry clangs, combo awakenings, ultimate casts, distance-attenuated monster cues, `gradingStart` hums, `missionPass` chimes, and UI clicks all play from **40 local CC0 audio assets** (with hybrid Web Audio synth fallback).
 - **Zero-Stress Auto-Revive**: Picked a fight with the Frostpeak Titan right before grading and got flattened? No panic—your warrior automatically revives back in Cloudhaven Village with full HP after a brief recovery pause (or immediately via `Space` / **Revive in village**), keeping your active AWS mission and any background grading run safely intact.
 - **Background `GRADING...` & Desktop Notifications**: The moment a monster falls, the top-center **`GRADING...`** banner starts ticking while Python `pytest` checks your Account B resources—and if you switch tabs while it runs, an optional desktop notification pings you the instant your grade lands.
@@ -186,6 +189,12 @@ Clicking **`My Marks`** in the top navigation bar opens a single, zero-double-sc
 ![Zero-tab My Marks modal over the 3D world showing AWS Labs and Voice Scores tabs, Lab Pack scope, passed missions, and View Report buttons](../images/part5_screen_06_marks_and_report.jpg)
 *Zero-tab progress tracking in `My Marks`: inspect passed AWS Labs scoped to your active Lab Pack, open freshly signed `pytest-html` reports in-game via **View Report**, or switch to **Voice Scores** without leaving the 3D world.*
 
+#### Zero-3D Exam & Standalone Portal (`/tasks.html`, `/marks.html`)
+When a student prefers a zero-WebGL interface—or when an instructor deploys Exam Mode (`-c mode=exam`)—the vanilla `/tasks.html` and `/marks.html` portals share the exact same Learner Lab credentials, Lab Pack switcher, Challenge vs. `-50%` Detailed Guide workflow, and Python 3.14 Durable Grader backend with zero 3D engine overhead.
+
+![Standalone AWS Tasks Web Portal at /tasks.html showing API key settings, Learner Lab credential form, and mission runner without WebGL](../images/part5_screen_08_standalone_portal.jpg)
+*Vanilla `/tasks.html` Standalone Portal: identical Lab Pack missions and Durable Grader workflow with zero 3D/WebGL dependencies for Exam Mode and ultra-lightweight browsers.*
+
 ---
 
 ## 3. Why Gamified Cloud UX Works in Real Classrooms
@@ -209,3 +218,4 @@ After running AWS Warrior V2 with real higher-diploma cloud engineering students
 | **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
 | **Python 3.14 Stateful Grader Technical Docs** | [`src/StatefulGrader/README.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/README.md) |
 | **Part 9 — Co-op Multiplayer with AWS Lambda MicroVMs & Guardrails** | [`PART9_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](PART9_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md) |
+| **Part 10 — Zero-Secret Teacher Admin Portal & Academic Integrity** | [`PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md`](PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md) |

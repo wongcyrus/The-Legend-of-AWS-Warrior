@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 - 9-Part Technical Blog Series
+## The Legend of AWS Warrior V2 - 10-Part Technical Blog Series
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -7,11 +7,12 @@
 
 ## Series Overview
 
-Welcome to the **9-part technical deep dive** into **The Legend of AWS Warrior V2**—an open-source 3D Action RPG, cloud engineering mission platform, and Generative AI oral training system built with **Three.js (`r118.1`)**, **AWS CDK**, **Python 3.14 AWS Lambda Durable Execution**, **AWS Lambda MicroVMs**, **Amazon Bedrock AgentCore Runtime**, **Amazon Bedrock Guardrails**, **Amazon Nova 2 Lite**, **Qwen3 Coder Next**, **Moonshot Kimi K3**, **`aws-strands` (Python)**, and **`@strands-agents/sdk` + `@strands-agents/harness` (TypeScript/JS)**:
+Welcome to the **10-part technical deep dive** into **The Legend of AWS Warrior V2**—an open-source 3D Action RPG, cloud engineering mission platform, and Generative AI oral training system built with **Three.js (`r118.1`)**, **AWS CDK**, **Python 3.14 AWS Lambda Durable Execution**, **AWS Lambda MicroVMs**, **Amazon Bedrock AgentCore Runtime**, **Amazon Bedrock Guardrails**, **Amazon Nova 2 Lite**, **Qwen3 Coder Next**, **Moonshot Kimi K3**, **`aws-strands` (Python)**, and **`@strands-agents/sdk` + `@strands-agents/harness` (TypeScript/JS)**:
 
 - **Arc 1 (Parts 1–4 — Oral Training RPG & Question Generation)**: Gamified Three.js world & QR mobile speech handoff, Zero-Trust AgentCore voice grader, and autonomous question generation & source-backed quality calibration.
 - **Arc 2 (Parts 5–8 — Hands-On AWS Missions, Durable Grader & Autonomous Rule Builder)**: Walkable NPC mission loop inside the 3D world, Python 3.14 Durable Stateful Grader, 12-file mission supply chain, and 4-loop Bedrock cost engineering.
 - **Arc 3 (Part 9 — Real-Time Co-op Multiplayer)**: Direct TLS WebSockets on AWS Lambda MicroVMs, 5-layer classroom safety net, Option C display-name XSS + Bedrock Guardrail moderation, and monthly FinOps analysis.
+- **Arc 4 (Part 10 — Teacher Admin Portal & Academic Integrity)**: Fail-closed `AdminPassword` auth (never `SecretHash`, `5/15m` IP lockout), default-ON PII email masking, stdlib 7-sheet OOXML `.xlsx` grading export, 7 deterministic cheating detectors, Co-op/Voice governance, and private Voice Q&A backups.
 
 ### 1. [Part 1 - The Game: Gamifying Cloud Architecture, Oral Interview Prep and 19 Anime x AWS Cloud Arts in a 3D Action RPG](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART1_THE_GAME.md)
 
@@ -82,3 +83,11 @@ Welcome to the **9-part technical deep dive** into **The Legend of AWS Warrior V
 - **Direct TLS MicroVM Engine**: Why `10 Hz` 3D Co-op breaks API Gateway WebSockets vs. ARM64 Node.js 22 Lambda MicroVMs (`~$1.11/mo` @ `1024 MiB`, `~$0.60/mo` @ `512 MiB` weekly class, `~$0.08/mo` idle) with zero DynamoDB/S3 IAM access.
 - **Gameplay Sync & Single Active Session**: Shared boss/monster `CO-OP KILL!` credit, synchronized 3D remote weapons/shields/guard poses & Cloud Arts, deterministic non-overlapping spawns, single active session per API key (`409`/`4409` eviction & `Take Over Here`), Settings modal, and `E`/`Shift+E` camera viewports.
 - **Option C XSS & Abuse Protection**: DynamoDB per-key `__profile__#*` caching (`$0` on repeat joins + cross-device sync), Unicode/allowlist + 3-layer configurable blocklist + daily quota (`5/day`), CDK-managed `AWS::Bedrock::Guardrail` + pinned `GuardrailVersion` (`ApplyGuardrail`), live `manage_multiplayer.py blocklist|reset-name` CLI, and 5-layer standalone safety net.
+
+### 10. [Part 10 - Zero-Secret Teacher Admin Portal, 7-Sheet OOXML Excel Moderation & Deterministic Academic Integrity: Hardened Auth, Screen-Share PII Masking, 7 Anti-Cheating Detectors & Voice Q&A Private Backups](PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
+
+- **Cover Image**: `docs/images/aws_warrior_v2_blog_part10_cover.jpg`
+- **Architecture Diagram**: `docs/images/aws_warrior_v2_part10_teacher_admin_architecture.jpg`
+- **Zero-Secret Auth & Cache Isolation**: Dedicated `AdminPassword` (`>= 12` chars, explicitly rejecting `SecretHash`), signed `HttpOnly; Secure; SameSite=Strict` cookies scoped to `/Admin`, `X-Requested-With: AWSWarriorAdmin` CSRF checks, `5/15m` IP lockout (`429`), CloudFront `CACHING_DISABLED`, and `sw.js` `/Admin/` bypass.
+- **Instructor Portal (`/admin.html`) & Default-ON PII Masking**: Six live tabs (`Overview & Audit Log`, `Gradebook & Integrity`, `Keys & Roster`, `Lab Packs`, `Co-op Governance`, `Voice Q&A Bank`) with classroom-safe email masking (`cy***@v***.hk`) ON by default and zero `AccessKeyId`/`SecretAccessKey` projection from DynamoDB.
+- **7-Sheet OOXML `.xlsx` & 7 Cheating Detectors**: Stdlib-only ECMA-376 workbook builder (`Ranking_Summary`, `Task_Submissions`, `Failure_Logs`, `Integrity_Flags`, `Task_Analytics`, `Marks_Matrix`, `Times_Matrix`) with formula-injection neutralization (`sanitize_spreadsheet_text`), 7 deterministic integrity detectors (`SHARED_AWS_ACCOUNT`, `SCOUT_FOLLOWER_HINT_SHARE`, `SYNC_PASS_CLUSTER`, `ULTRA_FAST_SOLVE`, `HINT_RESET_ATTEMPT`, `FAILURE_SPAM`, `ZERO_FAIL_CLEAN_SWEEP`), and consolidated private Voice Q&A backup repo (`aws-warrior-voice-questions-private`).

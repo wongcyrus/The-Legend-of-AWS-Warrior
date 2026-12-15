@@ -15,7 +15,7 @@
 
 - **Hands-On AWS Lab & Auto-Grading Demo (YouTube)**: [THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://youtu.be/WotO9UelefM)
 - **Cloud Arts Showcase Video**: [All 19 Cloud Arts & Ultimates Showcase (`MP4`)](docs/videos/THE%20LEGEND%20OF%20AWS%20Warrior%20-%20All%2019%20Cloud%20Arts%20%26%20Ultimates%20Showcase.mp4) &middot; [Individual Cloud Art Videos (`docs/videos/`)](docs/videos/)
-- **Documentation**: [Player Guide (`PLAYER_GUIDE.md`)](PLAYER_GUIDE.md) &middot; [Stateful Python Grader (`src/StatefulGrader/README.md`)](src/StatefulGrader/README.md) &middot; [Co-op Multiplayer Architecture & Cost (`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`)](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md) &middot; [Question Generator Architecture (`docs/QUESTION_GENERATOR_AGENT.md`)](docs/QUESTION_GENERATOR_AGENT.md) &middot; [Voice Backend Operations (`src/VoicePractice/OPERATIONS.md`)](src/VoicePractice/OPERATIONS.md) &middot; [Central Config (`CONFIG.md`)](CONFIG.md) &middot; [AWS Academy Constraints & Migration (`docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md`)](docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md)
+- **Documentation**: [Player Guide (`PLAYER_GUIDE.md`)](PLAYER_GUIDE.md) &middot; [Teacher Admin Guide (`docs/TEACHER_ADMIN_GUIDE.md`)](docs/TEACHER_ADMIN_GUIDE.md) &middot; [Stateful Python Grader (`src/StatefulGrader/README.md`)](src/StatefulGrader/README.md) &middot; [Co-op Multiplayer Architecture & Cost (`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`)](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md) &middot; [Question Generator Architecture (`docs/QUESTION_GENERATOR_AGENT.md`)](docs/QUESTION_GENERATOR_AGENT.md) &middot; [Voice Backend Operations (`src/VoicePractice/OPERATIONS.md`)](src/VoicePractice/OPERATIONS.md) &middot; [Central Config (`CONFIG.md`)](CONFIG.md) &middot; [AWS Academy Constraints & Migration (`docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md`)](docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md)
 
 ### Playable Heroes & Hero-Aware Super Magic Showcase
 
@@ -27,9 +27,15 @@
 | **`全域部署` (4× `6×` Avatars)** | **`地鳴・超大規模踏境` (`我的刀盾` 7.5×)** | **`地鳴・超大規模踏境` (`3D 柴犬` 7.5×)** |
 | ![Global Deployment 6x Purple Cloud Avatars of 我的刀盾](docs/images/hero_daodun_avatar.jpg) | ![Hyperscale Rumbling 7.5x Colossal Titans of 我的刀盾](docs/images/hero_daodun_rumbling.jpg) | ![Hyperscale Rumbling 7.5x Colossal Titans of 3D Shiba Inu](docs/images/hero_shiba_rumbling.jpg) |
 
+### Live Game UX, Standalone Portal & Teacher Admin Views
+
+| Cloud Arts `Combos` & `我的刀盾` | Play Mode & Settings Modals | Zero-3D `/tasks.html` Portal | Teacher Admin (`/admin.html`) |
+| :---: | :---: | :---: | :---: |
+| ![Cloud Arts Combos picker in Cloudlands Village](docs/images/part5_screen_07_cloud_arts_picker.jpg) | ![Play Mode Solo vs Co-op dialog](docs/images/part9_screen_01_play_mode_dialog.jpg) | ![Standalone /tasks.html web portal](docs/images/part5_screen_08_standalone_portal.jpg) | ![Teacher Admin Gradebook and Academic Integrity Triage with Email Masking ON](docs/images/part10_admin_03_gradebook_integrity.jpg) |
+
 ## Tech Blog
 
-- **V2 9-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
+- **V2 10-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
   1. [**Part 1 — The Game**](docs/blog/PART1_THE_GAME.md): *Gamifying Cloud Architecture, Oral Interview Prep & 19 Anime × AWS Cloud Arts in a 3D Action RPG*
   2. [**Part 2 — The AWS Design**](docs/blog/PART2_AWS_DESIGN.md): *Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime & Single-Table DynamoDB Architecture*
   3. [**Part 3 — Gen Question**](docs/blog/PART3_GEN_QUESTION.md): *Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins & Live OpenTelemetry Tracing*
@@ -39,6 +45,7 @@
   7. [**Part 7 — Autonomous AWS Mission Generation**](docs/blog/PART7_AWS_GAME_RULE_GENERATION.md): *The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification*
   8. [**Part 8 — Loop Engineering, Cost Optimization & Bug Fixes**](docs/blog/PART8_LOOP_ENGINEERING_COST_AND_BUGFIXES.md): *Hardening Both Strands JS & Strands Python Multi-Agent Loops, Bedrock Model Routing & Titan Embed V2, Real Per-Role Economics (`$46.99` → `$0.79–$1.22/task`) & 18 Bug-Fix Stories*
   9. [**Part 9 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs**](docs/blog/PART9_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md): *Direct TLS WebSockets (`HTTP_INGRESS`), 5-Layer Classroom Safety, Amazon Bedrock Guardrail Display-Name Moderation & Monthly FinOps Economics (`~$1.11/mo` or `~$0.60/mo`)*
+  10. [**Part 10 — Zero-Secret Teacher Admin Portal, 7-Sheet Excel Moderation & Academic Integrity**](docs/blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md): *Fail-Closed `AdminPassword` Auth, Default-ON PII Email Masking, Stdlib OOXML `.xlsx` Exports, 7 Anti-Cheating Detectors & Private Voice Q&A Backups*
 - **V1 Background Articles**:
   - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
   - [AWS Community — *The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS*](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)
@@ -51,6 +58,7 @@
 | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | Public | Strands Python multi-agent rule builder generating and dual-account verifying 12-file stateful CFN challenges with OTLP tracing, Price List costing, and cross-run `TaskLessonsMemory` |
 | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | Public | Public 12-file stateful Python sample challenge pack (`conftest.py`, `helper/aws_cfn_helper.py`, `static_tests/`, `tests/sample/`), bundled into `sources/sample.zip` at CDK build time |
 | `aws-game-rule-private` | Private | Generated private assignment packs (`tests/game01/`), `task_ideas_memory.json`, `task_lessons.json`, and runtime telemetry uploaded separately via `src/StatefulGrader/scripts/upload_game_source.py` |
+| [`aws-warrior-voice-questions-private`](https://github.com/wongcyrus/aws-warrior-voice-questions-private) | Private | Consolidated Voice Q&A bank backup (`306` questions = `302` approved + `4` drafts across `302` AWS services), `281` gzipped Strands execution traces, and `scripts/backup_from_dynamodb.py` |
 
 ## Architecture
 
@@ -136,6 +144,19 @@ flowchart TB
         MpControl -.->|Run / Resume / AuthToken| MpVM
     end
     PC -.->|Direct TLS wss:// via HTTP_INGRESS| MpVM
+
+    subgraph TeacherAdminPortal["Teacher Admin Portal (/admin.html)"]
+        AdminApi["TeacherAdminApi (/Admin/*)<br/>20/40 req/s throttle + Binary .xlsx"]
+        AdminFn["Python 3.14 Lambda<br/>TeacherAdminFunction<br/>AdminPassword Auth (never SecretHash), 7-Sheet .xlsx & 7 Cheating Detectors"]
+        AdminAudit["DynamoDB AdminAuditTable<br/>5/15m IP Lockout & 365-Day Audit TTL"]
+        CDN -.->|Admin/* no-cache| AdminApi
+        AdminApi --> AdminFn
+        AdminFn --> AdminAudit
+        AdminFn -->|Read-only + key/reset governance| CoreDB
+        AdminFn -.->|No-secret AwsAccountNumber projection| Identity
+        AdminFn -.->|Kill-switch & blocklist| MpDB
+        AdminFn -.->|302-service Q&A curation| VoiceDB
+    end
 
     Logs["CloudWatch logs<br/>Default encryption"]
     PlatformApi -.-> Logs

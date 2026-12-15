@@ -47,6 +47,9 @@ To keep grading credentials, marks, and real-time socket traffic strictly isolat
 - **Lifecycle Hooks (`PORT=8080`, `HOOKS_PORT=9000`)**: [`server.mjs`](../../src/MultiplayerServer/server.mjs) implements `/aws/lambda-microvms/runtime/v1/{ready,run,suspend,resume,terminate}`, receiving `{ roomId, roomSecret }` dynamically in `runHookPayload` at VM launch.
 - **Zero AWS Database/S3 Blast Radius (`MultiplayerMicrovmExecRole`)**: Even if the MicroVM runtime were compromised, its execution role can **only** write CloudWatch Logs under `/aws/lambda/microvms/<stack>-mp-room*`—it has zero IAM access to `AwsAccountTable`, `ApiKeyLookupTable`, `PassedTestTable`, `TaskStateTable`, `GameSourceBucket`, or student Learner Lab accounts.
 
+![Live Co-op Play Mode modal over Cloudlands Village showing Solo vs Co-op radio cards, Display Name field, Room picker, and instant fallback controls](../images/part9_screen_01_play_mode_dialog.jpg)
+*Live `Play Mode` modal (`#mp-dialog`) in Cloudlands Village: students explicitly choose **Single-Player Mode (Solo)** or **Co-op Multiplayer**, preview cached Display Names (`Option C`), and pick an allowed classroom MicroVM room.*
+
 ---
 
 ## 3. Real-Time 3D Synchronization, Single Active Session & Classroom UX Polish
@@ -68,6 +71,9 @@ Inside each MicroVM, [`CoopWorldSim`](../../src/MultiplayerServer/world-sim.mjs)
 5. **Top-Bar Settings Modal, Camera Viewports (`E` / `Shift+E`) & Strict Front-of-Sign `G`**:
    - Grouped Sound toggle, Volume slider, Voice language, Graphics Quality, and Camera View into a native `<dialog id="settings-dialog" closedby="any">` while keeping `Sound: On/Off` directly accessible in the top bar and clarifying the manual button as **`Combat Guide`**.
    - Added 5 predefined camera viewports (`Default`, `Close`, `Wide`, `Overhead`, `Front`) cycled via **`E`** / **`Shift + E`** (or reset immediately back to `Default` after manual mouse orbit/zoom, plus canvas double-click), and tightened `nearbyAwsLandmark(range = 7.5)` so pressing **`G`** only activates AWS Service signs when standing directly in front of the sign.
+
+![Live HUD top bar and native Settings modal showing Sound On/Off, Combat Guide, Volume slider, Voice language, Graphics Quality, and 5 Camera Viewports](../images/part9_screen_02_hud_settings_dialog.jpg)
+*Classroom UX refinement: clean top bar (`Sound: On/Off` + `Combat Guide`) and native `#settings-dialog` grouping audio volume, trilingual Voice language, Graphics Quality, and `E` / `Shift+E` Camera Viewport presets.*
 
 ---
 
@@ -160,3 +166,9 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 | **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | `tsc --noEmit` clean, **13 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`) |
 | **2-Browser Headless Chrome E2E** | `node web-game/tests/multiplayer-browser-integration.mjs` | **11 / 11 scenarios passed** (non-overlapping spawns, live 3D weapons/shields/Cloud Arts, `CO-OP KILL!`, map isolation, `?solo=1`, Safe Solo breaker, session takeover, inline XSS/blocklist rejection) |
 | **Live `AwsWarriorDev` AWS E2E** | `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v` + live `ApplyGuardrail` smoke check | **Passed** (`CloudFront` `?v=20261215-mp-sync-8`, live `wss://` 2-player MicroVM suspend/resume, live Bedrock Guardrail `cc0z3wzmohtz` v`1` blocking insults while allowing clean CJK names, live `manage_multiplayer.py blocklist` `--add`/`--remove`) |
+
+---
+
+### Series Navigation
+- **Next:** [**Part 10 — Zero-Secret Teacher Admin Portal, 7-Sheet Excel Moderation & Academic Integrity**](PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
+- **Full Series Index:** [**The Legend of AWS Warrior V2 — 10-Part Technical Blog Series**](README.md)
