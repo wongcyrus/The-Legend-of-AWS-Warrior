@@ -713,6 +713,9 @@ export class WarriorStack extends Stack {
     });
     logicalId(userPoolClient, 'WarriorWebClient');
     const cfnUserPoolClient = userPoolClient.node.defaultChild as cognito.CfnUserPoolClient;
+    // Refresh token rotation is incompatible with ALLOW_REFRESH_TOKEN_AUTH (CDK adds it by default);
+    // the SPA refreshes via the OAuth /oauth2/token endpoint (grant_type=refresh_token).
+    cfnUserPoolClient.addPropertyOverride('ExplicitAuthFlows', ['ALLOW_USER_SRP_AUTH']);
     cfnUserPoolClient.addPropertyOverride('RefreshTokenRotation', {
       Feature: 'ENABLED',
       RetryGracePeriodSeconds: 10,

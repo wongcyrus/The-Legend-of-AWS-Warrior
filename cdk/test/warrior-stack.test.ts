@@ -272,13 +272,14 @@ test('provisions Cognito User Pool, Managed Login v2, groups, whitelist triggers
     ManagedLoginVersion: 2,
   });
 
-  // WarriorWebClient (SPA public client + RefreshTokenRotation ENABLED)
+  // WarriorWebClient (SPA public client + RefreshTokenRotation ENABLED without ALLOW_REFRESH_TOKEN_AUTH)
   assert.ok(json.Resources.WarriorWebClient, 'Missing WarriorWebClient');
   template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
     UserPoolId: { Ref: 'WarriorUserPool' },
     GenerateSecret: false,
     EnableTokenRevocation: true,
     PreventUserExistenceErrors: 'ENABLED',
+    ExplicitAuthFlows: ['ALLOW_USER_SRP_AUTH'],
     RefreshTokenRotation: {
       Feature: 'ENABLED',
       RetryGracePeriodSeconds: 10,
