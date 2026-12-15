@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (12 December 2026).** This post goes under the hood of **both** autonomous AWS Strands multi-agent pipelines powering **The Legend of AWS Warrior V2**: (1) the **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoiceAgent) / [`src/VoicePractice`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoicePractice)), and (2) the **Strands Python AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)). Together they demonstrate our **4-Loop Engineering architecture**, **Portable Hybrid Strands `AgentSkills`** (`skills/aws-game-cfn`, `skills/aws-game-vpc`, and 9 curated official AWS skills), **instructor-directed on-topic gating**, **heterogeneous Amazon Bedrock cost economics** reconciled against AWS Cost Explorer, and **23 real production bug-fix & validator-hardening lessons** (`5` in Strands JS + `18` in Strands Python & Serverless Grader) caught in live AWS runs and Jaeger v2 traces.
+> **Scope (15 December 2026).** This post goes under the hood of **both** autonomous AWS Strands multi-agent pipelines powering **The Legend of AWS Warrior V2**: (1) the **Strands JS Oral AWS Interview Question Generator** ([`src/VoiceAgent`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoiceAgent) / [`src/VoicePractice`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/src/VoicePractice)), and (2) the **Strands Python AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)). Together they demonstrate our **4-Loop Engineering architecture**, **Portable Hybrid Strands `AgentSkills`** (`skills/aws-game-cfn`, `skills/aws-game-vpc`, and 9 curated official AWS skills), **instructor-directed on-topic gating**, **heterogeneous Amazon Bedrock cost economics** reconciled against AWS Cost Explorer, and **23 real production bug-fix & validator-hardening lessons** (`5` in Strands JS + `18` in Strands Python & Serverless Grader) caught in live AWS runs and Jaeger v2 traces.
 
 ![The Legend of AWS Warrior V2 — Loop Engineering, Cost Optimization & Bug Fixes](../images/aws_warrior_v2_blog_part8_cover.jpg)
 
@@ -61,7 +61,7 @@ response = bedrock_runtime.invoke_model(modelId="amazon.titan-embed-text-v2:0", 
 - **Why 512 dimensions + `normalize: True`?** 512 dimensions capture semantic paraphrases (e.g., *"Host a static site on S3"* vs. *"Configure S3 public website endpoint"*, flagged at `cosine >= 0.70`) while keeping our entire SHA-256 cached `task_embeddings.json` under ~200 KB with microsecond pure-Python cosine scoring and **$0/month idle database cost**.
 - **Graceful Degradation**: If Account A embedding calls ever throttle or fail, `BedrockEmbedder` logs a warning and falls back cleanly to exact normalized title + token Jaccard (`>= 0.65`) lexical checks without halting the workflow.
 
-### 2.3 Four Strands Agents SDK (`strands-agents`) Patterns That Made Production Possible
+### 2.3 Five Strands Agents SDK (`strands-agents`) Patterns That Made Production Possible
 
 1. **`strands.Agent` + `ContextOffloader` Directly vs. `strands-harness` (`create_harness()`)**: As recorded in [`ADR_STRANDS_HARNESS_VS_SDK.md`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/docs/ADR_STRANDS_HARNESS_VS_SDK.md), `strands-harness` shines for single-loop autonomous coding sessions; using `strands.Agent` directly gave us clean control over four separate Bedrock model configs, external deterministic gates (`cfn-lint`, 3-mode Account B pytest), SHA-256 review caching, and crash-atomic memory stores.
 2. **Deterministic Enforcement via Strands `HookProvider` (`LoggingToolHooks`)**: Relying on prompts alone to stop infinite tool loops fails under pressure. In [`agents/logging_middleware.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/logging_middleware.py), a Strands `HookProvider` intercepts `BeforeToolCallEvent`, `AfterToolCallEvent`, and `BeforeModelCallEvent` to:
@@ -71,8 +71,44 @@ response = bedrock_runtime.invoke_model(modelId="amazon.titan-embed-text-v2:0", 
    - Emit live `tool_start` / `tool_end` / `tool_cancelled` callbacks to `trace_events.jsonl` and `live_progress.json`.
 3. **Dual MCP Transports + Strands `ContextOffloader`**: Generator and Fixer combine **stdio Filesystem MCP** (`@modelcontextprotocol/server-filesystem`) with **Streamable HTTP AWS Knowledge MCP** (`https://knowledge-mcp.global.api.aws` exposing `aws___search_documentation` and `aws___read_documentation`) wrapped in Strands **`ContextOffloader(InMemoryStorage(), max_result_tokens=2500, preview_tokens=1000)`**—grounding CloudFormation schemas in live AWS docs without letting huge documentation pages blow up context windows.
 4. **Native Strands OTLP + Live AWS Price List (`pricing:GetProducts`) & Cost Explorer (`ce:GetCostAndUsage`)**: `StrandsTelemetry` nests automatic `invoke_agent`, `execute_event_loop_cycle`, `chat`, and `execute_tool` OpenTelemetry spans inside our custom `workflow.iteration` / `phase.*` spans in **Jaeger v2 (`v2.23.0`)**, while `workflow/telemetry.py` queries AWS's live Price List API in `us-east-1` for accurate on-demand USD rates and `scripts/bedrock_cost_report.py` reconciles against actual billed Account A Cost Explorer usage (`Exclude: Credit, Refund`).
+5. **Portable Hybrid `strands.vended_plugins.skills.AgentSkills` (Progressive Disclosure)**: Both Generator and Fixer attach `build_agent_skills_bundle()` / `prepare_agent_skills()` ([`agents/skill_loader.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/skill_loader.py)), combining repo-bundled game playbooks (`aws-game-cfn`, `aws-game-vpc`) with **9 curated official AWS skills** and a traversal-safe `read_skill_reference()` tool—keeping baseline system prompts compact while loading specialized domain guidance lazily alongside AWS Knowledge MCP.
 
-### 2.4 Real Prompts & Structured Validators Behind Loop 3 (`Reviewer` + `Fixer`)
+### 2.4 Portable Hybrid Strands `AgentSkills` Architecture (`agents/skill_loader.py`)
+
+Prompt rules alone do not scale once a generator must simultaneously respect AWS Academy Learner Lab restrictions, `update_setup` fixtures, VPC networking idioms, and `boto3` pagination/waiter contracts. Instead of bloating every turn's input tokens with monolithic static guidance, `aws-game-rule-builder` integrates Strands' native **`AgentSkills`** plugin in a portable three-tier discovery hierarchy:
+
+```python
+# agents/skill_loader.py — Curated hybrid Strands AgentSkills + sandboxed reference reader
+from strands.vended_plugins.skills import AgentSkills
+
+DEFAULT_OFFICIAL_AWS_SKILLS: tuple[str, ...] = (
+    "aws-sdk-python-usage", "aws-serverless", "aws-storage",
+    "aws-messaging-and-streaming", "aws-database", "aws-compute",
+    "aws-observability", "aws-auth", "aws-security",
+)
+
+EXCLUDED_OFFICIAL_AWS_SKILLS: frozenset[str] = frozenset({
+    "aws-cloudformation",  # conflicts with ephemeral teardown & broken fixtures
+    "aws-networking",      # excludes VPC subnets, route tables, NACLs & SGs
+})
+
+def build_agent_skills_bundle(...) -> AgentSkillsBundle:
+    skill_dirs, local_names, official_names = discover_skill_directories(...)
+    plugin = AgentSkills(skills=list(skill_dirs.values()))
+    ref_tool = create_read_skill_reference_tool(skill_dirs)  # traversal-safe (32k cap)
+    return AgentSkillsBundle(plugin=plugin, tools=[ref_tool], ...)
+```
+
+- **Three-Stage Progressive Disclosure + AWS Knowledge MCP Pairing**: (1) Agent prompts receive only the lightweight `<available_skills>` catalog; (2) Generator/Fixer invoke `skills("<name>")` to read `SKILL.md` only for relevant domains; (3) deep sub-files (`references/*.md`) load on demand through `read_skill_reference()`, which canonicalizes paths (`Path.resolve()` + `is_relative_to()`) to block path traversal and caps reads at `32,000` chars. Skills supply structured decision rules and game contracts, while HTTP **AWS Knowledge MCP** answers live service/CloudFormation property schemas.
+- **Portable Discovery Precedence (Zero Hardcoded Workstation Paths)**: `default_official_skills_search_dirs()` resolves `AWS_SKILLS_DIRS` -> `<repo>/.aws-skills/` -> `~/.gemini/config/skills`, `~/.claude/skills`, `~/.kiro/skills`, `~/.agents/skills`, `~/.agent/skills`. On fresh workstations or CI runners with zero Node/git prerequisites, stdlib-only [`scripts/sync_aws_skills.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/scripts/sync_aws_skills.py) downloads `aws/agent-toolkit-for-aws` and safely extracts only the 9 allowlisted core skills (refusing symlinks and `..` archive entries) into `<repo>/.aws-skills/`.
+- **Why Two Official Skills Are Intentionally Excluded (`EXCLUDED_OFFICIAL_AWS_SKILLS`)**:
+
+| Excluded Skill | Upstream Behavior | Exact Conflict With Ephemeral Game Labs |
+| --- | --- | --- |
+| **`aws-cloudformation`** | Enforces `DeletionPolicy: Retain`, `!Sub "${AWS::StackName}-..."`, zero `0.0.0.0/0` SG ingress, and `cfn-guard` / `AWSToolsMetrics` conventions. | Breaks zero-leftover Account B cleanup, interferes with per-student randomized `session.json` physical names, and blocks intentional broken `setup.cfn.yaml` / `wrong_answer.cfn.yaml` fixtures. Replaced by repo-local `skills/aws-game-cfn`. |
+| **`aws-networking`** | Covers Route 53, CloudFront, Transit Gateway, Direct Connect, VPN, WAF, and Shield—and explicitly scopes *out* VPC subnets, route tables, NACLs, security groups, and VPC endpoints. | Would add prompt tokens without helping core Learner Lab VPC labs; replaced by repo-local `skills/aws-game-vpc`. |
+
+### 2.5 Real Prompts & Structured Validators Behind Loop 3 (`Reviewer` + `Fixer`)
 
 To keep Loop 3 deterministic and prevent prompt-injection or sibling-search token leaks, both the read-only Fairness Reviewer and fault-isolated Fixer enforce strict system prompts and Pydantic contracts:
 
@@ -286,7 +322,7 @@ Every guardrail in `aws-game-rule-builder` and `StatefulGrader` came from a real
 
 ### Bug #18 — System Prompt Bloat Replaced by Portable Hybrid Strands `AgentSkills` (`1b73a3c`)
 - **Symptom**: Embedding growing libraries of AWS CloudFormation, Learner Lab VPC, and Console-only guide rules directly into generator/fixer system prompts inflated every agent turn's input tokens and coupled local prompt paths to a single workstation.
-- **Fix ([`agents/skill_loader.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/skill_loader.py), [`scripts/sync_aws_skills.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/scripts/sync_aws_skills.py))**: Implemented **Portable Hybrid Strands `AgentSkills`** via `build_agent_skills_bundle()`, `prepare_agent_skills()`, and `read_skill_reference()`—loading repo-bundled `skills/aws-game-cfn` + `skills/aws-game-vpc` and 9 curated official AWS skills on demand with progressive disclosure, synced reproducibly on any machine via `scripts/sync_aws_skills.py`.
+- **Fix ([`agents/skill_loader.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/skill_loader.py), [`scripts/sync_aws_skills.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/scripts/sync_aws_skills.py))**: Replaced static prompt bloat with **Portable Hybrid Strands `AgentSkills`** via `build_agent_skills_bundle()`, `prepare_agent_skills()`, and traversal-safe `read_skill_reference()`—architecture and exclusion rules detailed in **Sections 2.3–2.4** above.
 - **Result**: Kept baseline prompts lean across Run B (`13×` skill activations) and Run C (`26×` skill calls), helping drive net VPC generation cost down to **`$1.74/task`** (including `227_vpc_routetable_misassociation_beginner` passing Attempt 1 with `0` Fixer calls for **`$0.4262`**).
 
 ---

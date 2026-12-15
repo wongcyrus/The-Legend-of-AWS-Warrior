@@ -1,9 +1,9 @@
-## The Legend of AWS Warrior V2 (Part 7 — Autonomous AWS Mission Generation): The 12-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification
+## The Legend of AWS Warrior V2 (Part 7 — Autonomous AWS Mission Generation): The 13-File Format, 3 Archetypes (`create` / `modify` / `debug`), Real Output Walkthrough & 3-Mode Verification
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (12 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates, walking through a **complete real 13-file mission** (`challenge.md`, `instruction.md`, `wrong_answer.cfn.yaml`, and measured `metadata.json` with complexity `marks`) from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **instructor-directed topic steering**, **strict task independence**, **CFN-first cleanup**, and **3-mode live verification** prove every generated mission is fair, random-order safe, and cheat-proof before it ever reaches students.
+> **Scope (15 December 2026).** This post focuses strictly on **offline mission generation**—explaining **what** the Strands Python **AWS Game Rule Builder** ([`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder)) creates with **Portable Hybrid Strands `AgentSkills`**, walking through a **complete real 13-file mission** (`challenge.md`, `instruction.md`, `wrong_answer.cfn.yaml`, and measured `metadata.json` with complexity `marks`) from the public [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) repository, and showing how **instructor-directed topic steering**, **strict task independence**, **CFN-first cleanup**, and **3-mode live verification** prove every generated mission is fair, random-order safe, and cheat-proof before it ever reaches students.
 >
 > *(Note: `aws-game-rule-builder` runs **offline** to author and verify mission packs into `.zip` archives; it is not the runtime grading Lambda used during gameplay inside [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).)*
 
@@ -102,6 +102,22 @@ for internal CI setup, reference solutions, and cleanup — NEVER a requirement 
   `skills("aws-game-vpc")` for VPC/subnet/route/NACL/SG/endpoint tasks, plus curated official AWS skills
   (such as `aws-sdk-python-usage`) — game-rule precedence always overrides generic production defaults.
 ```
+
+### 2.3 Portable Hybrid Strands `AgentSkills` (Local Game Playbooks + 9 Curated Official AWS Skills)
+
+Instead of cramming every CloudFormation, AWS Academy VPC guardrail, and `boto3` pagination rule into every system prompt on every agent turn, both the Generator (`Qwen3 Coder Next`) and Fixer (`Kimi K3`) load **`strands.vended_plugins.skills.AgentSkills`** via [`agents/skill_loader.py`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/agents/skill_loader.py) using **3-step progressive disclosure**:
+
+1. **Compact Prompt Index (`<available_skills>`)**: Only skill names and one-line triggers sit in the baseline system prompt.
+2. **On-Demand Playbook Activation (`skills("<name>")`)**: The agent loads the full `SKILL.md` playbook only when a task matches that domain (for example `skills("aws-game-vpc")` before touching subnets, route tables, or NACLs).
+3. **Traversal-Safe Deep References (`read_skill_reference("<skill>", "<rel_path>")`)**: Sub-documents inside `references/*.md` load lazily on demand (capped at `32,000` chars with strict `Path.resolve()` + `is_relative_to()` sandboxing), paired alongside Streamable HTTP **AWS Knowledge MCP** (`https://knowledge-mcp.global.api.aws`) for live CloudFormation schema verification.
+
+| Tier / Set | Skills Included | Responsibility & Why |
+| --- | --- | --- |
+| **Repo-Local Game Playbooks (`skills/`)** | `aws-game-cfn`, `aws-game-vpc` | Encodes AWS Academy `VocLabPolicy1/2/3`, `answer_mode: "update_setup"`, zero-leftover CFN-first teardown, Console-only 3-section `instruction.md`, and VPC/subnet/route/NACL/SG/endpoint rules. Game-rule precedence always overrides generic defaults. |
+| **9 Curated Official AWS Skills (`aws/agent-toolkit-for-aws`)** | `aws-sdk-python-usage`, `aws-serverless`, `aws-storage`, `aws-messaging-and-streaming`, `aws-database`, `aws-compute`, `aws-observability`, `aws-auth`, `aws-security` | Service-specific `boto3` waiters/paginators and architecture best practices synced cleanly on any machine via stdlib-only `python scripts/sync_aws_skills.py` into `<repo>/.aws-skills/` (or discovered from `AWS_SKILLS_DIRS` / user-home skill directories). |
+| **2 Excluded Official Skills (`EXCLUDED_OFFICIAL_AWS_SKILLS`)** | `aws-cloudformation`, `aws-networking` | Explicitly excluded by default: `aws-cloudformation` mandates `DeletionPolicy: Retain`, `!Sub "${AWS::StackName}-..."`, `0.0.0.0/0` SG ingress bans, and `cfn-guard` rules that break ephemeral `aws-game-*` teardown and broken `setup`/`wrong_answer` fixtures; `aws-networking` targets Route 53/CloudFront/TGW/DX/VPN/WAF/Shield and explicitly excludes VPC subnets, route tables, NACLs, SGs, and VPC endpoints. |
+
+*(For the complete `build_agent_skills_bundle()` code pattern, multi-machine discovery chain, and Run A → B → C live VPC cost impact, see [**Part 8, Sections 2.3–2.4**](PART8_LOOP_ENGINEERING_COST_AND_BUGFIXES.md#24-portable-hybrid-strands-agentskills-architecture-agentsskill_loaderpy).)*
 
 ---
 
