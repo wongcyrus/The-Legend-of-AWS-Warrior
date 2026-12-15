@@ -814,28 +814,36 @@ async function run() {
     assert.equal(highlands.eliteLabel, "Frostpeak Titan");
     console.log("PASS Scenario 6: Map change isolates village peers & loads Frostpeak Highlands (15 monsters)");
 
-    // Scenario 7: Toggle Co-op Off in Browser A -> solo fallback.
+    // Scenario 7: Switch to Single-Player (Solo) in Browser A -> solo fallback.
     await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
     await chromeA.cdp.waitFor(`document.getElementById("mp-dialog")?.open`, 8000);
-    await chromeA.cdp.eval(`
-      document.getElementById("mp-enabled-toggle").checked = false;
-      document.getElementById("mp-save").click();
-    `);
+    await chromeA.cdp.eval(`document.getElementById("mp-mode-solo").click()`);
     await chromeA.cdp.waitFor(
-      `document.getElementById("mp-button").textContent === "Co-op: Off" &&
+      `document.getElementById("mp-coop-options")?.hidden === true &&
+       document.getElementById("mp-save")?.textContent === "Switch to Single-Player"`,
+      5000,
+      "Selecting Single-Player hides Co-op options and updates button label",
+    );
+    await chromeA.cdp.eval(`document.getElementById("mp-save").click()`);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-button").textContent === "Solo Mode" &&
        globalThis.__game.isCoopMonstersActive() === false`,
       10000,
-      "Browser A switches to solo mode (Co-op: Off)",
+      "Browser A switches to Single-Player (Solo Mode)",
     );
-    console.log("PASS Scenario 7: Co-op toggle off cleanly falls back to solo mode");
+    console.log("PASS Scenario 7: Single-Player (Solo) mode cleanly hides Co-op fields and falls back to solo");
 
     // Scenario 8: 3-error Safe Solo circuit breaker + ?solo=1 standalone URL escape hatch.
     await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
     await chromeA.cdp.waitFor(`document.getElementById("mp-dialog")?.open`, 8000);
-    await chromeA.cdp.eval(`
-      document.getElementById("mp-enabled-toggle").checked = true;
-      document.getElementById("mp-save").click();
-    `);
+    await chromeA.cdp.eval(`document.getElementById("mp-mode-coop").click()`);
+    await chromeA.cdp.waitFor(
+      `document.getElementById("mp-coop-options")?.hidden === false &&
+       document.getElementById("mp-save")?.textContent === "Save & Connect"`,
+      5000,
+      "Selecting Co-op Multiplayer reveals Co-op options and restores Save & Connect label",
+    );
+    await chromeA.cdp.eval(`document.getElementById("mp-save").click()`);
     await chromeA.cdp.waitFor(
       `!document.getElementById("mp-dialog").open && globalThis.__game.isCoopMonstersActive()`,
       12000,

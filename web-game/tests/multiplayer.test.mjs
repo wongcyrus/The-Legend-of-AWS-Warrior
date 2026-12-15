@@ -203,9 +203,10 @@ test("drawMinimap plots remote classmates alongside local player and HTML contai
   assert.ok(fills.includes("#ffffff"), "Minimap must render local player in #ffffff");
 
   const html = readFileSync(new URL("../game-v2.html", import.meta.url), "utf8");
-  for (const needle of ['id="mp-button"', 'id="mp-dialog"', 'id="session-lock-dialog"', 'id="session-takeover-btn"', 'id="mp-toasts"', 'id="mp-room-select"', 'id="mp-room-locked"']) {
+  for (const needle of ['id="mp-button"', 'id="mp-dialog"', 'id="mp-mode-coop"', 'id="mp-mode-solo"', 'id="mp-coop-options"', 'id="mp-display-name-hint"', 'Single-Player (Solo)', 'Co-op Multiplayer', 'id="session-lock-dialog"', 'id="session-takeover-btn"', 'id="mp-toasts"', 'id="mp-room-select"', 'id="mp-room-locked"']) {
     assert.ok(html.includes(needle), `Missing Co-op UI element ${needle} in game-v2.html`);
   }
+  assert.ok(!html.includes('id="mp-enabled-toggle"'), "Legacy ambiguous #mp-enabled-toggle checkbox must be removed");
   assert.ok(!html.includes('id="mp-emotes"'), "Overlapping #mp-emotes floating bar must be removed");
 });
 

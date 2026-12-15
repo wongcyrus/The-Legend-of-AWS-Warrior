@@ -15,16 +15,16 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261215-mp-sync-8";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261215-mp-sync-9";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261215-mp-sync-8";
-import { RemotePlayerManager } from "./remote-players.js?v=20261215-mp-sync-8";
-import { GameSessionGuard } from "./game-session.js?v=20261215-mp-sync-8";
+} from "./multiplayer-client.js?v=20261215-mp-sync-9";
+import { RemotePlayerManager } from "./remote-players.js?v=20261215-mp-sync-9";
+import { GameSessionGuard } from "./game-session.js?v=20261215-mp-sync-9";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -37,7 +37,7 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261215-mp-sync-8";
+} from "./account-api.js?v=20261215-mp-sync-9";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
@@ -48,7 +48,7 @@ import { GameSave, initialGameSave } from "./game-save.js?v=20261029-save-1";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261215-mp-sync-8";
+import { drawMinimap } from "./minimap.js?v=20261215-mp-sync-9";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -56,22 +56,22 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261215-mp-sync-8";
-import { SoundEffects } from "./audio.js?v=20261215-mp-sync-8";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261215-mp-sync-8";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261215-mp-sync-9";
+import { SoundEffects } from "./audio.js?v=20261215-mp-sync-9";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261215-mp-sync-9";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-8";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-9";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261215-mp-sync-8";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261215-mp-sync-9";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261031-voice-counts-3";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261215-mp-sync-8";
-import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-8";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261215-mp-sync-9";
+import { MagicEffects } from "./magic-effects.js?v=20261215-mp-sync-9";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -6522,6 +6522,10 @@ class Game {
     if (mpCloseX) mpCloseX.onclick = closeMp;
     if (mpDialog) mpDialog.addEventListener?.("close", () => this.renderer?.domElement?.focus?.());
     if (mpForm) mpForm.onsubmit = event => this.submitMultiplayerDialog(event);
+    for (const radioId of ["mp-mode-coop", "mp-mode-solo"]) {
+      const radio = document.getElementById(radioId);
+      if (radio) radio.addEventListener?.("change", () => this.syncMultiplayerModeForm());
+    }
     if (!this._mpActivityBound && this.multiplayer) {
       this._mpActivityBound = true;
       document.addEventListener?.("visibilitychange", () => {
@@ -6565,14 +6569,14 @@ class Game {
           : this.mpSafeMode
             ? "Co-op: Safe Solo"
             : this.multiplayer?.disabledByAdmin
-              ? "Co-op: Solo (Paused)"
+              ? "Solo Mode (Paused)"
               : !this.multiplayer?.isPreferenceEnabled?.()
-                ? "Co-op: Off"
+                ? "Solo Mode"
                 : this.multiplayer?.closedBySchedule
                   ? "Co-op: Closed"
                   : this.multiplayer?.idlePaused
                     ? "Co-op: Paused"
-                    : "Co-op: Solo";
+                    : "Co-op: Standby";
       mpBtn.textContent = active
         ? `Co-op: ${count} Online`
         : connecting
@@ -6582,16 +6586,22 @@ class Game {
     if (mpStatus) {
       if (this.standaloneForced) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Standalone solo mode (?solo=1) is active. Remove ?solo=1 from the URL to re-enable Co-op.";
+        mpStatus.textContent = "Single-Player mode (?solo=1) is active. Remove ?solo=1 from the URL to switch to Co-op Multiplayer.";
       } else if (this.mpSafeMode) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Co-op switched to Safe Solo after repeated errors. Toggle off/on and click Save & Connect to retry.";
+        mpStatus.textContent = "Switched to Safe Solo after repeated Co-op errors. Select Co-op Multiplayer and click Save & Connect to retry.";
       } else if (this.multiplayer?.lastJoinError?.nameRejected) {
         mpStatus.classList?.add?.("is-error");
         mpStatus.textContent = this.multiplayer.lastJoinError.message;
       } else if (active) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = `Connected to room "${this.multiplayer.roomId}" as ${this.multiplayer.displayName || "Warrior"}.`;
+        mpStatus.textContent = `Connected to Co-op room "${this.multiplayer.roomId}" as ${this.multiplayer.displayName || "Warrior"}.`;
+      } else if (!this.multiplayer?.isPreferenceEnabled?.()) {
+        mpStatus.classList?.remove?.("is-error");
+        mpStatus.textContent = "Playing in Single-Player (Solo) mode. Your AWS missions and marks save normally.";
+      } else {
+        mpStatus.classList?.remove?.("is-error");
+        mpStatus.textContent = "Co-op Multiplayer is selected. Connect your API key to join classmates in the shared 3D world.";
       }
     }
     if (mpRoster) {
@@ -6663,10 +6673,29 @@ class Game {
     }
   }
 
+  syncMultiplayerModeForm() {
+    const coopRadio = document.getElementById("mp-mode-coop");
+    const soloRadio = document.getElementById("mp-mode-solo");
+    const coopOptions = document.getElementById("mp-coop-options");
+    const saveBtn = document.getElementById("mp-save");
+    const coopSelected = !this.standaloneForced && Boolean(coopRadio?.checked);
+    coopRadio?.closest?.(".mp-mode-option")?.classList?.toggle?.("is-selected", coopSelected);
+    soloRadio?.closest?.(".mp-mode-option")?.classList?.toggle?.("is-selected", !coopSelected);
+    if (coopOptions) coopOptions.hidden = !coopSelected;
+    if (saveBtn) {
+      saveBtn.textContent = this.standaloneForced
+        ? "Single-Player Active"
+        : coopSelected
+          ? "Save & Connect"
+          : "Switch to Single-Player";
+    }
+  }
+
   openMultiplayerDialog() {
     const dialog = document.getElementById("mp-dialog");
     if (!dialog || (!this.multiplayer && !this.standaloneForced)) return;
-    const toggle = document.getElementById("mp-enabled-toggle");
+    const coopRadio = document.getElementById("mp-mode-coop");
+    const soloRadio = document.getElementById("mp-mode-solo");
     const nameInput = document.getElementById("mp-display-name");
     const saveBtn = document.getElementById("mp-save");
     const roomField = document.getElementById("mp-room-field");
@@ -6674,20 +6703,30 @@ class Game {
     if (this.multiplayer) this.multiplayer.lastJoinError = null;
     mpStatus?.classList?.remove?.("is-error");
     if (this.standaloneForced) {
-      if (toggle) {
-        toggle.checked = false;
-        toggle.disabled = true;
+      if (coopRadio) {
+        coopRadio.checked = false;
+        coopRadio.disabled = true;
+      }
+      if (soloRadio) {
+        soloRadio.checked = true;
+        soloRadio.disabled = true;
       }
       if (nameInput) nameInput.disabled = true;
       if (saveBtn) saveBtn.disabled = true;
       if (roomField) roomField.hidden = true;
+      this.syncMultiplayerModeForm();
       this.refreshMultiplayerUI();
       if (!dialog.open) dialog.showModal?.();
       return;
     }
-    if (toggle) {
-      toggle.disabled = false;
-      toggle.checked = this.multiplayer.isPreferenceEnabled();
+    const pref = this.multiplayer.isPreferenceEnabled();
+    if (coopRadio) {
+      coopRadio.disabled = false;
+      coopRadio.checked = pref;
+    }
+    if (soloRadio) {
+      soloRadio.disabled = false;
+      soloRadio.checked = !pref;
     }
     if (nameInput) {
       nameInput.disabled = false;
@@ -6695,6 +6734,7 @@ class Game {
     }
     if (saveBtn) saveBtn.disabled = false;
     if (roomField) roomField.hidden = false;
+    this.syncMultiplayerModeForm();
     this.refreshMultiplayerRoomControls();
     this.refreshMultiplayerUI();
     if (!dialog.open) dialog.showModal?.();
@@ -6710,13 +6750,13 @@ class Game {
       document.getElementById("mp-dialog")?.close?.();
       return false;
     }
-    const toggle = document.getElementById("mp-enabled-toggle");
+    const coopRadio = document.getElementById("mp-mode-coop");
     const nameInput = document.getElementById("mp-display-name");
     const roomSelect = document.getElementById("mp-room-select");
     const roomInput = document.getElementById("mp-room-input");
     const saveBtn = document.getElementById("mp-save");
     const mpStatus = document.getElementById("mp-dialog-status");
-    const enabled = Boolean(toggle?.checked);
+    const enabled = Boolean(coopRadio?.checked);
 
     this.multiplayer.lastJoinError = null;
     mpStatus?.classList?.remove?.("is-error");
@@ -6726,6 +6766,7 @@ class Game {
       this.multiplayer.disconnect();
       this.refreshMultiplayerUI();
       document.getElementById("mp-dialog")?.close?.();
+      this.showCoopToast?.("Switched to Single-Player (Solo) mode.");
       return true;
     }
 
