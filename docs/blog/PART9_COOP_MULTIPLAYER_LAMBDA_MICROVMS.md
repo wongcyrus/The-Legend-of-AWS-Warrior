@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Scope (15 December 2026).** Parts 5–8 covered single-player hands-on AWS missions, the Serverless Durable Stateful Grader, and autonomous mission generation. This post explains how we added **optional real-time 3D Co-op Multiplayer** to [**The Legend of AWS Warrior V2**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, **Spatial AOI + Compact Snapshots (Option B)**, and a **5-layer standalone classroom safety net**—supporting **100–150 classmates in one shared room** (`2.07 MB/s` / `231.9 ms` p99 live-tested across the Pacific on a single `1024 MiB` MicroVM) for **`~$1.11/month`** (`1024 MiB`) or **`~$0.60/month`** (`512 MiB`) for a weekly 4-hour class (`~$0.08/month` idle), with automatic fill-first overflow into `cloudlands-2` only if a cohort ever exceeds a single room's cap.
+> **Scope (15 December 2026).** Parts 5–8 covered single-player hands-on AWS missions, the Serverless Durable Stateful Grader, and autonomous mission generation. This post explains how we added **optional real-time 3D Co-op Multiplayer** to [**The Legend of AWS Warrior V2**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, **Spatial AOI + Compact Snapshots (Option B)**, and a **5-layer standalone classroom safety net**—supporting **up to 150 classmates in one shared room** (`150/150` live-verified on a single `1024 MiB` MicroVM at `3.29 MB/s` / `234.1 ms` p99 RTT crowded, `2.54 MB/s` split, `0` drops) for **`~$1.11/month`** (`1024 MiB`) or **`~$0.60/month`** (`512 MiB`) for a weekly 4-hour class (`~$0.08/month` idle), with automatic fill-first overflow into `cloudlands-2` on the 151st student.
 
 ![The Legend of AWS Warrior V2 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs](../images/aws_warrior_v2_blog_part9_cover.jpg)
 
@@ -164,17 +164,18 @@ To let an entire **100–150 student lecture cohort** share **one single `1024 M
 
 ### 6.3 Measured Before vs. After Live AWS (`AwsWarriorDev`) & Chrome Benchmarks
 
-| Benchmark & Metric | Before (`v16.0`, 50 Players) | Mid-Step (`v17.0`, 50 Players, Backpressure + 5 Hz) | **After (`v18.0` Option B, 100 Live AWS / 150 Local & Chrome)** |
-| --- | --- | --- | --- |
-| **Live AWS Cold Thundering Herd (`POST /Prod/mp/join`)** | `50/50` `200` in `4.47 s` (`1` VM) | `50/50` `200` in `3.04 s` (`1` VM) | **`100/100` `200` (`0` retries) in `3.28 s`** (`p50 = 374.6 ms`, `1` VM) |
-| **Live AWS Crowded Village — Snapshot Payload** | `14,383 B` | `14,383 B` | **`4,235 B`** (`-70.6%` at `2x` players) |
-| **Live AWS Crowded Village — Ping RTT (`p50` / `p95` / `p99`)** | `221` / `10,186` / `14,325 ms` | `221` / `232` / `439 ms` | **`211.9` / `228.0` / `231.9 ms`** (**`61.8x` faster p99**, `0` drops) |
-| **Live AWS Crowded Village — Snapshot Gap p99** | `2,248.3 ms` | `602.1 ms` | **`208.0 ms`** (`5.14 Hz` steady) |
-| **Live AWS Crowded Village — Egress vs. `4.0 MB/s` Cap** | `4.45 MB/s` *(throttled)* (`15.27 GB/hr`) | `3.57 MB/s` (`12.26 GB/hr`) | **`2.07 MB/s`** *(52% of cap)* (**`7.28 GB/hr`**) |
-| **Live AWS 4-Map Split — Ping RTT (`p50` / `p99`) & Egress** | `9,144` / `18,323 ms` (`13.25 GB/hr`) | `204` / `217 ms` (`9.95 GB/hr`) | **`223.2` / `233.5 ms`** (**`1.70 MB/s` = `5.99 GB/hr`**) |
-| **Level 1 Local Server (`150` bots + 151st -> `4429`)** | `79.4 MiB` RSS, `4.1%` CPU (`50` bots) | `78.8 MiB` RSS, `2.8%` CPU (`50` bots) | **`105.4 MiB` RSS, `10.0%` CPU** (`4.6%` split @ **`150` bots**) |
-| **Level 3 Real Chrome WebGL Calls / Geometries / Heap** | `7,617` calls / `791` geom / `169 MiB` (`50` players) | `3,185` calls / `740` geom / `142 MiB` (`50` players) | **`2,525` calls / `541` geom** *(flat `20` loaded models @ **`150` players**, `0` exceptions)* |
-| **Level 3 Real Chrome Frame Time p99 (SwiftShader)** | `983.3 ms` (`50` players) | `400.0 ms` (`50` players) | **`366.7 ms`** (`150` players — `2.68x` faster at `3x` players) |
+| Benchmark & Metric | Before (`v16.0`, 50 Players) | Mid-Step (`v17.0`, 50 Players) | **Option B (`v18.0`, 100 Live AWS)** | **Option B (`v18.0`, 150 Live AWS + Chrome)** |
+| --- | --- | --- | --- | --- |
+| **Live AWS Cold Thundering Herd (`POST /Prod/mp/join`)** | `50/50` `200` in `4.47 s` (`1` VM) | `50/50` `200` in `3.04 s` (`1` VM) | `100/100` `200` (`0` retries) in `3.28 s` (`1` VM) | **`150/150` `200` (`0` retries) in `3.34 s`** (`p50 = 350.3 ms`, `1` VM) |
+| **Live AWS Overflow Cap Check** | `51st` -> `4429` | `51st` -> `4429` | N/A *(cap raised to 150)* | **`151st` -> `4429 Room full`** *(triggers fill-first overflow)* |
+| **Live AWS Crowded Village — Snapshot Payload** | `14,383 B` | `14,383 B` | `4,235 B` | **`4,353 B`** (`-69.7%` at **`3x` players**) |
+| **Live AWS Crowded Village — Ping RTT (`p50` / `p95` / `p99`)** | `221` / `10,186` / `14,325 ms` | `221` / `232` / `439 ms` | `211.9` / `228.0` / `231.9 ms` | **`208.7` / `227.1` / `234.1 ms`** (**`61.2x` faster p99**, `0` drops) |
+| **Live AWS Crowded Village — Snapshot Gap p99** | `2,248.3 ms` | `602.1 ms` | `208.0 ms` (`5.14 Hz`) | **`209.7 ms`** (`5.28 Hz` steady) |
+| **Live AWS Crowded Village — Egress vs. `4.0 MB/s` Cap** | `4.45 MB/s` *(throttled)* (`15.27 GB/hr`) | `3.57 MB/s` (`12.26 GB/hr`) | `2.07 MB/s` (`7.28 GB/hr`) | **`3.29 MB/s`** *(82% of cap, `0` throttle!)* (**`11.56 GB/hr`**) |
+| **Live AWS 4-Map Split — Ping RTT (`p50` / `p99`) & Egress** | `9,144` / `18,323 ms` (`13.25 GB/hr`) | `204` / `217 ms` (`9.95 GB/hr`) | `223.2` / `233.5 ms` (`5.99 GB/hr`) | **`224.3` / `237.7 ms`** (**`2.54 MB/s` = `8.92 GB/hr`**, `63%` of cap) |
+| **Level 1 Local Server (`150` bots)** | `79.4 MiB` RSS, `4.1%` CPU (`50` bots) | `78.8 MiB` RSS, `2.8%` CPU (`50` bots) | — | **`105.4 MiB` RSS, `10.0%` CPU** (`4.6%` split) |
+| **Level 3 Real Chrome WebGL Calls / Geometries** | `7,617` calls / `791` geom (`50` players) | `3,185` calls / `740` geom (`50` players) | `3,175` calls / `541` geom (`100` players) | **`2,525` calls / `541` geom** *(flat `20` loaded models, `0` exceptions)* |
+| **Level 3 Real Chrome Frame Time p99 (SwiftShader)** | `983.3 ms` (`50` players) | `400.0 ms` (`50` players) | `383.3 ms` (`100` players) | **`366.7 ms`** (`150` players — `2.68x` faster at `3x` players) |
 
 ---
 
@@ -213,7 +214,7 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 | **Frontend V2 & Portal** | `cd web-game && node --test tests/*.test.mjs` | **369 passed** (3D hero/weapon/shield/Cloud Arts remote sync, Settings modal, camera viewports, front-of-sign `G`, `400`/`429` inline errors, zero-`innerHTML` audit, `4429` automatic overflow retry, Option B compact AOI hydration + shadow/culling checks) |
 | **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | `tsc --noEmit` clean, **14 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`, `TeacherAdminApi`) |
 | **2-Browser Headless Chrome E2E** | `node web-game/tests/multiplayer-browser-integration.mjs` | **11 / 11 scenarios passed** (non-overlapping spawns, live 3D weapons/shields/Cloud Arts, `CO-OP KILL!`, map isolation, `?solo=1`, Safe Solo breaker, session takeover, inline XSS/blocklist rejection) |
-| **3-Level Load Test Suite (Local 150 / Live AWS 100 / Chrome 150)** | `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150` + `load_test_multiplayer.py --stack AwsWarriorDev --bots 100` + `load-test.mjs --mode=hybrid` | **Passed** (`100/100` live AWS `AwsWarriorDev` `v18.0` single-room `2.07 MB/s`, `231.9 ms` p99 RTT, `0` drops/errors; `150/150` local `10%` CPU / `105 MiB` RSS; `150` players in Chrome `2,525` draw calls / `541` flat geometries) |
+| **3-Level Load Test Suite (Local 150 / Live AWS 150 / Chrome 150)** | `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150` + `load_test_multiplayer.py --stack AwsWarriorDev --bots 150` + `load-test.mjs --mode=hybrid` | **Passed** (`150/150` live AWS `AwsWarriorDev` `v18.0` single-room `3.29 MB/s` crowded / `2.54 MB/s` split, `234.1 ms` p99 RTT, `151st` -> `4429`, `0` drops/errors; `150/150` local `10%` CPU / `105 MiB` RSS; `150` players in Chrome `2,525` draw calls / `541` flat geometries) |
 
 ---
 

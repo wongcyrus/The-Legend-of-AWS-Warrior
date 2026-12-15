@@ -149,7 +149,7 @@ Per AWS Lambda MicroVMs documentation, `HTTP_INGRESS` enforces **`2 MB/s` sustai
 | `mpMinMemoryMiB` (Baseline) | Peak Memory / vCPU (`4x`) | `HTTP_INGRESS` Sustained Cap | Burst | Max Concurrent Connections | Option B Capacity (`v18.0` Compact + Spatial AOI) |
 |---|---|---|---|---|---|
 | **`512 MiB`** (`0.25 vCPU`) | `2 GB` / `1 vCPU` | **`2 MB/s`** | `10 MB` | **`150`** | Up to **~90** crowded / **~110** split |
-| **`1024 MiB`** (`0.5 vCPU`, default) | `4 GB` / `2 vCPU` | **`4 MB/s`** | `20 MB` | **`200`** | **`100`–`150`** crowded in **1 room** (`2.07 MB/s` live-verified @ `100`!) |
+| **`1024 MiB`** (`0.5 vCPU`, default) | `4 GB` / `2 vCPU` | **`4 MB/s`** | `20 MB` | **`200`** | **`150`** crowded in **1 room** (`3.29 MB/s` live-verified @ `150`!) |
 | **`2048 MiB`** (`1 vCPU`) | `8 GB` / `4 vCPU` | **`8 MB/s`** | `40 MB` | **`300`** | Up to **`250+`** (raise `MP_MAX_PLAYERS_PER_ROOM`) |
 | **`4096 MiB`** (`2 vCPU`) | `16 GB` / `8 vCPU` | **`16 MB/s`** | `80 MB` | **`500`** | Up to **`450+`** |
 | **`8192 MiB`** (`4 vCPU`) | `32 GB` / `16 vCPU` | **`32 MB/s`** | `160 MB` | **`600`** *(hard ceiling)* | Up to **`550+`** |
@@ -165,7 +165,8 @@ Measured directly against live `AwsWarriorDev` (`v18.0`, `1024 MiB`) and isolate
 | **5 students on same map** (`10 Hz`, full) | `5,196 B` | `0.26 MB/s` | **`0.94 GB / hr`** | `~210 ms` / `~225 ms` |
 | **100 students evenly split across 4 maps** (`5 Hz`, AOI `25`) | `3,344 B` | **`1.70 MB/s`** *(43% of `4 MB/s` cap)* | **`5.99 GB / hr`** | **`223.2 ms` / `233.5 ms`** |
 | **100 students ALL crowded on Village** (`5 Hz`, AOI `25`) | `4,235 B` | **`2.07 MB/s`** *(52% of `4 MB/s` cap)* | **`7.28 GB / hr`** | **`211.9 ms` / `231.9 ms`** |
-| **150 students evenly split across 4 maps** (`5 Hz`, AOI `25`, Level 1) | `3,515 B` | **`2.74 MB/s`** *(68% of `4 MB/s` cap)* | **`9.62 GB / hr`** | Local `1.7 ms` / `6.8 ms` |
+| **150 students evenly split across 4 maps** (`5 Hz`, AOI `25`, **Live AWS**) | `3,559 B` | **`2.54 MB/s`** *(63% of `4 MB/s` cap)* | **`8.92 GB / hr`** | **`224.3 ms` / `237.7 ms`** |
+| **150 students ALL crowded on Village** (`5 Hz`, AOI `25`, **Live AWS**) | `4,353 B` | **`3.29 MB/s`** *(82% of `4 MB/s` cap)* | **`11.56 GB / hr`** | **`208.7 ms` / `234.1 ms`** |
 
 > **Key FinOps & Capacity Insight:** Compared to naive $O(N^2)$ `10 Hz` broadcasts (`25.06 GB/hr` at 50 crowded players, throttling at AWS's `4.0 MB/s` cap with `14,325 ms` p99 RTT), Option B cuts bandwidth per player by **~85% at scale**—running **100 crowded students on Village for just `7.28 GB/hr` (`2.07 MB/s`, `231.9 ms` p99 RTT)**, fitting **13+ hours/month of 100-player classes inside AWS's `100 GB/mo` free tier (`$0` egress)**!
 
@@ -246,6 +247,6 @@ npx cdk deploy -c voice=true -c multiplayer=true \
 - **2-Browser Headless Chrome E2E:** `node web-game/tests/multiplayer-browser-integration.mjs` (**11 / 11 scenarios passed**)
 - **3-Level Load-Test Suite:**
   - **Level 1 (Local Isolated Server, 150 Bots + 151st -> `4429`):** `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150 --duration=15 --hz=10`
-  - **Level 2 (Live AWS `AwsWarriorDev` 100-Bot Thundering Herd + Direct TLS `wss://`):** `uv run --with boto3 python3 src/StatefulGrader/scripts/load_test_multiplayer.py --stack AwsWarriorDev --bots 100 --duration 20 --hz 10`
+  - **Level 2 (Live AWS `AwsWarriorDev` 150-Bot Thundering Herd + Direct TLS `wss://` + 151st -> `4429`):** `uv run --with boto3 python3 src/StatefulGrader/scripts/load_test_multiplayer.py --stack AwsWarriorDev --bots 150 --duration 20 --hz 10`
   - **Level 3 (Hybrid Real Chrome Three.js FPS / Draw Calls, 0 to 150 Players):** `node src/MultiplayerServer/load-test.mjs --mode=hybrid --duration=15`
 - **Live AWS E2E:** `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v`
