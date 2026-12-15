@@ -1,0 +1,162 @@
+## The Legend of AWS Warrior V2 (Part 9 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs): Direct TLS WebSockets, 5-Layer Classroom Safety, Bedrock Guardrail Name Moderation & Monthly FinOps Economics
+
+**By Cyrus Wong**
+*AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
+
+> **Scope (15 December 2026).** Parts 5–8 covered single-player hands-on AWS missions, the Serverless Durable Stateful Grader, and autonomous mission generation. This post explains how we added **optional real-time 3D Co-op Multiplayer** to [**The Legend of AWS Warrior V2**](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, and a **5-layer standalone classroom safety net**—supporting up to 50 classmates in one shared 10 Hz world for **`~$1.11/month`** (`1024 MiB`) or **`~$0.60/month`** (`512 MiB`) for a weekly 4-hour class (`~$0.08/month` idle), without ever putting a single API Gateway WebSocket hop in the gameplay loop or risking student exam assignments.
+
+![The Legend of AWS Warrior V2 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs](../images/aws_warrior_v2_blog_part9_cover.jpg)
+
+---
+
+## 1. The Architectural Dilemma: Why 10 Hz 3D Co-op Breaks API Gateway WebSockets (and Why AWS Lambda MicroVMs Wins)
+
+Adding multiplayer to an educational cloud lab game sounds simple until you measure the traffic and failure modes of a real university lecture hall:
+
+1. **Continuous Stateful Simulation (`10 Hz`)**: Classic API Gateway WebSockets + stateless Lambda functions cannot keep 50 players, 68 monsters/bosses across four realms, 30-second damage-contributor windows, and 100 ms position interpolation in RAM—and pushing `10 Hz` state frames from 50 students through API Gateway WebSocket costs **`$1.00 / 1M` messages** plus DynamoDB RCU/WCU churn (**`$7.23+` for one 2-hour class**, **`~$35+/month`**).
+2. **ECS Fargate + ALB or Self-Managed EC2**: Keeping an Application Load Balancer plus an always-on container or EC2 instance running costs **`$12–$32/month` fixed floor** even during mid-semester breaks when zero students are logged in—and requires VPC subnets, health checks, and manual scale-to-zero scripts.
+3. **Rule #1 in Education**: **Co-op bugs must NEVER block an AWS assignment or lab test.** If an instructor cannot disable multiplayer class-wide in seconds—or if a single JavaScript error breaks solo combat and grading—students lose lab marks.
+
+**AWS Lambda MicroVMs (`us-east-1` ARM64)** solved all three constraints simultaneously:
+
+| Architecture | 2-Hour Heavy Class Cost (50 Players, 10 Hz) | Monthly Cost (Weekly Course: 16 hrs/mo, 30 Students) | Idle Month Cost (No Class) | Why It Fits or Fails 10 Hz Co-op |
+| --- | --- | --- | --- | --- |
+| **AWS Lambda MicroVMs (`1024 MiB` / `512 MiB`)** | **`$0.13`** / **`$0.06`** compute (`+$0` egress in free tier) | **`~$1.11 / mo`** / **`~$0.60 / mo`** | **`~$0.08 / mo`** (snapshot storage only) | Stateful Node.js 22 RAM room server + direct TLS `wss://` ingress + automatic suspend/terminate |
+| **API Gateway WebSocket + Lambda + DynamoDB** | **`$7.23+`** (`7.2M` WS msgs @ `$1/1M` + Lambda + DDB) | **`~$35+ / mo`** (`~34.6M` WS msgs + Lambda + DDB) | `$0` | **55x higher** compute/message cost + needs external tick driver |
+| **ECS Fargate (`0.5 vCPU, 1 GB`) + ALB (`24/7`)** | `$0.05` compute share | **`~$32 / mo`** fixed | **`~$32 / mo` fixed floor** | Continuous ALB (`$16.40/mo`) + Fargate idle billing |
+| **Self-Managed EC2 (`t4g.small` `24/7`) + ALB/TLS** | `$0.03` compute share | **`~$12–$28 / mo`** fixed | **`~$12–$28 / mo` fixed** | OS patching, cert renewal, and custom idle shutdown |
+
+Once the last student leaves (or pauses in an idle background tab), the MicroVM suspends automatically (`MP_MAX_IDLE_SECONDS=600` = `$0` compute while suspended) and terminates cleanly (`MP_SUSPENDED_SECONDS=1800`, hard max lifetime `MP_MAX_DURATION_SECONDS=14400` = 4 hours).
+
+---
+
+## 2. Zero-Blast-Radius Control Plane vs. Direct TLS Data Plane
+
+To keep grading credentials, marks, and real-time socket traffic strictly isolated, Co-op Multiplayer is cleanly split into a lightweight **Control Plane Lambda** (`src/StatefulGrader/multiplayer_handler/app.py`) and an **IAM-isolated MicroVM Data Plane** (`src/MultiplayerServer/`):
+
+![Co-op Multiplayer Control Plane vs Direct TLS MicroVM Data Plane Architecture](../images/aws_warrior_v2_part9_coop_microvms_architecture.jpg)
+
+### 2.1 Control Plane (`MultiplayerControlFunction` + `MultiplayerRoomTable`)
+- **Two `x-api-key`-Authenticated Endpoints (`POST /Prod/mp/join`, `GET /Prod/mp/status`)**: Called only once on connect/room-switch (or when opening `#mp-dialog`). Gameplay frames never touch API Gateway.
+- **Opaque Identity (`derive_player_id`)**: Hashes student email into a 12-character hex ID (`sha256(email:aws-warrior-mp)[:12]`) so neither the MicroVM container nor peers ever see raw student emails or API keys.
+- **Distributed Launch Lock (`creatingLockUntil`)**: Uses a DynamoDB conditional write (`attribute_not_exists(creatingLockUntil) OR creatingLockUntil < :nowSec`, 25s TTL) so 40 students clicking Join at the exact same second wake/launch **at most 1 MicroVM** instead of spawning duplicate rooms.
+- **Lifecycle Orchestration**: Reuses `RUNNING` VMs, auto-resumes `SUSPENDED` VMs (`resume_microvm`), verifies single-room lock or curated multi-room picker policies (`MP_ALLOWED_ROOMS`), enforces `MP_MAX_ACTIVE_MICROVMS`, mints 60-minute proxy auth tokens (`CreateMicrovmAuthToken` for port `8080`), and signs 1-hour HMAC-SHA256 `joinTicket` tokens containing `{ playerId, displayName, roomId, exp, sessionId? }` (`roomSecret` stays strictly between Control Lambda and the MicroVM).
+
+### 2.2 Direct TLS Data Plane (`AWS::Lambda::MicrovmImage`, ARM64 Node.js 22)
+- **Direct `wss://` via `HTTP_INGRESS`**: Browsers connect directly to `wss://<microvm-endpoint>/mp` with WebSocket subprotocols `["lambda-microvms", "lambda-microvms.authentication.<proxyToken>", "lambda-microvms.port.8080"]` and present the signed `joinTicket` inside `"hello"` (`verifyJoinTicket` in [`auth.mjs`](../../src/MultiplayerServer/auth.mjs)).
+- **Lifecycle Hooks (`PORT=8080`, `HOOKS_PORT=9000`)**: [`server.mjs`](../../src/MultiplayerServer/server.mjs) implements `/aws/lambda-microvms/runtime/v1/{ready,run,suspend,resume,terminate}`, receiving `{ roomId, roomSecret }` dynamically in `runHookPayload` at VM launch.
+- **Zero AWS Database/S3 Blast Radius (`MultiplayerMicrovmExecRole`)**: Even if the MicroVM runtime were compromised, its execution role can **only** write CloudWatch Logs under `/aws/lambda/microvms/<stack>-mp-room*`—it has zero IAM access to `AwsAccountTable`, `ApiKeyLookupTable`, `PassedTestTable`, `TaskStateTable`, `GameSourceBucket`, or student Learner Lab accounts.
+
+---
+
+## 3. Real-Time 3D Synchronization, Single Active Session & Classroom UX Polish
+
+Inside each MicroVM, [`CoopWorldSim`](../../src/MultiplayerServer/world-sim.mjs) runs an authoritative simulation across all four regions (`village`, `mountains`, `desert`, `dungeon`):
+
+1. **Authoritative Shared Monsters, Bosses & `CO-OP KILL!` Broadcasts**:
+   - Monsters only simulate for active players on that map and respect village safe-zone bounds. Multiple students fighting the same Cyclops or Crystal Warden within `CONTRIBUTOR_WINDOW_MS` (`30,000 ms`) are all recorded in `contributors` and receive synchronized `monster_killed` + **`CO-OP KILL!`** progression triggers on defeat (subject to per-student grading rules).
+2. **Full 3D Remote Heroes, Mounted Weapons, Shields & Cloud Arts (`web-game/v2/remote-players.js`)**:
+   - Remote classmates render their live chosen hero (`我的刀盾`, `柴犬`, `哈士奇`, `靈狐`, `機甲`, or `騎士`), dynamically mounted weapon (`Sword`, `Axe`, `Claymore`, etc.) and cosmetic finish, shield + raised guard pose (`state === "block"`), and full 3D Cloud Arts (`triggerMagic`) including `EKS Susanoo Mecha` (`3.8x`), `Global Deployment` (`6x`), and `Hyperscale Rumbling` (`7.5x`).
+   - While building remote gear swapping and shield sync, Chrome testing caught two subtle Three.js pitfalls we eliminated cleanly:
+     - Disposing cloned weapon/shield meshes (`disposeObjectSubtree`) initially disposed shared cached `BufferGeometry` objects (`node.geometry.dispose()`), breaking subsequent equips until we gated geometry disposal (`disposeGeometry: false`) while cloning/disposing materials per peer.
+     - Tracking separate `weaponPendingKey` and `shieldPendingKey` load guards ensured rapid weapon swaps no longer canceled in-flight shield FBX loads (`equipState` also pushes immediately via `syncMultiplayerEquipState(true)`).
+3. **Non-Overlapping Player Spawns & Boot-Race Fix (`resolvePlayerSpawn` + `_pendingCoopSpawn`)**:
+   - Previously, every student spawned at identical map coordinates `[0, 20]`, stacking avatars on top of one another. `CoopWorldSim.resolvePlayerSpawn()` distributes arriving peers deterministically around walkable safe rings (`PLAYER_SPAWN_MIN_SPACING = 4.5`) hashed by `playerId`, mirrored locally by `findClearLocalSpawn()`.
+   - When real 2-browser headless Chrome testing caught a fast boot race where `welcome` (`spawnPosition`) could arrive milliseconds before the procedural/FBX hero mesh finished `_FinishCharacterLoad`, adding `_pendingCoopSpawn` reapplied the authoritative spawn coordinate the instant the hero mesh mounted.
+4. **Single Active Game Session per API Key (`POST /Prod/game-session` + `409` / `4409`)**:
+   - Only one active 3D game tab per API key is allowed across both Solo and Co-op modes. [`GameSessionGuard`](../../web-game/v2/game-session.js) acquires a lease (`GAME_SESSION#<email>`) in DynamoDB and sends `sessionId` on `/mp/join` `hello`; opening the game in a second tab transfers control to the newest window (`takeOver: true`), evicting the earlier tab with `session_replaced` / `4409` and presenting **Session Active Elsewhere** (`Take Over Here` / `Switch API Key`), while standalone `/marks.html` and `/tasks.html` tabs remain usable alongside the game.
+5. **Top-Bar Settings Modal, Camera Viewports (`E` / `Shift+E`) & Strict Front-of-Sign `G`**:
+   - Grouped Sound toggle, Volume slider, Voice language, Graphics Quality, and Camera View into a native `<dialog id="settings-dialog" closedby="any">` while keeping `Sound: On/Off` directly accessible in the top bar and clarifying the manual button as **`Combat Guide`**.
+   - Added 5 predefined camera viewports (`Default`, `Close`, `Wide`, `Overhead`, `Front`) cycled via **`E`** / **`Shift + E`** (or reset immediately back to `Default` after manual mouse orbit/zoom, plus canvas double-click), and tightened `nearbyAwsLandmark(range = 7.5)` so pressing **`G`** only activates AWS Service signs when standing directly in front of the sign.
+
+---
+
+## 4. Stopping Classroom XSS & Abusive Display Names at `$0` Repeat Cost (Option C)
+
+Students pick custom Co-op display names inside `#mp-dialog`. Accepting raw strings risks HTML/XSS injection, Unicode BiDi spoofing (`U+202E`), instructor impersonation (`Admin`, `Instructor`), profanity, or accidental PII pasting (emails, phone numbers, AWS access keys). Calling an LLM on every socket reconnect would also add latency and cost.
+
+Instead, we built **Option C**: a fast **per-key DynamoDB profile cache** in front of a **zero-cost configurable local guard** and **CDK-managed Amazon Bedrock Guardrails (`ApplyGuardrail`)**:
+
+![Option C Display-Name XSS and Abuse Moderation Flowchart](../images/aws_warrior_v2_part9_name_moderation_flow.jpg)
+
+1. **Fast Path (`$0`, `0` Bedrock Calls on Repeat Joins & Cross-Device Sync)**:
+   - Approved names are persisted under `MultiplayerRoomTable["__profile__#<playerId>"]` with **no `expiresAt` TTL** and **no raw email**.
+   - Whenever a student reconnects (`POST /mp/join`) with their previously approved name—or omits `displayName` on a new device—the backend returns the cached approved name in `<5ms` with **0 Bedrock calls**, and the frontend syncs it back into `#mp-display-name` and `localStorage`.
+2. **Layer 1 (`$0` Local Allowlist, 3-Layer Configurable Blocklist & Daily Quota)**:
+   - **Unicode NFC + Strict Allowlist**: Rejects control chars, BiDi overrides, zero-width chars, combining Zalgo marks (`Cc`/`Cf`/`Cs`/`Co`/`Cn`/`Mn`/`Me`/`Mc`), HTML metacharacters, URL/script keywords (`http`, `javascript`, `script`, etc.), and AWS key patterns (`AKIA...`/`ASIA...`), permitting only `2–20` characters of ASCII letters/digits, CJK Unified Ideographs, spaces, `-`, and `_`.
+   - **3-Layer Configurable Blocklist** (with leetspeak `0/1/3/4/5/7/8`, separator, and repeat folding):
+     1. Built-in reserved impersonation terms (`admin`, `instructor`, `teacher`, `professor`, `staff`, etc.) and English/Cantonese profanity roots (intelligently avoiding false positives on `"AWS Hero"`, `"Pumpkin"`, `"Classmate"`, `"柴犬戰士"`).
+     2. Deploy-time CDK parameter `-c mpNameBlocklist="term1,exact:mod2"` (`MP_NAME_BLOCKLIST`).
+     3. Live DynamoDB `__config__.blockedNameTerms`, editable in ~2 seconds via CLI without redeploying CDK (including `exact:` whole-word prefixes and immediate invalidation of matching cached names).
+   - **Daily Rate Limit**: Caps new/changed names per student at `5` per UTC day (`MP_NAME_MAX_CHANGES_PER_DAY`), returning HTTP `429` (`nameRateLimited: true`) without interrupting an active Co-op session.
+3. **Layer 2 (Amazon Bedrock Guardrails `ApplyGuardrail` — New/Changed Names Only)**:
+   - When `-c mpNameGuardrail=true` (enabled automatically with `-c multiplayer=true`), [`warrior-stack.ts`](../../cdk/lib/warrior-stack.ts) synthesizes an `AWS::Bedrock::Guardrail` + pinned immutable `AWS::Bedrock::GuardrailVersion` (NEVER `DRAFT`) filtering `HATE`, `INSULTS`, `SEXUAL`, `VIOLENCE`, `MISCONDUCT` (`HIGH`), managed `PROFANITY`, custom non-`exact:` `mpNameBlocklist` words, and PII (`EMAIL`, `PHONE`, `CREDIT_DEBIT_CARD_NUMBER`, `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`).
+   - `MultiplayerControlFunction` holds scoped `bedrock:ApplyGuardrail` IAM permission on that single guardrail ARN and calls `apply_guardrail(..., source="INPUT", outputScope="INTERVENTIONS")` **only** when a student submits a new/changed name that cleared Layer 1. Because standalone text guardrails cost `$0.07/1K` text units (content) + `$0.10/1K` units (PII) (`$0` for word filters) and repeat joins hit DynamoDB at `$0`, class-wide monthly moderation cost is **`< $0.01 / month`**.
+4. **Live Instructor CLI + Defense-in-Depth Rendering**:
+   - [`manage_multiplayer.py`](../../src/StatefulGrader/scripts/manage_multiplayer.py) adds `blocklist` (`--show`, `--add`, `--remove`, `--set`, `--add-file`, `--clear`, `--replace-defaults`/`--merge-defaults`, `--max-changes-per-day`) and `reset-name` (`--email`/`--player-id`, `--lock`/`--unlock`).
+   - [`auth.mjs`](../../src/MultiplayerServer/auth.mjs) and `world-sim.mjs` re-apply Unicode/allowlist normalization inside the MicroVM, while UI sinks use strictly `.textContent` and Canvas `fillText` (`0` `innerHTML`). On client validation or server `400`/`429` rejections, `#mp-dialog` keeps the error inline (persisting cleanly across 10 Hz snapshot UI refreshes) and leaves any active Co-op connection undisturbed.
+
+---
+
+## 5. 5-Layer Standalone Safety Net, Governance & Monthly FinOps Economics (`us-east-1`)
+
+Every deployment guarantees Co-op never blocks lab grading through **5 independent fallback layers**:
+
+| Layer | Control / Trigger | Recovery Time | What It Guarantees |
+| --- | --- | --- | --- |
+| **1. Default Solo / Exam Build** | `-c multiplayer=false` (default) or `-c mode=exam` | Stack deploy | Omits all MicroVM, Guardrail, and Room Table resources completely. |
+| **2. Zero-3D Portals** | `/tasks.html` or `/marks.html` | Immediate (`0s`) | Pure vanilla task runner and marks table with zero WebGL/Co-op code. |
+| **3. `?solo=1` & UI Escape Hatch** | `?solo=1` (`?mp=0`) or uncheck Co-op in `#mp-button` | Instant reload (`<1s`) | Hard-skips `MultiplayerClient` and sends zero `/Prod/mp/*` or `wss://` traffic. |
+| **4. 3-Error Client Circuit Breaker** | Automatic `MultiplayerFaultGuard` (60s window) | Automatic (`<100ms`) | Trips into **`Co-op: Safe Solo`** on 3 faults, clears remote NPC state, restores solo combat. |
+| **5. ~2s Global Instructor Kill-Switch** | `manage_multiplayer.py disable --stack AwsWarrior` | **~2 seconds** | Sets `__config__.enabled = false` + invokes `mp_sweep`; `/mp/status` reports `standalone: true` and `/mp/join` returns `403`, stopping client retry loops without redeploying. |
+
+### Measured Monthly Cost Profile (`us-east-1` ARM64, `10 Hz` Snapshot Tick)
+
+| Monthly Classroom Profile | Active VM Hrs / Mo | Compute (`1024 MiB`) | Compute (`512 MiB`) | Control Plane + Snapshots + Bedrock Guardrail | AWS Data Transfer Out (`100 GB/mo` Free Tier) | Total / Month (`1024 MiB`) | Total / Month (`512 MiB`) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Idle / Break Month** | `0 hrs` | `$0.00` | `$0.00` | `~$0.08` | `$0.00` (`0 GB`) | **`~$0.08 / mo`** | **`~$0.08 / mo`** |
+| **Weekly Class** (1 room x 4h/wk, ~30 split across maps) | `16 hrs` | `$1.01` | `$0.50` | `~$0.10` | `$0.00` (`~65 GB`) | **`~$1.11 / mo`** | **`~$0.60 / mo`** |
+| **Daily 8h Open Lab, 1 Room** (light traffic) | `160 hrs` | `$10.09` | `$5.04` | `~$0.20` | `$0.00` (`<100 GB`) | **`~$10.29 / mo`** | **`~$5.24 / mo`** |
+| **Daily 8h Open Lab, 1 Room** (heavy: 20 on 1 map nonstop) | `160 hrs` | `$10.09` | `$5.04` | `~$0.20` | `~$74.97` (`933 GB` total) | **`~$85.26 / mo`** | **`~$80.21 / mo`** |
+| **Worst-Case 24/7 Unguarded, 1 Room** | `720 hrs` | `$45.40` *(4x burst `$181.58`)* | `$22.70` *(4x burst `$90.79`)* | `~$1.00` | Crowd-dependent | **`~$46.40 / mo`** | **`~$23.70 / mo`** |
+
+> **Key FinOps Lesson from `10 Hz` Wire Measurements:** Broadcasts are map-scoped (`5,196 B/snapshot` at 5 players on Village = `0.94 GB/hr`; `13,922 B/snapshot` at 50 players crowded onto Village = `25.06 GB/hr`). Once traffic exceeds AWS's account-wide `100 GB/month` free tier, outbound transfer (`$0.09/GB`) dominates MicroVM compute (`$0.063/hr` @ `1024 MiB`, `$0.032/hr` @ `512 MiB`). Using `MP_ACTIVE_HOURS`, `mpShutdownCron`, hidden-tab pause, and `MP_AFK_TIMEOUT_MS` keeps real classroom courses around **`~$0.60–$1.11/month`**. Full derivation tables live in [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](../COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
+
+---
+
+## 6. Deployment Recipes, Admin CLI & End-to-End Verification
+
+```bash
+cd cdk
+npm run build -- --voice --multiplayer
+
+# Classroom single-room deploy with Bedrock Guardrail + custom term list
+npx cdk deploy -c voice=true -c multiplayer=true \
+  -c mpMinMemoryMiB=512 \
+  -c mpAllowedRooms=cloudlands \
+  -c mpMaxActiveMicrovms=1 \
+  -c mpNameBlocklist="customword1,exact:tutor2" \
+  -c mpNameMaxChangesPerDay=5 \
+  -c mpActiveHours=08:00-22:00+08:00 \
+  -c 'mpShutdownCron=cron(0 15 * * ? *)' \
+  --parameters SecretHash='<your-secret>'
+```
+
+Live runtime administration without redeploying (`~2s`):
+```bash
+python3 src/StatefulGrader/scripts/manage_multiplayer.py status --stack AwsWarrior
+python3 src/StatefulGrader/scripts/manage_multiplayer.py blocklist --stack AwsWarrior --add "spamterm,exact:staff2"
+python3 src/StatefulGrader/scripts/manage_multiplayer.py reset-name --stack AwsWarrior --email student@example.edu --lock
+python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarrior --notice "Co-op paused for quiz."
+```
+
+### Verified Test Coverage (15 December 2026)
+
+| Layer | Command | Verified Result |
+| --- | --- | --- |
+| **MicroVM Room Server** | `cd src/MultiplayerServer && npm test` | **8 passed** (tickets, spawn separation, shield sync, boss multi-contributor kill, `4408` AFK, `4409` eviction, display-name sanitization) |
+| **Python Control Plane & Grader** | `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py` | **82 passed, 1 skipped** (per-key caching, 3-layer configurable blocklist, `429` daily quota, `ApplyGuardrail` mock/fail-open/close, CLI `blocklist` & `reset-name`) |
+| **Frontend V2 & Portal** | `cd web-game && node --test tests/*.test.mjs` | **362 passed** (3D hero/weapon/shield/Cloud Arts remote sync, Settings modal, camera viewports, front-of-sign `G`, `400`/`429` inline errors, zero-`innerHTML` audit) |
+| **AWS CDK Infrastructure** | `cd cdk && npm run check && npm test` | `tsc --noEmit` clean, **13 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`) |
+| **2-Browser Headless Chrome E2E** | `node web-game/tests/multiplayer-browser-integration.mjs` | **11 / 11 scenarios passed** (non-overlapping spawns, live 3D weapons/shields/Cloud Arts, `CO-OP KILL!`, map isolation, `?solo=1`, Safe Solo breaker, session takeover, inline XSS/blocklist rejection) |
+| **Live `AwsWarriorDev` AWS E2E** | `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v` + live `ApplyGuardrail` smoke check | **Passed** (`CloudFront` `?v=20261215-mp-sync-8`, live `wss://` 2-player MicroVM suspend/resume, live Bedrock Guardrail `cc0z3wzmohtz` v`1` blocking insults while allowing clean CJK names, live `manage_multiplayer.py blocklist` `--add`/`--remove`) |

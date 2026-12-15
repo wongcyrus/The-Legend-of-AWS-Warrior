@@ -2,6 +2,24 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-15] — Real-Time Co-op Multiplayer (AWS Lambda MicroVMs), Display-Name Guardrails & HUD Polish
+
+### Added & Hardened
+- **Real-Time Co-op Multiplayer (`src/MultiplayerServer/`, `src/StatefulGrader/multiplayer_handler/`, `cdk/lib/warrior-stack.ts`, `ad9b99a7c`, `8981820cc`)**:
+  - Added optional `--multiplayer` / `-c multiplayer=true` deployment of an ARM64 Node.js 22 **AWS Lambda MicroVM** room server (`AWS::Lambda::MicrovmImage`) running a `10 Hz` authoritative `CoopWorldSim` (up to `50` players/room) over direct TLS `wss://` (`HTTP_INGRESS`, bypassing API Gateway during gameplay, `$0` compute when idle-suspended), paired with `MultiplayerControlFunction` (`/mp/join`, `/mp/status`) and `MultiplayerRoomTable`.
+  - Synchronized shared monster/boss **`CO-OP KILL!`** fights (`30s` contributor window), 3D remote heroes with mounted weapons/finishes, shields + raised guard poses (`state === "block"`, fixing shared `BufferGeometry` disposal and in-flight load cancellation in `web-game/v2/remote-players.js`), full 3D remote Cloud Arts (`Base`, `Susanoo Mecha`, `Global Deployment`, `Hyperscale Rumbling`), and non-overlapping player spawn rings (`resolvePlayerSpawn` + `_pendingCoopSpawn` boot-race fix).
+  - Enforced **single active game session per API key** (`POST /Prod/game-session`, `409`/`4409`, `GameSessionGuard`, **Session Active Elsewhere** + **Take Over Here**) across Solo and Co-op while keeping standalone `/marks.html` and `/tasks.html` openable alongside gameplay, and removed overlapping `#mp-emotes`.
+  - Preserved a **5-layer standalone solo safety net**: default solo/exam builds, zero-3D `/tasks.html` & `/marks.html`, `?solo=1` / `#mp-button` UI toggle, automatic 3-error `MultiplayerFaultGuard` Safe Solo circuit breaker, and `~2s` instructor CLI (`src/StatefulGrader/scripts/manage_multiplayer.py disable|enable|status|sweep`).
+- **Option C Display-Name XSS & Abuse Protection + Configurable Blocklist**:
+  - Persisted approved display names in `MultiplayerRoomTable["__profile__#<playerId>"]` (no `expiresAt` TTL, no raw email) so repeat joins and omitted names run in `<5ms` with `0` Bedrock calls (`$0`) and sync across devices.
+  - Enforced Unicode NFC normalization, control/BiDi/Zalgo/HTML stripping, strict `2–20` ASCII/CJK/spaces/`-`/`_` allowlist, AWS key-shape & URL rejection, daily quota (`MP_NAME_MAX_CHANGES_PER_DAY=5`, HTTP `429`), and a **3-layer configurable blocklist** (built-in defaults + `-c mpNameBlocklist` / `MP_NAME_BLOCKLIST` + live `__config__.blockedNameTerms` via `manage_multiplayer.py blocklist` and `reset-name --email|--player-id --lock|--unlock`).
+  - Synthesized CDK-managed `AWS::Bedrock::Guardrail` + pinned immutable `CfnGuardrailVersion` (`-c mpNameGuardrail=true|false`) invoked via standalone `ApplyGuardrail` (`outputScope="INTERVENTIONS"`) only on changed names, with inline `#mp-dialog` error UX that keeps live sockets open across `10 Hz` snapshot refreshes.
+- **V2 HUD, Settings Modal, Front-of-Sign `G` Proximity & Camera Viewports**:
+  - Updated top bar to label **`Combat Guide`** alongside its icon, kept **`Sound: On/Off`** outside, and grouped **Volume**, **Voice language**, **Graphics Quality**, and **Camera View** inside `<dialog id="settings-dialog" closedby="any">`.
+  - Tightened `nearbyAwsLandmark(range = 7.5)` so `G` opens Voice Practice only when standing directly in front of a plaque, added 5 predefined camera viewports (`Default`, `Close`, `Wide`, `Overhead`, `Front`) via **`E`** / **`Shift+E`** (and canvas double-click reset), and bumped assets to `?v=20261215-mp-sync-8` (`web-game/sw.js` `aws-warrior-assets-v20261215-16`).
+- **Documentation & Blog Part 9**:
+  - Added [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md) and [**Part 9 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs**](docs/blog/PART9_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md), expanding [`docs/blog/README.md`](docs/blog/README.md) to a 9-part series (`8` MultiplayerServer + `82` StatefulGrader Python + `362` web-game Node + `13` CDK + `11` headless Chrome E2E + live MicroVM & Bedrock Guardrail E2E verified passing).
+
 ## [2026-12-14] — 6 Playable Heroes ("我的刀盾" Default + CC0 Roster) & Hero-Aware Super Magic
 
 ### Added & Fixed

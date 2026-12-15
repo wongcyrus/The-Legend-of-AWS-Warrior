@@ -50,7 +50,7 @@ If any unknown Co-op bug, browser compatibility glitch, or MicroVM hiccup occurs
 | **1. Default Solo / Exam Builds** | `-c multiplayer=false` (default) or `-c mode=exam` | Entire stack | Omits `CfnMicrovmImage`, `MultiplayerControlFunction`, and `MultiplayerRoomTable` completely. Zero Co-op JS runs (`multiplayerEnabled = false`). | Stack deploy |
 | **2. Standalone Portal** | Visit `/tasks.html` or `/marks.html` | Per student | Pure HTML/vanilla JS task runner & marks viewer with zero 3D engine and zero WebSocket multiplayer code. Linked inside Co-op dialog (`Standalone Tasks Portal`). | Immediate (`0s`) |
 | **3. URL & UI Escape Hatch** | Append `?solo=1` (or `?mp=0` / `?coop=0`) or uncheck Co-op in `#mp-button` | Per student | `?solo=1` hard-skips `MultiplayerClient` and `RemotePlayerManager` at startup (zero `/Prod/mp/*` or `wss://` traffic, displays `Solo Mode`). Linked from `/tasks.html` (`Play V2 (Solo Mode)`). | Instant reload (`<1s`) |
-| **4. 3-Error Client Circuit Breaker** | Automatic via [`MultiplayerFaultGuard`](../../web-game/v2/multiplayer-client.js) | Per browser session | Isolates snapshot/NPC/damage/frame exceptions inside a 60s window. After **3 errors**, trips into **`Co-op: Safe Solo`**, disconnects Co-op, clears `_mpServerState`, and restores full local solo combat & grading immediately. | Automatic (`<100ms`) |
+| **4. 3-Error Client Circuit Breaker** | Automatic via [`MultiplayerFaultGuard`](../web-game/v2/multiplayer-client.js) | Per browser session | Isolates snapshot/NPC/damage/frame exceptions inside a 60s window. After **3 errors**, trips into **`Co-op: Safe Solo`**, disconnects Co-op, clears `_mpServerState`, and restores full local solo combat & grading immediately. | Automatic (`<100ms`) |
 | **5. Instructor Global Kill-Switch** | `python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack <StackName>` | All students in stack | Sets `MultiplayerRoomTable[__config__].enabled = false` and invokes `mp_sweep` to terminate active MicroVMs. `/mp/status` returns `enabled: false, standalone: true`; `/mp/join` returns HTTP `403` (`disabledByAdmin: true`), stopping all browser reconnect loops without a CDK redeploy. | **~2 seconds** |
 
 ### Emergency Classroom Runbook
@@ -75,7 +75,7 @@ If students report any issue with shared monsters or remote rendering during an 
 
 ## 3. Room Governance & Idle Cost Protections
 
-- **Single Shared Class Room (Default):** `MP_ALLOWED_ROOMS=cloudlands` and `MP_MAX_ACTIVE_MICROVMS=1` enforce **at most 1 MicroVM** (50 concurrent students in [`world-sim.mjs`](../../src/MultiplayerServer/world-sim.mjs)). Any arbitrary room code is coerced server-side to `cloudlands` (`roomCoerced: true`), and `#mp-dialog` displays a read-only room badge.
+- **Single Shared Class Room (Default):** `MP_ALLOWED_ROOMS=cloudlands` and `MP_MAX_ACTIVE_MICROVMS=1` enforce **at most 1 MicroVM** (50 concurrent students in [`world-sim.mjs`](../src/MultiplayerServer/world-sim.mjs)). Any arbitrary room code is coerced server-side to `cloudlands` (`roomCoerced: true`), and `#mp-dialog` displays a read-only room badge.
 - **Curated Room Picker Mode:** Setting `-c mpAllowedRooms=cloudlands,section-a,section-b` automatically switches `#mp-dialog` to a `<select>` dropdown (`#mp-room-select`) listing live states (`Live` / `Standby` / `Empty`) while still capping concurrent MicroVMs via `MP_MAX_ACTIVE_MICROVMS` (ignoring `TERMINATED` records).
 - **Idle-Tab & AFK Defeat Protection:**
   - `server.mjs` ignores periodic keepalive `ping` frames and identical stationary `state` frames when measuring player activity; after `MP_AFK_TIMEOUT_MS` (`900000` = 15 min default), idle sockets close with `4408` and suspend client auto-reconnect until keypress/click.
@@ -85,7 +85,7 @@ If students report any issue with shared monsters or remote rendering during an 
 
 ### 3.1 Display-Name XSS Protection, Per-Key Caching & Configurable Blocklist (Option C)
 
-Student Co-op display names are protected in three layers inside [`multiplayer_handler/app.py`](../../src/StatefulGrader/multiplayer_handler/app.py) and re-sanitized in the MicroVM (`auth.mjs` / `world-sim.mjs`) and UI (`.textContent` + Canvas `fillText`, zero `innerHTML`):
+Student Co-op display names are protected in three layers inside [`multiplayer_handler/app.py`](../src/StatefulGrader/multiplayer_handler/app.py) and re-sanitized in the MicroVM (`auth.mjs` / `world-sim.mjs`) and UI (`.textContent` + Canvas `fillText`, zero `innerHTML`):
 
 1. **Per-Key Persistent Profile Cache (`MultiplayerRoomTable["__profile__#<playerId>"]`, no TTL, no raw email):**
    - When a student reconnects with their existing approved display name or omits `displayName`, `POST /mp/join` returns the saved approved name immediately (`0` Bedrock calls, `$0`) and restores it automatically across browsers/devices.

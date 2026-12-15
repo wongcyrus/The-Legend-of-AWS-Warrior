@@ -1,6 +1,6 @@
 # Native Python 3.14 Platform APIs & Stateful Grader (`src/StatefulGrader`)
 
-`src/StatefulGrader` is the **sole native Python 3.14 backend** deployed by AWS CDK (`cdk/`), combining platform REST APIs (`platform_api/app.py`) with the Durable Stateful CloudFormation WebSocket Grader (`game_ws_handler/`, `game_command_handler/`, `grader_config_handler/`).
+`src/StatefulGrader` is the **sole native Python 3.14 backend** deployed by AWS CDK (`cdk/`), combining platform REST APIs (`platform_api/app.py`), the Durable Stateful CloudFormation WebSocket Grader (`game_ws_handler/`, `game_command_handler/`, `grader_config_handler/`), and the optional Co-op Multiplayer Lambda MicroVMs Control Plane (`multiplayer_handler/`).
 
 Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Account & Keys` at `/`) or standalone **`Tasks`** (`/tasks.html` / `/playground`), and review marks and S3 reports inside the in-game **`My Marks`** dialog (`AWS Labs` and `Voice Scores` tabs). Disabling `BACKEND#python` or individual `PYTHON_SOURCE#<game>` rows in `GraderConfigTable` enforces access server-side with zero rebuild or redeploy.
 
@@ -178,11 +178,13 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 **Module Line Coverage Snapshot (`3,028 / 3,542` executable lines = `85.5%`)**:
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
-### Layer 2 — Web Game, Portal & CDK Unit + Browser Tests ($0)
-Runs local Node unit tests (**`326/326`** checks across `account-portal`, `voice-marks`, `adventure`, `magic` including `Ctrl+Alt+M` Infinitive Magic Mode, `equipment`, `v2` including strict `G` proximity `12u`/`16u`, two-tier Challenge Mode vs. Detailed Guide unlock tabs & `#marks-dialog` `10 / 20` + `Guide (-50%)` badges, live `SETTING UP...`/`CLEANING UP...`/`GRADING...` elapsed-vs-expected wait timers, Task Modal/Quest Card wait summaries, `G`/click AWS sign voice trigger priority, and strict NPC busy lockout, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`, etc.), **11 CDK template/check tests** (`cd cdk && npm run check && npm test`, including `validateRulePackMetadata` `challenge.md` + `marks` synth fail-fast and CloudFront security headers), and real headless Chrome E2E:
+### Layer 2 — Web Game, Co-op MicroVM Server, Portal & CDK Tests ($0)
+Runs local Node unit tests (**`362/362`** checks across `account-portal`, `voice-marks`, `adventure`, `magic` including `Ctrl+Alt+M` Infinitive Magic Mode, `multiplayer` Co-op + Option C inline validation/socket preservation, `equipment`, `v2` including strict `G` proximity `12u`/`7.5u`, camera viewports, Settings modal, two-tier Challenge Mode vs. Detailed Guide unlock tabs & `#marks-dialog`, live `SETTING UP...`/`CLEANING UP...`/`GRADING...` timers, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`), **8 MicroVM room server tests** (`cd src/MultiplayerServer && npm test`), **13 CDK template/check tests** (`cd cdk && npm run check && npm test`, including `AWS::Lambda::MicrovmImage`, `AWS::Bedrock::Guardrail`, pinned `GuardrailVersion`, and `validateRulePackMetadata`), and real headless Chrome E2E (`11` Co-op scenarios in `multiplayer-browser-integration.mjs`):
 ```bash
 node --test web-game/tests/*.test.mjs
+cd src/MultiplayerServer && npm test
 cd cdk && npm run check && npm test
+node web-game/tests/multiplayer-browser-integration.mjs
 node web-game/tests/stateful-browser-integration.mjs
 ```
 
@@ -253,3 +255,23 @@ For rare infrastructure faults that are hard to trigger reliably on real AWS, `c
 | `report_upload_fail` | S3 upload failure in `TestRunner.run_phase` | Logs warning and returns clean `FAILED` payload with empty `report_url` instead of crashing |
 
 `test_live_ws_integration.py` defaults to `STATEFUL_GAME=sample` and loads `answer.cfn.yaml` from the deployed `GameSourceBucket/sources/<game>.zip` when no local rule repository is present.
+
+---
+
+## Optional Co-op Multiplayer Control Plane (`multiplayer_handler/`) & Admin CLI
+
+When CDK is deployed with `--multiplayer` / `-c multiplayer=true`, `multiplayer_handler/app.py` (512 MB Python 3.14 Lambda) fronts `POST /Prod/mp/join` and `GET /Prod/mp/status` alongside `AWS::Lambda::MicrovmImage` (`src/MultiplayerServer/`):
+
+- **MicroVM Governance & Single Active Session**: Hashes student email into an opaque `playerId`, enforces locked/curated room policies (`MP_ALLOWED_ROOMS`) and concurrent MicroVM limits (`MP_MAX_ACTIVE_MICROVMS`), checks `WebSocketThrottleTable` (`GAME_SESSION#<email>`) to enforce single active game sessions (`409 sessionReplaced` / `takeOver`), auto-resumes suspended VMs, and issues short-lived proxy tokens + HMAC-SHA256 `joinTicket`s.
+- **Option C Display-Name Moderation (`__profile__#<playerId>` + Bedrock Guardrail)**:
+  - Stores approved names under `MultiplayerRoomTable["__profile__#<playerId>"]` (no `expiresAt` TTL, no raw email) so repeat joins and omitted names run at `$0` with `0` Bedrock calls.
+  - Enforces Unicode NFC, BiDi/Zalgo/control/HTML stripping, `2–20` ASCII/CJK/spaces/`-`/`_` allowlist, AWS key/URL checks, daily quota (`MP_NAME_MAX_CHANGES_PER_DAY=5`), a 3-layer configurable blocklist (built-in defaults + `MP_NAME_BLOCKLIST` env + live `__config__.blockedNameTerms`), and optional standalone Amazon Bedrock `ApplyGuardrail` (`MP_NAME_GUARDRAIL_ID` + pinned numbered `MP_NAME_GUARDRAIL_VERSION`) for new/changed names.
+- **Live Admin CLI (`scripts/manage_multiplayer.py`, `~2s`, no CDK redeploy)**:
+  ```bash
+  python3 src/StatefulGrader/scripts/manage_multiplayer.py status --stack <StackName>
+  python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack <StackName> --notice "Paused for quiz."
+  python3 src/StatefulGrader/scripts/manage_multiplayer.py enable --stack <StackName> --clear-overrides
+  python3 src/StatefulGrader/scripts/manage_multiplayer.py blocklist --stack <StackName> --add "word1,exact:mod2"
+  python3 src/StatefulGrader/scripts/manage_multiplayer.py reset-name --stack <StackName> --email student@example.edu --lock
+  ```
+- **Live AWS E2E Test**: `MP_STACK_NAME=<StackName> pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v` (alongside **82 offline pytest tests** across `src/StatefulGrader/tests/`). See [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](../../docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
