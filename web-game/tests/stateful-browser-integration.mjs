@@ -265,6 +265,15 @@ const server = createServer(async (req, res) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    if (endpoint === "auth/me") {
+      return respondJson({
+        authenticated: true,
+        email: "student@example.org",
+        sub: "stateful-e2e-sub",
+        groups: ["students"],
+        isTeacher: false,
+      });
+    }
     if (endpoint === "grader-options") return respondJson(graderOptionsPayload());
     if (endpoint === "getpassedtest") return respondJson([{ test: "stateful:sample:001_sqs_queue_basic", mark: 25, time: "2026-12-09" }]);
     if (endpoint === "getthelastfailedtest") return respondJson([]);
@@ -407,10 +416,24 @@ async function run() {
     assert.ok(target?.webSocketDebuggerUrl, "Chrome DevTools target not ready");
     cdp = await Cdp.connect(target.webSocketDebuggerUrl);
 
-    // Seed API key + auto-confirm dialogs before loading pages
+    // Seed Cognito ID token + auto-confirm dialogs before loading pages
+    const mockStudentJwt = [
+      Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url"),
+      Buffer.from(JSON.stringify({
+        sub: "stateful-e2e-sub",
+        email: "student@example.org",
+        email_verified: true,
+        "cognito:groups": ["students"],
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })).toString("base64url"),
+      "mock-signature",
+    ].join(".");
     await cdp.call("Page.addScriptToEvaluateOnNewDocument", {
       source: `
-        localStorage.setItem('api_key', 'test-student-key');
+        sessionStorage.setItem('aws_warrior_cognito_tokens_v1', JSON.stringify({
+          idToken: ${JSON.stringify(mockStudentJwt)},
+          expiresAtMs: Date.now() + 3600000,
+        }));
         window.confirm = () => true;
       `,
     });
@@ -490,21 +513,21 @@ async function run() {
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${port}/game-v2.html` });
     await cdp.waitFor(`Boolean(globalThis.__game && globalThis.__game.api)`);
 
-    // Refresh picker -> backend group hidden (only Python), source group visible (2 packs)
+    // Refresh picker -> source group visible (2 packs), no legacy backend selector
     await cdp.eval(`globalThis.__game.refreshGraderModePicker()`);
     const v2Picker = await cdp.eval(`({
       pickerHidden: document.getElementById('grader-mode-picker').hidden,
-      backendHidden: document.getElementById('grader-backend-group').hidden,
+      backendEl: document.getElementById('grader-backend-group'),
       sourceHidden: document.getElementById('grader-source-group').hidden,
       sources: [...document.getElementById('grader-source').options].map(o => o.value),
     })`);
     assert.deepEqual(v2Picker, {
       pickerHidden: false,
-      backendHidden: true,
+      backendEl: null,
       sourceHidden: false,
       sources: ["sample", "game01"],
     });
-    console.log("✔ Browser E2E 3a: V2 Set Key dialog hides single backend and exposes Lab Pack selector");
+    console.log("✔ Browser E2E 3a: V2 Account dialog exposes Stateful Lab Pack selector cleanly");
 
     // Trigger talk -> RUNNING frame -> setup FAILED -> TASK SETUP FAILED dialog with Reset & Skip buttons!
     await cdp.eval(`globalThis.__game.talk()`);

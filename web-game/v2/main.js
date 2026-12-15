@@ -3136,7 +3136,7 @@ class Game {
       if (event.button !== 0 && event.button !== 2) return;
       if (document.querySelector("dialog[open]")) return;
       this.cameraDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      viewport.setPointerCapture?.(event.pointerId);
+      try { viewport.setPointerCapture?.(event.pointerId); } catch {}
     });
     viewport?.addEventListener("pointermove", event => {
       if (!this.cameraDrag || this.cameraDrag.id !== event.pointerId) return;

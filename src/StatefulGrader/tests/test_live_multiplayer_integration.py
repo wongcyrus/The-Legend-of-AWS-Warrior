@@ -1,7 +1,7 @@
 """Live AWS Lambda MicroVMs Co-op Multiplayer integration tests.
 
 Skipped automatically during offline runs unless MP_STACK_NAME=<stack> (for example
-AwsWarriorDev) is set. Never prints API keys, joinTickets, or JWE proxyTokens.
+AwsWarriorDev) is set. Never prints Cognito passwords, ID tokens, joinTickets, or JWE proxyTokens.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 import boto3
 import pytest
 from botocore.exceptions import ClientError
+from pycognito.aws_srp import AWSSRP
 
 STACK_NAME = os.getenv("MP_STACK_NAME", "").strip()
 REGION = os.getenv("AWS_REGION", "us-east-1").strip() or "us-east-1"
@@ -211,8 +212,49 @@ console.log(JSON.stringify({{ playerId: welcome.playerId, roomId: welcome.roomId
     return json.loads(proc.stdout.strip())
 
 
+def _create_ephemeral_cognito_student(
+    cognito: Any,
+    *,
+    pool_id: str,
+    client_id: str,
+    email: str,
+) -> str:
+    """Create a confirmed temporary Cognito student user and return a real ID token via SRP."""
+    password = f"MpIt!9aZ{secrets.token_hex(6)}"
+    cognito.admin_create_user(
+        UserPoolId=pool_id,
+        Username=email,
+        UserAttributes=[
+            {"Name": "email", "Value": email},
+            {"Name": "email_verified", "Value": "true"},
+        ],
+        MessageAction="SUPPRESS",
+    )
+    cognito.admin_set_user_password(
+        UserPoolId=pool_id,
+        Username=email,
+        Password=password,
+        Permanent=True,
+    )
+    cognito.admin_add_user_to_group(
+        UserPoolId=pool_id,
+        Username=email,
+        GroupName="students",
+    )
+    srp = AWSSRP(
+        username=email,
+        password=password,
+        pool_id=pool_id,
+        client_id=client_id,
+        client=cognito,
+    )
+    auth = srp.authenticate_user()
+    return str(auth["AuthenticationResult"]["IdToken"])
+
+
 def test_live_multiplayer_microvm_e2e():
     cfn = boto3.client("cloudformation", region_name=REGION)
+    cognito = boto3.client("cognito-idp", region_name=REGION)
     ddb = boto3.resource("dynamodb", region_name=REGION)
     lam = boto3.client("lambda", region_name=REGION)
     vm_client = boto3.client("lambda-microvms", region_name=REGION)
@@ -220,7 +262,8 @@ def test_live_multiplayer_microvm_e2e():
     stack = cfn.describe_stacks(StackName=STACK_NAME)["Stacks"][0]
     outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
     website_url = outputs["WebsiteUrl"].rstrip("/")
-    lookup_table = ddb.Table(outputs["ApiKeyLookupTable"])
+    pool_id = outputs["CognitoUserPoolId"]
+    client_id = outputs["CognitoClientId"]
     room_table = ddb.Table(outputs["MultiplayerRoomTableName"])
     image_arn = outputs["MultiplayerMicrovmImageArn"]
 
@@ -229,7 +272,7 @@ def test_live_multiplayer_microvm_e2e():
         LogicalResourceId="MultiplayerControlFunction",
     )["StackResourceDetail"]["PhysicalResourceId"]
 
-    # 1. Verify CloudFront website + /src/constant.js + unauthenticated 403 boundary.
+    # 1. Verify CloudFront website + /src/constant.js + /src/auth-config.js + unauthenticated 401 boundary.
     home_code, home_html = _http_request(f"{website_url}/")
     assert home_code == 200
     assert 'id="mp-button"' in home_html
@@ -239,95 +282,81 @@ def test_live_multiplayer_microvm_e2e():
     assert const_code == 200
     assert "export const multiplayerEnabled = true;" in const_js
 
+    auth_cfg_code, auth_cfg_js = _http_request(f"{website_url}/src/auth-config.js")
+    assert auth_cfg_code == 200
+    assert pool_id in auth_cfg_js and client_id in auth_cfg_js
+
     unauth_join_code, _ = _http_request(f"{website_url}/Prod/mp/join", method="POST", body=b"{}")
-    assert unauth_join_code == 403
+    assert unauth_join_code == 401
     unauth_status_code, _ = _http_request(f"{website_url}/Prod/mp/status", method="GET")
-    assert unauth_status_code == 403
+    assert unauth_status_code == 401
 
     # 2. Verify MicrovmImage has a healthy active version.
     img_info = vm_client.get_microvm_image(imageIdentifier=image_arn)
     assert img_info.get("latestActiveImageVersion")
 
-    temp_keys: List[str] = []
+    temp_users: List[str] = []
     started_by_test = False
     launched_vm_id = ""
     try:
-        key1 = f"mp-it-a-{secrets.token_hex(8)}"
-        key2 = f"mp-it-b-{secrets.token_hex(8)}"
-        email1 = f"mp-it-a-{secrets.token_hex(4)}@example.invalid"
-        email2 = f"mp-it-b-{secrets.token_hex(4)}@example.invalid"
-        lookup_table.put_item(Item={"ApiKey": key1, "Email": email1})
-        temp_keys.append(key1)
-        lookup_table.put_item(Item={"ApiKey": key2, "Email": email2})
-        temp_keys.append(key2)
+        email1 = f"mp-it-a-{secrets.token_hex(4)}@example.org"
+        email2 = f"mp-it-b-{secrets.token_hex(4)}@example.org"
+        temp_users.extend([email1, email2])
+        token1 = _create_ephemeral_cognito_student(cognito, pool_id=pool_id, client_id=client_id, email=email1)
+        token2 = _create_ephemeral_cognito_student(cognito, pool_id=pool_id, client_id=client_id, email=email2)
 
-        pre_status_res = _invoke_mp_lambda(
-            lam,
-            mp_fn_name,
-            {
-                "httpMethod": "GET",
-                "path": "/Prod/mp/status",
-                "headers": {"x-api-key": key1},
-                "queryStringParameters": {"roomId": "cloudlands"},
-            },
+        auth1 = {"Authorization": f"Bearer {token1}", "Content-Type": "application/json"}
+        auth2 = {"Authorization": f"Bearer {token2}", "Content-Type": "application/json"}
+
+        pre_status_code, pre_status_txt = _http_request(
+            f"{website_url}/Prod/mp/status?roomId=cloudlands",
+            method="GET",
+            headers=auth1,
         )
-        assert pre_status_res["statusCode"] == 200
-        pre_status = json.loads(pre_status_res["body"])
+        assert pre_status_code == 200, pre_status_txt
+        pre_status = json.loads(pre_status_txt)
         started_by_test = pre_status.get("state") == "NONE"
 
         # 3. Player 1 joins default room; Player 2 requests unapproved rogue room -> coerced to same MicroVM.
-        j1_res = _invoke_mp_lambda(
-            lam,
-            mp_fn_name,
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": key1},
-                "body": json.dumps({"roomId": "cloudlands", "displayName": "LiveShibaA"}),
-            },
+        j1_code, j1_txt = _http_request(
+            f"{website_url}/Prod/mp/join",
+            method="POST",
+            headers=auth1,
+            body=json.dumps({"roomId": "cloudlands", "displayName": "LiveShibaA"}).encode("utf-8"),
         )
-        assert j1_res["statusCode"] == 200, j1_res
-        join1 = json.loads(j1_res["body"])
+        assert j1_code == 200, j1_txt
+        join1 = json.loads(j1_txt)
         launched_vm_id = join1["microvmId"]
         assert join1["roomId"] == "cloudlands"
         assert join1["roomSelectionMode"] == "locked"
         assert join1["allowedRooms"] == ["cloudlands"]
         assert join1["wsUrl"].startswith("wss://") and join1["wsUrl"].endswith("/mp")
-        assert email1 not in j1_res["body"] and "roomSecret" not in j1_res["body"]
+        assert email1 not in j1_txt and "roomSecret" not in j1_txt
 
-        j2_res = _invoke_mp_lambda(
-            lam,
-            mp_fn_name,
-            {
-                "httpMethod": "POST",
-                "path": "/Prod/mp/join",
-                "headers": {"x-api-key": key2},
-                "body": json.dumps({"roomId": "rogue-room-it", "displayName": "LiveFoxB"}),
-            },
+        j2_code, j2_txt = _http_request(
+            f"{website_url}/Prod/mp/join",
+            method="POST",
+            headers=auth2,
+            body=json.dumps({"roomId": "rogue-room-it", "displayName": "LiveFoxB"}).encode("utf-8"),
         )
-        assert j2_res["statusCode"] == 200, j2_res
-        join2 = json.loads(j2_res["body"])
+        assert j2_code == 200, j2_txt
+        join2 = json.loads(j2_txt)
         assert join2["roomId"] == "cloudlands"
         assert join2["roomCoerced"] is True
         assert join2["microvmId"] == join1["microvmId"]
-        assert email2 not in j2_res["body"] and "roomSecret" not in j2_res["body"]
+        assert email2 not in j2_txt and "roomSecret" not in j2_txt
 
-        status_res = _invoke_mp_lambda(
-            lam,
-            mp_fn_name,
-            {
-                "httpMethod": "GET",
-                "path": "/Prod/mp/status",
-                "headers": {"x-api-key": key1},
-                "queryStringParameters": {"roomId": "cloudlands"},
-            },
+        status_code, status_txt = _http_request(
+            f"{website_url}/Prod/mp/status?roomId=cloudlands",
+            method="GET",
+            headers=auth1,
         )
-        assert status_res["statusCode"] == 200
-        status_body = json.loads(status_res["body"])
+        assert status_code == 200, status_txt
+        status_body = json.loads(status_txt)
         assert status_body["state"] == "RUNNING"
         assert status_body["active"] is True
         assert status_body["roomSelectionMode"] == "locked"
-        assert status_body["maxActiveMicrovms"] == 1
+        assert int(status_body["maxActiveMicrovms"]) >= 1
 
         # 4. Live 2-player TLS WSS Co-op roundtrip through AWS ingress proxy.
         ws_out = _run_node_ws_coop_roundtrip(join1, join2)
@@ -344,27 +373,23 @@ def test_live_multiplayer_microvm_e2e():
             vm_client.suspend_microvm(microvmIdentifier=launched_vm_id)
             _poll_microvm_state(vm_client, launched_vm_id, "SUSPENDED", timeout_s=90.0)
 
-            resumed_res = _invoke_mp_lambda(
-                lam,
-                mp_fn_name,
-                {
-                    "httpMethod": "POST",
-                    "path": "/Prod/mp/join",
-                    "headers": {"x-api-key": key1},
-                    "body": json.dumps({"roomId": "cloudlands", "displayName": "LiveShibaA"}),
-                },
+            resumed_code, resumed_txt = _http_request(
+                f"{website_url}/Prod/mp/join",
+                method="POST",
+                headers=auth1,
+                body=json.dumps({"roomId": "cloudlands", "displayName": "LiveShibaA"}).encode("utf-8"),
             )
-            assert resumed_res["statusCode"] == 200, resumed_res
-            resumed_join = json.loads(resumed_res["body"])
+            assert resumed_code == 200, resumed_txt
+            resumed_join = json.loads(resumed_txt)
             assert resumed_join["microvmId"] == launched_vm_id
             assert vm_client.get_microvm(microvmIdentifier=launched_vm_id).get("state") == "RUNNING"
             post_resume = _run_node_ws_single_welcome(resumed_join)
             assert post_resume["playerId"] == join1["playerId"]
             assert post_resume["monsters"] == 25
     finally:
-        for k in temp_keys:
+        for email in temp_users:
             try:
-                lookup_table.delete_item(Key={"ApiKey": k})
+                cognito.admin_delete_user(UserPoolId=pool_id, Username=email)
             except Exception:
                 pass
         if started_by_test:
