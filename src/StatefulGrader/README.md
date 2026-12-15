@@ -2,15 +2,14 @@
 
 `src/StatefulGrader` is the **sole native Python 3.14 backend** deployed by AWS CDK (`cdk/`), combining platform REST APIs (`platform_api/app.py`), the Durable Stateful CloudFormation WebSocket Grader (`game_ws_handler/`, `game_command_handler/`, `grader_config_handler/`), and the optional Co-op Multiplayer Lambda MicroVMs Control Plane (`multiplayer_handler/`).
 
-Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Account & Keys` at `/`) or standalone **`Tasks`** (`/tasks.html` / `/playground`), and review marks and S3 reports inside the in-game **`My Marks`** dialog (`AWS Labs` and `Voice Scores` tabs). Disabling `BACKEND#python` or individual `PYTHON_SOURCE#<game>` rows in `GraderConfigTable` enforces access server-side with zero rebuild or redeploy.
+Students sign in with their instructor-provisioned **Amazon Cognito** account (password or WebAuthn Passkey via Managed Login v2), choose enabled Python Lab Packs directly in **AWS Warrior V2** (**Account** at `/`) or standalone **`Tasks`** (`/tasks.html` / `/playground`), and review marks and S3 reports inside the in-game **`My Marks`** dialog (`AWS Labs` and `Voice Scores` tabs). Disabling `BACKEND#python` or individual `PYTHON_SOURCE#<game>` rows in `GraderConfigTable` enforces access server-side with zero rebuild or redeploy.
 
 ---
 
 ## Architecture
 
-- **Platform REST APIs (`platform_api/app.py`)**:
-  - `GET /Prod/keygen`: AES-256 encrypted deterministic student API key provisioning + `ApiKeyLookupTable` caching and API Gateway Usage Plan attachment (rate-limited, `SecretHash` auth).
-  - `GET /Prod/keytest`: Validates `x-api-key` (and optional `email`) against `ApiKeyLookupTable` / API Gateway.
+- **Platform REST APIs (`platform_api/app.py`, protected by Cognito User Pools Authorizer)**:
+  - `GET /Prod/auth/me` & `POST /Prod/game-session` (`AuthSessionFunction`): Returns verified Cognito identity/groups (`isTeacher`) and enforces single active game session per account (`409` / `4409`).
   - `POST /Prod/awsaccount`: Verifies temporary 4-hour AWS Academy Learner Lab STS credentials via `sts:GetCallerIdentity` from a JSON request body (rejecting credential query parameters on `GET` with `400`) and atomically binds `AwsAccountTable` via `TransactWriteItems` (plain Python dicts, preventing cross-student account sharing).
   - `GET /Prod/awsaccount?action=status`: Live-checks stored Account B STS validity (`valid` / `expired` / `missing`), returns saved UTC timestamp, age, and estimated remaining seconds out of the 4-hour (`14,400s`) Learner Lab session window for V2's top-bar countdown pill and `AWS KEY EXPIRED` alerts.
   - `GET /Prod/getpassedtest`, `GET /Prod/getthelastfailedtest`, `POST /Prod/resetmarks`: Returns passed/failed marks (including `mark`, `full_marks`, and `hint_used` from `PassedTestTable`) with on-demand freshly re-signed `TestResultBucket` S3 HTML report URLs (`_refresh_report_url()`, preventing expired Lambda STS token 403s) and resets student marks & `TaskStateTable` task rows while **preserving** permanent `HINT_USED#<game>#<task_id>` records and `reset_count` suffix counters (clearable by instructors via `scripts/clear_hint_used.py`).
@@ -52,7 +51,7 @@ Students choose enabled Python Lab Packs directly in **AWS Warrior V2** (`Accoun
 
 | Action | Description |
 |---|---|
-| `subscribe` | Authenticates `apiKey` via `ApiKeyLookupTable` and acknowledges connection |
+| `subscribe` | Verifies Cognito ID JWT (`token`) via RS256 JWKS (`auth/jwt_verify.py`) and acknowledges connection |
 | `status` | Returns current task progress (`NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`) without mutating AWS resources |
 | `accessible-list` | Lists non-completed tasks in `<game>` (including `skipped` tasks so students can revisit them) |
 | `talk` | Advances active task: Turn 1 durable async `setup` + `ready` (returning `challenge.md` only until unlocked), Turn 2 `check` (check-only complexity `marks`) + archetype cleanup |
@@ -107,20 +106,23 @@ CDK uses `ConditionExpression: attribute_not_exists(...)` so subsequent `cdk dep
 
 ### Server-Side Enforcement & Security
 - **Python Backend (`StatefulGameWebSocketHandlerFunction`, `StatefulGameCommandFunction`)**: Checks `BACKEND#python` and `PYTHON_SOURCE#<game>` (`enabled`, optional UTC `startsAt`/`endsAt` window, optional `allowedEmails` allowlist). Blocks `talk` / `accessible-list` when disabled or unauthorized, while allowing `reset` / `reset-all` for cleanup.
-- **Zero URI Leakage**: `GET /Prod/grader-options` (API-key authenticated) returns only enabled backends and accessible pack metadata (`id`, `label`, `description`, `order`)—never S3 bucket names or `s3://` URIs.
+- **Zero URI Leakage**: `GET /Prod/grader-options` (Cognito Bearer JWT authenticated) returns only enabled backends and accessible pack metadata (`id`, `label`, `description`, `order`)—never S3 bucket names or `s3://` URIs.
 
-### Admin REST API (`AdminGraderConfigEndpoint`)
+### Teacher Admin Grader Config API (`/Admin/grader-config`)
 
-Protected by header `x-admin-secret: <SecretHash>` (constant-time comparison, no student API key accepted):
+Protected by `AdminCognitoAuthorizer` + `teachers` Cognito group RBAC + `X-Requested-With: AWSWarriorAdmin` CSRF header (managed visually in `/admin.html` **Lab Packs** tab):
 
 ```bash
 # Inspect all backends and Python source packs
-curl -s -H "x-admin-secret: $SECRET_HASH" "$ADMIN_GRADER_CONFIG_ENDPOINT" | jq .
+curl -s -H "Authorization: Bearer $TEACHER_ID_TOKEN" "$WEBSITE_URL/Admin/grader-config" | jq .
 
-# Restrict a private pack to an exam window and specific student emails
-curl -s -X POST -H "x-admin-secret: $SECRET_HASH" -H "Content-Type: application/json" \
+# Restrict a private pack to an exam window and specific student logins
+curl -s -X POST \
+  -H "Authorization: Bearer $TEACHER_ID_TOKEN" \
+  -H "X-Requested-With: AWSWarriorAdmin" \
+  -H "Content-Type: application/json" \
   -d '{"kind":"PYTHON_SOURCE","id":"game01","enabled":true,"startsAt":"2026-12-10T01:00:00Z","endsAt":"2026-12-10T05:00:00Z","allowedEmails":["student@example.com"]}' \
-  "$ADMIN_GRADER_CONFIG_ENDPOINT"
+  "$WEBSITE_URL/Admin/grader-config"
 ```
 
 ---
@@ -167,7 +169,8 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 
 | Test Module | What It Verifies |
 |---|---|
-| `test_platform_api.py` | KeyGen AES encryption + rollback, KeyTest, AwsAccount STS verification + live `action=status` expiry/countdown checks, Marks + ResetMarks |
+| `test_cognito_auth_and_whitelist.py` | RS256 JWKS verification, key rotation refresh, expired/tampered/wrong-aud/access-token rejection, API Gateway authorizer claims & group extraction |
+| `test_platform_api.py` | `/auth/me`, `/game-session`, AwsAccount STS verification + live `action=status` expiry/countdown checks, Marks + ResetMarks |
 | `test_durable_replay_matrix.py` | True AWS Lambda Durable Execution checkpoint replay across multi-wait `SuspendExecution` pauses, `ROLLBACK_COMPLETE` self-healing, `0s` mid-setup `reset`/`skip` preemption, and raw CFN failure + Console URL surfacing |
 | `test_durable_async_cfn_and_recovery.py` | Non-blocking setup/cleanup, `DELETE_FAILED` never blocking marks/skip, `-r2` suffix rotation, Playground unlimited retries & skipped-task restart, stale guard override |
 | `test_fault_injection_and_chaos_pack.py` | Strict production disablement (`ENABLE_FAULT_INJECTION=false` strips `inject_fault`), staging faults (`expired_token`, `ws_disconnect`, `cfn_throttled` durable retry, `report_upload_fail` graceful fallback), and static/zip validation of `qa_chaos_pack` |
@@ -179,37 +182,33 @@ pytest src/StatefulGrader/tests --ignore=src/StatefulGrader/tests/test_live_ws_i
 - `phase_config.py` **97.6%**, `task_state.py` **96.6%**, `status.py` **94.4%**, `repositories.py` **93.8%**, `manage_grader_config.py` **93.6%**, `pytest_runner.py` **92.9%**, `cfn_monitor.py` **90.5%**, `upload_game_source.py` **90.2%**, `fault_injection.py` **89.6%**, `grader_config_handler/app.py` **89.6%**, `game_ws_handler/app.py` **86.7%**, `session.py` **86.3%**, `aws_credentials.py` **85.5%**, `durable_invoker.py` **85.2%**, `task_state_machine.py` **83.9%**, `task_manifest.py` **83.2%**, `s3.py` **80.6%**, `test_runner.py` **78.4%**, `game_command_handler/app.py` **77.5%**, `task_service.py` **76.5%**.
 
 ### Layer 2 — Web Game, Co-op MicroVM Server, Portal & CDK Tests ($0)
-Runs local Node unit tests (**`362/362`** checks across `account-portal`, `voice-marks`, `adventure`, `magic` including `Ctrl+Alt+M` Infinitive Magic Mode, `multiplayer` Co-op + Option C inline validation/socket preservation, `equipment`, `v2` including strict `G` proximity `12u`/`7.5u`, camera viewports, Settings modal, two-tier Challenge Mode vs. Detailed Guide unlock tabs & `#marks-dialog`, live `SETTING UP...`/`CLEANING UP...`/`GRADING...` timers, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`), **8 MicroVM room server tests** (`cd src/MultiplayerServer && npm test`), **13 CDK template/check tests** (`cd cdk && npm run check && npm test`, including `AWS::Lambda::MicrovmImage`, `AWS::Bedrock::Guardrail`, pinned `GuardrailVersion`, and `validateRulePackMetadata`), and real headless Chrome E2E (`11` Co-op scenarios in `multiplayer-browser-integration.mjs`):
+Runs local Node unit tests (**`371/371`** checks across `auth`, `account-portal`, `admin-page`, `voice-marks`, `adventure`, `magic`, `multiplayer`, `equipment`, `v2`, `npc-dialogue`, `aws-theme`, `branding`, `audio`, `assets`), **10 MicroVM room server tests** (`cd src/MultiplayerServer && npm test`), **16 CDK template/check tests** (`cd cdk && npm run check && npm test`), and real headless Chrome E2E (`multiplayer-browser-integration.mjs`, `stateful-browser-integration.mjs`, `voice-browser-integration.mjs`):
 ```bash
-node --test web-game/tests/*.test.mjs
+cd web-game && node --test tests/*.test.mjs
 cd src/MultiplayerServer && npm test
 cd cdk && npm run check && npm test
 node web-game/tests/multiplayer-browser-integration.mjs
 node web-game/tests/stateful-browser-integration.mjs
+node web-game/tests/voice-browser-integration.mjs
 ```
 
 ### Layer 3 — Live AWS & Live CloudFront Verification
-- **Account-A-only** (no 4-hour AWS Academy Account B token required — skips Account B E2E automatically when expired):
+Both live suites automatically provision ephemeral Cognito test users via `admin_create_user` (`MessageAction="SUPPRESS"`), authenticate via Cognito SRP (`pycognito`), verify live CloudFront/API Gateway Cognito authorizers & WebSocket RS256 JWKS, and delete all ephemeral Cognito users and test rows in `finally`:
+- **Account-A-only & Live MicroVM Multiplayer** (no 4-hour AWS Academy Account B token required — skips Account B E2E automatically when expired):
   ```bash
-  STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
-  STATEFUL_API_KEY="<student-api-key>" \
-  pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
+  MP_STACK_NAME=AwsWarriorDev \
+  STATEFUL_STACK_NAME=AwsWarriorDev \
+  uv run --with boto3 --with pytest --with requests --with websockets --with pycognito --with jinja2 \
+    pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py \
+           src/StatefulGrader/tests/test_live_ws_integration.py -s -v
   ```
-- **Full Account-A + Account-B + Durable `context.wait()` / `-r2` / `DELETE_FAILED` / `ROLLBACK_COMPLETE` + 3-Archetype Sample Pack Happy & Unhappy E2E + `-50%` Hint Penalty Persistence + Admin Toggles (6 live AWS WS integration tests)** (with fresh 4-hour AWS Academy credentials + `SecretHash` or `STATEFUL_API_KEY`):
+- **Full Account-A + Account-B Durable E2E** (with fresh 4-hour AWS Academy credentials in `AWS_TEST_CONFIG_PATH`):
   ```bash
-  STATEFUL_STACK_NAME=CloudProjectMarkerCdkStateful \
-  STATEFUL_SECRET_HASH="<SecretHash>" \
+  STATEFUL_STACK_NAME=AwsWarriorDev \
   AWS_TEST_CONFIG_PATH="/path/to/awsTestConfig.json" \
   STATEFUL_GAME=sample \
-  pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
-  ```
-  - `test_live_durable_wait_reset_r2_delete_failed_and_rollback_healing`: uploads a temporary 2-task pack with a real `AWS::S3::Bucket` in `setup.cfn.yaml` to verify live AWS Lambda Durable Execution `context.wait()` suspend/resume, immediate `-r2` rotation after `reset`, real non-empty-bucket `DELETE_FAILED` non-blocking completion/marks, and real `ROLLBACK_COMPLETE` self-healing (with full Account A & Account B cleanup in `finally`).
-  - `test_live_sample_pack_three_archetypes_happy_and_unhappy_paths`: exercises all 3 Sample Pack archetypes (`001_sqs_queue_basic` create, `002_sqs_fix_visibility_timeout` modify, `003_lambda_dynamodb_debug` debug) live through WebSocket against CloudFormation/boto3—verifying unhappy-path `TESTS_FAILED` + S3 `report_url` + retry before applying each fix for `COMPLETED` + marks + async cleanup (`1 passed in 439.23s`).
-- **Live CloudFront Headless Chrome Smoke Test** (real `/marks`, `/playground`, and `/game-v2.html` against CloudFront + live `wss://.../ws`):
-  ```bash
-  CLOUDFRONT_URL="https://<your-cloudfront-domain>" \
-  STATEFUL_API_KEY="<student-api-key>" \
-  node web-game/tests/live-cloudfront-browser-smoke.mjs
+  uv run --with boto3 --with pytest --with requests --with websockets --with pycognito --with jinja2 \
+    pytest src/StatefulGrader/tests/test_live_ws_integration.py -s -v
   ```
 
 ---

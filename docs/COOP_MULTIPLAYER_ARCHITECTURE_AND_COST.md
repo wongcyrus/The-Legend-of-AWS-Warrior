@@ -13,13 +13,13 @@ flowchart LR
     Browser["Browser (game-v2.html)<br/>?solo=1 | Safe Mode Toggle | 3-Error Circuit Breaker"]
 
     subgraph Standalone["Core AWS Assignment Path (Isolated)"]
-        APIGW["API Gateway /Prod/* + /ws<br/>(Grader, KeyGen, Marks, Save)"]
+        APIGW["API Gateway /Prod/* + /ws<br/>(Cognito Auth, Grader, Marks, Save)"]
         Grader["Python 3.14 Durable Grader + Platform APIs"]
         CoreDB["DynamoDB (AwsAccountTable, PassedTestTable, TaskStateTable)"]
     end
 
     subgraph ControlPlane["Co-op Control Plane (Optional)"]
-        JoinAPI["POST /Prod/mp/join · GET /Prod/mp/status<br/>(x-api-key required)"]
+        JoinAPI["POST /Prod/mp/join · GET /Prod/mp/status<br/>(Cognito Bearer JWT required)"]
         ControlFn["MultiplayerControlFunction (Python 3.14)<br/>__config__ Kill-Switch · Allowed Rooms · Active Hours · VM Cap"]
         RoomDB["DynamoDB MultiplayerRoomTable<br/>__config__ + roomId -> microvmId (opaque SHA-256 playerId)"]
     end
@@ -35,7 +35,7 @@ flowchart LR
 ```
 
 **Isolation Guarantees:**
-- **Zero IAM blast radius (`MultiplayerMicrovmExecRole`):** The MicroVM room container can only write to its own CloudWatch Logs group (`/aws/lambda/microvms/<stack>-mp-room`). It has **zero permissions** to read or write `AwsAccountTable`, `ApiKeyLookupTable`, `PassedTestTable`, `FailedTestTable`, `TaskStateTable`, `GameSourceBucket`, or `TestResultBucket`.
+- **Zero IAM blast radius (`MultiplayerMicrovmExecRole`):** The MicroVM room container can only write to its own CloudWatch Logs group (`/aws/lambda/microvms/<stack>-mp-room`). It has **zero permissions** to read or write `AwsAccountTable`, `PassedTestTable`, `FailedTestTable`, `TaskStateTable`, `GameSourceBucket`, `TestResultBucket`, or Cognito User Pools.
 - **Opaque identity & short-lived tokens:** `MultiplayerControlFunction` hashes student emails into an opaque 12-character `playerId` (`sha256(email:aws-warrior-mp)[:12]`) and issues scoped 60-minute `lambda-microvms` proxy tokens + HMAC-SHA256 room join tickets (`roomSecret` never leaves the control plane/MicroVM).
 - **Additive overlay:** Core questing, setup, checking, retry, S3 pytest HTML reports, and `/tasks.html` never wait on or read from the Co-op socket.
 
