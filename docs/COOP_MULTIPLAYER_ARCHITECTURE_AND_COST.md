@@ -1,0 +1,199 @@
+# Co-op Multiplayer Architecture, Fault Isolation & Deep Costing Analysis
+
+This document explains how **The Legend of AWS Warrior V2 Co-op Multiplayer** (powered by **AWS Lambda MicroVMs**) isolates failures so AWS assignments are never blocked, how instructors govern room count and running hours, and what every AWS billing line item costs under realistic and worst-case classroom loads.
+
+---
+
+## 1. Security & Fault-Isolation Architecture
+
+Co-op Multiplayer is physically decoupled from AWS assignment grading, credential storage, and marks:
+
+```mermaid
+flowchart LR
+    Browser["Browser (game-v2.html)<br/>?solo=1 | Safe Mode Toggle | 3-Error Circuit Breaker"]
+
+    subgraph Standalone["Core AWS Assignment Path (Isolated)"]
+        APIGW["API Gateway /Prod/* + /ws<br/>(Grader, KeyGen, Marks, Save)"]
+        Grader["Python 3.14 Durable Grader + Platform APIs"]
+        CoreDB["DynamoDB (AwsAccountTable, PassedTestTable, TaskStateTable)"]
+    end
+
+    subgraph ControlPlane["Co-op Control Plane (Optional)"]
+        JoinAPI["POST /Prod/mp/join · GET /Prod/mp/status<br/>(x-api-key required)"]
+        ControlFn["MultiplayerControlFunction (Python 3.14)<br/>__config__ Kill-Switch · Allowed Rooms · Active Hours · VM Cap"]
+        RoomDB["DynamoDB MultiplayerRoomTable<br/>__config__ + roomId -> microvmId (opaque SHA-256 playerId)"]
+    end
+
+    subgraph DataPlane["Co-op Game Engine (Lambda MicroVM · ARM64)"]
+        MicroVM["Node.js 22 MicroVM Room Server<br/>HTTP_INGRESS direct wss:// (<vm>.microvms.us-east-1.amazonaws.com/mp)<br/>10 Hz Snapshot Tick · AFK 4408 Disconnect · Zero AWS DB/S3 IAM"]
+    end
+
+    Browser -->|"Always available: Solo play, Setup, Check, Marks, Voice"| APIGW --> Grader --> CoreDB
+    Browser -.->|"1 req/session (bypasses /Prod/ during gameplay)"| JoinAPI --> ControlFn --> RoomDB
+    ControlFn -.->|"RunMicrovm / ResumeMicrovm / CreateMicrovmAuthToken / TerminateMicrovm"| MicroVM
+    Browser -.->|"Direct TLS wss:// (no API Gateway hop)"| MicroVM
+```
+
+**Isolation Guarantees:**
+- **Zero IAM blast radius (`MultiplayerMicrovmExecRole`):** The MicroVM room container can only write to its own CloudWatch Logs group (`/aws/lambda/microvms/<stack>-mp-room`). It has **zero permissions** to read or write `AwsAccountTable`, `ApiKeyLookupTable`, `PassedTestTable`, `FailedTestTable`, `TaskStateTable`, `GameSourceBucket`, or `TestResultBucket`.
+- **Opaque identity & short-lived tokens:** `MultiplayerControlFunction` hashes student emails into an opaque 12-character `playerId` (`sha256(email:aws-warrior-mp)[:12]`) and issues scoped 60-minute `lambda-microvms` proxy tokens + HMAC-SHA256 room join tickets (`roomSecret` never leaves the control plane/MicroVM).
+- **Additive overlay:** Core questing, setup, checking, retry, S3 pytest HTML reports, and `/tasks.html` never wait on or read from the Co-op socket.
+
+---
+
+## 2. 5-Layer Backward-Compatible Standalone Support
+
+If any unknown Co-op bug, browser compatibility glitch, or MicroVM hiccup occurs during a live class or exam, **5 independent fallback layers** keep every student unblocked:
+
+| Layer | Trigger / Control | Scope | How It Protects Assignments | Recovery Time |
+|---|---|---|---|---|
+| **1. Default Solo / Exam Builds** | `-c multiplayer=false` (default) or `-c mode=exam` | Entire stack | Omits `CfnMicrovmImage`, `MultiplayerControlFunction`, and `MultiplayerRoomTable` completely. Zero Co-op JS runs (`multiplayerEnabled = false`). | Stack deploy |
+| **2. Standalone Portal** | Visit `/tasks.html` or `/marks.html` | Per student | Pure HTML/vanilla JS task runner & marks viewer with zero 3D engine and zero WebSocket multiplayer code. Linked inside Co-op dialog (`Standalone Tasks Portal`). | Immediate (`0s`) |
+| **3. URL & UI Escape Hatch** | Append `?solo=1` (or `?mp=0` / `?coop=0`) or uncheck Co-op in `#mp-button` | Per student | `?solo=1` hard-skips `MultiplayerClient` and `RemotePlayerManager` at startup (zero `/Prod/mp/*` or `wss://` traffic, displays `Solo Mode`). Linked from `/tasks.html` (`Play V2 (Solo Mode)`). | Instant reload (`<1s`) |
+| **4. 3-Error Client Circuit Breaker** | Automatic via [`MultiplayerFaultGuard`](../../web-game/v2/multiplayer-client.js) | Per browser session | Isolates snapshot/NPC/damage/frame exceptions inside a 60s window. After **3 errors**, trips into **`Co-op: Safe Solo`**, disconnects Co-op, clears `_mpServerState`, and restores full local solo combat & grading immediately. | Automatic (`<100ms`) |
+| **5. Instructor Global Kill-Switch** | `python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack <StackName>` | All students in stack | Sets `MultiplayerRoomTable[__config__].enabled = false` and invokes `mp_sweep` to terminate active MicroVMs. `/mp/status` returns `enabled: false, standalone: true`; `/mp/join` returns HTTP `403` (`disabledByAdmin: true`), stopping all browser reconnect loops without a CDK redeploy. | **~2 seconds** |
+
+### Emergency Classroom Runbook
+If students report any issue with shared monsters or remote rendering during an assignment:
+1. Tell affected students immediately: *"Click **Co-op -> uncheck Enable Co-op** or open `https://<domain>/?solo=1` (or `/tasks.html`) and continue."*
+2. Run the global kill-switch across the entire class in 2 seconds:
+   ```bash
+   python3 src/StatefulGrader/scripts/manage_multiplayer.py disable \
+     --stack AwsWarrior \
+     --notice "Co-op paused for class; continue in solo mode."
+   ```
+3. Inspect state without leaking `roomSecret`:
+   ```bash
+   python3 src/StatefulGrader/scripts/manage_multiplayer.py status --stack AwsWarrior
+   ```
+4. Once resolved, re-enable live (no redeploy required):
+   ```bash
+   python3 src/StatefulGrader/scripts/manage_multiplayer.py enable --stack AwsWarrior --clear-overrides
+   ```
+
+---
+
+## 3. Room Governance & Idle Cost Protections
+
+- **Single Shared Class Room (Default):** `MP_ALLOWED_ROOMS=cloudlands` and `MP_MAX_ACTIVE_MICROVMS=1` enforce **at most 1 MicroVM** (50 concurrent students in [`world-sim.mjs`](../../src/MultiplayerServer/world-sim.mjs)). Any arbitrary room code is coerced server-side to `cloudlands` (`roomCoerced: true`), and `#mp-dialog` displays a read-only room badge.
+- **Curated Room Picker Mode:** Setting `-c mpAllowedRooms=cloudlands,section-a,section-b` automatically switches `#mp-dialog` to a `<select>` dropdown (`#mp-room-select`) listing live states (`Live` / `Standby` / `Empty`) while still capping concurrent MicroVMs via `MP_MAX_ACTIVE_MICROVMS` (ignoring `TERMINATED` records).
+- **Idle-Tab & AFK Defeat Protection:**
+  - `server.mjs` ignores periodic keepalive `ping` frames and identical stationary `state` frames when measuring player activity; after `MP_AFK_TIMEOUT_MS` (`900000` = 15 min default), idle sockets close with `4408` and suspend client auto-reconnect until keypress/click.
+  - `multiplayer-client.js` pauses inactive background tabs (`document.hidden`) after `HIDDEN_PAUSE_MS` (`120000` = 2 min) and automatically rejoins on tab focus.
+  - Once all players disconnect/pause, AWS suspends compute after `MP_MAX_IDLE_SECONDS` (`600`s = 10 min; `$0` compute while suspended) and terminates after `MP_SUSPENDED_SECONDS` (`1800`s = 30 min), with a hard session lifetime ceiling of `MP_MAX_DURATION_SECONDS` (`14400`s = 4 hours).
+- **Lab Hours & Nightly Sweep:** `-c mpActiveHours=08:00-22:00+08:00` blocks off-hours joins (`403` `closed: true`, stopping client retries), and `-c 'mpShutdownCron=cron(0 15 * * ? *)'` attaches an EventBridge Rule triggering `mp_sweep` (`forceTerminate: true`).
+
+---
+
+## 4. Deep Costing Analysis (`us-east-1`)
+
+All rates below reflect **US East (N. Virginia / `us-east-1`)** pricing with ARM64 Graviton MicroVMs (`2:1` memory-to-vCPU baseline ratio, auto-bursting up to `4x` when saturated).
+
+### 4.1 AWS Service Unit Rates
+
+| Service | Resource / Meter | `us-east-1` Rate | How Co-op Uses It |
+|---|---|---|---|
+| **Lambda MicroVMs** | ARM64 vCPU (active) | **`$0.0000276944 / vCPU-sec`** (`$0.0997 / vCPU-hr`) | 0.5 vCPU baseline (`1024 MiB`) or 0.25 vCPU (`512 MiB`) while `RUNNING`; **`$0` when `SUSPENDED` or `TERMINATED`**. |
+| **Lambda MicroVMs** | ARM64 Memory (active) | **`$0.0000036667 / GB-sec`** (`$0.0132 / GB-hr`) | 1 GB (`1024 MiB`, default) or 0.5 GB (`512 MiB`). |
+| **Lambda MicroVMs** | Snapshot Storage | **`$0.08 / GB-month`** | MicroVM rootfs image (1-week min retention) + suspended memory snapshots. |
+| **Lambda MicroVMs** | Snapshot Read / Write | **`$0.00155 / GB`** read · **`$0.0038 / GB`** write | Start/resume reads image snapshot; suspend writes state snapshot (tiny fractions of a cent per session). |
+| **API Gateway REST** | `/Prod/mp/join`, `/Prod/mp/status` | **`$3.50 / 1M` requests** | Join/reconnect + dialog open ONLY. **Gameplay sync does NOT traverse API Gateway.** |
+| **AWS Lambda** | `MultiplayerControlFunction` (512 MB) | `$0.20 / 1M` req + `$0.0000166667 / GB-s` | Invoked once per join/status/sweep (~50-200 ms warm). Negligible (`<$0.01 / month`). |
+| **DynamoDB** | `MultiplayerRoomTable` (On-Demand) | `$0.125 / 1M` RRU · `$0.625 / 1M` WRU | 1 Read per join/status; 1 Write per cold MicroVM launch (`<$0.001 / month`). |
+| **CloudWatch Logs** | Log ingestion + storage (14-day retention) | `$0.50 / GB` ingest · `$0.03 / GB-month` | Startup/join/termination lifecycle logs (`<1 MB / lab` = `<$0.01 / month`). |
+| **AWS Data Transfer Out** | MicroVM -> Internet egress | **`$0.00`** (first 100 GB/mo account-wide free tier) · **`$0.09 / GB`** above 100 GB/mo | `10 Hz` WebSocket snapshots from `server.mjs`. **Dominant variable cost only if many players crowd one map simultaneously.** |
+| **EventBridge Scheduler / Rule** | Optional `mpShutdownCron` | `$0.00` (1 rule/day = ~30 invocations/mo) | Nightly termination sweep. |
+
+### 4.2 Per-Hour Compute Rates per Active Room
+
+| Baseline Tier (`mpMinMemoryMiB`) | Baseline Spec (2:1) | Hourly Compute Rate | 4x Theoretical Burst Ceiling | 4-Hour Session Cap (`14400s`) |
+|---|---|---|---|---|
+| **Default (`1024 MiB`)** | `0.5 vCPU + 1.0 GB RAM` | **`$0.06305 / hr`** (`~$0.063/hr`) | `$0.2522 / hr` (`2 vCPU + 4 GB`) | **`$0.252`** (burst max `$1.01`) |
+| **Economy (`512 MiB`)** | `0.25 vCPU + 0.5 GB RAM` | **`$0.03153 / hr`** (`~$0.032/hr`) | `$0.1261 / hr` (`1 vCPU + 2 GB`) | **`$0.126`** (burst max `$0.50`) |
+
+> **Why single-room Node.js stays near baseline:** `CoopWorldSim` is a single-threaded event loop processing JSON coordinates for at most `50` players in one map (`~100-150 MB` RSS in Node 22 Alpine). It cannot saturate 2 vCPUs or exceed 1 GB RAM, so real compute billing tracks the baseline rate closely.
+
+### 4.3 Measured Wire Bandwidth & Data Transfer (`10 Hz` Tick)
+
+Measured directly against `CoopWorldSim.getMapSnapshot()` and `MultiplayerClient.sendState()` payloads:
+- **Client -> Server (`sendState`):** `176 B` per moving frame (suppressed automatically when stationary after sending state), max `1.76 KB/s` (~`6.34 MB/hr` per active player). **Inbound AWS data transfer is `$0.00`.**
+- **Server -> Client (`snapshot` every `100ms` = `10 Hz`):** Broadcasts **only players and monsters on that player's current map** (`village` = `25` monsters / `4,151 B`; `mountains` = `15` monsters / `2,508 B`; plus `~194 B` per player on the same map):
+
+| Map Crowd Scenario (on Village, 25 monsters) | Bytes / Snapshot / Player | Aggregate Outbound @ 10 Hz | Egress / Hour (All Players) | Egress Cost If Above 100 GB/mo (`$0.09/GB`) |
+|---|---|---|---|---|
+| **5 students on same map** (realistic split across 4 maps) | `5,196 B` | `259.8 KB/s` | **`0.94 GB / hr`** | `$0.084 / hr` (or **`$0`** inside 100 GB/mo free tier) |
+| **20 students on same map** | `8,103 B` | `1.62 MB/s` | **`5.83 GB / hr`** | `$0.525 / hr` (100 GB free tier covers `~17 hrs`) |
+| **50 students ALL crowded on Village simultaneously** | `13,922 B` | `6.96 MB/s` | **`25.06 GB / hr`** | **`$2.255 / hr`** once past 100 GB/mo free tier |
+| **50 students evenly split across 4 regions (~12–13/map)** | `~5,700–6,700 B` | `~3.0 MB/s` | **`~10.9 GB / hr`** | **`~$0.98 / hr`** once past 100 GB/mo free tier |
+
+> **Key FinOps Insight from Measurements:** At **50 concurrent students crowded onto one map (`25.06 GB/hr`)**, standard AWS Internet egress (`$2.26/hr` beyond the 100 GB/month free tier) is **35x larger than MicroVM compute (`$0.063/hr`)**! For normal classes (<=20 students/map, 2–4 hrs/week), total monthly egress stays comfortably inside the **100 GB/mo AWS Free Tier (`$0`)**.
+
+### 4.4 Full Classroom & Worst-Case Monthly Budget Table (`1024 MiB` vs. `512 MiB`)
+
+Includes compute + API Gateway + DynamoDB/Lambda + logs + snapshot lifecycle (with egress shown separately for transparency):
+
+| Usage Profile | Active Hours | Compute (`1024 MiB`) | Compute (`512 MiB`) | Control Plane + Snapshots + Logs | Data Transfer (`$0` inside 100 GB/mo free tier) | Total / Month (`1024` / `512 MiB`, within 100 GB) |
+|---|---|---|---|---|---|---|
+| **Single 2-hour live lab** (25 students, split maps) | `2 hrs` | `$0.13` | `$0.06` | `~$0.02` | `$0.00` (`~7 GB` total) | **`~$0.15`** / **`~$0.08`** |
+| **Full 14-week semester** (1 room × 4h/wk = 56 hrs, 30 students) | `16 hrs/mo` (`56 hrs/term`) | `$1.01/mo` (`$3.53/term`) | `$0.50/mo` (`$1.77/term`) | `~$0.10/mo` | `$0.00/mo` (`~65 GB/mo`) | **`~$1.11/mo`** / **`~$0.60/mo`** |
+| **Daily 8h Open Lab (`MP_ACTIVE_HOURS` + cron)**, 1 room | `160 hrs/mo` | `$10.09` | `$5.04` | `~$0.20` | Light use (`<100 GB`): `$0` · Heavy (`20/map` = `933 GB`): `~$75` above cap | **`$10.29`** (light) – **`$85`** (continuous heavy crowd) |
+| **Daily 8h Open Lab, 3 parallel rooms** (`section-a/b/c`) | `480 VM-hrs/mo` | `$30.26` | `$15.13` | `~$0.50` | Scales with total connected clients | **`$30.76`** + excess egress |
+| **Worst-case 24/7 unguarded (NO schedule/cron, active tabs)** | `720 hrs/mo` | `$45.40` *(up to `$181.58` theoretical 4x burst)* | `$22.70` *(up to `$90.79` 4x burst)* | `~$1.00` | Up to `18 TB` if 50 clients nonstop | Prevented by `MP_AFK_TIMEOUT_MS` + `mpShutdownCron` |
+
+### 4.5 Architecture Comparison: Why Lambda MicroVMs Wins
+
+Compare running the exact **50-student × 10 Hz stateful co-op loop for 2 hours** across AWS options (`us-east-1`):
+
+| Architecture | 2-Hour Heavy Class Cost (50 players, 10 Hz) | Idle Month Cost (No Class) | Operational Complexity |
+|---|---|---|---|
+| **Lambda MicroVMs (Implemented, `1024 MiB` / `512 MiB`)** | **`$0.13`** / **`$0.06`** compute (`+$0` egress in free tier) | **`~$0.08/mo`** (image storage only) | Control Lambda + single managed image; auto-suspend/terminate |
+| **API Gateway WebSocket + Lambda + DynamoDB** | **`$7.23+`** (`3.6M msgs/hr × 2h = 7.2M` WS msgs @ `$1/1M` + Lambda + DDB RCU/WCU) — **55x higher compute/msg cost** | `$0` | Needs external tick driver (`Step Functions`/`ECS`) — Lambdas cannot hold 10 Hz room memory |
+| **ECS Fargate (`0.5 vCPU, 1 GB`) + ALB (`24/7`)** | `$0.05` compute share | **`~$32/mo` fixed minimum** (`ALB $16.40/mo + Fargate $15.70/mo`) | Requires VPC, target group health checks, task scale-to-zero automation |
+| **Self-Managed EC2 (`t4g.small` `24/7` + ALB/TLS)** | `$0.03` compute share | **`~$12–$28/mo` fixed** | OS patching, cert renewal, systemd, manual idle stop/start |
+
+---
+
+## 5. CDK Configuration Recipes & Cost-Optimization Levers
+
+### Deployment Presets
+```bash
+cd cdk
+PYTHON_BIN=/path/to/venv/bin/python3 npm run build -- --voice --multiplayer
+
+# 1. Default Safe Classroom Mode (1 shared room 'cloudlands', max 1 VM, 1024 MiB = $0.063/hr)
+npx cdk deploy -c voice=true -c multiplayer=true --parameters SecretHash='<secret>'
+
+# 2. Economy + Scheduled Lab Hours + Nightly Shutdown Sweep (512 MiB = $0.032/hr, max cost ~$0.25/day)
+npx cdk deploy -c voice=true -c multiplayer=true \
+  -c mpMinMemoryMiB=512 \
+  -c mpAllowedRooms=cloudlands \
+  -c mpMaxActiveMicrovms=1 \
+  -c mpMaxIdleSeconds=300 \
+  -c mpSuspendedSeconds=900 \
+  -c mpMaxDurationSeconds=10800 \
+  -c mpAfkTimeoutSeconds=600 \
+  -c mpActiveHours=08:00-22:00+08:00 \
+  -c 'mpShutdownCron=cron(0 15 * * ? *)'
+
+# 3. Curated Multi-Section Dropdown Picker (students pick from 3 rooms, capped at 3 MicroVMs)
+npx cdk deploy -c voice=true -c multiplayer=true \
+  -c mpAllowedRooms=cloudlands,section-a,section-b \
+  -c mpMaxActiveMicrovms=3
+```
+
+### Egress Optimization Options (When Consistently Hosting 30–50 Students on One Map)
+1. **Adjust `TICK_INTERVAL_MS` (`server.mjs`):** Changing `100ms` (`10 Hz`) to `150ms` (`6.7 Hz`) or `200ms` (`5 Hz`) cuts egress by **33%–50%** with smooth client interpolation still active (`remote-players.js`).
+2. **Encourage regional spread or room splitting:** Splitting 50 students into 2 curated rooms (`section-a,section-b`) cuts per-player snapshot size roughly in half (`O((N/2)²)` total egress), saving ~50% of outbound transfer for just `$0.063/hr` (`$0.032/hr` @ `512 MiB`) of extra VM time.
+3. **Omit unchanged monster arrays / enable WebSocket `perMessageDeflate`:** Only broadcast `monsters` on change or compress repetitive JSON fields cleanly when optimizing further for large MOOCs.
+
+---
+
+## 6. Verification Suite
+
+- **Offline Unit Suites:**
+  - `cd src/MultiplayerServer && npm test` (join tickets, multi-contributor boss combat, AFK `4408` timeout)
+  - `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py` (room lock/picker, `429` capacity cap, active hours, `mp_sweep`, runtime `__config__` kill-switch & `manage_multiplayer.py` CLI)
+  - `cd web-game && node --test tests/*.test.mjs` (`?solo=1` override, 3-error `MultiplayerFaultGuard`, admin pause UI, hidden-tab pause, room picker)
+  - `cd cdk && npm run check && npm test` (`mpMinMemoryMiB`, governance env vars, EventBridge rule synthesis)
+- **Layer 1 Offline 2-Browser Headless Chrome E2E:** `node web-game/tests/multiplayer-browser-integration.mjs`
+- **Layer 2 Live AWS Lambda MicroVMs E2E:** `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v`

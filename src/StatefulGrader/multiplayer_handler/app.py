@@ -25,6 +25,7 @@ _DEFAULT_DYNAMODB_RESOURCE: Any = None
 _DEFAULT_MICROVM_CLIENT: Any = None
 
 DEFAULT_ROOM_ID = "cloudlands"
+RUNTIME_CONFIG_ROOM_ID = "__config__"
 DEFAULT_MICROVM_PORT = 8080
 TICKET_TTL_SECONDS = 3600
 PROXY_TOKEN_MINUTES = 60
@@ -197,8 +198,12 @@ def parse_allowed_rooms(raw: Optional[str] = None) -> Tuple[str, List[str]]:
     return (mode, rooms)
 
 
-def resolve_requested_room(raw_room: Any) -> Tuple[str, bool, str, List[str]]:
-    mode, allowed_rooms = parse_allowed_rooms()
+def resolve_requested_room(
+    raw_room: Any,
+    *,
+    allowed_rooms_override: Optional[str] = None,
+) -> Tuple[str, bool, str, List[str]]:
+    mode, allowed_rooms = parse_allowed_rooms(allowed_rooms_override)
     if mode == "open":
         return (sanitize_room_id(raw_room), False, mode, allowed_rooms)
     candidate = str(raw_room or "").strip().lower()
@@ -207,9 +212,51 @@ def resolve_requested_room(raw_room: Any) -> Tuple[str, bool, str, List[str]]:
     return (allowed_rooms[0], bool(candidate), mode, allowed_rooms)
 
 
-def _max_active_microvms(mode: str, allowed_rooms: List[str]) -> int:
+def _max_active_microvms(
+    mode: str,
+    allowed_rooms: List[str],
+    *,
+    max_override: Optional[int] = None,
+) -> int:
+    if max_override is not None and int(max_override) >= 1:
+        return int(max_override)
     default = len(allowed_rooms) if mode in ("locked", "picker") else 1
     return _int_env("MP_MAX_ACTIVE_MICROVMS", default, min_value=1)
+
+
+def _load_runtime_config(room_table: Any) -> Dict[str, Any]:
+    if room_table is None:
+        return {}
+    try:
+        item = room_table.get_item(Key={"roomId": RUNTIME_CONFIG_ROOM_ID}).get("Item") or {}
+        return dict(item) if isinstance(item, dict) else {}
+    except Exception as exc:
+        logger.warning("Failed reading runtime co-op config: %s", type(exc).__name__)
+        return {}
+
+
+def _runtime_settings(room_table: Any) -> Dict[str, Any]:
+    cfg = _load_runtime_config(room_table)
+    allowed_raw = cfg.get("allowedRooms")
+    allowed_override = (
+        str(allowed_raw).strip()
+        if allowed_raw is not None and str(allowed_raw).strip()
+        else None
+    )
+    raw_max = _to_int(cfg.get("maxActiveMicrovms"), 0)
+    max_override = raw_max if raw_max >= 1 else None
+    active_hours_spec = (
+        str(cfg["activeHours"])
+        if "activeHours" in cfg and cfg["activeHours"] is not None
+        else os.getenv("MP_ACTIVE_HOURS", "")
+    )
+    return {
+        "disabled": cfg.get("enabled") is False,
+        "notice": str(cfg.get("notice") or "").strip(),
+        "allowed_override": allowed_override,
+        "max_override": max_override,
+        "active_hours_spec": active_hours_spec,
+    }
 
 
 def is_within_active_hours(spec: Optional[str], now_sec: float) -> Tuple[bool, str]:
@@ -578,7 +625,15 @@ def handle_event(
 ) -> Dict[str, Any]:
     if event.get("source") == "aws.events" or event.get("action") == "mp_sweep":
         force = bool(event.get("forceTerminate"))
-        is_open, hours_label = is_within_active_hours(os.getenv("MP_ACTIVE_HOURS", ""), now_fn())
+        active_hours_spec = os.getenv("MP_ACTIVE_HOURS", "")
+        if not force:
+            try:
+                ddb_sweep = _get_dynamodb_resource(dynamodb)
+                table_sweep = ddb_sweep.Table(room_table_name or _room_table_name())
+                active_hours_spec = _runtime_settings(table_sweep)["active_hours_spec"]
+            except Exception:
+                pass
+        is_open, hours_label = is_within_active_hours(active_hours_spec, now_fn())
         if not force and is_open:
             return {
                 "swept": 0,
@@ -621,12 +676,35 @@ def handle_event(
     player_id = derive_player_id(email)
     ddb = _get_dynamodb_resource(dynamodb)
     room_table = ddb.Table(room_table_name or _room_table_name())
+    runtime = _runtime_settings(room_table)
     path = _path(event)
 
     if method == "GET" and path.endswith("/mp/status"):
-        room_id, _, mode, allowed_rooms = resolve_requested_room(_query(event, "roomId"))
-        max_vms = _max_active_microvms(mode, allowed_rooms)
-        is_open, hours_label = is_within_active_hours(os.getenv("MP_ACTIVE_HOURS", ""), now_fn())
+        room_id, _, mode, allowed_rooms = resolve_requested_room(
+            _query(event, "roomId"),
+            allowed_rooms_override=runtime["allowed_override"],
+        )
+        max_vms = _max_active_microvms(mode, allowed_rooms, max_override=runtime["max_override"])
+        is_open, hours_label = is_within_active_hours(runtime["active_hours_spec"], now_fn())
+        if runtime["disabled"]:
+            return _json_response(
+                200,
+                {
+                    "enabled": False,
+                    "standalone": True,
+                    "open": False,
+                    "notice": runtime["notice"] or "Co-op multiplayer is paused by instructor. Playing in standalone solo mode.",
+                    "activeHours": hours_label,
+                    "roomId": allowed_rooms[0],
+                    "defaultRoom": allowed_rooms[0],
+                    "allowedRooms": allowed_rooms,
+                    "roomSelectionMode": mode,
+                    "maxActiveMicrovms": max_vms,
+                    "state": "NONE",
+                    "active": False,
+                    "rooms": [],
+                },
+            )
         vm_client = _get_microvm_client(microvm_client)
         probe_rooms = [room_id] if mode == "open" else allowed_rooms
         rooms = []
@@ -640,7 +718,9 @@ def handle_event(
             200,
             {
                 "enabled": True,
+                "standalone": False,
                 "open": is_open,
+                "notice": runtime["notice"],
                 "activeHours": hours_label,
                 "roomId": room_id,
                 "defaultRoom": allowed_rooms[0],
@@ -654,6 +734,15 @@ def handle_event(
         )
 
     if method == "POST" and path.endswith("/mp/join"):
+        if runtime["disabled"]:
+            return _json_response(
+                403,
+                {
+                    "error": runtime["notice"] or "Co-op multiplayer is paused by instructor. Playing in standalone solo mode.",
+                    "disabledByAdmin": True,
+                    "standalone": True,
+                },
+            )
         try:
             body = json.loads(event.get("body") or "{}")
             if not isinstance(body, dict):
@@ -661,7 +750,7 @@ def handle_event(
         except json.JSONDecodeError:
             body = {}
 
-        is_open, hours_label = is_within_active_hours(os.getenv("MP_ACTIVE_HOURS", ""), now_fn())
+        is_open, hours_label = is_within_active_hours(runtime["active_hours_spec"], now_fn())
         if not is_open:
             return _json_response(
                 403,
@@ -672,8 +761,11 @@ def handle_event(
                 },
             )
 
-        room_id, room_coerced, mode, allowed_rooms = resolve_requested_room(body.get("roomId"))
-        max_vms = _max_active_microvms(mode, allowed_rooms)
+        room_id, room_coerced, mode, allowed_rooms = resolve_requested_room(
+            body.get("roomId"),
+            allowed_rooms_override=runtime["allowed_override"],
+        )
+        max_vms = _max_active_microvms(mode, allowed_rooms, max_override=runtime["max_override"])
         display_name = sanitize_display_name(body.get("displayName"), player_id)
         vm_client = _get_microvm_client(microvm_client)
 

@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-gov-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261215-mp-gov-2">
   <script type="importmap">
     {
       "imports": {
@@ -236,6 +236,7 @@
         <span class="eyebrow">ONLINE ON THIS MAP</span>
         <ul id="mp-roster" class="mp-roster-list"></ul>
       </div>
+      <p class="mp-standalone-note">Having Co-op trouble? Toggle off above for solo play, open with <code>?solo=1</code>, or switch to the lightweight <a href="./tasks.html">Standalone Tasks Portal</a> anytime.</p>
       <div class="dialog-actions">
         <button type="button" id="mp-close">Close</button>
         <button type="submit" id="mp-save">Save &amp; Connect</button>
@@ -453,7 +454,7 @@
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
   </dialog>
-  <script src="./v2/main.js?v=20261215-mp-gov-1" type="module"></script>
+  <script src="./v2/main.js?v=20261215-mp-gov-2" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

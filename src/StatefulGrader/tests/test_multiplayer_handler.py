@@ -32,6 +32,9 @@ class FakeTable:
         self.items[Item[self.key_name]] = dict(Item)
         return {}
 
+    def scan(self, **kwargs) -> Dict[str, Any]:
+        return {"Items": [dict(v) for v in self.items.values()]}
+
     def update_item(
         self,
         Key: Dict[str, Any],
@@ -290,7 +293,9 @@ def test_mp_join_launches_microvm_reuses_and_resumes_without_leaking_pii(monkeyp
     status_body = json.loads(status_res["body"])
     assert status_body == {
         "enabled": True,
+        "standalone": False,
         "open": True,
+        "notice": "",
         "activeHours": "",
         "roomId": "cloudlands",
         "defaultRoom": "cloudlands",
@@ -540,3 +545,130 @@ def test_mp_custom_idle_duration_active_hours_and_sweep(monkeypatch):
     ts_12z = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc).timestamp()
     assert is_within_active_hours("22:00-06:00Z", ts_23z) == (True, "22:00-06:00 UTC")
     assert is_within_active_hours("22:00-06:00Z", ts_12z) == (False, "22:00-06:00 UTC")
+
+
+def test_mp_runtime_kill_switch_overrides_and_manage_multiplayer_cli(monkeypatch):
+    from scripts.manage_multiplayer import (
+        estimate_hourly_rate_usd,
+        get_status,
+        set_disabled,
+        set_enabled,
+    )
+
+    _set_mp_env(monkeypatch)
+    monkeypatch.setenv("MP_ALLOWED_ROOMS", "cloudlands")
+    monkeypatch.setenv("MP_MAX_ACTIVE_MICROVMS", "1")
+    ddb = FakeDdb({"k1": {"ApiKey": "k1", "Email": "stu@example.com"}})
+    vm = FakeMicrovmClient()
+
+    class FakeLambdaClient:
+        def __init__(self):
+            self.invocations = []
+
+        def invoke(self, FunctionName: str, Payload: bytes) -> Dict[str, Any]:
+            event = json.loads(Payload.decode("utf-8"))
+            self.invocations.append((FunctionName, event))
+            out = handle_event(event, dynamodb=ddb, microvm_client=vm, now_fn=lambda: 1_800_000_050.0)
+
+            class _Body:
+                def __init__(self, data):
+                    self._data = data
+
+                def read(self):
+                    return json.dumps(self._data).encode("utf-8")
+
+            return {"Payload": _Body(out)}
+
+    lam = FakeLambdaClient()
+
+    # Start one live room first so roomSecret exists in room table.
+    j0 = handle_event(
+        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_000.0,
+        sleep_fn=lambda _: None,
+    )
+    assert j0["statusCode"] == 200
+
+    # Admin kill-switch writes __config__ enabled=False and sweeps running VMs.
+    dis = set_disabled(
+        room_table=ddb.rooms,
+        notice="Maintenance pause; play solo.",
+        sweep=True,
+        lambda_client=lam,
+        function_name="mp-fn",
+        now_fn=lambda: 1_800_000_010.0,
+    )
+    assert dis["sweep"] == {"swept": 1, "terminated": ["mvm-1"]}
+    assert vm.vms["mvm-1"]["state"] == "TERMINATED"
+
+    # Both /mp/status and /mp/join immediately reflect admin standalone mode without redeploy.
+    st_dis = handle_event(
+        {"httpMethod": "GET", "path": "/Prod/mp/status", "headers": {"x-api-key": "k1"}},
+        dynamodb=ddb,
+        microvm_client=vm,
+    )
+    assert st_dis["statusCode"] == 200
+    st_body = json.loads(st_dis["body"])
+    assert st_body["enabled"] is False
+    assert st_body["standalone"] is True
+    assert st_body["notice"] == "Maintenance pause; play solo."
+
+    j_dis = handle_event(
+        {"httpMethod": "POST", "path": "/Prod/mp/join", "headers": {"x-api-key": "k1"}, "body": "{}"},
+        dynamodb=ddb,
+        microvm_client=vm,
+    )
+    assert j_dis["statusCode"] == 403
+    j_dis_body = json.loads(j_dis["body"])
+    assert j_dis_body["disabledByAdmin"] is True
+    assert j_dis_body["standalone"] is True
+
+    # Re-enable with runtime allowedRooms/maxActiveMicrovms override (overrides env vars).
+    set_enabled(
+        room_table=ddb.rooms,
+        rooms="cloudlands,section-a",
+        max_vms=2,
+        notice="",
+        now_fn=lambda: 1_800_000_020.0,
+    )
+    j_en = handle_event(
+        {
+            "httpMethod": "POST",
+            "path": "/Prod/mp/join",
+            "headers": {"x-api-key": "k1"},
+            "body": json.dumps({"roomId": "section-a"}),
+        },
+        dynamodb=ddb,
+        microvm_client=vm,
+        now_fn=lambda: 1_800_000_030.0,
+        sleep_fn=lambda _: None,
+    )
+    assert j_en["statusCode"] == 200
+    j_en_body = json.loads(j_en["body"])
+    assert j_en_body["roomId"] == "section-a"
+    assert j_en_body["roomSelectionMode"] == "picker"
+
+    # CLI get_status redacts roomSecret completely and reports active count + hourly cost.
+    cli_status = get_status(
+        room_table=ddb.rooms,
+        microvm_client=vm,
+        image_arn="arn:test",
+        min_memory_mib=1024,
+    )
+    assert cli_status["effectiveEnabled"] is True
+    assert cli_status["activeMicrovmCount"] == 1
+    assert cli_status["estimatedHourlyBaselineUsd"] == 0.063
+    assert estimate_hourly_rate_usd(512) == 0.0315
+    assert "roomSecret" not in json.dumps(cli_status)
+
+    # Verify CLI argparse accepts flags after OR before subcommand cleanly.
+    import scripts.manage_multiplayer as cli_mod
+
+    monkeypatch.setattr(cli_mod.boto3, "resource", lambda *a, **kw: ddb)
+    monkeypatch.setattr(cli_mod.boto3, "client", lambda svc, **kw: lam if svc == "lambda" else vm)
+    assert cli_mod.main(["disable", "--table", "t", "--function", "f", "--notice", "CLI off"]) == 0
+    assert ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]["enabled"] is False
+    assert cli_mod.main(["--table", "t", "--image-arn", "arn:test", "enable", "--clear-overrides"]) == 0
+    assert ddb.rooms.get_item(Key={"roomId": "__config__"})["Item"]["enabled"] is True

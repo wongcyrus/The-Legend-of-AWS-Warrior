@@ -26,6 +26,60 @@ export function sanitizeNameInput(value) {
   return String(value || "").replace(/[\x00-\x1f\x7f<>`"'\\]/g, "").trim().slice(0, 20);
 }
 
+export function isStandaloneUrlOverride(search = "") {
+  const params = new URLSearchParams(String(search || ""));
+  const solo = (params.get("solo") || "").trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(solo)) return true;
+  for (const key of ["mp", "coop"]) {
+    const val = (params.get(key) || "").trim().toLowerCase();
+    if (["0", "false", "no", "off"].includes(val)) return true;
+  }
+  return false;
+}
+
+export class MultiplayerFaultGuard {
+  constructor({ maxFaults = 3, windowMs = 60_000, onTrip = null, nowFn = () => Date.now() } = {}) {
+    this.maxFaults = Math.max(1, Number(maxFaults) || 3);
+    this.windowMs = Math.max(1000, Number(windowMs) || 60_000);
+    this.onTrip = onTrip;
+    this.nowFn = nowFn;
+    this.tripped = false;
+    this.faultCount = 0;
+    this.lastError = null;
+    this._timestamps = [];
+  }
+
+  run(opName, fn, fallback = undefined) {
+    if (this.tripped) return fallback;
+    try {
+      return fn();
+    } catch (err) {
+      const now = Number(this.nowFn()) || Date.now();
+      this.faultCount += 1;
+      this.lastError = err;
+      this._timestamps = this._timestamps.filter(ts => now - ts <= this.windowMs);
+      this._timestamps.push(now);
+      console.warn(`[Co-op] isolated error in ${opName}:`, err?.message || err);
+      if (this._timestamps.length >= this.maxFaults) {
+        this.tripped = true;
+        try {
+          this.onTrip?.(opName, err);
+        } catch {
+          // Never allow trip handler failures to propagate into core game loop.
+        }
+      }
+      return fallback;
+    }
+  }
+
+  reset() {
+    this.tripped = false;
+    this.faultCount = 0;
+    this.lastError = null;
+    this._timestamps = [];
+  }
+}
+
 export class MultiplayerClient {
   constructor({
     baseUrl = "",
@@ -51,6 +105,7 @@ export class MultiplayerClient {
     this.connecting = false;
     this.idlePaused = false;
     this.closedBySchedule = false;
+    this.disabledByAdmin = false;
     this.serverConfig = null;
     this.playerId = null;
     this.displayName = this.getDisplayName();
@@ -183,15 +238,31 @@ export class MultiplayerClient {
       const data = await response.json();
       if (data && typeof data === "object") {
         this._applyServerConfig(data);
-        if (data.open === false) {
-          this.closedBySchedule = true;
-          this.callbacks.onStatus?.(
-            data.activeHours
-              ? `Co-op multiplayer is open ${data.activeHours}. Playing in solo mode.`
-              : "Co-op multiplayer is currently closed. Playing in solo mode.",
-          );
-        } else {
+        if (data.enabled === false || data.standalone === true) {
+          this.disabledByAdmin = true;
           this.closedBySchedule = false;
+          this._manualClose = true;
+          this._connectSeq += 1;
+          this.connecting = false;
+          this._clearTimers();
+          this._closeSocketOnly();
+          this.onlinePlayers.clear();
+          this.callbacks.onStatus?.(
+            data.notice || "Co-op multiplayer is paused by instructor. Playing in standalone solo mode.",
+          );
+          this.callbacks.onConnectionChange?.(false, { disabledByAdmin: true });
+        } else {
+          this.disabledByAdmin = false;
+          if (data.open === false) {
+            this.closedBySchedule = true;
+            this.callbacks.onStatus?.(
+              data.activeHours
+                ? `Co-op multiplayer is open ${data.activeHours}. Playing in solo mode.`
+                : "Co-op multiplayer is currently closed. Playing in solo mode.",
+            );
+          } else {
+            this.closedBySchedule = false;
+          }
         }
         return this.serverConfig;
       }
@@ -245,6 +316,7 @@ export class MultiplayerClient {
     this._manualClose = false;
     this.idlePaused = false;
     this.closedBySchedule = false;
+    this.disabledByAdmin = false;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
@@ -270,16 +342,19 @@ export class MultiplayerClient {
       if (!response.ok) {
         let message = `HTTP ${response.status}`;
         let closedBySchedule = false;
+        let disabledByAdmin = false;
         const noRetry = response.status === 403 || response.status === 429;
         try {
           const errJson = await response.json();
           if (errJson?.error) message = String(errJson.error);
           if (errJson?.closed) closedBySchedule = true;
+          if (errJson?.disabledByAdmin || errJson?.standalone) disabledByAdmin = true;
         } catch {
           // Ignore non-JSON error body.
         }
         const err = new Error(message);
         err.closedBySchedule = closedBySchedule;
+        err.disabledByAdmin = disabledByAdmin;
         err.noRetry = noRetry;
         throw err;
       }
@@ -288,6 +363,7 @@ export class MultiplayerClient {
       if (seq !== this._connectSeq) return false;
       this.connecting = false;
       this.closedBySchedule = Boolean(error?.closedBySchedule);
+      this.disabledByAdmin = Boolean(error?.disabledByAdmin);
       this.callbacks.onStatus?.(
         error?.noRetry
           ? String(error?.message || "Co-op unavailable")

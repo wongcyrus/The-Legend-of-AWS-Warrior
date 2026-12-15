@@ -7,6 +7,8 @@ import {
   MP_NAME_KEY,
   MP_ROOM_KEY,
   sanitizeRoomInput,
+  isStandaloneUrlOverride,
+  MultiplayerFaultGuard,
 } from "../v2/multiplayer-client.js";
 import { drawMinimap } from "../v2/minimap.js";
 import { MAPS } from "../v2/maps.js";
@@ -327,4 +329,87 @@ test("MultiplayerClient handles fetchStatus room modes, 4408 AFK pause/resume, h
   assert.equal(client.closedBySchedule, true);
   assert.equal(client._reconnectTimer, null);
   client.disconnect();
+});
+
+test("Standalone URL overrides, MultiplayerFaultGuard 3-fault trip/reset, admin kill-switch, and standalone links", async () => {
+  assert.equal(isStandaloneUrlOverride("?solo=1"), true);
+  assert.equal(isStandaloneUrlOverride("?foo=bar&mp=0"), true);
+  assert.equal(isStandaloneUrlOverride("?coop=false"), true);
+  assert.equal(isStandaloneUrlOverride("?room=cloudlands"), false);
+
+  let trips = 0;
+  let clock = 1000;
+  const guard = new MultiplayerFaultGuard({
+    maxFaults: 3,
+    windowMs: 60_000,
+    nowFn: () => clock,
+    onTrip: () => { trips += 1; },
+  });
+  assert.equal(guard.run("ok", () => 42, -1), 42);
+  assert.equal(guard.run("e1", () => { throw new Error("f1"); }, "fb1"), "fb1");
+  assert.equal(guard.tripped, false);
+  clock += 1000;
+  assert.equal(guard.run("e2", () => { throw new Error("f2"); }, "fb2"), "fb2");
+  assert.equal(guard.tripped, false);
+  clock += 1000;
+  assert.equal(guard.run("e3", () => { throw new Error("f3"); }, "fb3"), "fb3");
+  assert.equal(guard.tripped, true);
+  assert.equal(trips, 1);
+
+  let calledWhenTripped = false;
+  assert.equal(guard.run("after", () => { calledWhenTripped = true; return 99; }, "tripped-fb"), "tripped-fb");
+  assert.equal(calledWhenTripped, false);
+
+  guard.reset();
+  assert.equal(guard.tripped, false);
+  assert.equal(guard.run("recovered", () => 7, 0), 7);
+
+  // Admin kill-switch over /mp/status and /mp/join sets disabledByAdmin and stops reconnects.
+  const storage = memStorage({ api_key: "key-admin-check" });
+  const notices = [];
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.invalid/Prod/",
+    enabled: true,
+    storage,
+    fetchImpl: async url => {
+      if (url.includes("/mp/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            enabled: false,
+            standalone: true,
+            notice: "Maintenance solo mode active.",
+            roomSelectionMode: "locked",
+            allowedRooms: ["cloudlands"],
+          }),
+        };
+      }
+      return {
+        ok: false,
+        status: 403,
+        json: async () => ({
+          error: "Maintenance solo mode active.",
+          disabledByAdmin: true,
+          standalone: true,
+        }),
+      };
+    },
+    WebSocketImpl: class {},
+    callbacks: {
+      onStatus: msg => notices.push(msg),
+    },
+  });
+
+  await client.fetchStatus();
+  assert.equal(client.disabledByAdmin, true);
+  assert.equal(notices.at(-1), "Maintenance solo mode active.");
+  assert.equal(await client.connect({ mapId: "village" }), false);
+  assert.equal(client.disabledByAdmin, true);
+  assert.equal(client._reconnectTimer, null);
+
+  const gameHtml = readFileSync(new URL("../game-v2.html", import.meta.url), "utf8");
+  const tasksHtml = readFileSync(new URL("../tasks.html", import.meta.url), "utf8");
+  assert.ok(tasksHtml.includes('href="./?solo=1"'), "tasks.html must link Play V2 (Solo Mode)");
+  assert.ok(gameHtml.includes('href="./tasks.html"'), "game-v2.html #mp-dialog must link Standalone Tasks Portal");
 });

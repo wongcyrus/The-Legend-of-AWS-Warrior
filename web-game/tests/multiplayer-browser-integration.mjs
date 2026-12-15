@@ -206,6 +206,7 @@ async function run() {
   const mpState = {
     mode: "locked",
     allowedRooms: ["cloudlands"],
+    mpRequests: 0,
   };
 
   const mpSrv = createMultiplayerServer({ port: 0, hooksPort: 0, tickMs: 40 });
@@ -263,6 +264,7 @@ async function run() {
       if (endpoint === "voice/wallet") return sendJson({ balance: 0, max: 100, revision: 0 });
       if (endpoint === "voice/completions") return sendJson({ services: [], activities: [], completed: 0, total: 0 });
       if (endpoint === "mp/status" && req.method === "GET") {
+        mpState.mpRequests += 1;
         const requested = (url.searchParams.get("roomId") || "").trim().toLowerCase();
         const effectiveRoom = mpState.allowedRooms.includes(requested)
           ? requested
@@ -286,6 +288,7 @@ async function run() {
         });
       }
       if (endpoint === "mp/join" && req.method === "POST") {
+        mpState.mpRequests += 1;
         const body = await readJsonBody(req);
         const key = String(req.headers["x-api-key"] || "").trim();
         const identity = playersByKey[key];
@@ -610,9 +613,67 @@ async function run() {
     );
     console.log("PASS Scenario 7: Co-op toggle off cleanly falls back to solo mode");
 
+    // Scenario 8: 3-error Safe Solo circuit breaker + ?solo=1 standalone URL escape hatch.
+    await chromeA.cdp.eval(`document.getElementById("mp-button").click()`);
+    await chromeA.cdp.waitFor(`document.getElementById("mp-dialog")?.open`, 8000);
+    await chromeA.cdp.eval(`
+      document.getElementById("mp-enabled-toggle").checked = true;
+      document.getElementById("mp-save").click();
+    `);
+    await chromeA.cdp.waitFor(
+      `!document.getElementById("mp-dialog").open && globalThis.__game.isCoopMonstersActive()`,
+      12000,
+      "Browser A re-enables Co-op before circuit breaker test",
+    );
+    const t0 = await chromeA.cdp.eval(`globalThis.__game.clock.elapsedTime`);
+    await chromeA.cdp.eval(`
+      for (let i = 0; i < 3; i++) {
+        globalThis.__game.guardMultiplayer("syntheticFault", () => {
+          throw new Error("simulated unknown co-op bug " + i);
+        }, "fallback");
+      }
+    `);
+    const safeCheck = await chromeA.cdp.eval(`({
+      mpSafeMode: globalThis.__game.mpSafeMode,
+      btnText: document.getElementById("mp-button").textContent,
+      coopMonsters: globalThis.__game.isCoopMonstersActive(),
+      remoteCount: globalThis.__game.remotePlayers.players.size,
+    })`);
+    assert.deepEqual(safeCheck, {
+      mpSafeMode: true,
+      btnText: "Co-op: Safe Solo",
+      coopMonsters: false,
+      remoteCount: 0,
+    });
+    await new Promise(r => setTimeout(r, 250));
+    const t1 = await chromeA.cdp.eval(`globalThis.__game.clock.elapsedTime`);
+    assert.ok(t1 > t0, `Expected game loop to continue running in Safe Solo (${t0} -> ${t1})`);
+
+    const mpReqsBeforeSolo = mpState.mpRequests;
+    await chromeB.cdp.call("Page.navigate", { url: `${gameUrl}?solo=1` });
+    await chromeB.cdp.waitFor(
+      `document.body?.dataset?.ready === "true" && Boolean(globalThis.__game?.mapActorsReady?.())`,
+      35000,
+      "Browser B boots cleanly in ?solo=1 standalone mode",
+    );
+    const soloUrlCheck = await chromeB.cdp.eval(`({
+      standaloneForced: globalThis.__game.standaloneForced,
+      mpNull: globalThis.__game.multiplayer === null,
+      remoteNull: globalThis.__game.remotePlayers === null,
+      btnText: document.getElementById("mp-button").textContent,
+    })`);
+    assert.deepEqual(soloUrlCheck, {
+      standaloneForced: true,
+      mpNull: true,
+      remoteNull: true,
+      btnText: "Solo Mode",
+    });
+    assert.equal(mpState.mpRequests, mpReqsBeforeSolo, "?solo=1 must make zero /Prod/mp/* calls");
+    console.log("PASS Scenario 8: 3-error Safe Solo circuit breaker + ?solo=1 standalone URL bypass verified");
+
     assert.deepEqual(chromeA.cdp.exceptions, [], `Browser A exceptions: ${chromeA.cdp.exceptions.join("; ")}`);
     assert.deepEqual(chromeB.cdp.exceptions, [], `Browser B exceptions: ${chromeB.cdp.exceptions.join("; ")}`);
-    console.log("\nALL 7 OFFLINE 2-BROWSER CO-OP E2E SCENARIOS PASSED!");
+    console.log("\nALL 8 OFFLINE 2-BROWSER CO-OP E2E SCENARIOS PASSED!");
   } finally {
     await Promise.all([killChrome(chromeA), killChrome(chromeB)]);
     await new Promise(resolveClose => httpServer.close(() => resolveClose()));

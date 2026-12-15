@@ -10,10 +10,11 @@ explicit CDK context:
 - Exam mode stack: `AwsWarriorExam` (`-c mode=exam`, lightweight vanilla `tasks.html` served directly at `/`, 3D assets excluded)
 - Opt out of built-in public sample pack: `--no-sample` and `-c deploySample=false`
 - Optional voice practice: `--voice` and `-c voice=true`
+- Optional Co-op Multiplayer (`Lambda MicroVMs`): `--multiplayer` and `-c multiplayer=true` (optional flags: `-c mpMinMemoryMiB=512|1024`, `-c mpAllowedRooms=...`, `-c mpMaxActiveMicrovms=...`, `-c mpMaxIdleSeconds=...`, `-c mpSuspendedSeconds=...`, `-c mpMaxDurationSeconds=...`, `-c mpAfkTimeoutSeconds=...`, `-c mpActiveHours=...`, `-c 'mpShutdownCron=cron(...)'`). Cannot be combined with `-c mode=exam`. See [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
 - Enable staging fault injection: `-c enableFaultInjection=true` (keep `false` in production)
 - Custom stack name: `-c stackName=MyCustomStack`
 
-Build assets with matching `npm run build -- [--exam] [--voice] [--no-sample] [--sample-dir=/path]` flags.
+Build assets with matching `npm run build -- [--exam] [--voice] [--multiplayer] [--no-sample] [--sample-dir=/path]` flags.
 The region follows `AWS_REGION`, then the CDK environment, then `us-east-1`.
 Use an AWS CLI profile or `AWS_PROFILE` for account selection.
 
@@ -146,7 +147,9 @@ npm run deploy -- -c voice=true --parameters SecretHash='<your-secret>'
 ```
 In production mode:
 - Bare domain `/` serves `game-v2.html` (with self-hosted Three.js + offline Service Worker `sw.js`).
+- Append `?solo=1` (or `?mp=0` / `?coop=0`) to launch V2 directly in standalone solo mode without loading Co-op sockets.
 - Standalone portals `/marks` (`marks.html`), `/playground` / `/tasks` (`tasks.html`), and `/voice-marks.html` remain directly accessible.
+- Instructors can pause or reconfigure Co-op live without redeploying via `python3 src/StatefulGrader/scripts/manage_multiplayer.py disable|enable|status|sweep --stack <StackName>`.
 
 ### Exam Mode (`AwsWarriorExam` / `CloudProjectMarkerCdkExam`)
 Deploy a dedicated exam stack where students select tasks, run grading tests, and review marks directly without loading 3D game assets:

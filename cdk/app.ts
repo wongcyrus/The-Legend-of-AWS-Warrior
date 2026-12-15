@@ -60,4 +60,5 @@ new WarriorStack(app, stackName, {
   mpActiveHours: strCtx('mpActiveHours'),
   mpShutdownCron: strCtx('mpShutdownCron'),
   mpAfkTimeoutSeconds: intCtx('mpAfkTimeoutSeconds'),
+  mpMinMemoryMiB: intCtx('mpMinMemoryMiB'),
 });

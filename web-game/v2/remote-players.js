@@ -2,9 +2,9 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { FBXLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/GLTFLoader.js";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { getHeroProfile, selectAnimationClip } from "./heroes.js?v=20261215-mp-gov-1";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261215-mp-gov-1";
-import { MP_EMOTES } from "./multiplayer-client.js?v=20261215-mp-gov-1";
+import { getHeroProfile, selectAnimationClip } from "./heroes.js?v=20261215-mp-gov-2";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261215-mp-gov-2";
+import { MP_EMOTES } from "./multiplayer-client.js?v=20261215-mp-gov-2";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;

@@ -176,3 +176,16 @@ Across the four maps, you will battle **16 animated creature species** from the 
    - **Read Aloud (`5 / 10 / 15 MP`)**: Available across all 302 AWS service discoveries in **English (`en-US`)**, **Cantonese (`zh-HK`)**, and **Mandarin (`zh-CN`)**.
    - **Answer a Question (`10 / 20 / 30 MP`)**: Available on services with approved Q&A questions.
 3. Speak using your computer's microphone or click **Use phone microphone (QR)** to pair your phone. Passing with a score of `60+` awards MP directly to your server-backed wallet and marks the service discovery as **Read**.
+
+---
+
+## 7. Shared Co-op Multiplayer & Standalone Safe Solo Mode
+
+When Co-op Multiplayer is enabled on your environment:
+- **Co-op Pill (`Co-op: N Online`)**: Shows teammates in your realm, syncs emotes (`Wave`, `GG`, `Help`, `Boss`, `Cheer`), broadcasts passed missions, and credits shared monster and Cloudlands Guardian boss kills (`CO-OP KILL!`) to all contributors who dealt damage within 30 seconds.
+- **Room Settings & Idle Auto-Pause**: Click the Co-op pill to set your display name or choose a room (when your instructor enables multiple sections). Inactive background tabs pause after 2 minutes (`Co-op: Paused`) and automatically rejoin when you return or move.
+- **Switch to Standalone Solo Anytime**:
+  1. Click the Co-op pill, uncheck **Enable Co-op Multiplayer**, and click **Save & Connect**.
+  2. Or open `/?solo=1` (also linked as **Play V2 (Solo Mode)** inside `/tasks.html`) to skip all multiplayer connections completely.
+  3. Or use the lightweight zero-3D **`/tasks.html`** portal linked directly inside the Co-op dialog.
+  4. If Co-op encounters repeated runtime errors, V2 automatically isolates it (`Co-op: Safe Solo`) and restores solo monster combat so your AWS missions are never interrupted.

@@ -834,4 +834,14 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
       { Key: 'MP_AFK_TIMEOUT_MS', Value: '450000' },
     ],
   });
+
+  // 512 MiB economy tier synthesizes cleanly; invalid tiers fail fast.
+  const ecoTpl = synth(false, false, false, true, { mpMinMemoryMiB: 512 });
+  ecoTpl.hasResourceProperties('AWS::Lambda::MicrovmImage', {
+    Resources: [{ MinimumMemoryInMiB: 512 }],
+  });
+  assert.throws(
+    () => synth(false, false, false, true, { mpMinMemoryMiB: 768 }),
+    /mpMinMemoryMiB must be one of/,
+  );
 });

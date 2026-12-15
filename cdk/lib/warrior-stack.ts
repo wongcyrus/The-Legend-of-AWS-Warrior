@@ -51,6 +51,7 @@ export interface WarriorStackProps extends StackProps {
   readonly mpActiveHours?: string;
   readonly mpShutdownCron?: string;
   readonly mpAfkTimeoutSeconds?: number;
+  readonly mpMinMemoryMiB?: number;
 }
 
 const REQUIRED_TIMING_KEYS = [
@@ -1149,6 +1150,12 @@ export class WarriorStack extends Stack {
     const httpIngressArn = `arn:${this.partition}:lambda:${this.region}:aws:network-connector:aws-network-connector:HTTP_INGRESS`;
     const internetEgressArn = `arn:${this.partition}:lambda:${this.region}:aws:network-connector:aws-network-connector:INTERNET_EGRESS`;
 
+    const allowedMemTiers = [512, 1024, 2048, 4096, 8192];
+    const minMemMiB = props.mpMinMemoryMiB ?? 1024;
+    if (!allowedMemTiers.includes(minMemMiB)) {
+      throw new Error(`mpMinMemoryMiB must be one of ${allowedMemTiers.join(', ')}`);
+    }
+
     const mpImage = new lambda.CfnMicrovmImage(this, 'MultiplayerMicrovmImage', {
       name: imageSlug,
       description: 'AWS Warrior V2 Co-op Multiplayer Room Server',
@@ -1157,7 +1164,7 @@ export class WarriorStack extends Stack {
       buildRoleArn: mpBuildRole.roleArn,
       codeArtifact: { uri: `s3://${mpAsset.s3BucketName}/${mpAsset.s3ObjectKey}` },
       cpuConfigurations: [{ architecture: 'ARM_64' }],
-      resources: [{ minimumMemoryInMiB: 1024 }],
+      resources: [{ minimumMemoryInMiB: minMemMiB }],
       additionalOsCapabilities: [],
       egressNetworkConnectors: [internetEgressArn],
       environmentVariables: [
