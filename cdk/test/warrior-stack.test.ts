@@ -186,7 +186,7 @@ test('deploys native Python backend and website together without SAM, .NET, or e
   template.resourceCountIs('AWS::StepFunctions::StateMachine', 0);
   template.resourceCountIs('AWS::Scheduler::Schedule', 0);
   template.resourceCountIs('AWS::ApiGateway::Account', 0);
-  template.resourceCountIs('AWS::DynamoDB::Table', 10);
+  template.resourceCountIs('AWS::DynamoDB::Table', 11);
   template.hasResourceProperties('Custom::CDKBucketDeployment', {
     DestinationBucketName: { Ref: 'WebAppS3Bucket' },
     DistributionId: { Ref: 'CloudFrontDistribution' },
@@ -195,8 +195,9 @@ test('deploys native Python backend and website together without SAM, .NET, or e
   const behaviors = json.Resources.CloudFrontDistribution.Properties.DistributionConfig.CacheBehaviors as {
     PathPattern: string;
   }[];
-  assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws']);
+  assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws', 'Admin/*']);
   assert.ok(!JSON.stringify(json.Outputs).includes('SecretHash'));
+  assert.ok(!JSON.stringify(json.Outputs).includes('AdminPassword'));
 });
 
 test('retains the route contracts, API-key requirements and function environment', () => {
@@ -325,7 +326,7 @@ test('rejects assets built for a different deployment mode', () => {
 test('deploys Python stateful WebSocket grader, DynamoDB tables, and CloudFront ws route', () => {
   const template = synth(false, false, true);
   const json = template.toJSON();
-  template.resourceCountIs('AWS::DynamoDB::Table', 10);
+  template.resourceCountIs('AWS::DynamoDB::Table', 11);
   template.resourceCountIs('AWS::ApiGatewayV2::Api', 1);
   template.hasResourceProperties('AWS::ApiGatewayV2::Api', {
     ProtocolType: 'WEBSOCKET',
@@ -359,7 +360,7 @@ test('deploys Python stateful WebSocket grader, DynamoDB tables, and CloudFront 
   const behaviors = json.Resources.CloudFrontDistribution.Properties.DistributionConfig.CacheBehaviors as {
     PathPattern: string;
   }[];
-  assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws']);
+  assert.deepEqual(behaviors.map(b => b.PathPattern), ['Prod/*', 'ws', 'Admin/*']);
   assert.ok(json.Resources.GameSourceBucket);
   assert.ok(json.Resources.GraderConfigTable);
   assert.ok(JSON.stringify(json).includes('execute-api:ManageConnections'));
@@ -901,4 +902,62 @@ test('synthesizes Lambda MicroVMs multiplayer control plane with strict IAM boun
   const noGrTpl = synth(false, false, false, true, { mpNameGuardrail: false });
   noGrTpl.resourceCountIs('AWS::Bedrock::Guardrail', 0);
   noGrTpl.resourceCountIs('AWS::Bedrock::GuardrailVersion', 0);
+});
+
+test('provisions Teacher Admin API, AdminAuditTable, AdminPassword parameter, and CloudFront Admin/* route', () => {
+  const template = synth(false, true, true, true);
+  const json = template.toJSON();
+  assert.equal(json.Parameters.AdminPassword.NoEcho, true);
+  assert.equal(json.Parameters.AdminPassword.Default, '');
+  assert.ok(!JSON.stringify(json.Outputs).includes('AdminPassword'));
+
+  const auditTbl = json.Resources.AdminAuditTable;
+  assert.ok(auditTbl, 'Missing AdminAuditTable');
+  assert.equal(auditTbl.Properties.TimeToLiveSpecification?.AttributeName, 'expiresAt');
+  assert.equal(auditTbl.DeletionPolicy, 'Retain');
+
+  const adminFn = json.Resources.TeacherAdminFunction;
+  assert.ok(adminFn, 'Missing TeacherAdminFunction');
+  assert.equal(adminFn.Properties.Runtime, 'python3.14');
+  assert.equal(adminFn.Properties.Handler, 'teacher_admin.app.lambda_handler');
+  assert.deepEqual(adminFn.Properties.Environment?.Variables?.ADMIN_PASSWORD, { Ref: 'AdminPassword' });
+  assert.deepEqual(adminFn.Properties.Environment?.Variables?.SECRET_HASH, { Ref: 'SecretHash' });
+
+  template.hasResourceProperties('AWS::ApiGateway::RestApi', {
+    Name: 'TestWarrior-teacher-admin-api',
+    BinaryMediaTypes: [
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ],
+  });
+
+  template.hasResourceProperties('AWS::ApiGateway::Stage', {
+    RestApiId: { Ref: 'TeacherAdminApi' },
+    StageName: 'Admin',
+    MethodSettings: [{
+      HttpMethod: '*',
+      ResourcePath: '/*',
+      ThrottlingRateLimit: 20,
+      ThrottlingBurstLimit: 40,
+    }],
+  });
+
+  // AwsAccountTable grant on TeacherAdminFunction must be read-only (no PutItem/UpdateItem/DeleteItem)
+  const adminPolicyEntry = Object.entries(template.findResources('AWS::IAM::Policy'))
+    .find(([id]) => id.startsWith('TeacherAdminFunctionServiceRole'));
+  assert.ok(adminPolicyEntry, 'Missing TeacherAdminFunction IAM policy');
+  const adminStmts = (adminPolicyEntry[1] as {
+    Properties: { PolicyDocument: { Statement: { Action: string[]; Resource: unknown }[] } };
+  }).Properties.PolicyDocument.Statement;
+  for (const stmt of adminStmts) {
+    if (JSON.stringify(stmt.Resource).includes('AwsAccountTable')) {
+      const actions = Array.isArray(stmt.Action) ? stmt.Action : [stmt.Action];
+      for (const act of actions) {
+        assert.ok(!/PutItem|UpdateItem|DeleteItem|BatchWriteItem/.test(act), `TeacherAdmin AwsAccountTable must be read-only, found ${act}`);
+      }
+    }
+  }
+
+  for (const outName of ['AdminAuditTableName', 'TeacherAdminApiEndpoint', 'TeacherAdminUrl']) {
+    assert.ok(json.Outputs?.[outName], `Missing output ${outName}`);
+  }
 });

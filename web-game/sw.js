@@ -1,4 +1,4 @@
-const CACHE_NAME = "aws-warrior-assets-v20261215-17";
+const CACHE_NAME = "aws-warrior-assets-v20261215-21";
 const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|css|json|woff2|mp3|ogg|wav)$/i;
 const CODE_ASSET_RE = /\.(?:js|css)$/i;
 
@@ -71,9 +71,12 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Live grading, credentials, marks APIs, WebSocket upgrades, and sw.js must stay network-direct.
+  // Live grading, admin APIs/UI, credentials, marks APIs, WebSocket upgrades, and sw.js must stay network-direct.
   if (
     url.pathname.startsWith("/Prod/") ||
+    url.pathname.startsWith("/Admin/") ||
+    url.pathname === "/admin" ||
+    url.pathname === "/admin.html" ||
     url.pathname === "/ws" ||
     url.pathname.startsWith("/ws/") ||
     url.pathname === "/sw.js"

@@ -373,6 +373,12 @@ export class WarriorStack extends Stack {
       type: 'String', noEcho: true, minLength: 1,
       description: 'Stable encryption secret for student API keys. Required on initial deployment.',
     });
+    const adminPasswordParam = new CfnParameter(this, 'AdminPassword', {
+      type: 'String',
+      noEcho: true,
+      default: '',
+      description: 'Teacher Admin passphrase (>= 12 chars, distinct from SecretHash). Omit on later deploys to keep existing passphrase.',
+    });
     const tables: Record<string, dynamodb.ITable> = {};
     for (const [name, definition] of Object.entries(template.Resources)) {
       if (definition.Type !== 'AWS::DynamoDB::Table' || definition.Condition) continue;
@@ -501,7 +507,7 @@ export class WarriorStack extends Stack {
     }
     const sampleRulePackRoot = props.sampleRulePackRoot
       ?? (manifest.sampleSourceRoot && existsSync(manifest.sampleSourceRoot) ? manifest.sampleSourceRoot : undefined);
-    const statefulWsOrigin = this.addStatefulGrader(
+    const statefulResources = this.addStatefulGrader(
       assetRoot,
       statefulCode,
       statefulLayer,
@@ -515,6 +521,7 @@ export class WarriorStack extends Stack {
       Boolean(props.voiceEnabled),
       sampleRulePackRoot,
     );
+    const statefulWsOrigin = statefulResources.wsOrigin;
     const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(this, 'SecurityHeadersPolicy', {
       comment: 'Baseline browser security headers for AWS Warrior static web assets',
       securityHeadersBehavior: {
@@ -572,9 +579,22 @@ export class WarriorStack extends Stack {
     if (props.voiceEnabled) {
       this.addVoice(template.Resources, assetRoot, api);
     }
-    if (props.multiplayerEnabled && !props.examMode) {
-      this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, props);
-    }
+    const mpResources = (props.multiplayerEnabled && !props.examMode)
+      ? this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, props)
+      : undefined;
+    this.addTeacherAdmin({
+      statefulCode,
+      statefulLayer,
+      tables,
+      reports,
+      api,
+      usage,
+      distribution,
+      adminPasswordParam,
+      voiceEnabled: Boolean(props.voiceEnabled),
+      statefulResources,
+      mpResources,
+    });
     for (const name of ['ApplicationResourceGroup', 'ApplicationInsightsMonitoring']) {
       const definition = template.Resources[name];
       const resource = new CfnResource(this, name, {
@@ -762,13 +782,27 @@ export class WarriorStack extends Stack {
     enableFaultInjection = false,
     voiceEnabled = false,
     sampleRulePackRoot?: string,
-  ): origins.HttpOrigin {
+  ): {
+    wsOrigin: origins.HttpOrigin;
+    gameSourceBucket: s3.Bucket;
+    graderConfigTable: dynamodb.Table;
+    taskStateTable: dynamodb.Table;
+    gameSourceTable: dynamodb.Table;
+    throttleTable: dynamodb.Table;
+    executionGuardTable: dynamodb.Table;
+  } {
     const gameSourceBucket = new s3.Bucket(this, 'GameSourceBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
       versioned: true,
       removalPolicy: RemovalPolicy.RETAIN,
+      cors: [{
+        allowedMethods: [s3.HttpMethods.PUT],
+        allowedOrigins: ['*'],
+        allowedHeaders: ['*'],
+        maxAge: 600,
+      }],
     });
     logicalId(gameSourceBucket, 'GameSourceBucket');
 
@@ -1102,7 +1136,15 @@ export class WarriorStack extends Stack {
       new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
     }
 
-    return new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`);
+    return {
+      wsOrigin: new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`),
+      gameSourceBucket,
+      graderConfigTable,
+      taskStateTable,
+      gameSourceTable,
+      throttleTable,
+      executionGuardTable,
+    };
   }
 
   private addMultiplayer(
@@ -1112,7 +1154,15 @@ export class WarriorStack extends Stack {
     tables: Record<string, dynamodb.ITable>,
     api: apigateway.RestApi,
     props: WarriorStackProps,
-  ): void {
+  ): {
+    roomTable: dynamodb.Table;
+    imageArn: string;
+    guardrailId: string;
+    guardrailVersion: string;
+    guardrailArn: string;
+    allowedRoomsEnv: string;
+    blocklistEnv: string;
+  } {
     const mpRoomTable = new dynamodb.Table(this, 'MultiplayerRoomTable', {
       partitionKey: { name: 'roomId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
@@ -1379,6 +1429,199 @@ export class WarriorStack extends Stack {
             MultiplayerNameGuardrailVersion: mpGuardrailVersion.attrVersion,
           }
         : {}),
+    })) {
+      new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
+    }
+
+    return {
+      roomTable: mpRoomTable,
+      imageArn: mpImage.attrImageArn,
+      guardrailId: mpGuardrail ? mpGuardrail.attrGuardrailId : '',
+      guardrailVersion: mpGuardrailVersion ? mpGuardrailVersion.attrVersion : '',
+      guardrailArn: mpGuardrail ? mpGuardrail.attrGuardrailArn : '',
+      allowedRoomsEnv,
+      blocklistEnv: mpNameBlocklistEnv,
+    };
+  }
+
+  private addTeacherAdmin(cfg: {
+    statefulCode: lambda.Code;
+    statefulLayer: lambda.ILayerVersion;
+    tables: Record<string, dynamodb.ITable>;
+    reports: s3.IBucket;
+    api: apigateway.RestApi;
+    usage: apigateway.UsagePlan;
+    distribution: cloudfront.Distribution;
+    adminPasswordParam: CfnParameter;
+    voiceEnabled: boolean;
+    statefulResources: {
+      gameSourceBucket: s3.Bucket;
+      graderConfigTable: dynamodb.Table;
+      taskStateTable: dynamodb.Table;
+      gameSourceTable: dynamodb.Table;
+      throttleTable: dynamodb.Table;
+      executionGuardTable: dynamodb.Table;
+    };
+    mpResources?: {
+      roomTable: dynamodb.Table;
+      imageArn: string;
+      guardrailId: string;
+      guardrailVersion: string;
+      guardrailArn: string;
+      allowedRoomsEnv: string;
+      blocklistEnv: string;
+    };
+  }): void {
+    const auditTable = new dynamodb.Table(this, 'AdminAuditTable', {
+      partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'sk', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expiresAt',
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    logicalId(auditTable, 'AdminAuditTable');
+
+    const { statefulResources, mpResources } = cfg;
+    const adminFn = new lambda.Function(this, 'TeacherAdminFunction', {
+      code: cfg.statefulCode,
+      handler: 'teacher_admin.app.lambda_handler',
+      runtime: lambda.Runtime.PYTHON_3_14,
+      architecture: lambda.Architecture.X86_64,
+      memorySize: 1024,
+      timeout: Duration.seconds(29),
+      tracing: lambda.Tracing.ACTIVE,
+      layers: [cfg.statefulLayer],
+      environment: {
+        ADMIN_PASSWORD: cfg.adminPasswordParam.valueAsString,
+        SECRET_HASH: Fn.ref('SecretHash'),
+        STACK_NAME: this.stackName,
+        REST_API_ID: cfg.api.restApiId,
+        USAGE_PLAN_ID: cfg.usage.usagePlanId,
+        ADMIN_AUDIT_TABLE: auditTable.tableName,
+        API_KEY_LOOKUP_TABLE: cfg.tables.ApiKeyLookupTable.tableName,
+        AWS_ACCOUNT_TABLE: cfg.tables.AwsAccountTable.tableName,
+        PASSED_TEST_TABLE: cfg.tables.PassedTestTable.tableName,
+        FAILED_TEST_TABLE: cfg.tables.FailedTestTable.tableName,
+        TASK_STATE_TABLE: statefulResources.taskStateTable.tableName,
+        GAME_SOURCE_TABLE: statefulResources.gameSourceTable.tableName,
+        GAME_SOURCE_BUCKET: statefulResources.gameSourceBucket.bucketName,
+        GRADER_CONFIG_TABLE: statefulResources.graderConfigTable.tableName,
+        TEST_RESULT_BUCKET: cfg.reports.bucketName,
+        GAME_SESSION_TABLE: statefulResources.throttleTable.tableName,
+        EXECUTION_GUARD_TABLE: statefulResources.executionGuardTable.tableName,
+        ...(cfg.voiceEnabled ? { VOICE_PRACTICE_TABLE: Fn.ref('VoicePracticeTable') } : {}),
+        ...(mpResources ? {
+          MP_ROOM_TABLE: mpResources.roomTable.tableName,
+          MP_MICROVM_IMAGE_ARN: mpResources.imageArn,
+          MP_NAME_GUARDRAIL_ID: mpResources.guardrailId,
+          MP_NAME_GUARDRAIL_VERSION: mpResources.guardrailVersion,
+          MP_ALLOWED_ROOMS: mpResources.allowedRoomsEnv,
+          MP_NAME_BLOCKLIST: mpResources.blocklistEnv,
+        } : {}),
+      },
+    });
+    logicalId(adminFn, 'TeacherAdminFunction');
+
+    // AwsAccountTable is read-only (status metadata projections only, never write).
+    cfg.tables.AwsAccountTable.grantReadData(adminFn);
+    cfg.reports.grantRead(adminFn);
+    auditTable.grantReadWriteData(adminFn);
+    cfg.tables.ApiKeyLookupTable.grantReadWriteData(adminFn);
+    cfg.tables.PassedTestTable.grantReadWriteData(adminFn);
+    cfg.tables.FailedTestTable.grantReadWriteData(adminFn);
+    statefulResources.taskStateTable.grantReadWriteData(adminFn);
+    statefulResources.gameSourceTable.grantReadWriteData(adminFn);
+    statefulResources.graderConfigTable.grantReadWriteData(adminFn);
+    statefulResources.throttleTable.grantReadWriteData(adminFn);
+    statefulResources.executionGuardTable.grantReadWriteData(adminFn);
+    statefulResources.gameSourceBucket.grantReadWrite(adminFn);
+
+    adminFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: [
+        'apigateway:GET',
+        'apigateway:POST',
+        'apigateway:DELETE',
+      ],
+      resources: [
+        `arn:${this.partition}:apigateway:${this.region}::/apikeys`,
+        `arn:${this.partition}:apigateway:${this.region}::/apikeys/*`,
+        `arn:${this.partition}:apigateway:${this.region}::/usageplans/${cfg.usage.usagePlanId}/keys`,
+        `arn:${this.partition}:apigateway:${this.region}::/usageplans/${cfg.usage.usagePlanId}/keys/*`,
+      ],
+    }));
+
+    if (cfg.voiceEnabled) {
+      adminFn.addToRolePolicy(new iam.PolicyStatement({
+        actions: [
+          'dynamodb:GetItem',
+          'dynamodb:PutItem',
+          'dynamodb:UpdateItem',
+          'dynamodb:DeleteItem',
+          'dynamodb:Query',
+          'dynamodb:Scan',
+        ],
+        resources: [Fn.getAtt('VoicePracticeTable', 'Arn').toString()],
+      }));
+    }
+
+    if (mpResources) {
+      mpResources.roomTable.grantReadWriteData(adminFn);
+      adminFn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['lambda:ListMicrovms'],
+        resources: ['*'],
+      }));
+      adminFn.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['lambda:GetMicrovm', 'lambda:SuspendMicrovm', 'lambda:TerminateMicrovm'],
+        resources: [
+          mpResources.imageArn,
+          `${mpResources.imageArn}:*`,
+          `${mpResources.imageArn}/*`,
+          `arn:${this.partition}:lambda:${this.region}:${this.account}:microvm:*`,
+          `arn:${this.partition}:lambda:${this.region}:${this.account}:microvm/*`,
+        ],
+      }));
+      if (mpResources.guardrailArn) {
+        adminFn.addToRolePolicy(new iam.PolicyStatement({
+          actions: ['bedrock:ApplyGuardrail'],
+          resources: [mpResources.guardrailArn],
+        }));
+      }
+    }
+
+    const adminApi = new apigateway.RestApi(this, 'TeacherAdminApi', {
+      restApiName: `${this.stackName}-teacher-admin-api`,
+      cloudWatchRole: false,
+      binaryMediaTypes: [
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ],
+      deployOptions: {
+        stageName: 'Admin',
+        tracingEnabled: true,
+        throttlingRateLimit: 20,
+        throttlingBurstLimit: 40,
+      },
+    });
+    logicalId(adminApi, 'TeacherAdminApi');
+
+    const adminIntegration = new apigateway.LambdaIntegration(adminFn);
+    adminApi.root.addMethod('ANY', adminIntegration, { apiKeyRequired: false });
+    adminApi.root.addResource('{proxy+}').addMethod('ANY', adminIntegration, { apiKeyRequired: false });
+
+    cfg.distribution.addBehavior(
+      'Admin/*',
+      new origins.HttpOrigin(`${adminApi.restApiId}.execute-api.${this.region}.${this.urlSuffix}`),
+      {
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+        cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+      },
+    );
+
+    for (const [name, value] of Object.entries({
+      AdminAuditTableName: auditTable.tableName,
+      TeacherAdminApiEndpoint: adminApi.url,
+      TeacherAdminUrl: `https://${cfg.distribution.distributionDomainName}/admin.html`,
     })) {
       new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
     }

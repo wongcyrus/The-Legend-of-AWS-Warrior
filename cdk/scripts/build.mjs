@@ -41,6 +41,7 @@ if (!exam) {
     '    (function () {',
     "      var p = (location.pathname || '/').toLowerCase().replace(/\\/+$/, '') || '/';",
     "      if (p === '/marks' || p.indexOf('/marks/') === 0) location.replace('/marks.html' + location.search + location.hash);",
+    "      else if (p === '/admin' || p.indexOf('/admin/') === 0) location.replace('/admin.html' + location.search + location.hash);",
     "      else if (p === '/playground' || p.indexOf('/playground/') === 0 || p === '/tasks' || p.indexOf('/tasks/') === 0) location.replace('/tasks.html' + location.search + location.hash);",
     '    })();',
     '  </script>',
@@ -53,6 +54,7 @@ if (!exam) {
 } else {
   for (const rel of [
     'index.html',
+    'admin.html',
     'marks.html',
     'tasks.html',
     'favicon.ico',
@@ -61,6 +63,8 @@ if (!exam) {
     'logo512.png',
     'robots.txt',
     'resources/branding',
+    'v2/admin-page.js',
+    'v2/admin.css',
     'v2/api.js',
     'v2/account-api.js',
     'v2/markdown.js',
@@ -94,6 +98,23 @@ cpSync(join(root, 'src/StatefulGrader'), statefulDest, {
     'scripts', 'qa_chaos_pack', 'README.md', 'requirements.txt',
   ].includes(basename(file)) && !file.endsWith('.pyc'),
 });
+const activitiesJsonPath = join(root, 'src/VoicePractice/activities.json');
+if (existsSync(activitiesJsonPath)) {
+  const activities = JSON.parse(readFileSync(activitiesJsonPath, 'utf8'));
+  const serviceMap = new Map();
+  for (const item of activities) {
+    const sid = String(item?.serviceId ?? '').trim();
+    if (sid && !serviceMap.has(sid)) {
+      serviceMap.set(sid, String(item?.label ?? sid));
+    }
+  }
+  const services = [...serviceMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([serviceId, label]) => ({ serviceId, label }));
+  const adminDest = join(statefulDest, 'teacher_admin');
+  mkdirSync(adminDest, { recursive: true });
+  writeFileSync(join(adminDest, 'voice_services.json'), JSON.stringify(services));
+}
 const layerPythonDir = join(output, 'stateful-grader-layer/python');
 mkdirSync(layerPythonDir, { recursive: true });
 const reqFile = join(root, 'src/StatefulGrader/requirements.txt');

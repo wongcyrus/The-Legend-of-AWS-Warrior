@@ -1,11 +1,11 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { GameApi } from "./api.js?v=20261215-mp-sync-9";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-9";
+import { GameApi } from "./api.js?v=20261215-mp-sync-13";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261215-mp-sync-13";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
   safeHttpUrl,
-} from "./account-api.js?v=20261215-mp-sync-9";
+} from "./account-api.js?v=20261215-mp-sync-13";
 
 export function initTasksPage() {
   const playLink = document.getElementById("tasks-play-link");
