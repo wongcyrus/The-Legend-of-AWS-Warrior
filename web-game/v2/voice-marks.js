@@ -1,6 +1,6 @@
 import { baseUrl } from "../src/constant.js";
 import { authHeaders, getCurrentUser, getValidIdToken, signIn } from "./auth.js";
-import { validWallet } from "./magic.js?v=20261216-mp-sync-15";
+import { validWallet } from "./magic.js?v=20261216-mp-sync-16";
 
 export function formatVoiceMarkDate(value) {
   return Number.isFinite(value) && value > 0

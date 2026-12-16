@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-9";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-10";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-9";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-10";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261216-cognito-9";
-import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-15";
-import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-9";
+} from "./multiplayer-client.js?v=20261216-cognito-10";
+import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-16";
+import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-10";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -38,18 +38,18 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261216-cognito-9";
+} from "./account-api.js?v=20261216-cognito-10";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261216-cognito-9";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-9";
+} from "./voice-marks.js?v=20261216-cognito-10";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-10";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-15";
+import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-16";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -57,22 +57,22 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-15";
-import { SoundEffects } from "./audio.js?v=20261216-mp-sync-15";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-15";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-16";
+import { SoundEffects } from "./audio.js?v=20261216-mp-sync-16";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-16";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-15";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-16";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-15";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-16";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-9";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-9";
-import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-15";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-10";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-10";
+import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-16";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -4524,6 +4524,15 @@ class Game {
 
     return new Promise(resolve => {
       let settled = false;
+      const suspendedDialogs = [...(document.querySelectorAll?.("dialog[open]") || [])]
+        .filter(d => d !== dialog && d.id !== "report-dialog");
+      const restoreSuspended = () => {
+        for (const prev of suspendedDialogs) {
+          if (prev && !prev.open) {
+            try { prev.showModal?.(); } catch {}
+          }
+        }
+      };
       const cleanup = () => {
         okBtn?.removeEventListener?.("click", onConfirm);
         cancelBtn?.removeEventListener?.("click", onCancel);
@@ -4536,6 +4545,7 @@ class Game {
         if (this._activeConfirmFinish === finish) this._activeConfirmFinish = null;
         cleanup();
         if (dialog.open) dialog.close?.();
+        restoreSuspended();
         if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement?.focus?.();
         resolve(result);
       };
@@ -4557,9 +4567,20 @@ class Game {
       if (required && inputEl) inputEl.addEventListener?.("input", updateOkEnabled);
       dialog.addEventListener?.("close", onClose);
 
+      for (const prev of suspendedDialogs) {
+        try { prev.close?.(); } catch {}
+      }
       if (!dialog.open) {
-        dialog.showModal();
-        this.sound?.play?.("dialogOpen");
+        try {
+          dialog.showModal();
+          this.sound?.play?.("dialogOpen");
+        } catch {
+          const fallbackOk = typeof window !== "undefined" && typeof window.confirm === "function"
+            ? window.confirm(message || title)
+            : false;
+          finish(Boolean(fallbackOk));
+          return;
+        }
       }
       if (required && inputEl) inputEl.focus?.();
       else cancelBtn?.focus?.();
@@ -5296,6 +5317,18 @@ class Game {
     if (detailEl && !String(detailEl.textContent || "").trim()) {
       detailEl.textContent = busyMsg;
     }
+    const taskDialog = typeof document !== "undefined" ? document.getElementById("task-dialog") : null;
+    if (taskDialog?.open) {
+      const checkBanner = document.getElementById("task-check-banner");
+      const checkMessageEl = document.getElementById("task-check-message");
+      if (checkBanner) {
+        checkBanner.hidden = false;
+        checkBanner.classList?.remove?.("is-pass");
+      }
+      if (checkMessageEl) {
+        checkMessageEl.textContent = busyMsg;
+      }
+    }
   }
 
   talkToGuide() {
@@ -5677,13 +5710,13 @@ class Game {
 
   async grade(batch) {
     if (batch?.graded) return;
-    if (batch) batch.graded = true;
     const quest = this.api.quest;
     if (!quest) {
       this.status("Press G near a guide to get an AWS task, complete its instructions, then defeat a monster to grade it.");
       return;
     }
     if (this.api.grading || this._gradingActive || this.talking || this._cleaningUp || this._activeAwsOperation?.()) return;
+    if (batch) batch.graded = true;
     const account = this.getAuthIdentity(), reset = localStorage.getItem(MARKS_RESET_KEY);
     const version = this.progress.version;
     const questLabel = quest.name ? quest.name.split(".").pop().replace(/_/g, " ") : "AWS Mission";

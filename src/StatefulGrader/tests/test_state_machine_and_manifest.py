@@ -267,3 +267,76 @@ def test_task_manifest_falls_back_to_catalog_json_and_emits_running_estimates(tm
         "cleanup_seconds_estimate": 17,
         "expected_seconds": 17,
     }
+
+
+def test_exercise_mode_allows_unlimited_retries_for_all_v2_guide_npcs_and_exam_mode_enforces_cap(monkeypatch):
+    from common.models.phase_config import PhaseConfig
+    import game_command_handler.app as cmd_app
+
+    manifest = TaskManifest(
+        task_id="001_sqs_queue_basic",
+        title="Create SQS",
+        description="desc",
+        difficulty="beginner",
+        estimated_minutes=10,
+        phases=[
+            PhaseConfig(id="setup", name="Setup", description="s", test_file="test_01_setup.py", points=0, count_attempts=False),
+            PhaseConfig(id="check", name="Check", description="c", test_file="test_05_check.py", points=20, max_attempts=3),
+        ],
+        prerequisites=[],
+        tags=[],
+        hints=[],
+    )
+
+    # 1. Exercise mode with V2 guide NPC ("dungeon:Vault scholar") must never lock out after 3 failures.
+    ex_state = TaskState(
+        email="student1-dev@example.org",
+        game="sample",
+        task_id="001_sqs_queue_basic",
+        npc="dungeon:Vault scholar",
+        mode="exercise",
+        status=TaskStatus.IN_PROGRESS,
+        current_phase_id="check",
+    )
+    ex_state.get_or_create_phase_state("setup").mark_passed("", 0)
+    # Even if a legacy DynamoDB row already accumulated attempts=3, exercise mode must still allow check.
+    ex_check = ex_state.get_or_create_phase_state("check")
+    ex_check.attempts = 3
+    ex_sm = TaskStateMachine(manifest, ex_state)
+    for _ in range(5):
+        assert ex_sm.can_execute_phase("check") == (True, None)
+        ok, _ = ex_sm.execute_phase("check", TestResult.TESTS_FAILED, "https://s3/fail.html")
+        assert ok is False
+    assert ex_sm.execute_phase("check", TestResult.OK, "https://s3/pass.html") == (True, None)
+    assert ex_state.current_phase_id is None
+
+    # 2. Exam mode still enforces max_attempts=3.
+    exam_state = TaskState(
+        email="student1-dev@example.org",
+        game="sample",
+        task_id="001_sqs_queue_basic",
+        npc="dungeon:Vault scholar",
+        mode="exam",
+        status=TaskStatus.IN_PROGRESS,
+        current_phase_id="check",
+    )
+    exam_state.get_or_create_phase_state("setup").mark_passed("", 0)
+    exam_sm = TaskStateMachine(manifest, exam_state)
+    for _ in range(3):
+        ok, _ = exam_sm.execute_phase("check", TestResult.TESTS_FAILED, "https://s3/fail.html")
+        assert ok is False
+    can_exec, err = exam_sm.can_execute_phase("check")
+    assert can_exec is False
+    assert "Maximum attempts (3)" in (err or "")
+
+    # 3. Deterministic ValueError in execute_game_command_step returns ERROR payload instead of raising for durable retry.
+    monkeypatch.setattr(
+        cmd_app,
+        "execute_game_command_with_control",
+        lambda **_kw: (_ for _ in ()).throw(ValueError("Maximum attempts (3) reached for phase 'check'")),
+    )
+    step_out = cmd_app.execute_game_command_step({"action": "talk", "email": "student@example.com"})(None)
+    assert step_out == {
+        "done": True,
+        "payload": {"status": "ERROR", "message": "Maximum attempts (3) reached for phase 'check'"},
+    }

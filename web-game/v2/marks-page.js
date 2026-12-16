@@ -1,5 +1,5 @@
 import { baseUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-9";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-10";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
@@ -10,7 +10,7 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261216-cognito-9";
+} from "./account-api.js?v=20261216-cognito-10";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");

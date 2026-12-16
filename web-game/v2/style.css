@@ -176,7 +176,8 @@ kbd { display: inline-block; padding: 1px 5px; margin-right: 4px; background: #2
 .loading p { font-size: 13px; color: #c4d6c7; max-width: 480px; line-height: 1.8; }
 progress { width: 280px; height: 5px; accent-color: #d5b675; margin: 20px; }
 #loading-actions a { margin-left: 20px; font-size: 13px; }
-dialog { inset: 0; max-width: 420px; padding: 30px; background: #193236; color: #fff1ce; border: 1px solid #bda374; border-radius: 9px; }
+dialog { inset: 0; margin: auto; max-width: 420px; padding: 30px; background: #193236; color: #fff1ce; border: 1px solid #bda374; border-radius: 9px; }
+dialog button { touch-action: manipulation; }
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: #0c202bcc; overflow: hidden; overscroll-behavior: contain; }
 dialog h2 { font: 28px Georgia, serif; }
@@ -538,7 +539,7 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .task-dialog-actions { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 28px; }
 .task-danger-actions { display: flex; align-items: center; gap: 8px; }
 .task-primary-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.confirm-dialog[open] { width: min(460px, calc(100vw - 32px)); max-width: 460px; padding: 22px 24px; border-color: #e06a56; }
+.confirm-dialog[open] { margin: auto; width: min(460px, calc(100vw - 32px)); max-width: 460px; padding: 22px 24px; border-color: #e06a56; }
 .confirm-dialog h2 { margin: 4px 0 8px; font-size: 22px; color: #ffd4c9; }
 .confirm-dialog-message { margin: 0; font-size: 13.5px; line-height: 1.6; color: #e2eee7; }
 .confirm-dialog-guard { margin-top: 14px; }

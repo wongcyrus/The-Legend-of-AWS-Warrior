@@ -1387,18 +1387,22 @@ def execute_game_command_step(
     _step_context: Any,
     event: Dict[str, Any],
 ) -> Dict[str, Any]:
-    return execute_game_command_with_control(
-        action=str(event.get("action", "")),
-        email=str(event.get("email", "")),
-        game=str(event.get("game", "game01")),
-        npc=str(event.get("npc", "warrior")),
-        endpoint=str(event.get("connection_endpoint", "")),
-        connection_id=str(event.get("connection_id", "")),
-        task_id=str(event.get("task_id", "")),
-        intent=str(event.get("intent", "")).strip().lower(),
-        request_id=str(event.get("request_id", "")),
-        allow_async_cfn_wait=True,
-    )
+    try:
+        return execute_game_command_with_control(
+            action=str(event.get("action", "")),
+            email=str(event.get("email", "")),
+            game=str(event.get("game", "game01")),
+            npc=str(event.get("npc", "warrior")),
+            endpoint=str(event.get("connection_endpoint", "")),
+            connection_id=str(event.get("connection_id", "")),
+            task_id=str(event.get("task_id", "")),
+            intent=str(event.get("intent", "")).strip().lower(),
+            request_id=str(event.get("request_id", "")),
+            allow_async_cfn_wait=True,
+        )
+    except ValueError as exc:
+        logger.warning("Deterministic validation error in stateful game command: %s", exc)
+        return {"done": True, "payload": {"status": "ERROR", "message": str(exc)}}
 
 
 @durable_step

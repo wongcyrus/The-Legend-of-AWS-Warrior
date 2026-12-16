@@ -22,14 +22,7 @@ class TaskStateMachine:
     def _counts_attempts(self, phase) -> bool:
         if not phase.count_attempts:
             return False
-        if getattr(self.state, "mode", "exercise") == "exam":
-            return True
-        return getattr(self.state, "npc", "") not in {
-            "warrior",
-            "doom",
-            "hkzero",
-            "accessible-exercise",
-        }
+        return str(getattr(self.state, "mode", "exercise") or "exercise").strip().lower() == "exam"
 
     def start_task(self) -> Tuple[bool, Optional[str]]:
         if self.state.status != TaskStatus.NOT_STARTED:

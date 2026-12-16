@@ -116,8 +116,8 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const cognitoTag = '20261216-cognito-9';
-  const mpTag = '20261216-mp-sync-15';
+  const cognitoTag = '20261216-cognito-10';
+  const mpTag = '20261216-mp-sync-16';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${mpTag}`, `v2/main.js?v=${cognitoTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
@@ -138,7 +138,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261216-29/);
+  assert.match(sw, /aws-warrior-assets-v20261216-30/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
@@ -725,4 +725,61 @@ test('Predefined camera viewports cycle forward/reverse via E shortcut and reset
   assert.equal(game.cameraPitch, 0.65);
   assert.equal(labelEl.textContent, 'View: Default');
   assert.equal(selectEl.value, 'default');
+});
+
+test('iPad modal safety: confirmPlayerAction suspends open task-dialog without stacking, _notifyBusyOperation updates open task-dialog, and grade(batch) preserves batch while busy', async () => {
+  const taskDialog = makeEl('task-dialog', { open: true });
+  const confirmDialog = makeEl('confirm-dialog', { open: false });
+  const okBtn = makeEl('confirm-dialog-ok');
+  const cancelBtn = makeEl('confirm-dialog-cancel');
+  const checkBanner = makeEl('task-check-banner', { hidden: true });
+  const checkMessage = makeEl('task-check-message', { textContent: '' });
+  const banner = makeEl('mission-result-banner', { hidden: true });
+  const detail = makeEl('mission-result-detail', { textContent: '' });
+  const els = new Map([
+    ['task-dialog', taskDialog],
+    ['confirm-dialog', confirmDialog],
+    ['confirm-dialog-eyebrow', makeEl('confirm-dialog-eyebrow')],
+    ['confirm-dialog-title', makeEl('confirm-dialog-title')],
+    ['confirm-dialog-message', makeEl('confirm-dialog-message')],
+    ['confirm-dialog-guard', makeEl('confirm-dialog-guard')],
+    ['confirm-dialog-input-label', makeEl('confirm-dialog-input-label')],
+    ['confirm-dialog-input', makeEl('confirm-dialog-input')],
+    ['confirm-dialog-ok', okBtn],
+    ['confirm-dialog-cancel', cancelBtn],
+    ['task-check-banner', checkBanner],
+    ['task-check-message', checkMessage],
+    ['mission-result-banner', banner],
+    ['mission-result-detail', detail],
+  ]);
+  const doc = {
+    getElementById: id => els.get(id) || null,
+    querySelectorAll: sel => (sel === 'dialog[open]' ? [taskDialog, confirmDialog].filter(d => d.open) : []),
+    querySelector: sel => (sel === 'dialog[open]' ? ([taskDialog, confirmDialog].find(d => d.open) || null) : null),
+  };
+  const Game = loadGameClass({ document: doc });
+  const g = Object.create(Game.prototype);
+  g.sound = { play() {} };
+  g.status = () => {};
+
+  // 1. Opening confirm dialog temporarily closes task-dialog (no stacked showModal on iPad Safari), then restores on cancel.
+  const pCancel = g.confirmPlayerAction({ title: 'Reset this AWS task?' });
+  assert.equal(taskDialog.open, false);
+  assert.equal(confirmDialog.open, true);
+  cancelBtn.emit('click');
+  assert.equal(await pCancel, false);
+  assert.equal(confirmDialog.open, false);
+  assert.equal(taskDialog.open, true);
+
+  // 2. _notifyBusyOperation displays visible busy message inside open task-dialog.
+  g._notifyBusyOperation('grading');
+  assert.equal(checkBanner.hidden, false);
+  assert.match(checkMessage.textContent, /grading is already running/i);
+
+  // 3. grade(batch) does not consume batch.graded while already busy.
+  const batch = { graded: false };
+  g.api = { quest: { name: '001_sqs' }, grading: null };
+  g._gradingActive = true;
+  await g.grade(batch);
+  assert.equal(batch.graded, false);
 });
