@@ -1,5 +1,5 @@
 import { AWS_SERVICES } from "./aws-theme.js?v=20261028-voice-1";
-import { bindVoicePractice } from "./voice-practice.js?v=20261216-cognito-10";
+import { bindVoicePractice } from "./voice-practice.js?v=20261216-cognito-11";
 
 export const READ_SERVICES_KEY = "aws-warrior:v2:read-services";
 
@@ -139,9 +139,13 @@ export function bindServiceReader(game, THREE, { bindVoice = bindVoicePractice }
     get("service-start-qa").onclick = () => voice.open(selected, { type: "question_answer", autoStart: true });
   }
   dialog.addEventListener("close", () => {
+    if (dialog._suspendingForVoice) {
+      game.readingService = true;
+      return;
+    }
     game.readingService = Boolean(get("voice-desktop-dialog").open);
     game.refreshServiceReader();
-    game.renderer?.domElement?.focus?.();
+    game.renderer?.domElement?.focus?.({ preventScroll: true });
   });
   const isGameTarget = target => {
     if (!target) return false;

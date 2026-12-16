@@ -1787,3 +1787,164 @@ test('Infinitive Magic supports Unidentified/IME Ctrl+Alt+M, setInfinitiveMagic,
   assert.match(main, /querySelector\?\.\("\.mp-track"\)/);
   assert.match(main, /if \(!event\.altKey\) return;[\s\S]*this\.setInfinitiveMagic\(!this\.infinitiveMagic\)/);
 });
+
+test('MagicWallet refreshes expired Cognito tokens via getToken, retries once on 401, accepts server wallets, and preserves loaded wallet on transient errors', async () => {
+  const makeJwt = (email, jti) => {
+    const hdr = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString('base64url');
+    const pay = Buffer.from(JSON.stringify({ email, sub: 'sub-1', jti })).toString('base64url');
+    return `${hdr}.${pay}.sig`;
+  };
+  const expiredJwt = makeJwt('student@example.com', 'tok-1');
+  const freshJwt = makeJwt('student@example.com', 'tok-2');
+  const authHeadersSeen = [];
+  let token = expiredJwt;
+  const wallet = new MagicWallet({
+    baseUrl: 'https://example.test/api/',
+    readKey: () => token,
+    getToken: async opts => {
+      if (opts?.forceRefresh) token = freshJwt;
+      return token;
+    },
+    fetcher: async (url, req) => {
+      authHeadersSeen.push(req.headers.Authorization);
+      if (req.headers.Authorization === `Bearer ${expiredJwt}`) {
+        return { ok: false, status: 401 };
+      }
+      return success(walletData(18, 5));
+    },
+  });
+  assert.equal(await wallet.refresh(), true);
+  assert.deepEqual(authHeadersSeen, [`Bearer ${expiredJwt}`, `Bearer ${freshJwt}`]);
+  assert.equal(wallet.wallet.balance, 18);
+
+  // Authoritative server wallet from voice completion updates immediately
+  assert.equal(wallet.acceptServerWallet(walletData(33, 6)), true);
+  assert.equal(wallet.wallet.balance, 33);
+
+  // Transient network blip during a subsequent refresh preserves the last loaded wallet
+  wallet.fetcher = async () => { throw new TypeError('offline'); };
+  assert.equal(await wallet.refresh(), false);
+  assert.equal(wallet.wallet.balance, 33);
+  assert.equal(wallet.checking, 0);
+
+  // Auth failure (401/403) still fails closed and clears wallet
+  wallet.fetcher = async () => ({ ok: false, status: 403 });
+  assert.equal(await wallet.refresh(), false);
+  assert.equal(wallet.wallet, null);
+});
+
+test('Free Mode switching, voice MP gain, stable catalog DOM updates, and stale readingService reconciliation never lock casting', async () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  let replaceCount = 0;
+  const catalogBar = {
+    hidden: false,
+    scrollTop: 42,
+    children: [],
+    replaceChildren(...nodes) {
+      replaceCount++;
+      this.children = nodes;
+    },
+  };
+  const magicBar = { hidden: true };
+  const serviceDialog = { open: false };
+  const voiceDialog = { open: false };
+  const nodes = {
+    'magic-preset-bar': catalogBar,
+    'magic-bar': magicBar,
+    'mp-value': { textContent: '' },
+    'mp-bar': { style: {}, classList: { toggle() {} } },
+    'magic-badges': { textContent: '' },
+    'magic-selection': { textContent: '' },
+    'magic-cast': { disabled: false, textContent: '', title: '', classList: { toggle() {} } },
+    'service-dialog': serviceDialog,
+    'voice-desktop-dialog': voiceDialog,
+  };
+  const makeEl = tag => ({
+    tag,
+    type: '',
+    className: '',
+    dataset: {},
+    style: {},
+    attrs: {},
+    disabled: false,
+    textContent: '',
+    setAttribute(k, v) { this.attrs[k] = v; },
+    replaceChildren() {},
+  });
+  const document = {
+    getElementById: id => nodes[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: makeEl,
+  };
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    document,
+    SPELLS,
+    CLOUD_ART_CATALOG,
+    availableCloudArts,
+    canonicalSpellKey,
+    comboArtFor,
+    FULL_RELEASE_RANGE: 128,
+  });
+
+  const game = Object.create(Game.prototype);
+  let castCalls = 0;
+  Object.assign(game, {
+    ready: true,
+    infinitiveMagic: false,
+    magicTab: 'ready',
+    spell: 'frost',
+    selectedSpells: ['frost'],
+    magicLevel: 1,
+    readingService: true,
+    dodge: { active: false },
+    magic: { cooldown: 0 },
+    voiceWallet: {
+      wallet: walletData(3, 1),
+      pending: null,
+      checking: 0,
+      busy: false,
+      error: '',
+      syncKey() {},
+      acceptServerWallet(w) { this.wallet = w; return true; },
+      async refresh() { this.wallet = walletData(18, 2); return true; },
+    },
+    player: {
+      GetComponent: () => ({
+        IsAlive: () => true,
+        _stateMachine: { _currentState: { Name: 'idle' } },
+      }),
+    },
+    sound: { play() {} },
+    status() {},
+    saveCheckpoint() {},
+    castMagic() { castCalls++; return true; },
+  });
+
+  // 1. Stale readingService = true reconciles automatically when both dialogs are closed
+  assert.equal(game.canCastMagic(), true);
+  assert.equal(game.readingService, false);
+
+  // 2. Voice task increases MP (3 -> 18) while unaffordable frost (20 MP) was armed -> auto-arms affordable art (12 MP)
+  await game.refreshVoiceWallet(walletData(18, 2));
+  assert.deepEqual([...game.selectedSpells], ['lightning']);
+  assert.equal(nodes['magic-cast'].disabled, false);
+
+  // 3. Free Mode ON -> switch to Ultimate (87 MP) -> Free Mode OFF -> auto-rearms affordable 12 MP art
+  assert.equal(game.setInfinitiveMagic(true), true);
+  assert.equal(replaceCount, 2);
+  const beforeSwitchCount = replaceCount;
+  // Clicking/switching arts inside Free Mode updates existing buttons in-place without rebuilding DOM
+  const ultBtn = catalogBar.children.find(b => b.dataset.artPreset === 'global-deployment');
+  assert.ok(ultBtn);
+  ultBtn.onclick();
+  assert.equal(replaceCount, beforeSwitchCount, 'switching selection in Free Mode must not destroy/recreate buttons');
+  assert.equal(game.selectedSpells.length, 5);
+  // Tapping the same armed button again casts immediately
+  ultBtn.onclick();
+  assert.equal(castCalls, 1);
+
+  assert.equal(game.setInfinitiveMagic(false), true);
+  assert.deepEqual([...game.selectedSpells], ['lightning'], 'leaving Free Mode switches away from unaffordable 87 MP ultimate');
+  assert.equal(nodes['magic-cast'].disabled, false);
+});

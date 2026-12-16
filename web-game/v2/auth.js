@@ -92,6 +92,16 @@ export function createAuthClient({
   now = () => Date.now(),
 } = {}) {
   let inflightRefresh = null;
+  const shareGlobalRefresh = storage === undefined && locationObj === undefined;
+  const getInflightRefresh = () => (shareGlobalRefresh
+    ? (globalThis.__AWS_WARRIOR_AUTH_REFRESH__ || null)
+    : inflightRefresh);
+  const setInflightRefresh = promise => {
+    inflightRefresh = promise;
+    if (shareGlobalRefresh) {
+      globalThis.__AWS_WARRIOR_AUTH_REFRESH__ = promise;
+    }
+  };
   const resolveStorage = () => (storage === undefined
     ? (typeof globalThis.sessionStorage !== "undefined" ? globalThis.sessionStorage : null)
     : storage);
@@ -303,8 +313,9 @@ export function createAuthClient({
   }
 
   async function refreshSession() {
-    if (inflightRefresh) return await inflightRefresh;
-    inflightRefresh = (async () => {
+    const existing = getInflightRefresh();
+    if (existing) return await existing;
+    const promise = (async () => {
       const cfg = config();
       const rec = readTokens();
       if (!cfg.domain || !cfg.clientId || !rec?.refreshToken) {
@@ -339,9 +350,10 @@ export function createAuthClient({
         return "";
       }
     })().finally(() => {
-      inflightRefresh = null;
+      if (getInflightRefresh() === promise) setInflightRefresh(null);
     });
-    return await inflightRefresh;
+    setInflightRefresh(promise);
+    return await promise;
   }
 
   async function getValidIdToken({ forceRefresh = false } = {}) {

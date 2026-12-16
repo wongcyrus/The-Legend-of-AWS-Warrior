@@ -449,9 +449,9 @@ export function validWallet(wallet) {
 
 // Only MP accounting is server-authoritative; combat and its effects still run locally.
 export class MagicWallet {
-  constructor({ baseUrl, readKey, fetcher = (...args) => globalThis.fetch(...args),
+  constructor({ baseUrl, readKey, getToken = null, fetcher = (...args) => globalThis.fetch(...args),
     uuid = () => globalThis.crypto.randomUUID(), changed = () => {} }) {
-    Object.assign(this, { baseUrl, readKey, fetcher, uuid, changed });
+    Object.assign(this, { baseUrl, readKey, getToken, fetcher, uuid, changed });
     this.epoch = 0;
     this.key = "";
     this.reset();
@@ -485,13 +485,46 @@ export class MagicWallet {
     if (!validWallet(wallet)) throw new Error("The server returned an invalid MP wallet. Please retry.");
     if (!this.wallet || wallet.revision >= this.wallet.revision) this.wallet = { ...wallet };
   }
+  acceptServerWallet(wallet) {
+    this.syncKey();
+    if (!this.key || !validWallet(wallet)) return false;
+    if (!this.wallet || wallet.revision >= this.wallet.revision) {
+      this.wallet = { ...wallet };
+      this.error = "";
+      this.changed();
+      return true;
+    }
+    return false;
+  }
+  async resolveToken(options) {
+    let token = this.key;
+    if (typeof this.getToken === "function") {
+      try {
+        const fresh = String((await this.getToken(options)) || "").trim();
+        if (fresh) token = fresh;
+      } catch { /* Fall back to current stored token. */ }
+    }
+    return token;
+  }
   async request(path, body) {
-    return this.fetcher(new URL(path, this.baseUrl), {
+    const send = token => this.fetcher(new URL(path, this.baseUrl), {
       method: body ? "POST" : "GET",
-      headers: authHeaders(this.key, body ? { "Content-Type": "application/json" } : {}),
+      headers: authHeaders(token, body ? { "Content-Type": "application/json" } : {}),
       cache: "no-store", signal: AbortSignal.timeout(20000),
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    if (typeof this.getToken !== "function") {
+      return send(this.key);
+    }
+    const firstToken = await this.resolveToken();
+    const response = await send(firstToken);
+    if (response.status === 401) {
+      const refreshed = await this.resolveToken({ forceRefresh: true });
+      if (refreshed && refreshed !== firstToken) {
+        return send(refreshed);
+      }
+    }
+    return response;
   }
   async refresh() {
     this.syncKey();
@@ -503,8 +536,12 @@ export class MagicWallet {
     try {
       const response = await this.request("voice/wallet");
       if (!this.current(epoch)) return false;
-      if (!response.ok) throw new Error(response.status === 401 || response.status === 403
-        ? "Your sign-in session expired. Sign in again to load MP." : "Could not load MP. Please retry.");
+      if (!response.ok) {
+        const authFailed = response.status === 401 || response.status === 403;
+        throw Object.assign(new Error(authFailed
+          ? "Your sign-in session expired. Sign in again to load MP." : "Could not load MP. Please retry."),
+        { authFailed });
+      }
       const wallet = await response.json();
       if (!this.current(epoch)) return false;
       this.accept(wallet);
@@ -512,7 +549,7 @@ export class MagicWallet {
     } catch (error) {
       if (!this.current(epoch)) return false;
       if (this.wallet === before) {
-        this.wallet = null;
+        if (!before || error?.authFailed) this.wallet = null;
         this.error = error instanceof TypeError ? "Could not connect to load MP. Please retry." :
           error.name === "TimeoutError" || error.name === "AbortError" ? "MP checking timed out. Please retry." : error.message;
       }
@@ -560,7 +597,7 @@ export class MagicWallet {
             if (!this.current(epoch)) return false;
           }
           throw new Error(response.status === 401 || response.status === 403
-            ? "Your API key was rejected. Check your key before casting."
+            ? "Your sign-in session expired. Sign in again before casting."
             : response.status === 429 ? "The server cooldown is active. Wait before retrying."
             : response.status === 409 ? "The server rejected this cast: check MP and wait for the shared cooldown before retrying."
             : "MP reservation failed. Retry the same spell and level.");

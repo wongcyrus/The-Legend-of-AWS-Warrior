@@ -177,7 +177,7 @@ kbd { display: inline-block; padding: 1px 5px; margin-right: 4px; background: #2
 progress { width: 280px; height: 5px; accent-color: #d5b675; margin: 20px; }
 #loading-actions a { margin-left: 20px; font-size: 13px; }
 dialog { inset: 0; margin: auto; max-width: 420px; padding: 30px; background: #193236; color: #fff1ce; border: 1px solid #bda374; border-radius: 9px; }
-dialog button { touch-action: manipulation; }
+dialog button, .player-hud button, .controls [data-control-action], .masthead button { touch-action: manipulation; }
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: #0c202bcc; overflow: hidden; overscroll-behavior: contain; }
 dialog h2 { font: 28px Georgia, serif; }

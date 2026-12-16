@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-10";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-11";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-10";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-11";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261216-cognito-10";
-import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-16";
-import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-10";
+} from "./multiplayer-client.js?v=20261216-cognito-11";
+import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-17";
+import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-11";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -38,18 +38,18 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261216-cognito-10";
+} from "./account-api.js?v=20261216-cognito-11";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261216-cognito-10";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-10";
+} from "./voice-marks.js?v=20261216-cognito-11";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-11";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-16";
+import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-17";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -57,22 +57,22 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-16";
-import { SoundEffects } from "./audio.js?v=20261216-mp-sync-16";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-16";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-17";
+import { SoundEffects } from "./audio.js?v=20261216-mp-sync-17";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-17";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-16";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-17";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-16";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-17";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-10";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-10";
-import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-16";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-11";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-11";
+import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-17";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -342,9 +342,25 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     const equipped = this.GetComponent("EquipWeapon");
     if (game.guard.active || (game.weapon !== "Unarmed" && !equipped._target?.parent)) keys.space = false;
     const stateName = this._stateMachine?._currentState?.Name;
+    if (stateName === "attack") {
+      this._attackElapsed = (this._attackElapsed || 0) + dt;
+      const attackAction = this._animations?.attack?.action;
+      const clipDuration = attackAction?.getClip?.()?.duration || 0;
+      const timeScale = Math.abs(attackAction?.getEffectiveTimeScale?.() || 1) || 1;
+      const maxDuration = clipDuration > 0 ? Math.max(2.5, (clipDuration / timeScale) + 1.0) : 2.5;
+      if (!attackAction || (clipDuration > 0 && attackAction.time >= clipDuration - 1e-4 && !attackAction.isRunning?.()) ||
+          this._attackElapsed > maxDuration) {
+        this._attackElapsed = 0;
+        this._stateMachine.SetState("idle");
+      }
+    } else {
+      this._attackElapsed = 0;
+    }
+    const currentStateName = this._stateMachine?._currentState?.Name;
     if (keys.space && this._animations?.attack &&
-        (stateName === "idle" || stateName === "walk" || stateName === "run")) {
+        (currentStateName === "idle" || currentStateName === "walk" || currentStateName === "run")) {
       this._velocity?.set?.(0, 0, 0);
+      this._attackElapsed = 0;
       this._stateMachine.SetState("attack");
     }
     if (this._stateMachine?._currentState?.Name === "attack" && this._target && (keys.left || keys.right)) {
@@ -1398,6 +1414,8 @@ class Game {
     this.infinitiveMagic = false;
     this.magicTab = "ready";
     this._magicCatalogKey = "";
+    this._magicCatalogListKey = "";
+    this._magicCatalogEntries = [];
     this.shield = "Shield_Round";
     this.feedback = new CombatFeedback(document.getElementById("combat-feedback"));
     this.npcBubbles = new NpcSpeechBubbles(document.getElementById("npc-bubbles"));
@@ -1432,7 +1450,9 @@ class Game {
     this.cameraViewportCustom = false;
     this.clock = new THREE.Clock();
     this.voiceWallet = new MagicWallet({
-      baseUrl, readKey: () => this.getAuthToken(),
+      baseUrl,
+      readKey: () => this.getAuthToken(),
+      getToken: opts => this.getFreshIdToken(opts),
       changed: () => this.updateMagicUI(),
     });
     this.gameSave = new GameSave({
@@ -1663,6 +1683,20 @@ class Game {
     if (this._magicCatalogKey === renderKey) return;
     this._magicCatalogKey = renderKey;
 
+    const listKey = `${tab}|${balance}|${isInfinitive}`;
+    if (this._magicCatalogListKey === listKey && Array.isArray(this._magicCatalogEntries) &&
+        this._magicCatalogEntries.length &&
+        (!catalogBar.children || catalogBar.children.length >= this._magicCatalogEntries.length)) {
+      for (const entry of this._magicCatalogEntries) {
+        const affordable = isInfinitive || Number(balance) >= entry.art.cost;
+        const active = canonicalSpellKey(entry.art.spells) === selectedKey;
+        entry.button.className = `art-preset-btn${isInfinitive ? " is-free" : ""}${affordable ? "" : " is-locked"}`;
+        entry.button.setAttribute("aria-pressed", String(active));
+        entry.button.disabled = Boolean(locked);
+      }
+      return;
+    }
+
     let items = [];
     let emptyNote = "";
     if (tab === "ready") {
@@ -1675,7 +1709,9 @@ class Game {
       items = (typeof CLOUD_ART_CATALOG !== "undefined" ? CLOUD_ART_CATALOG : []).filter(art => art.tier === tab);
     }
 
+    const prevScrollTop = catalogBar.scrollTop || 0;
     const nodes = [];
+    const entries = [];
     if (emptyNote) {
       const tip = document.createElement("p");
       tip.className = "magic-preset-empty";
@@ -1707,17 +1743,68 @@ class Game {
       button.replaceChildren?.(en, zh, badge);
       if (!button.replaceChildren) button.textContent = `${art.englishLabel} · ${badge.textContent}\n${art.label}`;
       button.onclick = () => {
-        this.selectCloudArt(art, { castIfSelected: affordable && !cooldownActive });
-        this.renderer?.domElement?.focus?.();
+        const liveFree = this.infinitiveMagic === true;
+        const liveBalance = this.voiceWallet?.wallet?.balance ?? 0;
+        const liveAffordable = liveFree || Number(liveBalance) >= art.cost;
+        const liveCooldown = !liveFree && (this.magic?.cooldown ?? 0) > 0;
+        this.selectCloudArt(art, { castIfSelected: liveAffordable && !liveCooldown });
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
       };
       nodes.push(button);
+      entries.push({ art, button });
     }
+    this._magicCatalogListKey = listKey;
+    this._magicCatalogEntries = entries;
     catalogBar.replaceChildren?.(...nodes);
+    if (prevScrollTop > 0 && typeof catalogBar.scrollTop === "number") {
+      catalogBar.scrollTop = prevScrollTop;
+    }
   }
 
-  refreshVoiceWallet() {
+  ensureCastableMagicSelection(balance = this.voiceWallet?.wallet?.balance ?? 0) {
+    if (this.voiceWallet?.busy || this.voiceWallet?.pending) return false;
+    const selected = this.selectedSpells ?? [this.spell];
+    if (this.infinitiveMagic) {
+      if (!selected.length) {
+        const fallback = Object.hasOwn(SPELLS, this.spell) ? this.spell : "lightning";
+        this.selectedSpells = [fallback];
+        this.spell = fallback;
+        document.querySelectorAll?.("[data-spell]")?.forEach(item =>
+          item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell))));
+        return true;
+      }
+      return false;
+    }
+    const cost = selected.reduce((sum, id) => sum + (SPELLS[id]?.cost ?? 0), 0);
+    if (selected.length && cost <= balance) return false;
+    const available = typeof availableCloudArts === "function" ? availableCloudArts(balance, false) : [];
+    if (!available.length) return false;
+    const art = available[0];
+    this.selectedSpells = [...art.spells];
+    this.spell = this.selectedSpells[0];
+    document.querySelectorAll?.("[data-spell]")?.forEach(item =>
+      item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell))));
+    return true;
+  }
+
+  refreshVoiceWallet(serverWallet = null) {
+    const beforeBalance = this.voiceWallet?.wallet?.balance ?? null;
+    if (serverWallet) {
+      this.voiceWallet?.acceptServerWallet?.(serverWallet);
+      const immediateBalance = this.voiceWallet?.wallet?.balance ?? 0;
+      if (beforeBalance !== null && immediateBalance > beforeBalance) {
+        if (this.ensureCastableMagicSelection?.(immediateBalance)) this.updateMagicUI?.();
+      }
+    }
     this.refreshVoiceAvailability?.();
-    return this.voiceWallet.refresh();
+    const pending = this.voiceWallet.refresh();
+    return Promise.resolve(pending).then(ok => {
+      const afterBalance = this.voiceWallet?.wallet?.balance ?? null;
+      if (ok && afterBalance !== null && (beforeBalance === null ? afterBalance > 0 : afterBalance > beforeBalance)) {
+        if (this.ensureCastableMagicSelection?.(afterBalance)) this.updateMagicUI?.();
+      }
+      return ok;
+    });
   }
 
   magicStatus(message) {
@@ -1743,6 +1830,7 @@ class Game {
     }
     this.infinitiveMagic = next;
     if (this.infinitiveMagic) this.magic.cooldown = 0;
+    this.ensureCastableMagicSelection?.();
     this.updateMagicUI();
     const message = this.infinitiveMagic
       ? "Infinitive Magic Mode enabled - free local casts, no cooldowns. Reload to reset."
@@ -1770,7 +1858,17 @@ class Game {
     return (this.setInfinitiveMagic ?? Game.prototype.setInfinitiveMagic).call(this, !this.infinitiveMagic);
   }
 
+  _reconcileReadingService() {
+    if (!this.readingService) return;
+    const serviceDialog = document.getElementById?.("service-dialog");
+    const voiceDialog = document.getElementById?.("voice-desktop-dialog");
+    if (serviceDialog && voiceDialog && serviceDialog.open === false && voiceDialog.open === false) {
+      this.readingService = false;
+    }
+  }
+
   canCastMagic() {
+    this._reconcileReadingService?.();
     const block = msg => (this._notifyMagicBlocked ?? Game.prototype._notifyMagicBlocked).call(this, msg);
     if (this.sessionLocked) return false;
     if (!this.ready || !this.magic) return block("Magic is still loading.");
@@ -1887,6 +1985,9 @@ class Game {
         cast = Boolean(valid() && execute(() => true));
       }
     } else {
+      if (!this.voiceWallet.wallet && !this.voiceWallet.pending && !this.voiceWallet.checking && this.getAuthToken?.()) {
+        await this.voiceWallet.refresh();
+      }
       cast = await this.voiceWallet.cast({ ...(combined ? { spells: ids } : { spell, level }), valid, execute });
     }
     if (!cast && this.voiceWallet.error) {
@@ -1983,8 +2084,8 @@ class Game {
     return getTokenIdentity(this.getAuthToken());
   }
 
-  async getFreshIdToken() {
-    const fresh = await getValidIdToken();
+  async getFreshIdToken(options) {
+    const fresh = await getValidIdToken(options);
     return (fresh || this.getAuthToken() || "").trim();
   }
 
@@ -2705,24 +2806,24 @@ class Game {
       button.setAttribute("aria-pressed", String(id === this.spell));
       button.onclick = () => {
         this.toggleSpell(id);
-        this.renderer?.domElement.focus();
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
       };
       document.getElementById("magic-bar").appendChild(button);
     });
     document.querySelectorAll?.("[data-magic-tab]")?.forEach(button => {
       button.onclick = () => {
         this.setMagicTab(button.dataset.magicTab);
-        this.renderer?.domElement?.focus?.();
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
       };
     });
     document.getElementById("magic-cast").onclick = () => {
       this.castMagic();
-      this.renderer?.domElement.focus();
+      this.renderer?.domElement?.focus?.({ preventScroll: true });
     };
     document.querySelectorAll?.("[data-control-action]")?.forEach(item => {
       item.onclick = () => {
         this.triggerControlAction(item.dataset.controlAction);
-        this.renderer?.domElement.focus();
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
       };
     });
     const soundButton = document.getElementById("sound-button");
@@ -3795,6 +3896,9 @@ class Game {
     const lastChecked = this._awsAccountStatus?.checkedAtMs || 0;
     if (this.getAuthToken() && Date.now() - lastChecked >= 5 * 60 * 1000) {
       this.checkAwsCredentialStatus?.({ alertOnExpired: true });
+    }
+    if (this.voiceWallet && !this.voiceWallet.wallet && !this.voiceWallet.checking && this.getAuthToken?.()) {
+      this.refreshVoiceWallet?.();
     }
   }
 
@@ -6151,6 +6255,7 @@ class Game {
       this.renderer.render(this.scene, this.camera);
       return;
     }
+    this._reconcileReadingService?.();
     if (this.readingService || document.getElementById("combat-manual").open) {
       this.clock.getDelta();
       this.renderer.render(this.scene, this.camera);

@@ -257,6 +257,8 @@ export function bindVoicePractice(game) {
   let sessionError = null;
   let generation = 0;
   let starting = false;
+  let suspendedServiceDialog = false;
+  let restoreServiceOnClose = false;
 
   const readingCounts = (items = readingActivities) => {
     const unlocked = items.filter(activity => !activity.onCooldown);
@@ -620,7 +622,7 @@ export function bindVoicePractice(game) {
       state = { ...state, ...data };
       saveDesktopState(sessionStorage, state);
       recordCompletion(state);
-      if (data.status === "completed" || data.result?.score !== undefined) game.refreshVoiceWallet?.();
+      if (data.status === "completed" || data.result?.score !== undefined) game.refreshVoiceWallet?.(data.wallet);
       updateButtons();
     },
     onSessionUnavailable: async () => {
@@ -662,6 +664,14 @@ export function bindVoicePractice(game) {
       ? "Checking available tasks. Your API key stays on this computer."
       : "Voice practice needs the API key saved on this computer. Set Key, then reopen this dialog.");
     updateButtons();
+    const serviceDialog = document.getElementById("service-dialog");
+    if (serviceDialog?.open && !dialog.open) {
+      suspendedServiceDialog = true;
+      restoreServiceOnClose = false;
+      serviceDialog._suspendingForVoice = true;
+      try { serviceDialog.close?.(); }
+      finally { serviceDialog._suspendingForVoice = false; }
+    }
     if (!dialog.open) dialog.showModal();
     game.readingService = true;
     (start.hidden ? check : start).focus();
@@ -734,7 +744,7 @@ export function bindVoicePractice(game) {
       state = { ...state, ...response, id: state.id,
         owner: current.fingerprint, pairingToken: state.pairingToken };
       recordCompletion(state);
-      if (state.status === "completed" || state.result?.score !== undefined) game.refreshVoiceWallet?.();
+      if (state.status === "completed" || state.result?.score !== undefined) game.refreshVoiceWallet?.(state.wallet);
       saveDesktopState(sessionStorage, state);
       render();
     } catch (error) {
@@ -799,13 +809,27 @@ export function bindVoicePractice(game) {
     } finally { starting = false; updateButtons(); }
   };
   check.onclick = checkStatus;
-  document.getElementById("voice-desktop-close").onclick = () => dialog.close();
+  document.getElementById("voice-desktop-close").onclick = () => {
+    restoreServiceOnClose = suspendedServiceDialog;
+    dialog.close();
+  };
+  dialog.addEventListener("cancel", () => {
+    restoreServiceOnClose = suspendedServiceDialog;
+  });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     speech.suspend();
-    game.readingService = Boolean(document.getElementById("service-dialog").open);
+    const serviceDialog = document.getElementById("service-dialog");
+    const shouldRestore = restoreServiceOnClose && suspendedServiceDialog;
+    restoreServiceOnClose = false;
+    suspendedServiceDialog = false;
+    if (shouldRestore && serviceDialog && !serviceDialog.open) {
+      try { serviceDialog.showModal?.(); } catch { /* Ignore detached/closed dialog. */ }
+    }
+    game.readingService = Boolean(serviceDialog?.open);
     game.refreshServiceReader?.();
-    document.getElementById("service-dialog").focus?.();
+    if (serviceDialog?.open) serviceDialog.focus?.();
+    else game.renderer?.domElement?.focus?.({ preventScroll: true });
   });
   window.addEventListener("voice-owner-changed", () => {
     clearOwnedState();

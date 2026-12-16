@@ -720,6 +720,7 @@ function desktopFixture({ apiKey = 'desktop-key', failStart = false, getStatus =
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { (this.attributes ||= {})[name] = value; }
     showModal() { this.open = true; }
+    close() { if (!this.open) return; this.open = false; this.events.get('close')?.(); }
     focus() {}
     getContext() { return { fillRect() {} }; }
   }
@@ -1401,4 +1402,34 @@ test('mobile voice-practice.html shares aws-warrior:v2:task-font-size controls a
     },
   });
   assert.equal(Object.keys(pcVars).length, 0);
+});
+
+test('desktop voice dialog suspends open service-dialog to avoid stacked iPad modals and restores it on Back to service', async () => {
+  const app = desktopFixture();
+  try {
+    const serviceDialog = globalThis.document.getElementById('service-dialog');
+    const voiceDialog = globalThis.document.getElementById('voice-desktop-dialog');
+    serviceDialog.showModal();
+    assert.equal(serviceDialog.open, true);
+
+    app.controller.open('s3');
+    await tick();
+    assert.equal(serviceDialog.open, false, 'service-dialog must close before voice-desktop-dialog opens');
+    assert.equal(voiceDialog.open, true);
+    assert.equal(app.game.readingService, true);
+
+    // Clicking "Back to service" closes voice dialog and cleanly reopens service-dialog
+    app.elements.get('voice-desktop-close').onclick();
+    assert.equal(voiceDialog.open, false);
+    assert.equal(serviceDialog.open, true);
+    assert.equal(app.game.readingService, true);
+
+    // Direct programmatic close without Back to service leaves service-dialog closed
+    app.controller.open('s3');
+    await tick();
+    assert.equal(serviceDialog.open, false);
+    voiceDialog.close();
+    assert.equal(serviceDialog.open, false);
+    assert.equal(app.game.readingService, false);
+  } finally { app.restore(); }
 });
