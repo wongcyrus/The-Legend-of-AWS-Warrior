@@ -7,17 +7,17 @@ import {
   selectAnimationClip,
   computeAnimalAttackSlash,
   computeRobotAttackSlash,
-} from "./heroes.js?v=20261216-mp-sync-18";
+} from "./heroes.js?v=20261216-mp-sync-19";
 import {
   SPELLS,
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261216-mp-sync-18";
-import { WEAPONS, FINISHES } from "./adventure.js?v=20261216-mp-sync-18";
-import { SHIELDS } from "./shields.js?v=20261216-mp-sync-18";
-import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-18";
-import { MP_EMOTES } from "./multiplayer-client.js?v=20261216-mp-sync-18";
+} from "./magic.js?v=20261216-mp-sync-19";
+import { WEAPONS, FINISHES } from "./adventure.js?v=20261216-mp-sync-19";
+import { SHIELDS } from "./shields.js?v=20261216-mp-sync-19";
+import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-19";
+import { MP_EMOTES } from "./multiplayer-client.js?v=20261216-mp-sync-19";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;

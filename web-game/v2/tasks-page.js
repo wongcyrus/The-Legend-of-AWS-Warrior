@@ -1,12 +1,12 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-12";
-import { GameApi } from "./api.js?v=20261216-cognito-12";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-18";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-13";
+import { GameApi } from "./api.js?v=20261216-cognito-13";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-19";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
   safeHttpUrl,
-} from "./account-api.js?v=20261216-cognito-12";
+} from "./account-api.js?v=20261216-cognito-13";
 
 export function initTasksPage() {
   const playLink = document.getElementById("tasks-play-link");

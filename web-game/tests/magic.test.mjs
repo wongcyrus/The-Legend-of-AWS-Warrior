@@ -2032,3 +2032,40 @@ test('Ultimate casts strictly alternate between Global Deployment and Hyperscale
   assert.equal(await game.castMagic(), true);
   assert.deepEqual(formations, ['avatar', 'rumbling', 'avatar', 'rumbling']);
 });
+
+test('Ultimate, lightning, fireball army, and corridor combos hit point-blank and inward-charging monsters', () => {
+  // 1. Ultimate hits a monster right next to the caster AND a monster charging inward inside an already-expanded wave
+  const chaser = { id: 'chaser', x: 0, z: 30 };
+  const close = { id: 'close', x: 1.5, z: 1.5 };
+  const ult = harness([close, chaser]);
+  const defeated = [];
+  ult.magic.defeat = t => defeated.push(t.id);
+  ult.magic.castCombination(Object.keys(SPELLS), 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+  ult.magic.update(0.75); // wave 1 radius ≈ 5.3 -> hits close(2.12), not chaser(30)
+  assert.deepEqual(defeated, ['close']);
+  ult.magic.update(0.2); // wave 1 radius ≈ 26.7 -> chaser still at 30
+  assert.deepEqual(defeated, ['close']);
+  chaser.z = 5; // chaser runs straight inward behind the wave front
+  ult.magic.update(0.05); // wave 1 radius ≈ 32 -> must still catch chaser without slipping through!
+  assert.deepEqual(defeated, ['close', 'chaser']);
+
+  // 2. Fireball (Auto Scaling Army) hits a point-blank monster at z=2 right in front of the player
+  const army = harness([{ id: 'hugger', x: 0, z: 2 }]);
+  army.cast('fireball');
+  army.magic.update(0.65);
+  assert.ok(army.hits.some(hit => hit.id === 'hugger'), 'fireball army must hit point-blank monsters');
+
+  // 3. Lightning hits a point-blank melee monster slightly off-axis (distance <= 5)
+  const zap = harness([{ id: 'flank', x: 3.5, z: 0 }]);
+  zap.cast('lightning');
+  assert.deepEqual(zap.hits.map(hit => hit.id), ['flank']);
+
+  // 4. All 4 corridor combos hit a monster hugging right behind/beside the caster (z = -3)
+  const byId = Object.fromEntries(CLOUD_ART_CATALOG.map(art => [art.id, art]));
+  for (const id of ['blade-barrage', 'singularity', 'edge-flash', 'aurora-excalibur']) {
+    const h = harness([{ id: 'point-blank', x: 1, z: -3 }]);
+    h.magic.castCombination(byId[id].spells, 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+    for (let i = 0; i < 30; i++) h.magic.update(0.1);
+    assert.ok(h.hits.some(hit => hit.id === 'point-blank'), `${id} must hit point-blank monster at z=-3`);
+  }
+});
