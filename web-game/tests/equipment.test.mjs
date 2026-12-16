@@ -227,6 +227,20 @@ test('wheel zooms, Shift cycles weapons with throttling, and UI or modal scrolli
   assert.equal(game.lastWeaponScroll, 200);
   accept = true; scroll({ shiftKey: true });
   assert.equal(game.weapon, 'Axe');
+
+  // Line-mode (DOM_DELTA_LINE=1, e.g. Firefox/VMware), page-mode (DOM_DELTA_PAGE=2), and pinch zoom (ctrlKey)
+  game.cameraDistance = 29;
+  scroll({ deltaY: 3, deltaMode: 1 });
+  assert.ok(Math.abs(game.cameraDistance - 30.92) < 1e-6, `Expected line-mode delta 3 to zoom ~1.92 units, got ${game.cameraDistance}`);
+  scroll({ deltaY: 1, deltaMode: 2 });
+  assert.ok(Math.abs(game.cameraDistance - 33.32) < 1e-6, `Expected page-mode delta 1 to zoom 2.4 units, got ${game.cameraDistance}`);
+  scroll({ deltaY: 5, deltaMode: 0, ctrlKey: true });
+  assert.ok(Math.abs(game.cameraDistance - 33.72) < 1e-6, `Expected pinch-zoom delta 5*4*0.02 = 0.4 units, got ${game.cameraDistance}`);
+
+  // Verify scrollEquipment excludes only scrollable panels/dialogs (not all .v2-ui HUD chrome)
+  const scrollFnSrc = main.match(/  scrollEquipment\(event\) \{[\s\S]*?\n  \}/)[0];
+  assert.doesNotMatch(scrollFnSrc, /closest\("\.v2-ui/);
+  assert.match(scrollFnSrc, /\.quest-card, \.magic-preset-bar/);
 });
 
 const forward = { x: 0, z: 1 };

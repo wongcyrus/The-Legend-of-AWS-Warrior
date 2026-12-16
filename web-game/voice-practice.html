@@ -6,12 +6,20 @@
   <meta name="theme-color" content="#182e30">
   <title>AWS Warrior - Voice Practice</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261028-voice-mp-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261216-mp-sync-15">
 </head>
 <body class="voice-mobile-page">
   <main class="voice-mobile-card" aria-labelledby="mobile-voice-title">
     <span class="eyebrow">AWS WARRIOR · LEARNING PRACTICE</span>
-    <h1 id="mobile-voice-title">Read a service passage aloud</h1>
+    <div class="voice-header-row">
+      <h1 id="mobile-voice-title">Read a service passage aloud</h1>
+      <div class="task-font-controls" role="group" aria-label="Voice practice text size">
+        <button id="mobile-voice-font-dec" type="button" aria-label="Decrease voice practice text size" title="Smaller text">A&minus;</button>
+        <span id="mobile-voice-font-readout" class="task-font-readout" aria-live="polite">100%</span>
+        <button id="mobile-voice-font-inc" type="button" aria-label="Increase voice practice text size" title="Larger text">A+</button>
+        <button id="mobile-voice-font-reset" type="button" aria-label="Default voice practice text size" title="Default text size">Default</button>
+      </div>
+    </div>
     <p id="mobile-voice-intro">Pass at 60/100 to earn MP once per activity.</p>
     <p id="mobile-voice-status" role="status" aria-live="polite">Connecting securely to your desktop session…</p>
     <section id="mobile-practice-content" aria-label="Voice practice" hidden>
@@ -43,6 +51,6 @@
     <button id="mobile-refresh" type="button" disabled>Retry connection</button>
     <a href="./game-v2.html">Open AWS Warrior</a>
   </main>
-  <script type="module" src="./v2/voice-mobile.js?v=20261029-mandarin-door-1"></script>
+  <script type="module" src="./v2/voice-mobile.js?v=20261216-cognito-9"></script>
 </body>
 </html>

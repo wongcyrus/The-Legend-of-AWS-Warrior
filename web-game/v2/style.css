@@ -261,17 +261,21 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .manual-table caption { text-align: left; padding: 8px 0; color: #c2d4c9; }
 .manual-table th, .manual-table td { padding: 10px; border: 1px solid #74938b; text-align: left; vertical-align: top; }
 .manual-table thead { background: #0f272c; }
-.service-dialog { width: min(540px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); }
+.service-dialog { --task-font-size: 16px; width: min(540px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); }
 .service-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
 .service-dialog > .card-heading, .service-dialog > .dialog-actions { flex-shrink: 0; }
+.service-dialog > .card-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.service-dialog > .card-heading .task-font-controls { margin-left: auto; }
 .service-detail { margin-top: 16px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .service-detail h2 { overflow-wrap: anywhere; }
 #service-read-state { font-size: 11px; color: #ffb454; }
 .service-dialog .dialog-actions { flex-wrap: wrap; }
-.voice-dialog { width: min(680px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); overflow-y: auto; }
+.voice-dialog { --task-font-size: 16px; width: min(680px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); overflow-y: auto; }
 .voice-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
 .voice-dialog h2 { margin: 0; }
 .voice-dialog > p { margin: 0; }
+.voice-header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.voice-header-row h1, .voice-header-row h2 { margin: 0; }
 #voice-desktop-panel { display: grid; justify-items: center; gap: 8px; overflow-wrap: anywhere; }
 #voice-desktop-panel p { margin: 4px 0; text-align: center; }
 #voice-desktop-panel label { display: flex; align-items: flex-start; gap: 8px; text-align: left; }
@@ -282,10 +286,26 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .voice-error { color: #ffb5a9 !important; }
 .voice-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .voice-mobile-page { overflow: auto; min-height: 100dvh; padding: 18px 12px; background: radial-gradient(ellipse at 50% 0, #35584b, #132c33 72%); }
-.voice-mobile-card { width: min(620px, 100%); margin: 0 auto; padding: 24px; background: #193236; border: 1px solid #bda374; border-radius: 12px; box-shadow: 0 12px 40px #091c20aa; }
+.voice-mobile-card { --task-font-size: 16px; width: min(620px, 100%); margin: 0 auto; padding: 24px; background: #193236; border: 1px solid #bda374; border-radius: 12px; box-shadow: 0 12px 40px #091c20aa; }
 .voice-mobile-card h1 { display: block; font-size: 30px; margin: 12px 0; }
 .voice-mobile-card h2 { font: 20px Georgia, serif; margin: 20px 0 8px; }
 .voice-mobile-card p { color: #c2d4c9; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.voice-dialog p,
+.voice-dialog label,
+.voice-dialog .voice-feedback,
+.voice-dialog #pc-voice-result,
+.voice-dialog .voice-transcript,
+.service-dialog p,
+.voice-mobile-card p,
+.voice-mobile-card label,
+.voice-mobile-card .voice-transcript,
+.voice-mobile-card #mobile-voice-result,
+.voice-mobile-card .voice-chat-bubble { font-size: var(--task-font-size); line-height: 1.65; }
+.voice-dialog .voice-mobile-question,
+.voice-mobile-card .voice-mobile-question { font-size: calc(var(--task-font-size) * 1.12); line-height: 1.7; }
+.voice-dialog h3,
+.service-dialog h3,
+.voice-mobile-card h2 { font-size: calc(var(--task-font-size) * 1.15); }
 .voice-mobile-card > button, .voice-mobile-card section button { width: 100%; margin-top: 8px; min-height: 46px; }
 .voice-mobile-card button:disabled { cursor: not-allowed; }
 #mobile-speak { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

@@ -608,6 +608,7 @@ export function bindVoicePractice(game) {
   const speech = bindMobileVoicePractice({
     autoConnect: false,
     toggleSpeech: true,
+    manageFontSize: false,
     documentRef: {
       getElementById: id => document.getElementById(id === "mobile-refresh" ? "voice-check" : id.replace(/^mobile-/, "pc-")),
       createElement: tag => document.createElement(tag),
@@ -854,6 +855,7 @@ export function bindMobileVoicePractice({
   SpeechRecognitionClass,
   autoConnect = true,
   toggleSpeech = false,
+  manageFontSize = true,
   requestSession,
   requestAnswer,
   onSession = () => {},
@@ -873,11 +875,46 @@ export function bindMobileVoicePractice({
   const languagePills = get("mobile-voice-language-pills");
   const attempts = get("mobile-voice-attempts");
   const practiceContent = get("mobile-practice-content");
+  const fontDec = get("mobile-voice-font-dec");
+  const fontInc = get("mobile-voice-font-inc");
+  const fontReset = get("mobile-voice-font-reset");
+  const fontReadout = get("mobile-voice-font-readout");
+  const mobileStorage = windowRef.localStorage;
+  const FONT_STORAGE_KEY = "aws-warrior:v2:task-font-size";
+  const loadVoiceFontSize = () => {
+    try {
+      const raw = Number(mobileStorage?.getItem?.(FONT_STORAGE_KEY));
+      if (Number.isFinite(raw) && raw >= 12 && raw <= 28) return Math.round(raw);
+    } catch {}
+    return 16;
+  };
+  let currentFontSize = loadVoiceFontSize();
+  const applyVoiceFontSize = nextSize => {
+    const clamped = Math.max(12, Math.min(28, Math.round(Number(nextSize) || 16)));
+    currentFontSize = clamped;
+    try {
+      mobileStorage?.setItem?.(FONT_STORAGE_KEY, String(clamped));
+    } catch {}
+    const cardEl = documentRef.querySelector?.(".voice-mobile-card");
+    for (const target of [cardEl, question, transcript, result]) {
+      target?.style?.setProperty?.("--task-font-size", `${clamped}px`);
+    }
+    if (fontReadout) fontReadout.textContent = `${Math.round((clamped / 16) * 100)}%`;
+    if (fontDec) fontDec.disabled = clamped <= 12;
+    if (fontInc) fontInc.disabled = clamped >= 28;
+    if (fontReset) fontReset.disabled = clamped === 16;
+  };
+  if (manageFontSize) {
+    if (fontDec) fontDec.onclick = () => applyVoiceFontSize(currentFontSize - 2);
+    if (fontInc) fontInc.onclick = () => applyVoiceFontSize(currentFontSize + 2);
+    if (fontReset) fontReset.onclick = () => applyVoiceFontSize(16);
+    applyVoiceFontSize(currentFontSize);
+  }
+
   const params = new URLSearchParams(windowRef.location.hash.replace(/^#/, ""));
   let id = params.get("id") || "";
   let pairingToken = params.get("token") || "";
   let mobileToken = "";
-  const mobileStorage = windowRef.localStorage;
   const mobileStorageKey = sessionId => `${MOBILE_KEY}:${sessionId}`;
   if (autoConnect && !id) {
     try { id = windowRef.sessionStorage?.getItem(MOBILE_KEY) || ""; } catch { /* Optional recovery. */ }

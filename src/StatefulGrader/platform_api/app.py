@@ -547,8 +547,22 @@ def handle_aws_account(
     sts_fn = get_account_number or _default_get_aws_account_number
     try:
         account_number = sts_fn(access_key, secret_key, session_token)
-    except ClientError:
-        return _json_response(200, "The AWS credentials are expired")
+    except ClientError as exc:
+        err_code = str(exc.response.get("Error", {}).get("Code") or "ClientError")
+        logger.warning(
+            "STS GetCallerIdentity failed during /awsaccount save: code=%s ak_prefix=%s ak_len=%d sk_len=%d token_len=%d",
+            err_code,
+            access_key[:4],
+            len(access_key),
+            len(secret_key),
+            len(session_token),
+        )
+        if err_code in ("ExpiredToken", "ExpiredTokenException"):
+            return _json_response(200, "The AWS credentials are expired")
+        return _json_response(
+            200,
+            f"The AWS credentials are invalid ({err_code}). Copy the full fresh block from AWS Details -> Show after the lab status dot turns green.",
+        )
 
     if not _is_valid_email(email):
         status_text = "invalid user email"

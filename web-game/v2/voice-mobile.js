@@ -1,3 +1,3 @@
-import { bindMobileVoicePractice } from "./voice-practice.js?v=20261029-mandarin-door-1";
+import { bindMobileVoicePractice } from "./voice-practice.js?v=20261216-cognito-9";
 
 bindMobileVoicePractice();

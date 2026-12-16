@@ -1,5 +1,5 @@
 import { AWS_SERVICES } from "./aws-theme.js?v=20261028-voice-1";
-import { bindVoicePractice } from "./voice-practice.js?v=20261031-voice-counts-2";
+import { bindVoicePractice } from "./voice-practice.js?v=20261216-cognito-9";
 
 export const READ_SERVICES_KEY = "aws-warrior:v2:read-services";
 

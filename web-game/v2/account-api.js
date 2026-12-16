@@ -3,18 +3,61 @@ import { authHeaders, getTokenIdentity } from "./auth.js";
 export const SOURCE_STORAGE_KEY = "aws-warrior:python-source";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";
 
+function stripOptionalQuotes(rawVal) {
+  const trimmed = String(rawVal || "").trim();
+  if (trimmed.length >= 2 && (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  )) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 /**
- * Parse AWS Academy Learner Lab INI credentials pasted by the student.
+ * Parse AWS Academy Learner Lab INI or exported credentials pasted by the student.
+ * Handles Windows CRLF, optional `export ` prefixes, surrounding quotes, case-insensitive keys,
+ * and line-wrapped `aws_session_token` continuations.
  */
 export function extractAWSCredentials(rawKey) {
-  const raw = String(rawKey ?? "");
+  const normalized = String(rawKey ?? "").replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
   const credentials = {};
-  for (const key of ["aws_access_key_id", "aws_secret_access_key", "aws_session_token"]) {
-    const match = raw.match(new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*(\\S+)[ \\t]*$`, "m"));
-    if (!match) {
+  const targetKeys = new Set(["aws_access_key_id", "aws_secret_access_key", "aws_session_token"]);
+  let activeKey = "";
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";")) {
+      activeKey = "";
+      continue;
+    }
+    if (trimmed.startsWith("[")) {
+      activeKey = "";
+      continue;
+    }
+    const kvMatch = trimmed.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (kvMatch) {
+      const key = kvMatch[1].toLowerCase();
+      if (targetKeys.has(key)) {
+        credentials[key] = kvMatch[2].trim();
+        activeKey = key === "aws_session_token" ? "aws_session_token" : "";
+      } else {
+        activeKey = "";
+      }
+      continue;
+    }
+    // Rejoin multi-line wrapped session tokens (including trailing base64 '=' padding).
+    if (activeKey === "aws_session_token") {
+      credentials.aws_session_token = `${credentials.aws_session_token || ""}${trimmed.replace(/\s+/g, "")}`;
+    }
+  }
+
+  for (const key of targetKeys) {
+    credentials[key] = stripOptionalQuotes(credentials[key]);
+    if (!credentials[key]) {
       throw new Error("Please paste complete AWS Academy Learner Lab credentials.");
     }
-    credentials[key] = match[1];
   }
   return credentials;
 }
@@ -100,6 +143,23 @@ export function clearAllQuestStorage(session = globalThis.sessionStorage) {
   }
 }
 
+const AWS_ACCOUNT_REJECTION_RE = /\b(credentials are (?:expired|invalid)|not allowed\b|not registered|invalid user email)\b/i;
+
+export function isAwsAccountRejectionMessage(message) {
+  return AWS_ACCOUNT_REJECTION_RE.test(String(message || ""));
+}
+
+async function readAwsAccountResponsePayload(response) {
+  if (typeof response.json === "function") {
+    try {
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function saveAwsCredentials({
   baseUrl,
   idToken,
@@ -123,14 +183,23 @@ export async function saveAwsCredentials({
     }),
     cache: "no-store",
   });
+  const data = await readAwsAccountResponsePayload(response);
+  const msg = typeof data === "string"
+    ? data.trim()
+    : String(data?.error || data?.message || "").trim();
+  const safeMsg = msg && !msg.startsWith("<") ? msg : "";
+
   if (!response.ok) {
     throw new Error(
       response.status === 401 || response.status === 403
         ? "Your session expired. Please sign in again before saving AWS credentials."
-        : "Unable to save AWS account. Please check your credentials and try again.",
+        : (safeMsg || "Unable to save AWS account. Please check your credentials and try again."),
     );
   }
-  return await response.json();
+  if (data?.ok === false || Boolean(data?.error) || isAwsAccountRejectionMessage(safeMsg)) {
+    throw new Error(safeMsg || "Unable to save AWS account. Please check your credentials and try again.");
+  }
+  return data;
 }
 
 export async function fetchGraderSources({ baseUrl, idToken, fetcher = globalThis.fetch }) {

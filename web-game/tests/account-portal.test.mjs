@@ -7,6 +7,7 @@ import {
   extractAWSCredentials,
   filterMarksBySource,
   saveAwsCredentials,
+  isAwsAccountRejectionMessage,
   clearAllQuestStorage,
   fetchMarksData,
   fetchAwsAccountStatus,
@@ -48,6 +49,24 @@ test('extractAWSCredentials parses AWS Academy Learner Lab INI block and rejects
   assert.throws(
     () => extractAWSCredentials('aws_access_key_id=ONLY_ONE'),
     /Please paste complete AWS Academy Learner Lab credentials/,
+  );
+
+  const wrapped = extractAWSCredentials([
+    'export AWS_ACCESS_KEY_ID="ASIAWRAPPED999"\r',
+    "export AWS_SECRET_ACCESS_KEY='sec+ret/999='\r",
+    'aws_session_token=FwoGZXIvYXdzE\r',
+    '  partTwoWrappedLine+ABC==\r',
+    '[other_profile]\r',
+    'aws_access_key_id=SHOULD_NOT_WIN',
+  ].slice(0, 4).join('\n'));
+  assert.deepEqual(wrapped, {
+    aws_access_key_id: 'ASIAWRAPPED999',
+    aws_secret_access_key: 'sec+ret/999=',
+    aws_session_token: 'FwoGZXIvYXdzEpartTwoWrappedLine+ABC==',
+  });
+  assert.equal(
+    isAwsAccountRejectionMessage('The AWS credentials are invalid (InvalidClientTokenId). Copy the full fresh block from AWS Details -> Show after the lab status dot turns green.'),
+    true,
   );
 });
 
@@ -710,4 +729,113 @@ test('resolveActiveLastFailed suppresses already-passed failures and formatTaskL
 
   const passedAfter = [...passedBefore, { test: 'stateful:sample:003_lambda_dynamodb_debug', mark: 40 }];
   assert.equal(resolveActiveLastFailed(failed, passedAfter), null);
+});
+
+test('saveAwsCredentials rejects HTTP 200 business rejections and submitKeyDialog keeps key-dialog open with error', async () => {
+  const validRaw = 'aws_access_key_id=AK1\naws_secret_access_key=SK1\naws_session_token=TK1';
+
+  for (const okMsg of [
+    'Your AWS account is 111122223333 and newly registered.',
+    'Your AWS account is 111122223333 and updated your key.',
+  ]) {
+    assert.equal(isAwsAccountRejectionMessage(okMsg), false);
+    const res = await saveAwsCredentials({
+      baseUrl: 'https://example.com/Prod/',
+      idToken: 'jwt-123',
+      rawCredentials: validRaw,
+      fetcher: async () => ({ ok: true, status: 200, json: async () => okMsg }),
+    });
+    assert.equal(res, okMsg);
+  }
+
+  for (const rejectMsg of [
+    'The AWS credentials are expired',
+    'Your AWS account is 721224964012 and not allowed to share aws account.',
+    'Your AWS account is 999988887777 and not allowed change aws account.',
+    'Your AWS account is 111122223333 and not registered.',
+  ]) {
+    assert.equal(isAwsAccountRejectionMessage(rejectMsg), true);
+    await assert.rejects(
+      saveAwsCredentials({
+        baseUrl: 'https://example.com/Prod/',
+        idToken: 'jwt-123',
+        rawCredentials: validRaw,
+        fetcher: async () => ({ ok: true, status: 200, json: async () => rejectMsg }),
+      }),
+      new RegExp(rejectMsg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    );
+  }
+
+  await assert.rejects(
+    saveAwsCredentials({
+      baseUrl: 'https://example.com/Prod/',
+      idToken: 'jwt-123',
+      rawCredentials: validRaw,
+      fetcher: async () => ({ ok: true, status: 200, json: async () => ({ ok: false, error: 'Account binding conflict' }) }),
+    }),
+    /Account binding conflict/,
+  );
+
+  // Verify Game.prototype.submitKeyDialog keeps #key-dialog open and preserves credentials when HTTP 200 rejects
+  const makeEl = (extra = {}) => ({
+    hidden: false,
+    disabled: false,
+    value: '',
+    textContent: '',
+    classList: {
+      set: new Set(),
+      add(c) { this.set.add(c); },
+      remove(...cs) { cs.forEach(c => this.set.delete(c)); },
+      toggle(c, on) { if (on === undefined ? !this.set.has(c) : on) this.set.add(c); else this.set.delete(c); },
+      contains(c) { return this.set.has(c); },
+    },
+    focus() {},
+    ...extra,
+  });
+  const keyDialog = { ...makeEl(), open: true, showModal() { this.open = true; }, close() { this.open = false; } };
+  const els = {
+    'key-dialog': keyDialog,
+    'aws-credentials': makeEl({ value: validRaw }),
+    'aws-credentials-status': makeEl({ hidden: true }),
+    'save-key-submit': makeEl(),
+    'grader-mode-picker': makeEl({ hidden: false }),
+    'grader-source': { ...makeEl(), value: 'sample', options: [{ value: 'sample' }] },
+  };
+  const sharedRejection = 'Your AWS account is 721224964012 and not allowed to share aws account.';
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: storage({ 'aws-warrior:python-source': 'sample' }),
+    sessionStorage: storage(),
+    document: { getElementById: id => els[id] || null },
+    URL,
+    window: { dispatchEvent() {} },
+    Event: class {},
+    baseUrl: 'https://example.com/Prod/',
+    SOURCE_STORAGE_KEY: 'aws-warrior:python-source',
+    getValidIdToken: async () => 'student1-jwt',
+    saveAwsCredentials: args => saveAwsCredentials({
+      ...args,
+      fetcher: async () => ({ ok: true, status: 200, json: async () => sharedRejection }),
+    }),
+  });
+  const game = {
+    api: { baseUrl: 'https://example.com/Prod/', setSource() {} },
+    renderer: { domElement: { focus() {} } },
+    getFreshIdToken: async () => 'student1-jwt',
+    refreshVoiceWallet() {},
+    updateKeyButtonState() {},
+    syncProgress() {},
+    showQuest() {},
+    status() {},
+    checkAwsCredentialStatus() {},
+  };
+
+  const ok = await Game.prototype.submitKeyDialog.call(game);
+  assert.equal(ok, false);
+  assert.equal(keyDialog.open, true);
+  assert.equal(els['aws-credentials'].value, validRaw);
+  assert.equal(els['aws-credentials-status'].hidden, false);
+  assert.equal(els['aws-credentials-status'].classList.contains('is-error'), true);
+  assert.equal(els['aws-credentials-status'].textContent, sharedRejection);
+  assert.equal(els['save-key-submit'].disabled, false);
 });

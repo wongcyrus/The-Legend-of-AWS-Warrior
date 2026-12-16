@@ -1714,3 +1714,76 @@ test('MagicCombat emits timed phase SFX callbacks for ultimates, beams, meteors,
     assert.ok(cues.includes(expected), `expected timed cue ${expected} in ${JSON.stringify(cues)}`);
   }
 });
+
+test('Infinitive Magic supports Unidentified/IME Ctrl+Alt+M, setInfinitiveMagic, Alt+Click MP bar, cooldown clearing, and visible status on blocked casts', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    document: { querySelector: () => false, getElementById: () => null },
+    SPELLS,
+  });
+
+  let currentState = 'idle';
+  const statusNotices = [];
+  const magicNotices = [];
+  const game = {
+    infinitiveMagic: false,
+    ready: true,
+    dodge: { active: false },
+    magic: { cooldown: 4.5 },
+    voiceWallet: { busy: false, pending: false },
+    player: {
+      GetComponent: () => ({
+        IsAlive: () => true,
+        _stateMachine: { _currentState: { Name: currentState } },
+      }),
+    },
+    _notifyMagicBlocked: Game.prototype._notifyMagicBlocked,
+    setInfinitiveMagic: Game.prototype.setInfinitiveMagic,
+    toggleInfinitiveMagic: Game.prototype.toggleInfinitiveMagic,
+    canCastMagic: Game.prototype.canCastMagic,
+    magicStatus: msg => magicNotices.push(msg),
+    status: msg => statusNotices.push(msg),
+    updateMagicUI() {},
+    sound: { play() {} },
+  };
+
+  // 1. VMware/RDP/IME code === "Unidentified" with key === "m" still toggles cleanly
+  let prevented = 0;
+  game.toggleInfinitiveMagic({
+    code: 'Unidentified',
+    key: 'm',
+    ctrlKey: true,
+    altKey: true,
+    preventDefault() { prevented++; },
+  });
+  assert.equal(game.infinitiveMagic, true);
+  assert.equal(game.magic.cooldown, 0);
+  assert.equal(prevented, 1);
+
+  // 2. setInfinitiveMagic toggles off and back on cleanly while clearing cooldown
+  assert.equal(game.setInfinitiveMagic(false), true);
+  assert.equal(game.infinitiveMagic, false);
+  game.magic.cooldown = 3.2;
+  assert.equal(game.setInfinitiveMagic(true), true);
+  assert.equal(game.infinitiveMagic, true);
+  assert.equal(game.magic.cooldown, 0);
+
+  // 3. Residual cooldown > 0 while in Infinitive Magic Mode is cleared automatically inside canCastMagic
+  game.magic.cooldown = 5.0;
+  assert.equal(game.canCastMagic(), true);
+  assert.equal(game.magic.cooldown, 0);
+
+  // 4. Blocked casts during talking or attack emit visible HUD status() messages
+  game.talking = true;
+  assert.equal(game.canCastMagic(), false);
+  assert.match(statusNotices.at(-1), /Wait for mission setup to finish before casting/);
+  game.talking = false;
+
+  currentState = 'attack';
+  assert.equal(game.canCastMagic(), false);
+  assert.match(statusNotices.at(-1), /Finish your attack or dodge before casting/);
+
+  // 5. Alt+Click fallback is wired to .mp-track / #mp-value -> setInfinitiveMagic
+  assert.match(main, /querySelector\?\.\("\.mp-track"\)/);
+  assert.match(main, /if \(!event\.altKey\) return;[\s\S]*this\.setInfinitiveMagic\(!this\.infinitiveMagic\)/);
+});

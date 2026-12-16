@@ -1774,6 +1774,58 @@ test('Game.prototype.setTaskFontSize scopes font scaling to #task-instructions a
   assert.equal(els['task-font-dec'].disabled, true);
 });
 
+test('Voice Practice shares --task-font-size and aws-warrior:v2:task-font-size across desktop #voice-desktop-dialog, #service-dialog, and #task-dialog', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  for (const id of [
+    'voice-font-dec', 'voice-font-readout', 'voice-font-inc', 'voice-font-reset',
+    'service-font-dec', 'service-font-readout', 'service-font-inc', 'service-font-reset',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  const store = storage();
+  const taskVars = {};
+  const voiceVars = {};
+  const serviceVars = {};
+  const els = {
+    'task-instructions': { style: { setProperty: (k, v) => { taskVars[k] = v; } } },
+    'voice-desktop-dialog': { style: { setProperty: (k, v) => { voiceVars[k] = v; } } },
+    'service-dialog': { style: { setProperty: (k, v) => { serviceVars[k] = v; } } },
+    'task-font-readout': { textContent: '' },
+    'task-font-dec': { disabled: false },
+    'task-font-inc': { disabled: false },
+    'task-font-reset': { disabled: false },
+    'voice-font-readout': { textContent: '' },
+    'voice-font-dec': { disabled: false },
+    'voice-font-inc': { disabled: false },
+    'voice-font-reset': { disabled: false },
+    'service-font-readout': { textContent: '' },
+    'service-font-dec': { disabled: false },
+    'service-font-inc': { disabled: false },
+    'service-font-reset': { disabled: false },
+  };
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    localStorage: store,
+    document: { getElementById: id => els[id] || null },
+  });
+  const game = {};
+  Game.prototype.setTaskFontSize.call(game, 22);
+  assert.equal(taskVars['--task-font-size'], '22px');
+  assert.equal(voiceVars['--task-font-size'], '22px');
+  assert.equal(serviceVars['--task-font-size'], '22px');
+  assert.equal(els['task-font-readout'].textContent, '138%');
+  assert.equal(els['voice-font-readout'].textContent, '138%');
+  assert.equal(els['service-font-readout'].textContent, '138%');
+  assert.equal(els['voice-font-reset'].disabled, false);
+  assert.equal(els['service-font-reset'].disabled, false);
+  assert.equal(store.getItem('aws-warrior:v2:task-font-size'), '22');
+
+  Game.prototype.setTaskFontSize.call(game, 16);
+  assert.equal(els['voice-font-reset'].disabled, true);
+  assert.equal(els['service-font-reset'].disabled, true);
+  assert.equal(els['voice-font-readout'].textContent, '100%');
+});
+
 test('mission pass grants HP/Power/XP/MP rewards, persists banner, updates tab title, and restores title on return', async () => {
   const keys = storage({ api_key: 'k-pass' });
   const makeEl = () => {
@@ -2825,14 +2877,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261215-mp-sync-13/);
-  assert.match(html, /v2\/main\.js\?v=20261215-cognito-1/);
+  assert.match(html, /v2\/style\.css\?v=20261216-mp-sync-15/);
+  assert.match(html, /v2\/main\.js\?v=20261216-cognito-9/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261215-22/);
+  assert.match(sw, /aws-warrior-assets-v20261216-29/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {

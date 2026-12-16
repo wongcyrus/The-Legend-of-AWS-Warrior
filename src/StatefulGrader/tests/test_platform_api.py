@@ -209,6 +209,24 @@ def test_auth_me_and_aws_account_registration_rules():
     assert r_exp["statusCode"] == 200
     assert json.loads(r_exp["body"]) == "The AWS credentials are expired"
 
+    # Non-expiry invalid/truncated STS credentials distinguish exact STS code
+    def _invalid_token(_ak, _sk, _st):
+        raise ClientError({"Error": {"Code": "InvalidClientTokenId", "Message": "bad token"}}, "GetCallerIdentity")
+
+    r_inv = handle_aws_account(
+        _cognito_event(
+            "alice@example.com",
+            method="POST",
+            headers={"content-type": "application/json"},
+            body=json.dumps({"aws_access_key": "AK", "aws_secret_access_key": "SK", "aws_session_token": "ST"}),
+        ),
+        dynamodb=ddb,
+        get_account_number=_invalid_token,
+        aws_account_table_name="AwsAccountTable",
+    )
+    assert r_inv["statusCode"] == 200
+    assert json.loads(r_inv["body"]).startswith("The AWS credentials are invalid (InvalidClientTokenId).")
+
     # Newly registered
     r_new = handle_aws_account(
         _cognito_event(

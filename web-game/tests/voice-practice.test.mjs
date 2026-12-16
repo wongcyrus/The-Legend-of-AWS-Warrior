@@ -1317,3 +1317,88 @@ test('phone Q&A uses translated questions, accepts short answers, and renders a 
   assert.match(app.elements.get('mobile-voice-result').textContent, /Understanding: 100.*MP earned: 30/);
   assert.equal(app.elements.get('mobile-speak').disabled, true);
 });
+
+test('mobile voice-practice.html shares aws-warrior:v2:task-font-size controls and clamps 12px-28px', () => {
+  const html = readFileSync(new URL('../voice-practice.html', import.meta.url), 'utf8');
+  for (const id of [
+    'mobile-voice-font-dec',
+    'mobile-voice-font-readout',
+    'mobile-voice-font-inc',
+    'mobile-voice-font-reset',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+
+  const cardVars = {};
+  const questionVars = {};
+  const elements = new Map();
+  const makeEl = extra => Object.assign(new Element(), extra);
+  elements.set('mobile-voice-question', makeEl({ style: { setProperty: (k, v) => { questionVars[k] = v; } } }));
+  const getEl = id => {
+    if (!elements.has(id)) elements.set(id, makeEl());
+    return elements.get(id);
+  };
+  const phoneStorage = new Map([['aws-warrior:v2:task-font-size', '20']]);
+  bindMobileVoicePractice({
+    autoConnect: false,
+    documentRef: {
+      createElement: () => new Element(),
+      getElementById: getEl,
+      querySelector: sel => (sel === '.voice-mobile-card'
+        ? { style: { setProperty: (k, v) => { cardVars[k] = v; } } }
+        : null),
+    },
+    windowRef: {
+      location: { hash: '', pathname: '/voice-practice.html' },
+      localStorage: {
+        getItem: k => phoneStorage.get(k) ?? null,
+        setItem: (k, v) => phoneStorage.set(k, v),
+        removeItem: k => phoneStorage.delete(k),
+      },
+      addEventListener() {},
+    },
+  });
+
+  // Loaded shared 20px preference on startup
+  assert.equal(cardVars['--task-font-size'], '20px');
+  assert.equal(questionVars['--task-font-size'], '20px');
+  assert.equal(getEl('mobile-voice-font-readout').textContent, '125%');
+  assert.equal(getEl('mobile-voice-font-reset').disabled, false);
+
+  // Increment -> 22px, persist cleanly, then clamp max 28px
+  getEl('mobile-voice-font-inc').click();
+  assert.equal(cardVars['--task-font-size'], '22px');
+  assert.equal(phoneStorage.get('aws-warrior:v2:task-font-size'), '22');
+  for (let i = 0; i < 6; i++) getEl('mobile-voice-font-inc').click();
+  assert.equal(cardVars['--task-font-size'], '28px');
+  assert.equal(getEl('mobile-voice-font-inc').disabled, true);
+
+  // Reset -> 16px (100%)
+  getEl('mobile-voice-font-reset').click();
+  assert.equal(cardVars['--task-font-size'], '16px');
+  assert.equal(getEl('mobile-voice-font-readout').textContent, '100%');
+  assert.equal(getEl('mobile-voice-font-reset').disabled, true);
+  assert.equal(phoneStorage.get('aws-warrior:v2:task-font-size'), '16');
+
+  // Decrement down to floor 12px
+  for (let i = 0; i < 4; i++) getEl('mobile-voice-font-dec').click();
+  assert.equal(cardVars['--task-font-size'], '12px');
+  assert.equal(getEl('mobile-voice-font-dec').disabled, true);
+
+  // When manageFontSize: false (desktop bindVoicePractice wrapper), never overwrite inline --task-font-size on pc elements
+  const pcVars = {};
+  bindMobileVoicePractice({
+    autoConnect: false,
+    manageFontSize: false,
+    documentRef: {
+      createElement: () => new Element(),
+      getElementById: id => makeEl({ style: { setProperty: (k, v) => { pcVars[`${id}:${k}`] = v; } } }),
+    },
+    windowRef: {
+      location: { hash: '', pathname: '/game-v2.html' },
+      localStorage: { getItem: () => '20', setItem() {}, removeItem() {} },
+      addEventListener() {},
+    },
+  });
+  assert.equal(Object.keys(pcVars).length, 0);
+});

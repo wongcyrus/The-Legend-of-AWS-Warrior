@@ -1,4 +1,4 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261215-cognito-1";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-9";
 
 const ADMIN_BASE = "/Admin";
 const CSRF_HEADER = "AWSWarriorAdmin";
