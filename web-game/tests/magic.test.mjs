@@ -1948,3 +1948,87 @@ test('Free Mode switching, voice MP gain, stable catalog DOM updates, and stale 
   assert.deepEqual([...game.selectedSpells], ['lightning'], 'leaving Free Mode switches away from unaffordable 87 MP ultimate');
   assert.equal(nodes['magic-cast'].disabled, false);
 });
+
+test('Ultimate casts strictly alternate between Global Deployment and Hyperscale Rumbling and skip toggling on failed casts', async () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const castBtn = { disabled: false, textContent: '', title: '', classList: { toggle() {} } };
+  const nodes = {
+    'magic-cast': castBtn,
+    'mp-value': { textContent: '' },
+    'mp-bar': { style: {}, classList: { toggle() {} } },
+    'magic-badges': { textContent: '' },
+    'magic-selection': { textContent: '' },
+    'cloud-art-title': null,
+  };
+  const document = {
+    getElementById: id => nodes[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + '\nGame;', {
+    THREE,
+    document,
+    SPELLS,
+    CLOUD_ART_CATALOG,
+    availableCloudArts,
+    canonicalSpellKey,
+    comboArtFor,
+    FULL_RELEASE_RANGE: 128,
+  });
+
+  const formations = [];
+  let allowCast = true;
+  const game = Object.create(Game.prototype);
+  Object.assign(game, {
+    ready: true,
+    infinitiveMagic: true,
+    _nextUltimateRumbling: false,
+    selectedSpells: Object.keys(SPELLS),
+    spell: 'lightning',
+    magicLevel: 1,
+    map: { id: 'village' },
+    dodge: { active: false },
+    guard: { release() {} },
+    voiceWallet: { busy: false, pending: null, checking: 0, wallet: walletData(0), error: '', syncKey() {} },
+    magic: {
+      cooldown: 0,
+      canCast: () => true,
+      castCombination: () => allowCast,
+    },
+    magicEffects: {
+      spawnAvatarFormation() { formations.push('avatar'); },
+      spawnRumblingFormation() { formations.push('rumbling'); },
+    },
+    player: {
+      _position: new THREE.Vector3(0, 0, 0),
+      _rotation: new THREE.Quaternion(),
+      GetComponent: () => ({
+        IsAlive: () => true,
+        _stateMachine: { _currentState: { Name: 'idle' } },
+      }),
+    },
+    sound: { play() {}, speakAttack() {} },
+    status() {},
+  });
+
+  game.updateMagicUI();
+  assert.match(castBtn.textContent, /全域部署/);
+
+  // Cast 1 -> Global Deployment (avatar), button previews Rumbling next
+  assert.equal(await game.castMagic(), true);
+  assert.deepEqual(formations, ['avatar']);
+  assert.match(castBtn.textContent, /地鳴/);
+
+  // Failed cast must not flip alternation
+  allowCast = false;
+  assert.equal(await game.castMagic(), false);
+  assert.deepEqual(formations, ['avatar']);
+  assert.match(castBtn.textContent, /地鳴/);
+  allowCast = true;
+
+  // Cast 2 -> Hyperscale Rumbling, Cast 3 -> Global Deployment, Cast 4 -> Hyperscale Rumbling
+  assert.equal(await game.castMagic(), true);
+  assert.equal(await game.castMagic(), true);
+  assert.equal(await game.castMagic(), true);
+  assert.deepEqual(formations, ['avatar', 'rumbling', 'avatar', 'rumbling']);
+});

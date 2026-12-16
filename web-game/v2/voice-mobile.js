@@ -1,3 +1,3 @@
-import { bindMobileVoicePractice } from "./voice-practice.js?v=20261216-cognito-11";
+import { bindMobileVoicePractice } from "./voice-practice.js?v=20261216-cognito-12";
 
 bindMobileVoicePractice();

@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-11";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-12";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-11";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-12";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261216-cognito-11";
-import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-17";
-import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-11";
+} from "./multiplayer-client.js?v=20261216-cognito-12";
+import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-18";
+import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-12";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -38,18 +38,18 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261216-cognito-11";
+} from "./account-api.js?v=20261216-cognito-12";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261216-cognito-11";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-11";
+} from "./voice-marks.js?v=20261216-cognito-12";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-12";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-17";
+import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-18";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -57,22 +57,22 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-17";
-import { SoundEffects } from "./audio.js?v=20261216-mp-sync-17";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-17";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-18";
+import { SoundEffects } from "./audio.js?v=20261216-mp-sync-18";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-18";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-17";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-18";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-17";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-18";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-11";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-11";
-import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-17";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-12";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-12";
+import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-18";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -1412,6 +1412,7 @@ class Game {
     this.hero = readSavedHero();
     this.weapon = "Sword";
     this.infinitiveMagic = false;
+    this._nextUltimateRumbling = false;
     this.magicTab = "ready";
     this._magicCatalogKey = "";
     this._magicCatalogListKey = "";
@@ -1631,7 +1632,9 @@ class Game {
       const cast = document.getElementById("magic-cast");
       cast.disabled = !this.ready || busy || Boolean(pending) || !selected.length;
       cast.classList?.toggle("ultimate-ready", ultimate || Boolean(combo));
-      cast.textContent = ultimate ? "全域部署 · Free (X)" : combo ? `${combo.label} · Free (X)` : "Cast: free (X)";
+      cast.textContent = ultimate
+        ? (this._nextUltimateRumbling ? "地鳴・踏境 · Free (X)" : "全域部署 · Free (X)")
+        : combo ? `${combo.label} · Free (X)` : "Cast: free (X)";
       cast.title = "Infinitive Magic Mode - no MP cost or cooldown";
       document.querySelectorAll("[data-spell]").forEach(button => {
         button.disabled = !this.ready || busy || Boolean(pending);
@@ -1647,7 +1650,7 @@ class Game {
     cast.classList?.toggle("ultimate-ready", ultimate || Boolean(combo));
     cast.textContent = busy ? "Reserving MP..." : checking ? "Checking MP..." :
       cooldown > 0 ? `Cooldown ${cooldown.toFixed(1)}s` : pending ? "Retry reserved cast (X)" :
-        `${ultimate ? "全域部署 ·" : combo ? `${combo.label} ·` : "Cast:"} ${cost} MP (X)`;
+        `${ultimate ? (this._nextUltimateRumbling ? "地鳴・踏境 ·" : "全域部署 ·") : combo ? `${combo.label} ·` : "Cast:"} ${cost} MP (X)`;
     cast.title = error || (ultimate ? `${FULL_RELEASE_RANGE}-unit radius. Three outward waves defeat enemies, including bosses, when reached; walls block hits.` : state);
     document.querySelectorAll("[data-spell]").forEach(button => {
       button.disabled = busy || checking > 0 || Boolean(pending);
@@ -1905,7 +1908,7 @@ class Game {
       return false;
     }
     const ultimate = Object.keys(SPELLS).every(id => ids.includes(id));
-    const rumbling = ultimate && (this.random ? this.random() : Math.random()) >= 0.5;
+    const rumbling = ultimate && (this.random ? this.random() >= 0.5 : Boolean(this._nextUltimateRumbling));
     const combo = typeof comboArtFor === "function" ? comboArtFor(ids) : null;
     const spell = ids[0], level = this.magicLevel, map = this.map;
     const combined = ids.length > 1;
@@ -1942,6 +1945,7 @@ class Game {
         combo ? combo.label :
         ids.map(id => SPELLS[id].label).join("。"));
       if (ultimate) {
+        if (!this.random) this._nextUltimateRumbling = !rumbling;
         if (rumbling && this.magicEffects.spawnRumblingFormation) this.magicEffects.spawnRumblingFormation(origin, forward);
         else this.magicEffects.spawnAvatarFormation(origin, forward);
       }
