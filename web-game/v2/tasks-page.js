@@ -1,15 +1,15 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-27";
-import { GameApi } from "./api.js?v=20261217-cognito-27";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-31";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-28";
+import { GameApi } from "./api.js?v=20261217-cognito-28";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
   fetchAwsAccountStatus,
   formatTargetEnvironmentLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-27";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-27";
+} from "./account-api.js?v=20261217-cognito-28";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-28";
 import { initI18n, t } from "./i18n.js?v=20261217-i18n-10";
 
 export function initTasksPage() {

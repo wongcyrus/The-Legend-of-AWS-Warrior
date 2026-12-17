@@ -2,7 +2,7 @@ import {
   formatRemainingTime,
   resolveRoleArnInput,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-27";
+} from "./account-api.js?v=20261217-cognito-28";
 
 const _copyTimers = new WeakMap();
 let _lastCopyAnnouncement = "";

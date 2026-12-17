@@ -1,6 +1,6 @@
 import { baseUrl } from "../src/constant.js";
 import { authHeaders, getCurrentUser, getValidIdToken, signIn } from "./auth.js";
-import { validWallet } from "./magic.js?v=20261217-mp-sync-31";
+import { validWallet } from "./magic.js?v=20261217-mp-sync-32";
 import { initI18n } from "./i18n.js?v=20261217-i18n-6";
 
 export function formatVoiceMarkDate(value) {

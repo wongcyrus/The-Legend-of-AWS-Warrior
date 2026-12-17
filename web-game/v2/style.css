@@ -420,7 +420,7 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 }
 #cloud-art-title {
   position: fixed;
-  top: 62px;
+  top: 74px;
   left: 50%;
   transform: translateX(-50%);
   width: fit-content;
@@ -440,7 +440,12 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
   padding: 5px 28px;
   pointer-events: none;
   opacity: 0;
-  z-index: 20;
+  z-index: 26;
+  transition: top 0.16s ease;
+}
+body.has-mission-banner #cloud-art-title,
+body:has(#mission-result-banner:not([hidden])) #cloud-art-title {
+  top: var(--mission-banner-bottom, 182px);
 }
 #cloud-art-title span, #cloud-art-title small { display: block; line-height: 1.18; }
 #cloud-art-title .banner-english { font-size: 0.72em; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: #ffe7b8; }
@@ -605,7 +610,9 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .mp-nav-pill.is-connected { border-color: #5cf2ff; background: rgba(14, 58, 68, 0.9); color: #d8fbff; box-shadow: 0 0 10px rgba(92, 242, 255, 0.28); }
 .mp-nav-pill.is-connecting { border-color: #ffd381; color: #ffe6ad; }
 .mp-nav-pill.is-safe-solo { border-color: #f6b95f; background: rgba(84, 52, 16, 0.9); color: #ffebc7; }
-.mp-toasts { position: fixed; top: 98px; left: 50%; transform: translateX(-50%); z-index: 22; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: min(92vw, 420px); }
+.mp-toasts { position: fixed; top: 146px; left: 50%; transform: translateX(-50%); z-index: 22; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: min(92vw, 420px); transition: top 0.16s ease; }
+body.has-mission-banner #mp-toasts,
+body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--mission-banner-bottom, 182px) + 72px); }
 .mp-toast { padding: 7px 14px; border-radius: 9px; border: 1px solid #5cf2ff88; background: rgba(12, 29, 36, 0.94); color: #ebfeff; font-size: 12.5px; font-weight: 600; text-align: center; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45); transition: opacity 0.25s ease; }
 .mp-toast.is-mission { border-color: #6ce39a; color: #d7fbe6; }
 @media (prefers-reduced-motion: reduce) {

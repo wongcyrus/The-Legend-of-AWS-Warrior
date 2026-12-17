@@ -1,4 +1,4 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-27";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-28";
 import { initI18n } from "./i18n.js?v=20261217-i18n-6";
 
 const ADMIN_BASE = "/Admin";
