@@ -710,7 +710,7 @@ export class WarriorStack extends Stack {
     const mpResources = (props.multiplayerEnabled && !props.examMode)
       ? this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, cognitoMethodAuth, props)
       : undefined;
-    this.addTeacherAdmin({
+    const auditTable = this.addTeacherAdmin({
       statefulCode,
       statefulLayer,
       tables,
@@ -723,6 +723,10 @@ export class WarriorStack extends Stack {
       statefulResources,
       mpResources,
     });
+    if (functions.AwsAccountFunction) {
+      functions.AwsAccountFunction.addEnvironment('ADMIN_AUDIT_TABLE', auditTable.tableName);
+      auditTable.grantWriteData(functions.AwsAccountFunction);
+    }
     for (const name of ['ApplicationResourceGroup', 'ApplicationInsightsMonitoring']) {
       const definition = template.Resources[name];
       const resource = new CfnResource(this, name, {
@@ -1624,7 +1628,7 @@ export class WarriorStack extends Stack {
       allowedRoomsEnv: string;
       blocklistEnv: string;
     };
-  }): void {
+  }): dynamodb.Table {
     const auditTable = new dynamodb.Table(this, 'AdminAuditTable', {
       partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'sk', type: dynamodb.AttributeType.STRING },
@@ -1673,8 +1677,12 @@ export class WarriorStack extends Stack {
     });
     logicalId(adminFn, 'TeacherAdminFunction');
 
-    // AwsAccountTable is read-only (status metadata projections only, never write).
+    // AwsAccountTable: read-only metadata projections + DeleteItem solely for teacher-initiated account unbinding (never Put/Update).
     cfg.tables.AwsAccountTable.grantReadData(adminFn);
+    adminFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:DeleteItem'],
+      resources: [cfg.tables.AwsAccountTable.tableArn],
+    }));
     cfg.reports.grantRead(adminFn);
     auditTable.grantReadWriteData(adminFn);
     cfg.tables.PassedTestTable.grantReadWriteData(adminFn);
@@ -1808,5 +1816,6 @@ export class WarriorStack extends Stack {
     })) {
       new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
     }
+    return auditTable;
   }
 }

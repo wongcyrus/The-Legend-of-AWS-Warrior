@@ -1,0 +1,144 @@
+# Part 12 — Beyond AWS Academy: Zero-Key Cross-Account IAM Roles, Lab Pack Environment Guardrails, Auditable Teacher Unbinding, Trilingual UI & Per-Scene BGM
+
+**By Cyrus Wong**
+*AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
+
+> **Description (for Search Results & Feeds):** Discover how The Legend of AWS Warrior V2 expanded beyond 4-hour AWS Academy Learner Labs with zero-key Cross-Account IAM Roles (`sts:AssumeRole` + per-student `ExternalId` + 1-click CloudFormation), pack-level `targetEnvironment` guardrails, auditable Teacher Admin account unbinding with permanent bind/unbind history, extensible trilingual UI (`en` / `zh-HK` / `zh-CN`), and CC0 per-scene & Boss background music.
+
+---
+
+## 1. Why Expand Beyond 4-Hour AWS Academy Learner Lab Sessions?
+
+For our core cloud courses, **AWS Academy Learner Lab** remains the primary zero-billing sandbox for students. However, real classroom feedback surfaced three friction points as we expanded the platform to more cohorts and advanced topics:
+
+1. **4-Hour Session Expiry & IAM Restrictions**: Learner Lab issues temporary `ASIA*` STS credentials that expire every 4 hours, and its VocLabs Service Control Policy (SCP) forbids creating IAM Roles, Policies, or KMS Keys — limiting advanced least-privilege IAM labs.
+2. **AWS Free Plan & Sandbox Accounts Without Storing Static Keys**: Students practicing on credit-capped **AWS Free Plan** or dedicated sandbox accounts should never have to copy-paste long-lived `AKIA*` access keys into a web app (and must be clearly warned **never** to connect a real/production AWS account linked to a credit card).
+3. **Out-of-Credits Account Switching With Full Auditability**: Students occasionally exhaust their lab credits mid-semester and need an instructor to unbind their old AWS account so they can connect a replacement — without losing the academic-integrity trail of which AWS accounts each student previously used.
+4. **Multilingual Classroom Accessibility & RPG Immersion**: Hong Kong and Greater Bay Area cohorts benefit from instant **English / Traditional Chinese (`zh-HK`) / Simplified Chinese (`zh-CN`)** UI switching, plus region-specific ambient music that ducks automatically during Voice Practice.
+
+We designed all four upgrades under a strict **zero-regression contract**: existing AWS Academy Learner Lab packs (with no `pack.json`) and 4-hour `ASIA*` workflows continue working untouched.
+
+---
+
+## 2. Three Account Connection Modes — Centered on Zero-Key Cross-Account IAM Roles
+
+In [`src/StatefulGrader/common/aws_credentials.py`](../../src/StatefulGrader/common/aws_credentials.py) and [`src/StatefulGrader/platform_api/app.py`](../../src/StatefulGrader/platform_api/app.py), Account B grading now supports three explicit authentication modes while keeping Account A (platform) and Account B (student) subprocess credentials strictly isolated:
+
+| Mode | Auth Identifier | Stored in `AwsAccountTable` | Session Expiry | Best For |
+|---|---|---|---|---|
+| **AWS Academy Learner Lab** (`sts_temp`) | `ASIA*` + Secret + `SessionToken` | Temporary 4h credentials | ~4 hours (student refreshes via Learner Lab) | Standard AWS Academy courses |
+| **Cross-Account IAM Role** (`cross_account_role`) *(Recommended for Free Plan)* | 12-digit AWS Account ID or `AwsWarriorGraderRole` ARN + per-student `ExternalId` | `RoleArn` + `ExternalId` (**zero static keys**) | **Never expires** (fresh 1-hour STS token minted via `sts:AssumeRole` on every run) | AWS Free Plan & dedicated sandbox accounts |
+| **Static IAM User Key** (`iam_key`) *(Advanced fallback)* | `AKIA*` + Secret (`SessionToken` optional) | Access key pair | Until rotated/deleted | Advanced/legacy sandbox setups |
+
+### 2.1 Confused-Deputy Protection & Least-Privilege Guardrails
+
+To eliminate static secrets and follow AWS IAM best practices, we ship a 1-click CloudFormation template at [`web-game/resources/templates/account-b-role.cfn.yaml`](../../web-game/resources/templates/account-b-role.cfn.yaml) (validated with `cfn-lint` with 0 errors/warnings):
+
+```mermaid
+sequenceDiagram
+    actor Student
+    participant UI as Game / Portal UI
+    participant API as AwsAccountFunction (Account A)
+    participant CFN as AWS CloudFormation (Account B)
+    participant STS as AWS STS
+    participant Grader as StatefulGameCommandFunction
+
+    Student->>UI: Open Account -> AWS Free Plan (Role)
+    UI->>API: GET /Prod/awsaccount?action=status
+    API-->>UI: graderAccountId, personal ExternalId, 1-click Quick-Create URL
+    Student->>CFN: Click Launch CloudFormation Stack (pre-filled params)
+    CFN-->>Student: Creates AwsWarriorGraderRole (+ optional LabRole)
+    Student->>UI: Enter 12-digit Account ID (auto-builds Role ARN)
+    UI->>API: POST /Prod/awsaccount { role_arn }
+    API->>STS: sts:AssumeRole(RoleArn, ExternalId, DurationSeconds=3600)
+    STS-->>API: Verified Account ID (short-lived token discarded)
+    API-->>UI: Connected · Account <12-digits> · Role ✓
+    Note over Grader,STS: On every setup/check/cleanup run,<br/>Grader assumes AwsWarriorGraderRole fresh (max 1h role-chaining limit)
+```
+
+Key security controls enforced in both CDK ([`cdk/lib/warrior-stack.ts`](../../cdk/lib/warrior-stack.ts)) and [`account-b-role.cfn.yaml`](../../web-game/resources/templates/account-b-role.cfn.yaml):
+
+- **Per-Student HMAC `ExternalId`**: Derived deterministically from the student's verified Cognito identity via `derive_student_external_id(email)` and pre-filled into the CloudFormation Quick-Create URL — preventing confused-deputy attacks where Student A tries to guess Student B's Role ARN.
+- **Strict Role Name Prefix**: Both the platform validator (`CROSS_ACCOUNT_ROLE_ARN_RE`) and CDK's IAM policy restrict `sts:AssumeRole` strictly to `arn:${partition}:iam::*:role/AwsWarriorGraderRole*`.
+- **1-Hour Role-Chaining Compliance**: Because the grader Lambda itself runs on an assumed IAM execution role, `assume_student_role_credentials()` caps `DurationSeconds=3600` to respect AWS STS's 1-hour role-chaining limit.
+- **Scoped `iam:PassRole` + Explicit Escalation `Deny`**: `AwsWarriorGraderRole` combines `PowerUserAccess` and read-only `iam:Get*`/`iam:List*`/`iam:Simulate*Policy` with `iam:PassRole` strictly limited to `LabRole` and `AwsWarriorLab*` via `iam:PassedToService`, plus an explicit `Deny` blocking IAM mutation/escalation (`iam:CreateRole`, `iam:PutRolePolicy`, `iam:UpdateAssumeRolePolicy`, `organizations:*`, `account:*`).
+- **Instant Revocation & Credit-Card Safety Banner**: Deleting the CloudFormation stack immediately revokes grader access. Every credential dialog (`game-v2.html`, `tasks.html`, `marks.html`) and the CloudFormation stack `Description` display a prominent warning instructing students **not** to connect a real/production AWS account linked to a credit card.
+
+---
+
+## 3. Lab Pack `targetEnvironment` Guardrails
+
+Different lab packs target different AWS environments: an AWS Academy pack expects `LabRole` and avoids IAM creation, whereas a Free Plan pack can teach least-privilege IAM roles and KMS policies.
+
+Every lab pack ZIP can now declare an optional `pack.json` (at `tests/<game>/pack.json` or repo root):
+
+```json
+{
+  "targetEnvironment": "aws_free_plan"
+}
+```
+
+Supported values (`VALID_TARGET_ENVIRONMENTS` in [`src/StatefulGrader/common/database/repositories.py`](../../src/StatefulGrader/common/database/repositories.py)):
+
+- **`aws_academy`** *(default for all existing packs without `pack.json` — zero breaking changes)*
+- **`aws_free_plan`** *(blocks AWS Academy `voclabs` callers with a clear actionable error before running `setup`, preventing wasted stack failures)*
+- **`any`** *(compatible with both AWS Academy and standard/Free Plan accounts)*
+
+Teachers can set or override `targetEnvironment` via `--target-env` in [`upload_game_source.py`](../../src/StatefulGrader/scripts/upload_game_source.py) or directly in the **Lab Packs** upload modal in [`web-game/admin.html`](../../web-game/admin.html). The game UI reads `targetEnvironment` from `/Prod/grader-options`, tags packs in the selector (`[AWS Academy]` / `[AWS Free Plan]`), and **automatically switches the connection tab** to match the selected pack.
+
+---
+
+## 4. Rethinking the Account & AWS Connection UX
+
+Early live testing exposed three subtle UX friction points that we fixed immediately:
+
+1. **Eliminating "Role vs. Key" Confusion**: Dumping AWS Academy keys and Cross-Account Role ARNs into a single textarea starting with `aws_access_key_id=...` made players wonder whether a Role still needed keys. We built a shared accessible 2-tab component ([`web-game/v2/aws-connect-ui.js`](../../web-game/v2/aws-connect-ui.js)) across `game-v2.html`, `tasks.html`, and `marks.html`:
+   - **Tab 1 — `AWS Academy (4h)`**: Clean `[default]` paste box with a 1-line Learner Lab instruction.
+   - **Tab 2 — `AWS Free Plan (Role)`**: Step 1 launches the 1-click CloudFormation stack (with collapsible manual `GraderAccountId` / `ExternalId` Copy buttons); Step 2 accepts **just the student's 12-digit AWS Account ID** (e.g., `1234-5678-9012`) *or* a full Role ARN, rendering a live preview (`Will assume: arn:aws:iam::123456789012:role/AwsWarriorGraderRole`) via `resolveRoleArnInput()`; static `AKIA...` keys are tucked neatly under an **Advanced** disclosure.
+2. **Connected Account Summary Card & Unified Top-Bar Button**: Returning players already connected to AWS now see a compact **`Connected · Account <id>`** card (with a **Change Connection** toggle) instead of an empty credential box. In the top navigation bar, we merged the old separate **Account** and **Connect AWS** buttons into **one unified button** displaying the live status badge right inside it (`Connect AWS`, `AWS: ~3h 20m`, `AWS: Role ✓`, or `Reconnect AWS`), and hid the AWS connection form until the user is signed in.
+3. **Single Language Picker**: Removed the redundant language dropdown inside `#settings-dialog`, keeping one clean top-bar selector across every page.
+
+---
+
+## 5. Teacher Admin Account Unbinding & Permanent Change History
+
+When a student runs out of lab credits or migrates from AWS Academy to an AWS Free Plan account, anti-account-sharing locks (`User = ACCOUNT#<id>` in `AwsAccountTable`) intentionally prevent self-service account swapping.
+
+Instead of requiring AWS CLI intervention, instructors can now handle this cleanly inside **`/admin.html`**:
+
+- **Endpoint**: `POST /Admin/students/{email}/unbind-aws-account` (protected by Cognito `teachers` group RBAC, `X-Requested-With: AWSWarriorAdmin` CSRF header, and typed `confirm: "UNBIND"`).
+- **Least-Privilege IAM**: In [`cdk/lib/warrior-stack.ts`](../../cdk/lib/warrior-stack.ts), `TeacherAdminFunction` keeps read-only metadata projections (`#u, #t, AwsAccountNumber, AuthMode, RoleArn` — never reading `AccessKeyId`/`SecretAccessKey`/`SessionToken`) and adds **only `dynamodb:DeleteItem`** on `AwsAccountTable` (never `PutItem`/`UpdateItem`).
+- **Safe Reverse-Lock Cleanup**: Deletes `User = <email>` and deletes `User = ACCOUNT#<prev_account>` **only if** its `OwnerEmail` matches that student (preventing accidental removal of another student's lock).
+- **Permanent Bind/Unbind Timeline (No TTL)**:
+  - [`src/StatefulGrader/teacher_admin/auth.py`](../../src/StatefulGrader/teacher_admin/auth.py) writes permanent records (omitting `expiresAt`) under `pk = AWS_ACCOUNT_HISTORY#<email>` in `AdminAuditTable` whenever a teacher unbinds an account (`UNBOUND`, with teacher email + reason) **and** whenever a student binds a new account in `POST /Prod/awsaccount` (`BOUND`, best-effort).
+  - Unbinds also write a standard `UNBIND_AWS_ACCOUNT` entry into the global 1-year `AUDIT` log.
+  - Inside **Student Details** (reachable from both **Gradebook** and the new **AWS / Details** button in **Users**), instructors see the student's current bound account, an inline reason input + **Unbind AWS Account** button, and the complete chronological **`Account Change History`** table (`Time`, `Event`, `AWS Account`, `Mode`, `By`, `Reason`).
+
+---
+
+## 6. Extensible Trilingual UI (`en` / `zh-HK` / `zh-CN`) & Per-Scene CC0 BGM
+
+### 6.1 Adding a New Language in One JSON File
+
+[`web-game/v2/i18n.js`](../../web-game/v2/i18n.js) implements a zero-dependency localization layer driven by `SUPPORTED_LANGUAGES` and flat JSON bundles under `web-game/v2/locales/` (`en.json`, `zh-HK.json`, `zh-CN.json`):
+
+- Declarative HTML bindings (`data-i18n`, `data-i18n-html`, `data-i18n-title`, `data-i18n-placeholder`, `data-i18n-aria-label`) plus `Game.tr(key, params, fallback)` for dynamic HUD, Co-op status, My Marks (AWS Labs & Voice Scores), Task briefs, Combat Manual, and NPC dialogues.
+- Adding a fourth language (e.g., `ja` or `ko`) requires only adding one entry to `SUPPORTED_LANGUAGES` and one `<lang>.json` file.
+- Automated regression test [`web-game/tests/i18n.test.mjs`](../../web-game/tests/i18n.test.mjs) enforces **100% key parity** and placeholder `{var}` consistency across every locale file and verifies every `data-i18n*` attribute across all HTML portals exists in `en.json`.
+
+### 6.2 Per-Scene & Boss CC0 Background Music (`web-game/v2/bgm.js`)
+
+We bundled 5 CC0 1.0 Public Domain MP3 tracks under `web-game/resources/bgm/` (attributed in `LICENSE.txt`):
+
+- **Region-Aware Crossfading**: Distinct themes for *Cloudhaven Village*, *Frostpeak Highlands*, *Sunspire Desert*, *The Forgotten Vault*, and an automatic **Boss / Super-Monster** combat theme when engaging elites or bosses.
+- **Voice Practice Auto-Ducking & Master Mute**: BGM ducks smoothly during microphone recording/speech recognition so it never interferes with speech-to-text, offers an independent **Enable background music** toggle and volume slider inside **Settings**, and respects the top-bar **`Sound: On / Off`** master mute button alongside SFX.
+
+---
+
+## 7. Verification Summary
+
+All changes were verified end-to-end across backend, infrastructure, and frontend test suites before deploying to `AwsWarriorDev`:
+
+- **Frontend Unit & Parity Tests (`node --test web-game/tests/*.test.mjs`)**: **395 / 395 passed** (including `i18n.test.mjs` 100% key parity across 3 locales, `account-portal.test.mjs` Account ID → Role ARN + `bindAwsConnectPanel` tests, and `admin-page.test.mjs` Unbind UI + history checks).
+- **StatefulGrader Python Tests (`pytest src/StatefulGrader/tests/ -q`)**: **91 / 91 passed** (including Cross-Account `sts:AssumeRole`, tokenless `AKIA`, `targetEnvironment` compatibility guard, and full `BOUND → UNBOUND → BOUND` permanent history + cross-student lock safety).
+- **CloudFormation & CDK Checks**: `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (**0 errors / 0 warnings**) and `cd cdk && npx tsc --noEmit` (**0 errors**).

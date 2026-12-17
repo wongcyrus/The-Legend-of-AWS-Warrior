@@ -133,3 +133,13 @@ test("sortGradebookStudents sorts accurately by rank, integrity flags, last pass
     ["beta@example.edu", "fast@example.edu", "slow@example.edu", "zero@example.edu"],
   );
 });
+
+test("admin-page.js includes AWS Account Unbind action and permanent Account Change History table", () => {
+  const js = readFileSync(new URL("../v2/admin-page.js", import.meta.url), "utf8");
+  assert.match(js, /unbind-aws-account/);
+  assert.match(js, /id:\s*"sd-unbind-aws-btn"/);
+  assert.match(js, /id:\s*"sd-unbind-reason"/);
+  assert.match(js, /keyword:\s*"UNBIND"/);
+  assert.match(js, /awsAccountHistory/);
+  assert.match(js, /Account Change History/);
+});

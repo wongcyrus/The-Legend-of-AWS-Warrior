@@ -787,6 +787,25 @@ def handle_aws_account(
                 table, table_name=table_name, item=new_item, is_update=False
             )
             status_text = "newly registered" if ok else "not allowed to share aws account"
+            if ok:
+                audit_table_name = os.getenv("ADMIN_AUDIT_TABLE", "").strip()
+                if audit_table_name:
+                    try:
+                        from teacher_admin.auth import write_aws_account_history
+
+                        write_aws_account_history(
+                            ddb.Table(audit_table_name),
+                            email=email,
+                            event_type="BOUND",
+                            account_id=account_number,
+                            auth_mode=str(new_item_payload.get("AuthMode") or ""),
+                            role_arn=str(new_item_payload.get("RoleArn") or ""),
+                            actor=email,
+                            reason="Student connected AWS account",
+                            source="student_portal",
+                        )
+                    except Exception as exc:
+                        logger.warning("Best-effort AWS account bind history write failed: %s", exc)
         else:
             status_text = "not registered"
 

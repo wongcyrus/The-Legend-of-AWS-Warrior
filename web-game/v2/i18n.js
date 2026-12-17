@@ -1,6 +1,6 @@
 export const LANG_STORAGE_KEY = "aws-warrior:v2:lang";
 export const DEFAULT_LANGUAGE = "en";
-export const LOCALE_VERSION = "20261217-i18n-9";
+export const LOCALE_VERSION = "20261217-i18n-10";
 
 export const SUPPORTED_LANGUAGES = Object.freeze([
   Object.freeze({ id: "en", label: "English", shortLabel: "EN", dir: "ltr", voiceLocale: "en-US" }),
@@ -134,7 +134,10 @@ export async function loadLocale(lang, { fetcher = undefined } = {}) {
 }
 
 function resolveTextForNode(el, key, attrName) {
-  const storeKey = attrName ? `i18nDefault_${attrName}` : "i18nDefault";
+  const safeAttr = attrName
+    ? attrName.replace(/-([a-z])/gi, (_, ch) => ch.toUpperCase()).replace(/[^A-Za-z0-9_]/g, "")
+    : "";
+  const storeKey = safeAttr ? `i18nDefault_${safeAttr}` : "i18nDefault";
   if (el.dataset && !Object.hasOwn(el.dataset, storeKey)) {
     const current = attrName
       ? (el.getAttribute?.(attrName) ?? "")

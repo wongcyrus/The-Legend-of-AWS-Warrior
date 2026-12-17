@@ -46,7 +46,7 @@ aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$T
 | **No Public Self-Registration & Zero Outbound Emails** | `WarriorUserPool` sets `AllowAdminCreateUserOnly: true`, `AccountRecoverySetting: admin_only`, `TemporaryPasswordValidityDays: 90`, and `MessageAction="SUPPRESS"`. Supports synthetic `.invalid` logins so zero real emails ever enter AWS. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts) |
 | **OAuth 2.0 PKCE `S256` + Passkeys** | Zero-framework SPA client (`web-game/v2/auth.js`) authenticates via Cognito Managed Login v2 (Essentials tier) with Refresh Token Rotation (`sessionStorage` JWTs) and optional **FIDO2/WebAuthn Passkeys** (`PASSWORD` + `WEB_AUTHN`). | [`web-game/v2/auth.js`](../web-game/v2/auth.js), [`web-game/auth-callback.html`](../web-game/auth-callback.html) |
 | **CSRF & Origin Protection** | Every mutating request (`POST` / `PUT` / `DELETE`) requires `X-Requested-With: AWSWarriorAdmin` paired with Cognito Bearer JWT authentication. | [`web-game/v2/admin-page.js`](../web-game/v2/admin-page.js), [`src/StatefulGrader/teacher_admin/auth.py`](../src/StatefulGrader/teacher_admin/auth.py) |
-| **Zero Secret / Credential Leaks** | `AwsAccountTable` scans use `ProjectionExpression="#u, #t, AwsAccountNumber"`, omitting `AccessKeyId`, `SecretAccessKey`, and `SessionToken`. Generated onboarding/reset passwords are never written to DynamoDB or `AdminAuditTable`. Every `/Admin/*` response sets `Cache-Control: no-store`. | [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py) |
+| **Zero Secret / Credential Leaks** | `AwsAccountTable` scans use `ProjectionExpression="#u, #t, AwsAccountNumber, AuthMode, RoleArn"`, omitting `AccessKeyId`, `SecretAccessKey`, and `SessionToken`. `TeacherAdminFunction` has read-only projections plus `dynamodb:DeleteItem` solely for audited account unbinding (never `PutItem`/`UpdateItem`). Generated onboarding/reset passwords are never written to DynamoDB or `AdminAuditTable`. Every `/Admin/*` response sets `Cache-Control: no-store`. | [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py), [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts) |
 | **Cache & Crawler Isolation** | `CloudFront` binds `Admin/*` to `CACHING_DISABLED` + `ALL_VIEWER_EXCEPT_HOST_HEADER`; `web-game/sw.js` bypasses `/Admin/`, `/admin`, `/admin.html`, `/auth-callback.html`, and `/src/auth-config.js`; `admin.html` sets `noindex, nofollow`. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts), [`web-game/sw.js`](../web-game/sw.js) |
 
 ![Cognito Managed Login v2 with self-signup disabled](images/part11_screen_01_cognito_managed_login.jpg)
@@ -102,15 +102,20 @@ All string cells pass through `sanitize_spreadsheet_text()`, prefixing leading `
 | `FAILURE_SPAM` | `LOW` | `>= 5` failed submissions on one task, OR `3+` failed attempts within `180s` |
 | `ZERO_FAIL_CLEAN_SWEEP` | `LOW` | `>= 4` Challenge passes with `0` failed attempts and `0` unlocked guides |
 
-### 3.3 User Accounts (Zero-PII Bulk Provisioning & 1-Click Password Reset)
+### 3.3 User Accounts, AWS Account Unbinding & Permanent Change History
 
 Provision single or bulk student/teacher Cognito accounts from Student IDs or sequential batches (using non-routable synthetic suffixes such as `student.invalid` with `MessageAction="SUPPRESS"` so zero real emails are stored or sent), download one-time credentials CSVs for Moodle/LMS distribution (passwords are never persisted to DynamoDB or audit logs; existing accounts are skipped safely), issue 1-click temporary **Reset Password** credentials (invalidating old sessions), disable/enable accounts, promote/demote teachers, or delete accounts (`DELETE` confirmation + self-protection).
+
+- **Unbind Student AWS Account & Permanent Change History (`POST /Admin/students/{email}/unbind-aws-account`)**: Click **AWS / Details** on any user row (or click a student in **Gradebook**) to open the **Student Details** modal and inspect their **AWS Account Binding & Change History** card:
+  - When a student exhausts their AWS credits or switches from AWS Academy to an AWS Free Plan Cross-Account Role, enter a reason (e.g., `"Used up AWS credits"`), click **Unbind AWS Account**, and type **`UNBIND`** to confirm.
+  - Safely deletes the student's `AwsAccountTable` binding and releases the `ACCOUNT#<id>` anti-sharing lock **only if** owned by that student.
+  - Permanently records every `BOUND` (student portal registration) and `UNBOUND` (teacher UI unbind with instructor actor & reason) event under `pk = AWS_ACCOUNT_HISTORY#<email>` in `AdminAuditTable` (**no TTL**) plus a global `UNBIND_AWS_ACCOUNT` audit entry, giving instructors a complete chronological trail for both support and academic-integrity review.
 
 ![User Accounts tab with bulk synthetic provisioning and Reset Password](images/part11_screen_02_admin_user_accounts.jpg)
 
 ### 3.4 Lab Packs
 
-Inspect DynamoDB `GraderConfigTable` active mission packs, S3 ZIP archive bindings, and challenge metadata.
+Inspect DynamoDB `GraderConfigTable` active mission packs, S3 ZIP archive bindings, **`Target AWS Environment`** (`aws_academy` | `aws_free_plan` | `any` — auto-detected from `pack.json` or overridden during upload), and challenge metadata.
 
 ![Lab Packs tab](images/part10_admin_05_lab_packs.jpg)
 
@@ -130,10 +135,11 @@ Search and filter the `302`-service Voice Practice bank (`302` approved question
 
 ## 4. Verification & Related Documentation
 
+- **Cross-Account Roles, Unbinding, Trilingual UI & BGM Deep Dive:** [`docs/blog/PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md`](blog/PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md)
 - **Cognito Auth, Passkeys & Zero-PII Deep Dive:** [`docs/blog/PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md`](blog/PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md)
 - **Teacher Admin & Academic Integrity Deep Dive:** [`docs/blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md`](blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
 - **Co-op Architecture & Cost Guide:** [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md)
-- **Automated Verification (`16 December 2026`):**
-  - `pytest src/StatefulGrader/tests/ -q` (`86 passed` offline; live `AwsWarriorDev` multiplayer & WS/Admin suites verified)
-  - `cd web-game && node --test tests/*.test.mjs` (`371 passed, 0 failed` + `3/3` headless Chrome browser integration suites)
-  - `cd cdk && npm run check && npm test` (`16 passed, 0 failed`)
+- **Automated Verification (`17 December 2026`):**
+  - `pytest src/StatefulGrader/tests/ -q` (`91 passed` offline; live `AwsWarriorDev` multiplayer & WS/Admin suites verified)
+  - `cd web-game && node --test tests/*.test.mjs` (`395 passed, 0 failed` including `i18n.test.mjs`, `account-portal.test.mjs`, and `admin-page.test.mjs`)
+  - `cd cdk && npx tsc --noEmit` & `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (`0 errors`)

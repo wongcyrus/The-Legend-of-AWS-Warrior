@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-22";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-24";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-22";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-24";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261217-cognito-22";
+} from "./multiplayer-client.js?v=20261217-cognito-24";
 import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-29";
-import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-22";
+import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-24";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -39,15 +39,15 @@ import {
   formatTargetEnvironmentLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261217-cognito-22";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-22";
+} from "./account-api.js?v=20261217-cognito-24";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-24";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261217-cognito-22";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-22";
+} from "./voice-marks.js?v=20261217-cognito-24";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-24";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -73,10 +73,10 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-29";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-22";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-22";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-24";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-24";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-29";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-9";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {

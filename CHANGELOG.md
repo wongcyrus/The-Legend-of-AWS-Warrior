@@ -2,6 +2,25 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-17] — Cross-Account IAM Roles, Lab Pack `targetEnvironment`, Teacher Unbind + Permanent History, Trilingual UI & Per-Scene BGM
+
+### Added & Improved
+- **Zero-Key Cross-Account IAM Role & Tokenless `AKIA` Support (`src/StatefulGrader/common/aws_credentials.py`, `platform_api/app.py`, `cdk/lib/warrior-stack.ts`, `web-game/resources/templates/account-b-role.cfn.yaml`)**:
+  - Added `cross_account_role` (`sts:AssumeRole` with deterministic per-student HMAC `sts:ExternalId`, 1-hour role-chaining cap, strict `arn:${partition}:iam::*:role/AwsWarriorGraderRole*` policy scoping, and zero static keys in DynamoDB) plus optional tokenless `AKIA*` IAM user keys while preserving existing AWS Academy 4-hour `ASIA*` workflows unchanged.
+  - Shipped 1-click CloudFormation template [`web-game/resources/templates/account-b-role.cfn.yaml`](web-game/resources/templates/account-b-role.cfn.yaml) (`cfn-lint` clean) creating `AwsWarriorGraderRole` (`PowerUserAccess`, read-only IAM inspect/simulate, scoped `iam:PassRole` + `iam:PassedToService`, explicit IAM escalation/Org/Account `Deny`) + optional `LabRole`, plus prominent credit-card safety warnings across all credential dialogs and the CFN stack description.
+- **Lab Pack `targetEnvironment` Metadata & Enforcement (`repositories.py`, `game_command_handler/app.py`, `upload_game_source.py`, `teacher_admin/app.py`)**:
+  - Added `targetEnvironment` (`aws_academy` default | `aws_free_plan` | `any`) read from optional `tests/<game>/pack.json` or root `pack.json` (and `--target-env` / Teacher Admin upload override), persisted in `GraderConfigTable`, exposed in `/Prod/grader-options`, and enforced before task setup so AWS Academy sessions receive a clear guidance message on `aws_free_plan` packs.
+- **Teacher Admin AWS Account Unbinding & Permanent Account Change History (`teacher_admin/auth.py`, `teacher_admin/app.py`, `platform_api/app.py`, `web-game/v2/admin-page.js`, `cdk/lib/warrior-stack.ts`)**:
+  - Added `POST /Admin/students/{email}/unbind-aws-account` (typed `UNBIND` confirmation + reason, least-privilege `dynamodb:DeleteItem` on `AwsAccountTable`, safe conditional removal of owned `ACCOUNT#<id>` locks) and permanent no-TTL `AWS_ACCOUNT_HISTORY#<email>` records capturing both student `BOUND` and teacher `UNBOUND` events alongside global `UNBIND_AWS_ACCOUNT` audit entries.
+  - Added an **AWS Account Binding & Change History** card in Student Details (reachable from both Gradebook and a new **AWS / Details** button in Users).
+- **Redesigned Account & AWS Connection UX (`web-game/v2/aws-connect-ui.js`, `account-api.js`, `game-v2.html`, `tasks.html`, `marks.html`, `main.js`, `style.css`)**:
+  - Replaced the single mixed textarea with a 2-tab switcher (**`AWS Academy (4h)`** vs. **`AWS Free Plan (Role)`** with 1-click CloudFormation launch, Copy buttons, 12-digit Account ID → Role ARN live preview, and collapsed Advanced `AKIA` fallback), a compact Connected Account summary card, and one unified top-bar **Account** button with an inline AWS status pill (`Connect AWS`, `AWS: ~3h 20m`, `AWS: Role ✓`, `Reconnect AWS`).
+- **Extensible Trilingual UI (`en` / `zh-HK` / `zh-CN`) & Per-Scene CC0 BGM (`web-game/v2/i18n.js`, `locales/*.json`, `bgm.js`, `resources/bgm/`)**:
+  - Added JSON-driven localization across the 3D HUD, Combat Manual, Co-op/Play Mode dialog, My Marks (AWS Labs & Voice Scores), Task/NPC dialogs, minimap, footer credits, and all standalone portals, removed the duplicate language selector inside Settings, and enforced 100% key parity in `web-game/tests/i18n.test.mjs`.
+  - Bundled 5 CC0 1.0 MP3 BGM tracks (4 regions + Boss/Super-Monster theme) with crossfading, Voice Practice auto-ducking, Settings toggle/volume, and unified top-bar **Sound: On / Off** master mute.
+- **Documentation & Blog Part 12**:
+  - Authored [**Part 12 — Beyond AWS Academy: Zero-Key Cross-Account IAM Roles, Lab Pack Environment Guardrails, Auditable Teacher Unbinding, Trilingual UI & Per-Scene BGM**](docs/blog/PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md) and updated `README.md`, `PLAYER_GUIDE.md`, `docs/TEACHER_ADMIN_GUIDE.md`, and `docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md` (verified **395** frontend JS tests, **91** Python tests, `cfn-lint`, and CDK `tsc --noEmit`).
+
 ## [2026-12-15] — Real-Time Co-op Multiplayer (AWS Lambda MicroVMs), Display-Name Guardrails & HUD Polish
 
 ### Added & Hardened

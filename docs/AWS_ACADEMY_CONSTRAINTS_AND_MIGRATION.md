@@ -1,5 +1,7 @@
 # AWS Academy Learner Lab Constraints & Migration Guide
 
+> **Implementation Status Update (2026-12-17):** Phase 2 (`The-Legend-of-AWS-Warrior` platform & frontend generalization) is now **implemented and live**. The platform supports **AWS Academy 4h `ASIA*` keys**, **zero-key Cross-Account IAM Roles** (`sts:AssumeRole` with per-student `ExternalId` via [`web-game/resources/templates/account-b-role.cfn.yaml`](../web-game/resources/templates/account-b-role.cfn.yaml)), and **tokenless `AKIA*` IAM keys**, alongside pack-level `targetEnvironment` (`aws_academy` | `aws_free_plan` | `any`) enforcement and Teacher Admin account unbinding with permanent history. See [**Part 12**](blog/PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md) for the full architecture walkthrough.
+
 ## Executive Verdict
 
 **No unmaintainable hacks or hidden account hardcodes exist in the core platform.** The Durable Stateful Grader, WebSocket execution engine, task validation pipeline, Jinja session rendering, and 3-stage CFN-first cleanup architecture are **account-type agnostic**.

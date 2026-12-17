@@ -41,8 +41,10 @@ from teacher_admin.auth import (
     extract_client_ip_hash,
     header_value,
     list_audit,
+    list_student_aws_account_history,
     require_csrf_header,
     write_audit,
+    write_aws_account_history,
 )
 from teacher_admin.excel_export import XLSX_MIME_TYPE, build_xlsx_workbook
 
@@ -336,11 +338,27 @@ def _classify_aws_credential(item: Dict[str, Any], now_dt: datetime) -> Dict[str
     """Classify an AwsAccountTable metadata projection without reading secret fields."""
     raw_time = str(item.get("Time") or "")
     account_id = str(item.get("AwsAccountNumber") or "")
+    auth_mode = str(item.get("AuthMode") or "").strip().lower()
+    role_arn = str(item.get("RoleArn") or "").strip()
+    if not auth_mode and role_arn:
+        auth_mode = "cross_account_role"
     saved_dt = platform_app._parse_saved_time_utc(raw_time)
+    saved_iso = saved_dt.isoformat().replace("+00:00", "Z") if saved_dt else None
+    if auth_mode in ("cross_account_role", "iam_key"):
+        return {
+            "status": "valid" if (account_id or role_arn) else "missing",
+            "accountId": account_id,
+            "authMode": auth_mode,
+            "roleArn": role_arn,
+            "savedAt": saved_iso,
+            "estimatedRemainingSeconds": None,
+        }
     if not saved_dt:
         return {
             "status": "unknown" if account_id else "missing",
             "accountId": account_id,
+            "authMode": auth_mode or ("sts_temp" if account_id else ""),
+            "roleArn": role_arn,
             "savedAt": None,
             "estimatedRemainingSeconds": None,
         }
@@ -355,7 +373,9 @@ def _classify_aws_credential(item: Dict[str, Any], now_dt: datetime) -> Dict[str
     return {
         "status": status,
         "accountId": account_id,
-        "savedAt": saved_dt.isoformat().replace("+00:00", "Z"),
+        "authMode": auth_mode or "sts_temp",
+        "roleArn": role_arn,
+        "savedAt": saved_iso,
         "estimatedRemainingSeconds": remaining,
     }
 
@@ -1526,7 +1546,14 @@ def _handle_gradebook_export(
     )
 
 
-def _handle_student_detail(ddb: Any, s3_client: Any, cfg: Dict[str, Any], email: str, now_dt: datetime) -> Dict[str, Any]:
+def _handle_student_detail(
+    ddb: Any,
+    s3_client: Any,
+    audit_table: Any,
+    cfg: Dict[str, Any],
+    email: str,
+    now_dt: datetime,
+) -> Dict[str, Any]:
     s3 = _s3(s3_client)
     bucket = cfg["report_bucket"]
     passed_items = _query_all(ddb.Table(cfg["passed_table"]), KeyConditionExpression=Key("User").eq(email))
@@ -1595,11 +1622,12 @@ def _handle_student_detail(ddb: Any, s3_client: Any, cfg: Dict[str, Any], email:
 
     cred_resp = ddb.Table(cfg["aws_account_table"]).get_item(
         Key={"User": email},
-        ProjectionExpression="#u, #t, AwsAccountNumber",
+        ProjectionExpression="#u, #t, AwsAccountNumber, AuthMode, RoleArn",
         ExpressionAttributeNames={"#u": "User", "#t": "Time"},
     )
     cred_item = _to_plain(cred_resp.get("Item") or {})
     aws_status = _classify_aws_credential(cred_item, now_dt) if cred_item else {"status": "missing"}
+    aws_account_history = list_student_aws_account_history(audit_table, email, limit=50)
 
     active_guards: List[Dict[str, Any]] = []
     if cfg["guard_table"]:
@@ -1669,6 +1697,7 @@ def _handle_student_detail(ddb: Any, s3_client: Any, cfg: Dict[str, Any], email:
             "taskStates": task_states,
             "activeGuards": active_guards,
             "awsSessionStatus": aws_status,
+            "awsAccountHistory": aws_account_history,
             "voice": voice_detail,
             "multiplayerProfile": mp_profile,
         },
@@ -1787,6 +1816,110 @@ def _handle_reset_marks(ddb: Any, audit_table: Any, cfg: Dict[str, Any], email: 
     return _json_response(
         200,
         {"reset": True, "deletedPassed": deleted_passed, "deletedFailed": deleted_failed, "deletedStates": reset_states},
+    )
+
+
+def _handle_unbind_aws_account(
+    ddb: Any,
+    audit_table: Any,
+    cfg: Dict[str, Any],
+    email: str,
+    body: Dict[str, Any],
+    *,
+    actor_email: str,
+    ip_hash: str,
+) -> Dict[str, Any]:
+    """Unbind a student's AWS account (and owned ACCOUNT#<id> lock) while logging permanent change history."""
+    if str(body.get("confirm") or "").strip().upper() != "UNBIND":
+        return _json_response(400, {"error": "Type UNBIND to confirm unbinding this student's AWS account"})
+    reason = str(body.get("reason") or "").strip()[:300]
+    if not reason:
+        reason = "Teacher unbound AWS account via Admin UI"
+
+    aws_tbl = ddb.Table(cfg["aws_account_table"])
+    cred_resp = aws_tbl.get_item(
+        Key={"User": email},
+        ProjectionExpression="#u, #t, AwsAccountNumber, AuthMode, RoleArn",
+        ExpressionAttributeNames={"#u": "User", "#t": "Time"},
+    )
+    cred_item = _to_plain(cred_resp.get("Item") or {})
+    if not cred_item:
+        return _json_response(400, {"error": "Student does not currently have a bound AWS account."})
+
+    prev_account = str(cred_item.get("AwsAccountNumber") or "").strip()
+    prev_auth_mode = str(cred_item.get("AuthMode") or "").strip().lower()
+    prev_role_arn = str(cred_item.get("RoleArn") or "").strip()
+    if not prev_auth_mode:
+        prev_auth_mode = "cross_account_role" if prev_role_arn else "sts_temp"
+    prev_time = str(cred_item.get("Time") or "").strip()
+
+    aws_tbl.delete_item(Key={"User": email})
+
+    removed_lock = False
+    if prev_account:
+        lock_key = f"ACCOUNT#{prev_account}"
+        lock_resp = aws_tbl.get_item(
+            Key={"User": lock_key},
+            ProjectionExpression="#u, OwnerEmail",
+            ExpressionAttributeNames={"#u": "User"},
+        )
+        lock_item = _to_plain(lock_resp.get("Item") or {})
+        if lock_item:
+            lock_owner = str(lock_item.get("OwnerEmail") or "").strip()
+            if not lock_owner or lock_owner.lower() == email.lower():
+                aws_tbl.delete_item(Key={"User": lock_key})
+                removed_lock = True
+
+    history_entry = write_aws_account_history(
+        audit_table,
+        email=email,
+        event_type="UNBOUND",
+        account_id=prev_account,
+        auth_mode=prev_auth_mode,
+        role_arn=prev_role_arn,
+        actor=actor_email,
+        reason=reason,
+        source="teacher_admin_ui",
+        details={
+            "previousBoundAt": prev_time,
+            "removedAccountLock": removed_lock,
+        },
+    )
+    write_audit(
+        audit_table,
+        action="UNBIND_AWS_ACCOUNT",
+        target=email,
+        actor=actor_email,
+        details={
+            "previousAccountId": prev_account,
+            "previousAuthMode": prev_auth_mode,
+            "previousRoleArn": prev_role_arn,
+            "previousBoundAt": prev_time,
+            "removedAccountLock": removed_lock,
+            "reason": reason,
+            "source": "teacher_admin_ui",
+        },
+        ip_hash=ip_hash,
+    )
+    return _json_response(
+        200,
+        {
+            "ok": True,
+            "email": email,
+            "unboundAccountId": prev_account,
+            "previousAuthMode": prev_auth_mode,
+            "removedAccountLock": removed_lock,
+            "historyEntry": {
+                "timestamp": history_entry.get("timestamp", ""),
+                "eventType": history_entry.get("eventType", "UNBOUND"),
+                "accountId": prev_account,
+                "authMode": prev_auth_mode,
+                "roleArn": prev_role_arn,
+                "actor": actor_email,
+                "reason": reason,
+                "source": "teacher_admin_ui",
+            },
+        },
     )
 
 
@@ -2777,9 +2910,9 @@ def handle_request(
         email = unquote(m_student.group(1)).strip()
         if not _EMAIL_RE.match(email):
             return _json_response(400, {"error": "Invalid student email"})
-        return _handle_student_detail(ddb, s3_client, cfg, email, now_dt)
+        return _handle_student_detail(ddb, s3_client, audit_table, cfg, email, now_dt)
 
-    m_student_act = re.match(r"^/students/([^/]+)/(clear-hint|unlock-task|reset-marks|reset-voice-cooldown)$", path)
+    m_student_act = re.match(r"^/students/([^/]+)/(clear-hint|unlock-task|reset-marks|reset-voice-cooldown|unbind-aws-account)$", path)
     if m_student_act and method == "POST":
         email = unquote(m_student_act.group(1)).strip()
         if not _EMAIL_RE.match(email):
@@ -2794,6 +2927,8 @@ def handle_request(
             return _handle_unlock_task(ddb, audit_table, cfg, email, body, ip_hash)
         if sub == "reset-marks":
             return _handle_reset_marks(ddb, audit_table, cfg, email, body, ip_hash)
+        if sub == "unbind-aws-account":
+            return _handle_unbind_aws_account(ddb, audit_table, cfg, email, body, actor_email=actor_email, ip_hash=ip_hash)
         return _handle_reset_voice_cooldown(ddb, audit_table, cfg, email, body, ip_hash)
 
     # Tab 3: Instructor-Provisioned Cognito User Accounts (no public self-registration)

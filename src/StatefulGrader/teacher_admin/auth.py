@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 import uuid
 
 AUDIT_TTL_SECONDS = 365 * 86400
+AWS_ACCOUNT_HISTORY_PK_PREFIX = "AWS_ACCOUNT_HISTORY#"
 CSRF_HEADER_NAME = "x-requested-with"
 CSRF_HEADER_VALUE = "AWSWarriorAdmin"
 
@@ -104,6 +105,84 @@ def list_audit(audit_table: Any, *, limit: int = 100) -> List[Dict[str, Any]]:
             "actor": str(item.get("actor") or ""),
             "details": item.get("details") if isinstance(item.get("details"), dict) else {},
             "ipHash": str(item.get("ipHash") or ""),
+            "createdAt": int(item.get("createdAt") or 0),
+        }
+        for item in items
+    ]
+
+
+def aws_account_history_pk(email: str) -> str:
+    return f"{AWS_ACCOUNT_HISTORY_PK_PREFIX}{str(email or '').strip().lower()}"
+
+
+def write_aws_account_history(
+    audit_table: Any,
+    *,
+    email: str,
+    event_type: str,
+    account_id: str,
+    auth_mode: str = "",
+    role_arn: str = "",
+    actor: str = "",
+    reason: str = "",
+    source: str = "",
+    details: Optional[Dict[str, Any]] = None,
+    now: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Persist a permanent (no TTL) per-student AWS account bind/unbind history record."""
+    now_sec = int(now if now is not None else time.time())
+    iso = datetime.fromtimestamp(now_sec, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sk = f"{iso}#{uuid.uuid4().hex[:8]}"
+    safe_details = json.loads(json.dumps(details or {}, default=str))
+    entry: Dict[str, Any] = {
+        "pk": aws_account_history_pk(email),
+        "sk": sk,
+        "email": str(email or "").strip().lower(),
+        "eventType": str(event_type or "").strip().upper(),
+        "accountId": str(account_id or "").strip(),
+        "authMode": str(auth_mode or "").strip(),
+        "roleArn": str(role_arn or "").strip(),
+        "actor": str(actor or "").strip(),
+        "reason": str(reason or "").strip()[:300],
+        "source": str(source or "").strip(),
+        "details": safe_details,
+        "createdAt": now_sec,
+        "timestamp": iso,
+    }
+    audit_table.put_item(Item=entry)
+    return entry
+
+
+def list_student_aws_account_history(
+    audit_table: Any,
+    email: str,
+    *,
+    limit: int = 50,
+) -> List[Dict[str, Any]]:
+    """Query per-student AWS account bind/unbind history newest-first."""
+    from boto3.dynamodb.conditions import Key
+
+    capped = max(1, min(100, int(limit)))
+    try:
+        resp = audit_table.query(
+            KeyConditionExpression=Key("pk").eq(aws_account_history_pk(email)),
+            ScanIndexForward=False,
+            Limit=capped,
+        )
+    except Exception:
+        return []
+    items = [_to_plain(i) for i in (resp.get("Items") or [])]
+    return [
+        {
+            "timestamp": str(item.get("timestamp") or str(item.get("sk") or "").split("#", 1)[0]),
+            "eventType": str(item.get("eventType") or ""),
+            "accountId": str(item.get("accountId") or ""),
+            "authMode": str(item.get("authMode") or ""),
+            "roleArn": str(item.get("roleArn") or ""),
+            "actor": str(item.get("actor") or ""),
+            "reason": str(item.get("reason") or ""),
+            "source": str(item.get("source") or ""),
+            "details": item.get("details") if isinstance(item.get("details"), dict) else {},
             "createdAt": int(item.get("createdAt") or 0),
         }
         for item in items

@@ -42,7 +42,7 @@ class _FakeTable:
     def _k(self, item_or_key: Dict[str, Any]) -> tuple:
         return tuple(item_or_key[k] for k in self.key_names)
 
-    def get_item(self, Key: Dict[str, Any]):
+    def get_item(self, Key: Dict[str, Any], **_kw):
         it = self.items.get(self._k(Key))
         return {"Item": dict(it)} if it else {}
 
@@ -50,9 +50,28 @@ class _FakeTable:
         self.items[self._k(Item)] = dict(Item)
         return {}
 
-    def query(self, **_kw):
-        # Support AwsAccountNumberIndex or kind query
+    def delete_item(self, Key: Dict[str, Any], **_kw):
+        self.items.pop(self._k(Key), None)
+        return {}
+
+    def scan(self, **_kw):
         return {"Items": [dict(v) for v in self.items.values()]}
+
+    def query(self, **kw):
+        items = [dict(v) for v in self.items.values()]
+        kce = kw.get("KeyConditionExpression")
+        if kce is not None and hasattr(kce, "_values"):
+            try:
+                attr, val = kce._values
+                attr_name = getattr(attr, "name", "")
+                if attr_name:
+                    items = [it for it in items if it.get(attr_name) == val]
+            except Exception:
+                pass
+        if kw.get("ScanIndexForward") is False and len(self.key_names) >= 2:
+            sk_name = self.key_names[1]
+            items.sort(key=lambda it: str(it.get(sk_name) or ""), reverse=True)
+        return {"Items": items}
 
 
 class _FakeDdb:
@@ -326,3 +345,174 @@ def test_pack_target_environment_defaults_to_aws_academy_and_enforces_free_plan_
     assert res["done"] is True
     assert res["payload"]["status"] == "ERROR"
     assert "aws_free_plan" in res["payload"]["message"]
+
+
+def test_teacher_unbind_aws_account_and_permanent_history(monkeypatch):
+    """Teacher UI unbinding removes AwsAccountTable binding + owned lock and keeps permanent change history."""
+    aws_tbl = _FakeTable(("User",))
+    audit_tbl = _FakeTable(("pk", "sk"))
+    passed_tbl = _FakeTable(("User", "Test"))
+    failed_tbl = _FakeTable(("User", "TestTime"))
+    state_tbl = _FakeTable(("email", "gameTask"))
+    ddb = _FakeDdb(
+        {
+            "AwsAccountTable": aws_tbl,
+            "AdminAuditTable": audit_tbl,
+            "PassedTestTable": passed_tbl,
+            "FailedTestTable": failed_tbl,
+            "TaskStateTable": state_tbl,
+        }
+    )
+    monkeypatch.setenv("ADMIN_AUDIT_TABLE", "AdminAuditTable")
+    monkeypatch.setenv("AWS_ACCOUNT_TABLE", "AwsAccountTable")
+    monkeypatch.setenv("PASSED_TEST_TABLE", "PassedTestTable")
+    monkeypatch.setenv("FAILED_TEST_TABLE", "FailedTestTable")
+    monkeypatch.setenv("TASK_STATE_TABLE", "TaskStateTable")
+    monkeypatch.setenv("EXECUTION_GUARD_TABLE", "")
+    monkeypatch.setenv("VOICE_PRACTICE_TABLE", "")
+    monkeypatch.setenv("MP_ROOM_TABLE", "")
+    monkeypatch.setenv("REPORT_BUCKET", "reports-bkt")
+
+    student = "alice@example.edu"
+    teacher = "prof@example.edu"
+    verify_student = lambda _tok: {"email": student, "sub": "sub-a", "groups": []}
+    verify_teacher = lambda _tok: {"email": teacher, "sub": "sub-t", "groups": ["teachers"]}
+
+    # 1. Student binds initial AWS Academy account 111122223333 -> logs BOUND history
+    bind1 = platform_app.handle_aws_account(
+        {
+            "httpMethod": "POST",
+            "headers": {"Authorization": "Bearer s-jwt"},
+            "body": json.dumps(
+                {
+                    "aws_access_key": "ASIA_TEST_1",
+                    "aws_secret_access_key": "sec1",
+                    "aws_session_token": "tok1",
+                }
+            ),
+        },
+        dynamodb=ddb,
+        get_account_number=lambda ak, sk, st: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        verify_jwt=verify_student,
+    )
+    assert bind1["statusCode"] == 200
+    assert "newly registered" in json.loads(bind1["body"])
+    assert ("alice@example.edu",) in aws_tbl.items
+    # Simulate atomic ACCOUNT# reverse lock created by DynamoDB TransactWriteItems in production
+    aws_tbl.put_item(Item={"User": "ACCOUNT#111122223333", "OwnerEmail": student})
+    assert ("ACCOUNT#111122223333",) in aws_tbl.items
+
+    # 2. Teacher unbind requires typed confirm="UNBIND"
+    bad_req = admin_app.handle_request(
+        {
+            "httpMethod": "POST",
+            "path": f"/students/{student}/unbind-aws-account",
+            "headers": {"Authorization": "Bearer t-jwt", "X-Requested-With": "AWSWarriorAdmin"},
+            "body": json.dumps({"confirm": "NO", "reason": "Used up credits"}),
+        },
+        dynamodb=ddb,
+        verify_jwt=verify_teacher,
+    )
+    assert bad_req["statusCode"] == 400
+
+    # 3. Teacher unbinds with confirm="UNBIND" -> deletes binding + owned lock, logs permanent UNBOUND + AUDIT
+    unbind_res = admin_app.handle_request(
+        {
+            "httpMethod": "POST",
+            "path": f"/students/{student}/unbind-aws-account",
+            "headers": {"Authorization": "Bearer t-jwt", "X-Requested-With": "AWSWarriorAdmin"},
+            "body": json.dumps({"confirm": "UNBIND", "reason": "Used up AWS credits"}),
+        },
+        dynamodb=ddb,
+        verify_jwt=verify_teacher,
+    )
+    assert unbind_res["statusCode"] == 200
+    unbind_body = json.loads(unbind_res["body"])
+    assert unbind_body["ok"] is True
+    assert unbind_body["unboundAccountId"] == "111122223333"
+    assert unbind_body["removedAccountLock"] is True
+    assert ("alice@example.edu",) not in aws_tbl.items
+    assert ("ACCOUNT#111122223333",) not in aws_tbl.items
+
+    # Verify permanent history record has NO expiresAt TTL, while global AUDIT entry exists
+    hist_records = [v for v in audit_tbl.items.values() if v.get("pk") == f"AWS_ACCOUNT_HISTORY#{student}"]
+    audit_records = [v for v in audit_tbl.items.values() if v.get("pk") == "AUDIT"]
+    assert len(hist_records) == 2  # BOUND + UNBOUND
+    assert all("expiresAt" not in rec for rec in hist_records)
+    assert any(a["action"] == "UNBIND_AWS_ACCOUNT" and a["actor"] == teacher for a in audit_records)
+
+    # 4. Calling unbind again when not bound returns 400
+    unbind_again = admin_app.handle_request(
+        {
+            "httpMethod": "POST",
+            "path": f"/students/{student}/unbind-aws-account",
+            "headers": {"Authorization": "Bearer t-jwt", "X-Requested-With": "AWSWarriorAdmin"},
+            "body": json.dumps({"confirm": "UNBIND"}),
+        },
+        dynamodb=ddb,
+        verify_jwt=verify_teacher,
+    )
+    assert unbind_again["statusCode"] == 400
+
+    # 5. Student re-binds new AWS account 444455556666 via Cross-Account Role -> succeeds & logs 2nd BOUND
+    role_arn = "arn:aws:iam::444455556666:role/AwsWarriorGraderRole"
+    bind2 = platform_app.handle_aws_account(
+        {
+            "httpMethod": "POST",
+            "headers": {"Authorization": "Bearer s-jwt"},
+            "body": json.dumps({"role_arn": role_arn}),
+        },
+        dynamodb=ddb,
+        assume_role_fn=lambda **kw: StudentAwsCredentials(
+            email=student,
+            account_id="444455556666",
+            access_key_id="ASIA_NEW",
+            secret_access_key="sec_new",
+            session_token="tok_new",
+            auth_mode=AUTH_MODE_CROSS_ACCOUNT_ROLE,
+            caller_arn=role_arn,
+        ),
+        aws_account_table_name="AwsAccountTable",
+        verify_jwt=verify_student,
+    )
+    assert bind2["statusCode"] == 200
+    assert "newly registered" in json.loads(bind2["body"])
+
+    # 6. GET /students/{email} returns current Cross-Account Role status + full 3-step account change history
+    detail_res = admin_app.handle_request(
+        {
+            "httpMethod": "GET",
+            "path": f"/students/{student}",
+            "headers": {"Authorization": "Bearer t-jwt"},
+        },
+        dynamodb=ddb,
+        verify_jwt=verify_teacher,
+    )
+    assert detail_res["statusCode"] == 200
+    detail = json.loads(detail_res["body"])
+    assert detail["awsSessionStatus"]["status"] == "valid"
+    assert detail["awsSessionStatus"]["accountId"] == "444455556666"
+    assert detail["awsSessionStatus"]["authMode"] == AUTH_MODE_CROSS_ACCOUNT_ROLE
+    history = detail["awsAccountHistory"]
+    assert len(history) == 3
+    events = [(h["eventType"], h["accountId"], h["reason"]) for h in history]
+    assert ("UNBOUND", "111122223333", "Used up AWS credits") in events
+    assert ("BOUND", "111122223333", "Student connected AWS account") in events
+    assert ("BOUND", "444455556666", "Student connected AWS account") in events
+
+    # 7. Safety check: never delete another student's ACCOUNT# lock
+    aws_tbl.put_item(Item={"User": "ACCOUNT#444455556666", "OwnerEmail": "other@example.edu"})
+    unbind_other_lock = admin_app.handle_request(
+        {
+            "httpMethod": "POST",
+            "path": f"/students/{student}/unbind-aws-account",
+            "headers": {"Authorization": "Bearer t-jwt", "X-Requested-With": "AWSWarriorAdmin"},
+            "body": json.dumps({"confirm": "UNBIND", "reason": "Test lock safety"}),
+        },
+        dynamodb=ddb,
+        verify_jwt=verify_teacher,
+    )
+    assert unbind_other_lock["statusCode"] == 200
+    assert json.loads(unbind_other_lock["body"])["removedAccountLock"] is False
+    assert ("ACCOUNT#444455556666",) in aws_tbl.items

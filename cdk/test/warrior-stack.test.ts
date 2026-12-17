@@ -426,6 +426,17 @@ test('attaches Cognito User Pools authorizers to authenticated routes and preser
       assert.ok(fn.Properties.Environment.Variables.TEST_RESULT_BUCKET);
       const { TEST_RESULT_BUCKET: _ignored, ...restVars } = fn.Properties.Environment.Variables;
       assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
+    } else if (id === 'AwsAccountFunction') {
+      const {
+        GRADER_ACCOUNT_ID,
+        ACCOUNT_B_TEMPLATE_URL,
+        ADMIN_AUDIT_TABLE,
+        ...restVars
+      } = fn.Properties.Environment.Variables;
+      assert.ok(GRADER_ACCOUNT_ID, 'AwsAccountFunction missing GRADER_ACCOUNT_ID');
+      assert.ok(ACCOUNT_B_TEMPLATE_URL, 'AwsAccountFunction missing ACCOUNT_B_TEMPLATE_URL');
+      assert.ok(ADMIN_AUDIT_TABLE, 'AwsAccountFunction missing ADMIN_AUDIT_TABLE');
+      assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
     } else {
       assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
     }
@@ -1298,13 +1309,28 @@ test('provisions Teacher Admin API with Cognito authorizer, Cognito admin IAM, A
     assert.ok(cognitoActions.includes(action), `TeacherAdminFunction missing Cognito permission ${action}`);
   }
 
+  let sawAwsAccountDelete = false;
   for (const stmt of adminStmts) {
     if (JSON.stringify(stmt.Resource).includes('AwsAccountTable')) {
       const actions = Array.isArray(stmt.Action) ? stmt.Action : [stmt.Action];
       for (const act of actions) {
-        assert.ok(!/PutItem|UpdateItem|DeleteItem|BatchWriteItem/.test(act), `TeacherAdmin AwsAccountTable must be read-only, found ${act}`);
+        if (act === 'dynamodb:DeleteItem') {
+          sawAwsAccountDelete = true;
+          continue;
+        }
+        assert.ok(!/PutItem|UpdateItem|BatchWriteItem/.test(act), `TeacherAdmin AwsAccountTable must never allow writes, found ${act}`);
       }
     }
+  }
+  assert.ok(sawAwsAccountDelete, 'TeacherAdminFunction must grant dynamodb:DeleteItem on AwsAccountTable for audited account unbinding');
+
+  // Verify AwsAccountFunction & StatefulGameCommandFunction scope sts:AssumeRole strictly to role/AwsWarriorGraderRole*
+  for (const fnId of ['AwsAccountFunction', 'StatefulGameCommandFunction']) {
+    const fnPolicies = Object.entries(json.Resources).filter(([id]) => id.startsWith(`${fnId}ServiceRoleDefaultPolicy`));
+    assert.ok(fnPolicies.length >= 1, `Missing IAM policy for ${fnId}`);
+    const fnPolicyText = JSON.stringify(fnPolicies);
+    assert.ok(fnPolicyText.includes('sts:AssumeRole'), `${fnId} missing sts:AssumeRole`);
+    assert.ok(fnPolicyText.includes('role/AwsWarriorGraderRole*'), `${fnId} sts:AssumeRole must be scoped strictly to role/AwsWarriorGraderRole*`);
   }
 
   for (const outName of ['AdminAuditTableName', 'TeacherAdminApiEndpoint', 'TeacherAdminUrl']) {

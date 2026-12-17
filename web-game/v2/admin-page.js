@@ -1,4 +1,4 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-22";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-24";
 import { initI18n } from "./i18n.js?v=20261217-i18n-6";
 
 const ADMIN_BASE = "/Admin";
@@ -643,9 +643,108 @@ function initAdminApp() {
     const { data } = await apiFetch(`/students/${encodeURIComponent(email)}`);
     setStatus(statusEl, "", false);
     const aws = data.awsSessionStatus || {};
-    meta.textContent = `AWS Credentials: ${aws.status || "missing"}${aws.accountId ? ` (Account ${aws.accountId})` : ""} · Voice MP: ${data.voice?.available ? data.voice.mp : "N/A"}${data.multiplayerProfile ? ` · Co-op Name: ${data.multiplayerProfile.displayName}` : ""}`;
+    const formatAuthMode = m => {
+      const clean = String(m || "").toLowerCase();
+      if (clean === "cross_account_role") return "Cross-Account Role";
+      if (clean === "iam_key") return "IAM Access Key";
+      if (clean === "sts_temp") return "AWS Academy (4h)";
+      return clean || "—";
+    };
+    meta.textContent = `AWS Account: ${aws.status || "missing"}${aws.accountId ? ` (${aws.accountId} · ${formatAuthMode(aws.authMode)})` : ""} · Voice MP: ${data.voice?.available ? data.voice.mp : "N/A"}${data.multiplayerProfile ? ` · Co-op Name: ${data.multiplayerProfile.displayName}` : ""}`;
 
     const parts = [];
+
+    // AWS Account Binding & Permanent Change History
+    const awsCard = el("div", { className: "admin-card" });
+    awsCard.appendChild(el("h3", {}, "AWS Account Binding & Change History"));
+    const isBound = Boolean(aws.accountId) || (aws.status && aws.status !== "missing");
+    const boundRow = el("div", { className: "admin-row-card" });
+    const boundInfo = el("span", {});
+    if (isBound) {
+      boundInfo.append(
+        pill(aws.status || "bound", aws.status === "valid" ? "is-ok" : "is-warn"),
+        ` Account ${aws.accountId || "—"} · ${formatAuthMode(aws.authMode)}${aws.savedAt ? ` · Saved ${aws.savedAt}` : ""}`,
+      );
+    } else {
+      boundInfo.append(pill("not bound", ""), " No AWS account currently bound to this student.");
+    }
+    boundRow.appendChild(boundInfo);
+    awsCard.appendChild(boundRow);
+
+    if (isBound) {
+      const unbindRow = el("div", { className: "admin-toolbar-actions", style: "margin-top: 8px; flex-wrap: wrap;" });
+      const reasonInput = el("input", {
+        id: "sd-unbind-reason",
+        type: "text",
+        maxlength: "300",
+        value: "Used up AWS credits",
+        placeholder: "Reason for unbinding (logged permanently)...",
+        style: "flex: 1 1 220px; min-width: 180px;",
+      });
+      const unbindBtn = el("button", { id: "sd-unbind-aws-btn", type: "button", className: "admin-btn-danger" }, "Unbind AWS Account");
+      unbindBtn.onclick = async () => {
+        const reason = String(reasonInput.value || "").trim() || "Teacher unbound AWS account via Admin UI";
+        const ok = await openConfirmDialog({
+          title: `Unbind AWS Account for ${displayEmail(email)}`,
+          message: `Unbinds AWS Account ${aws.accountId || "(unknown)"} and releases its lock so the student can connect a new AWS account. This change and reason ("${reason}") will be permanently recorded in AWS Account History and Audit Log.`,
+          keyword: "UNBIND",
+        });
+        if (!ok) return;
+        unbindBtn.disabled = true;
+        try {
+          const { data: res } = await apiFetch(`/students/${encodeURIComponent(email)}/unbind-aws-account`, {
+            method: "POST",
+            jsonBody: { confirm: "UNBIND", reason },
+          });
+          setStatus(statusEl, `Unbound AWS Account ${res.unboundAccountId || aws.accountId || ""} and recorded history.`);
+          await openStudentDrilldown(email);
+          await Promise.all([loadGradebook(), loadUsers()]);
+        } finally {
+          unbindBtn.disabled = false;
+        }
+      };
+      unbindRow.append(reasonInput, unbindBtn);
+      awsCard.appendChild(unbindRow);
+    }
+
+    const history = Array.isArray(data.awsAccountHistory) ? data.awsAccountHistory : [];
+    const histHeading = el("h4", { style: "margin: 12px 0 6px; font-size: 12.5px; color: #9be8d8;" }, `Account Change History (${history.length})`);
+    awsCard.appendChild(histHeading);
+    if (!history.length) {
+      awsCard.appendChild(el("p", { className: "admin-note", style: "margin: 0;" }, "No AWS account bind/unbind history recorded yet."));
+    } else {
+      const tableWrap = el("div", { className: "admin-table-wrap" });
+      const tbl = el("table", { className: "admin-table" });
+      const thead = el("thead");
+      const headTr = el("tr");
+      for (const col of ["Time (UTC)", "Event", "AWS Account", "Mode", "By", "Reason"]) {
+        headTr.appendChild(el("th", { scope: "col" }, col));
+      }
+      thead.appendChild(headTr);
+      const tbody = el("tbody");
+      for (const entry of history) {
+        const tr = el("tr");
+        const ev = String(entry.eventType || "").toUpperCase();
+        const evTd = el("td");
+        evTd.appendChild(pill(ev || "EVENT", ev === "BOUND" ? "is-ok" : "is-warn"));
+        const acctTd = el("td");
+        acctTd.appendChild(el("code", {}, entry.accountId || "—"));
+        tr.append(
+          el("td", {}, entry.timestamp || "—"),
+          evTd,
+          acctTd,
+          el("td", {}, formatAuthMode(entry.authMode)),
+          el("td", {}, displayEmail(entry.actor || "—")),
+          el("td", {}, entry.reason || "—"),
+        );
+        tbody.appendChild(tr);
+      }
+      tbl.append(thead, tbody);
+      tableWrap.appendChild(tbl);
+      awsCard.appendChild(tableWrap);
+    }
+    parts.push(awsCard);
+
     // Active Guards
     if (data.activeGuards?.length) {
       const box = el("div", { className: "admin-card" });
@@ -862,6 +961,9 @@ function initAdminApp() {
         }
         await loadUsers();
       };
+      const detailsBtn = el("button", { type: "button", className: "admin-btn-secondary" }, "AWS / Details");
+      detailsBtn.onclick = () => void openStudentDrilldown(u.email);
+      actCell.append(detailsBtn, " ");
       if (!isSelf) {
         const resetPwBtn = el("button", { type: "button", className: "admin-btn-secondary" }, "Reset Password");
         resetPwBtn.onclick = async () => {
