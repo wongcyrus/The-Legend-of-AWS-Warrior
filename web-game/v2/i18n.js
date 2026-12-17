@@ -1,6 +1,6 @@
 export const LANG_STORAGE_KEY = "aws-warrior:v2:lang";
 export const DEFAULT_LANGUAGE = "en";
-export const LOCALE_VERSION = "20261217-i18n-5";
+export const LOCALE_VERSION = "20261217-i18n-9";
 
 export const SUPPORTED_LANGUAGES = Object.freeze([
   Object.freeze({ id: "en", label: "English", shortLabel: "EN", dir: "ltr", voiceLocale: "en-US" }),

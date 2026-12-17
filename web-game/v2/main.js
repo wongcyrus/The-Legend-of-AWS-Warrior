@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-18";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-22";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-18";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-22";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261217-cognito-18";
-import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-24";
-import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-18";
+} from "./multiplayer-client.js?v=20261217-cognito-22";
+import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-29";
+import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-22";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -36,20 +36,22 @@ import {
   filterMarksBySource,
   resolveActiveLastFailed,
   formatTaskLabel,
+  formatTargetEnvironmentLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261217-cognito-18";
+} from "./account-api.js?v=20261217-cognito-22";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-22";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261217-cognito-18";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-18";
+} from "./voice-marks.js?v=20261217-cognito-22";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-22";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-24";
+import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-29";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -57,24 +59,24 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-24";
-import { SoundEffects } from "./audio.js?v=20261217-mp-sync-24";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-29";
+import { SoundEffects } from "./audio.js?v=20261217-mp-sync-29";
 import { BackgroundMusic } from "./bgm.js?v=20261217-bgm-2";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-24";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-29";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-24";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-29";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-24";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-29";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-18";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-18";
-import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-24";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-5";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-22";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-22";
+import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-29";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-9";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -1515,6 +1517,15 @@ class Game {
     }
     this._updateSoundUI?.();
     this.refreshMultiplayerUI?.();
+    if (this._marksState && document.getElementById("marks-dialog")?.open) {
+      this.renderInGameMarks?.();
+    }
+    if (this._voiceMarksState && document.getElementById("marks-dialog")?.open) {
+      this.renderInGameVoiceMarks?.();
+    }
+    if (this.api?.quest && document.getElementById("task-dialog")?.open) {
+      this.updateTaskMarksBar?.("task", this.api.quest);
+    }
     if (this._lastGameSaveState) {
       const save = this._lastGameSaveState;
       const labels = {
@@ -1572,7 +1583,7 @@ class Game {
         if (switchedToCleanup) {
           this._bannerPhase = "cleanup";
           const badgeEl = document.getElementById("mission-result-badge");
-          if (badgeEl) badgeEl.textContent = "CLEANING UP...";
+          if (badgeEl) badgeEl.textContent = Game.tr("banner.cleaningUp", null, "CLEANING UP...");
           this.setGradingExpectedSeconds?.(rawExpected, { resetClock: true });
         } else if (rawExpected > 0) {
           this.setGradingExpectedSeconds?.(rawExpected);
@@ -2190,6 +2201,7 @@ class Game {
     const signOutBtn = document.getElementById("auth-signout-btn");
     const adminLink = document.getElementById("auth-admin-link");
     const submitBtn = document.getElementById("save-key-submit");
+    const credSection = document.getElementById("key-cred-section");
     const user = getCurrentUser();
     const signedIn = Boolean(this.getAuthToken());
     if (emailEl) {
@@ -2201,6 +2213,7 @@ class Game {
     if (signOutBtn) signOutBtn.hidden = !signedIn;
     if (adminLink) adminLink.hidden = !Boolean(user?.isTeacher);
     if (submitBtn) submitBtn.hidden = !signedIn;
+    if (credSection) credSection.hidden = !signedIn;
     document.getElementById("key-help").textContent = message;
     const credStatus = document.getElementById("aws-credentials-status");
     if (credStatus) {
@@ -2216,9 +2229,18 @@ class Game {
       Object.keys(keys).forEach(key => { keys[key] = false; });
     }
     if (!dialog.open) dialog.showModal();
+    this._awsConnectUi?.resetDialogView?.();
     this.renderAwsSessionStatus?.();
-    if (signedIn && (focusField === "aws-credentials" || this._awsAccountStatus?.status === "expired" || this._awsAccountStatus?.status === "missing") && credEl?.focus) {
-      credEl.focus();
+    if (signedIn && !this._awsAccountStatus) {
+      this.checkAwsCredentialStatus?.({ alertOnExpired: false });
+    }
+    if (signedIn && (focusField === "aws-credentials" || this._awsAccountStatus?.status === "expired" || this._awsAccountStatus?.status === "missing")) {
+      const activeFocusEl = this._awsConnectUi?.getActiveTab?.() === "role"
+        ? (document.getElementById("aws-role-input") || credEl)
+        : credEl;
+      if (this._awsAccountStatus?.status !== "valid" && activeFocusEl?.focus) {
+        activeFocusEl.focus();
+      }
     } else if (!signedIn && signInBtn?.focus) {
       signInBtn.focus();
     }
@@ -2248,13 +2270,15 @@ class Game {
       } else if (info.status === "expired") {
         pill.hidden = false;
         pill.classList?.add?.("is-expired");
-        pill.textContent = Game.tr("awsPill.expired", null, "AWS Key Expired");
-        pill.title = "Your AWS Academy Learner Lab credentials expired. Click to paste fresh credentials.";
+        pill.textContent = Game.tr("awsPill.expired", null, "Reconnect AWS");
+        pill.title = info.authMode === "cross_account_role"
+          ? "Cross-Account Role access was revoked or failed. Click to reconnect."
+          : "Your AWS Academy Learner Lab session expired. Click to reconnect.";
       } else if (info.status === "missing") {
         pill.hidden = false;
         pill.classList?.add?.("is-missing");
-        pill.textContent = Game.tr("awsPill.setKey", null, "Set AWS Key");
-        pill.title = "Paste your AWS Academy Learner Lab credentials before grading missions.";
+        pill.textContent = Game.tr("awsPill.setKey", null, "Connect AWS");
+        pill.title = "Connect your AWS Academy or AWS Free Plan account before grading missions.";
       } else if (info.status === "unauthenticated") {
         pill.hidden = false;
         pill.classList?.add?.("is-expired");
@@ -2265,10 +2289,15 @@ class Game {
         pill.hidden = false;
         if (rem === null) {
           pill.classList?.add?.("is-valid");
-          pill.textContent = Game.tr("awsPill.connected", null, "AWS: Connected");
+          const isRole = info.authMode === "cross_account_role";
+          pill.textContent = isRole
+            ? Game.tr("awsPill.roleConnected", null, "AWS: Role ✓")
+            : Game.tr("awsPill.connected", null, "AWS: Connected");
           pill.title = info.accountId
-            ? `AWS account ${info.accountId} connected. Click to manage credentials.`
-            : "AWS account connected. Click to manage credentials.";
+            ? (isRole
+                ? `AWS account ${info.accountId} connected via Cross-Account Role (never expires). Click to manage.`
+                : `AWS account ${info.accountId} connected. Click to manage.`)
+            : "AWS account connected. Click to manage.";
         } else if (rem <= 0) {
           pill.classList?.add?.("is-expiring");
           pill.textContent = Game.tr("awsPill.active4h", null, "AWS: Active (4h+)");
@@ -2289,16 +2318,21 @@ class Game {
       }
     }
 
+    this._awsConnectUi?.renderConnectionState?.(info, { signedIn: hasAuth });
+
+    const hasConnectedCard = Boolean(typeof document !== "undefined" && document.getElementById("aws-connected-card"));
     if (keyDialog?.open && credStatus && !credStatus.textContent && hasAuth && info) {
       if (info.status === "expired") {
-        credStatus.textContent = "AWS credentials expired! Paste fresh credentials from AWS Academy Learner Lab.";
+        credStatus.textContent = info.authMode === "cross_account_role"
+          ? Game.tr("key.roleRevokedError", null, "Cross-Account Role could not be assumed. Verify the CloudFormation stack exists in your AWS account and reconnect.")
+          : Game.tr("key.academyExpiredError", null, "AWS session expired! Paste fresh credentials from AWS Academy Learner Lab or switch to Cross-Account Role.");
         credStatus.hidden = false;
         credStatus.classList?.add?.("is-error");
       } else if (info.status === "missing") {
-        credStatus.textContent = "No AWS Learner Lab credentials saved yet for your account. Paste them above before grading.";
+        credStatus.textContent = Game.tr("key.noConnectionYet", null, "No AWS account connected yet. Choose AWS Academy or AWS Free Plan (Role) above before grading.");
         credStatus.hidden = false;
         credStatus.classList?.remove?.("is-error");
-      } else if (info.status === "valid") {
+      } else if (info.status === "valid" && !hasConnectedCard) {
         const rem = this.getRemainingAwsSessionSeconds(info);
         const acctLabel = info.accountId ? `AWS account ${info.accountId} connected` : "AWS account connected";
         if (rem === null) {
@@ -2387,12 +2421,18 @@ class Game {
     const hasAuth = Boolean(this.getAuthToken());
     const user = getCurrentUser();
     const keyBtn = typeof document !== "undefined" ? document.getElementById("key-button") : null;
+    const keyLabel = typeof document !== "undefined" ? document.getElementById("key-button-label") : null;
     if (keyBtn) {
       keyBtn.classList?.toggle?.("needs-key", !hasAuth);
-      keyBtn.textContent = hasAuth
+      const labelText = hasAuth
         ? Game.tr("nav.account", null, "Account")
         : Game.tr("common.signIn", null, "Sign In");
-      if (user?.email) keyBtn.title = `Signed in as ${user.email}. Click to manage AWS credentials or sign out.`;
+      if (keyLabel) {
+        keyLabel.textContent = labelText;
+      } else {
+        keyBtn.textContent = labelText;
+      }
+      if (user?.email) keyBtn.title = `Signed in as ${user.email}. Click to manage AWS connection or sign out.`;
     }
     const cancelBtn = typeof document !== "undefined" ? document.getElementById("cancel-key") : null;
     if (cancelBtn) {
@@ -2423,10 +2463,12 @@ class Game {
     const options = await this.api.fetchGraderOptions(tokenOverride);
     const pyBackend = options?.backends?.find(b => b.id === "python");
     const sources = Array.isArray(pyBackend?.sources) ? pyBackend.sources : [];
+    this._graderSourcesById = new Map(sources.map(src => [src.id, src]));
     if (sources.length <= 1) {
       picker.hidden = true;
       if (sources.length === 1) {
         this.api?.setSource?.({ source: sources[0].id });
+        this._awsConnectUi?.setPackEnvironment?.(sources[0].targetEnvironment || "aws_academy");
       }
       return sources;
     }
@@ -2435,7 +2477,10 @@ class Game {
     for (const src of sources) {
       const opt = document.createElement("option");
       opt.value = src.id;
-      opt.textContent = src.label || src.id;
+      const envTag = src.targetEnvironment && typeof formatTargetEnvironmentLabel === "function"
+        ? ` [${formatTargetEnvironmentLabel(src.targetEnvironment)}]`
+        : "";
+      opt.textContent = `${src.label || src.id}${envTag}`;
       sourceEl.appendChild(opt);
     }
     const saved = localStorage.getItem(SOURCE_STORAGE_KEY);
@@ -2443,6 +2488,10 @@ class Game {
       ? saved
       : (sources.some(s => s.id === options?.defaultSource) ? options.defaultSource : sources[0].id);
     sourceEl.value = preferred;
+    const selectedSrc = this._graderSourcesById.get(preferred);
+    if (selectedSrc) {
+      this._awsConnectUi?.setPackEnvironment?.(selectedSrc.targetEnvironment || "aws_academy");
+    }
     if (sourceGroup) sourceGroup.hidden = false;
     picker.hidden = false;
     return sources;
@@ -3147,21 +3196,13 @@ class Game {
     updateSound();
     const dialog = document.getElementById("key-dialog");
     this.updateKeyButtonState();
-    document.getElementById("key-button").onclick = () => this.showKeyDialog();
-    const awsSessionPill = document.getElementById("aws-session-pill");
-    if (awsSessionPill) {
-      awsSessionPill.onclick = () => {
-        const st = this._awsAccountStatus?.status;
-        this.showKeyDialog(
-          st === "expired"
-            ? "Your AWS Academy Learner Lab credentials expired. Paste fresh credentials below."
-            : st === "missing"
-              ? "Paste your AWS Academy Learner Lab credentials below to enable grading."
-              : undefined,
-          st === "expired" || st === "missing" ? "aws-credentials" : "api-key",
-        );
-      };
-    }
+    document.getElementById("key-button").onclick = () => {
+      const st = this._awsAccountStatus?.status;
+      this.showKeyDialog(
+        undefined,
+        st === "expired" || st === "missing" ? "aws-credentials" : "api-key",
+      );
+    };
     const marksButton = document.getElementById("marks-button");
     if (marksButton) marksButton.onclick = () => this.openMarksDialog();
     const taskMarksBtn = document.getElementById("task-marks-link");
@@ -3333,6 +3374,35 @@ class Game {
       this.renderer?.domElement.focus();
     });
     document.getElementById("key-form").onsubmit = event => this.submitKeyDialog(event);
+    this._awsConnectUi = bindAwsConnectPanel({
+      tabAcademy: document.getElementById("aws-tab-academy"),
+      tabRole: document.getElementById("aws-tab-role"),
+      panelAcademy: document.getElementById("aws-panel-academy"),
+      panelRole: document.getElementById("aws-panel-role"),
+      academyInput: document.getElementById("aws-credentials"),
+      roleInput: document.getElementById("aws-role-input"),
+      rolePreview: document.getElementById("aws-role-preview"),
+      iamKeyInput: document.getElementById("aws-iam-key-input"),
+      connectedCard: document.getElementById("aws-connected-card"),
+      connectedTitle: document.getElementById("aws-connected-title"),
+      connectedSubtitle: document.getElementById("aws-connected-subtitle"),
+      changeConnBtn: document.getElementById("aws-change-conn-btn"),
+      editorWrap: document.getElementById("aws-connect-editor"),
+      quickCreateLink: document.getElementById("aws-quick-create-link"),
+      graderAccountEl: document.getElementById("aws-grader-account-id"),
+      externalIdEl: document.getElementById("aws-external-id"),
+      copyGraderBtn: document.getElementById("aws-copy-grader-btn"),
+      copyExternalBtn: document.getElementById("aws-copy-external-btn"),
+      copyStatusEl: document.getElementById("aws-copy-status"),
+      mismatchHintEl: document.getElementById("aws-env-mismatch-hint"),
+      tr: (key, params, fallback) => Game.tr(key, params, fallback),
+    });
+    document.getElementById("grader-source")?.addEventListener?.("change", event => {
+      const src = this._graderSourcesById?.get?.(event.target?.value);
+      if (src) {
+        this._awsConnectUi?.setPackEnvironment?.(src.targetEnvironment || "aws_academy");
+      }
+    });
     const bannerLink = document.getElementById("mission-result-link");
     if (bannerLink) {
       bannerLink.onclick = event => {
@@ -4184,7 +4254,9 @@ class Game {
           openBtn.hidden = true;
         } else {
           openBtn.hidden = false;
-          openBtn.textContent = options.openLabel || (tone === "pass" ? "Open Result" : "Open Task");
+          openBtn.textContent = options.openLabel || (tone === "pass"
+        ? Game.tr("banner.openResult", null, "Open Result")
+        : Game.tr("banner.openTask", null, "Open Task"));
         }
       }
       if (linkEl) {
@@ -4193,7 +4265,9 @@ class Game {
         if (linkEl.dataset) linkEl.dataset.openMarks = options.openMarksInGame ? "1" : "0";
         if (href) {
           linkEl.href = href;
-          linkEl.textContent = options.linkLabel || (tone === "pass" ? "View My Marks" : "View Report");
+          linkEl.textContent = options.linkLabel || (tone === "pass"
+        ? Game.tr("task.viewMarks", null, "View My Marks")
+        : Game.tr("banner.viewReport", null, "View Report"));
         }
       }
     }
@@ -4361,7 +4435,21 @@ class Game {
     this.updateKeyButtonState?.();
     this.syncProgress?.();
 
-    const rawCredentials = credEl?.value || "";
+    let rawCredentials = "";
+    let focusTarget = credEl;
+    try {
+      if (this._awsConnectUi) {
+        const picked = this._awsConnectUi.getRawCredentialsToSubmit();
+        rawCredentials = picked.raw || "";
+        focusTarget = picked.focusEl || credEl;
+      } else {
+        rawCredentials = credEl?.value || "";
+      }
+    } catch (validationErr) {
+      setCredStatus(validationErr?.message || "Invalid AWS connection input.", true);
+      focusTarget?.focus?.();
+      return false;
+    }
     if (!rawCredentials.trim()) {
       setCredStatus("");
       dialog?.close?.();
@@ -4372,20 +4460,24 @@ class Game {
     }
 
     if (submitBtn) submitBtn.disabled = true;
-    setCredStatus("Saving AWS credentials...");
+    setCredStatus(Game.tr("key.verifyingConnection", null, "Verifying AWS connection..."));
     try {
       const result = await saveAwsCredentials({
         baseUrl: this.api?.baseUrl || baseUrl,
         idToken,
         rawCredentials,
       });
-      if (credEl) credEl.value = "";
+      if (this._awsConnectUi) {
+        this._awsConnectUi.clearInputs();
+      } else if (credEl) {
+        credEl.value = "";
+      }
       setCredStatus("");
       dialog?.close?.();
       this.renderer?.domElement?.focus?.();
       const text = typeof result === "string"
         ? result
-        : (result?.message || "AWS credentials saved. Press G near a guide to receive a quest.");
+        : (result?.message || "AWS account connected. Press G near a guide to receive a quest.");
       this.status?.(text);
       if (this._bannerAction === "update-aws-key") {
         this.showMissionBanner?.("clear");
@@ -4393,8 +4485,8 @@ class Game {
       this.checkAwsCredentialStatus?.({ alertOnExpired: false });
       return true;
     } catch (error) {
-      setCredStatus(error?.message || "Unable to save AWS account.", true);
-      credEl?.focus?.();
+      setCredStatus(error?.message || "Unable to connect AWS account.", true);
+      focusTarget?.focus?.();
       return false;
     } finally {
       if (submitBtn) submitBtn.disabled = false;
@@ -4475,7 +4567,7 @@ class Game {
     if (filterEl) filterEl.disabled = true;
     if (statusEl) {
       statusEl.hidden = false;
-      statusEl.textContent = "Loading voice scores...";
+      statusEl.textContent = Game.tr("marks.loadingVoice", null, "Loading voice scores...");
     }
     try {
       const data = await fetchVoiceMarksData({ baseUrl: this.api?.baseUrl || baseUrl, idToken });
@@ -4492,7 +4584,7 @@ class Game {
     } catch (error) {
       if (statusEl) {
         statusEl.hidden = false;
-        statusEl.textContent = error?.message || "Unable to load voice scores.";
+        statusEl.textContent = error?.message || Game.tr("marks.voiceLoadError", null, "Unable to load voice scores.");
       }
     }
   }
@@ -4513,21 +4605,38 @@ class Game {
     const filter = document.getElementById("in-game-voice-filter")?.value || "all";
 
     if (walletEl && state.wallet) {
-      walletEl.textContent = `MP: ${state.wallet.balance} / ${state.wallet.max} · Earned: ${state.wallet.earned} MP · Spent: ${state.wallet.spent} MP`;
+      walletEl.textContent = Game.tr(
+        "marks.voiceWalletLine",
+        {
+          balance: state.wallet.balance,
+          max: state.wallet.max,
+          earned: state.wallet.earned,
+          spent: state.wallet.spent,
+        },
+        `MP: ${state.wallet.balance} / ${state.wallet.max} · Earned: ${state.wallet.earned} MP · Spent: ${state.wallet.spent} MP`,
+      );
     }
     const activities = Array.isArray(state.activities) ? state.activities : [];
     const completed = activities.filter(a => a.completed).length;
     if (summaryEl) {
-      summaryEl.textContent = `${completed} of ${activities.length} voice activities completed`;
+      summaryEl.textContent = Game.tr(
+        "marks.voiceCompletedSummary",
+        { completed, total: activities.length },
+        `${completed} of ${activities.length} voice activities completed`,
+      );
     }
     const shown = filterVoiceActivities(activities, { query, filter, taskType });
     if (countEl) {
-      countEl.textContent = `Showing ${shown.length} of ${activities.length} voice activities`;
+      countEl.textContent = Game.tr(
+        "marks.voiceShowingCount",
+        { shown: shown.length, total: activities.length },
+        `Showing ${shown.length} of ${activities.length} voice activities`,
+      );
     }
     if (emptyEl) {
       emptyEl.textContent = activities.length
-        ? "No voice activities match your filters."
-        : "No voice activities available yet.";
+        ? Game.tr("marks.voiceNoMatch", null, "No voice activities match your filters.")
+        : Game.tr("marks.voiceNoneYet", null, "No voice activities available yet.");
       emptyEl.hidden = shown.length > 0;
     }
     if (wrapEl) wrapEl.hidden = shown.length === 0;
@@ -4568,7 +4677,9 @@ class Game {
         th.textContent = s.label;
         const tdStatus = document.createElement("td");
         tdStatus.setAttribute?.("data-label", "Status");
-        tdStatus.textContent = s.completed ? "Completed (ungraded)" : "Not yet completed";
+        tdStatus.textContent = s.completed
+          ? Game.tr("marks.legacyCompleted", null, "Completed (ungraded)")
+          : Game.tr("marks.legacyNotCompleted", null, "Not yet completed");
         const tdTime = document.createElement("td");
         tdTime.setAttribute?.("data-label", "Completed");
         tdTime.textContent = s.completed ? formatVoiceMarkDate(s.completedAt) : "-";
@@ -4637,7 +4748,7 @@ class Game {
     if (resetBtn) resetBtn.disabled = true;
     if (statusEl) {
       statusEl.hidden = false;
-      statusEl.textContent = "Loading marks...";
+      statusEl.textContent = Game.tr("marks.loadingMarks", null, "Loading marks...");
     }
     try {
       const needsGraderOptions = !this.api?.graderOptions && typeof this.api?.fetchGraderOptions === "function";
@@ -4650,9 +4761,8 @@ class Game {
       const activeSource = sources.find(s => s.id === activeSourceId);
       const packLabelEl = document.getElementById("marks-pack-label");
       if (packLabelEl) {
-        const label = activeSource
-          ? `Lab Pack: ${activeSource.label || activeSource.id}`
-          : (activeSourceId ? `Lab Pack: ${activeSourceId}` : "");
+        const packName = activeSource ? (activeSource.label || activeSource.id) : activeSourceId;
+        const label = packName ? Game.tr("marks.packLabel", { name: packName }, `Lab Pack: ${packName}`) : "";
         packLabelEl.textContent = label;
         packLabelEl.hidden = !label;
       }
@@ -4665,7 +4775,7 @@ class Game {
     } catch (error) {
       if (statusEl) {
         statusEl.hidden = false;
-        statusEl.textContent = error?.message || "Unable to load marks.";
+        statusEl.textContent = error?.message || Game.tr("marks.loadError", null, "Unable to load marks.");
       }
     } finally {
       if (refreshBtn) refreshBtn.disabled = false;
@@ -4680,7 +4790,11 @@ class Game {
     const totalMarks = filtered.reduce((sum, item) => sum + (Number(item?.mark) || 0), 0);
     const summaryEl = document.getElementById("marks-summary");
     if (summaryEl) {
-      summaryEl.textContent = `${filtered.length} passed · ${totalMarks} total marks`;
+      summaryEl.textContent = Game.tr(
+        "marks.summaryLine",
+        { count: filtered.length, marks: totalMarks },
+        `${filtered.length} passed · ${totalMarks} total marks`,
+      );
     }
 
     const failCard = document.getElementById("marks-last-failed");
@@ -4698,7 +4812,12 @@ class Game {
       if (lf) {
         if (failText) {
           const label = formatTaskLabel(lf.test) || lf.test || "Unknown task";
-          failText.textContent = `Last failed check: ${label}${lf.time ? ` (${lf.time})` : ""}`;
+          const labelWithTime = `${label}${lf.time ? ` (${lf.time})` : ""}`;
+          failText.textContent = Game.tr(
+            "marks.lastFailedCheck",
+            { label: labelWithTime },
+            `Last failed check: ${labelWithTime}`,
+          );
         }
         const safeUrl = _accountSafeHttpUrl(lf.logUrl);
         if (failLog) {
@@ -4735,7 +4854,7 @@ class Game {
           tdMark.textContent = `${earned} / ${denom} `;
           const badge = document.createElement("span");
           badge.className = "marks-guide-badge";
-          badge.textContent = "Guide (-50%)";
+          badge.textContent = Game.tr("marks.guideBadge", null, "Guide (-50%)");
           tdMark.appendChild(badge);
         } else if (fullMarks > 0 && fullMarks !== earned) {
           tdMark.textContent = `${earned} / ${fullMarks}`;
@@ -4752,7 +4871,7 @@ class Game {
           const a = document.createElement("a");
           a.href = safeUrl;
           a.className = "report-link-btn";
-          a.textContent = "View Report";
+          a.textContent = Game.tr("marks.viewReport", null, "View Report");
           a.onclick = event => {
             event?.preventDefault?.();
             this.openReportDialog?.(safeUrl, `${displayTask} — Report`);
@@ -4903,7 +5022,7 @@ class Game {
     if (resetBtn) resetBtn.disabled = true;
     if (statusEl) {
       statusEl.hidden = false;
-      statusEl.textContent = "Resetting marks...";
+      statusEl.textContent = Game.tr("marks.resetting", null, "Resetting marks...");
     }
     try {
       await resetStudentMarks({ baseUrl: this.api?.baseUrl || baseUrl, idToken });
@@ -4918,13 +5037,13 @@ class Game {
       this.showQuest?.();
       if (statusEl) {
         statusEl.hidden = false;
-        statusEl.textContent = "Your marks and failed-test history have been reset.";
+        statusEl.textContent = Game.tr("marks.resetDone", null, "Your marks and failed-test history have been reset.");
       }
       this.status?.("Your marks were reset. Press G near a guide to start again.");
     } catch (error) {
       if (statusEl) {
         statusEl.hidden = false;
-        statusEl.textContent = error?.message || "Reset failed.";
+        statusEl.textContent = error?.message || Game.tr("marks.resetFailed", null, "Reset failed.");
       }
     } finally {
       if (resetBtn) resetBtn.disabled = false;
@@ -4989,14 +5108,14 @@ class Game {
     if (badge) {
       if (hasDetailed && unlocked) {
         badge.textContent = fullMarks > 0
-          ? `Detailed Guide Unlocked · 50% Max Marks (${maxMarks} / ${fullMarks} pts)`
-          : "Detailed Guide Unlocked · 50% Max Marks";
+          ? Game.tr("task.badgeUnlockedPts", { max: maxMarks, full: fullMarks }, `Detailed Guide Unlocked · 50% Max Marks (${maxMarks} / ${fullMarks} pts)`)
+          : Game.tr("task.badgeUnlocked", null, "Detailed Guide Unlocked · 50% Max Marks");
       } else if (hasDetailed) {
         badge.textContent = fullMarks > 0
-          ? `Challenge Mode · 100% Marks (${fullMarks} pts)`
-          : "Challenge Mode · 100% Marks";
+          ? Game.tr("task.badgeChallengePts", { full: fullMarks }, `Challenge Mode · 100% Marks (${fullMarks} pts)`)
+          : Game.tr("task.badgeChallenge", null, "Challenge Mode · 100% Marks");
       } else {
-        badge.textContent = `Full Marks (${fullMarks} pts)`;
+        badge.textContent = Game.tr("task.badgeFullPts", { full: fullMarks }, `Full Marks (${fullMarks} pts)`);
       }
       badge.classList?.toggle?.("is-guide-unlocked", unlocked);
       badge.classList?.toggle?.("is-challenge", !unlocked);
@@ -5006,7 +5125,7 @@ class Game {
     if (unlockBtn) {
       unlockBtn.hidden = !canUnlock;
       unlockBtn.disabled = false;
-      unlockBtn.textContent = "Unlock Detailed Guide (-50% Marks)";
+      unlockBtn.textContent = Game.tr("task.unlockGuide", null, "Unlock Detailed Guide (-50% Marks)");
     }
 
     const showTabs = hasDetailed && unlocked && Boolean(quest?.detailedInstructionText);
@@ -5036,11 +5155,15 @@ class Game {
     const unlockBtn = typeof document !== "undefined" ? document.getElementById("unlock-guide-btn") : null;
     try {
       const confirmed = await this.confirmPlayerAction({
-        eyebrow: "UNLOCK DETAILED GUIDE",
-        title: "Unlock Detailed Guide (-50% Marks)?",
-        message: `Unlocking the step-by-step Detailed Guide lowers this task's maximum marks from ${fullMarks} pts to ${halfMarks} pts (50%). This 50% mark reduction persists for this task even if you click Reset task or Skip task. You still earn full in-game RPG combat rewards (+20 MP, +20 Max HP, +5 Power, +100 XP).`,
-        confirmLabel: "Unlock Guide (-50% Marks)",
-        cancelLabel: "Stay in Challenge Mode (100%)",
+        eyebrow: Game.tr("task.unlockConfirmEyebrow", null, "UNLOCK DETAILED GUIDE"),
+        title: Game.tr("task.unlockConfirmTitle", null, "Unlock Detailed Guide (-50% Marks)?"),
+        message: Game.tr(
+          "task.unlockConfirmMsg",
+          { full: fullMarks, half: halfMarks },
+          `Unlocking the step-by-step Detailed Guide lowers this task's maximum marks from ${fullMarks} pts to ${halfMarks} pts (50%). This 50% mark reduction persists for this task even if you click Reset task or Skip task. You still earn full in-game RPG combat rewards (+20 MP, +20 Max HP, +5 Power, +100 XP).`,
+        ),
+        confirmLabel: Game.tr("task.unlockConfirmOk", null, "Unlock Guide (-50% Marks)"),
+        cancelLabel: Game.tr("task.unlockConfirmCancel", null, "Stay in Challenge Mode (100%)"),
       });
       if (!confirmed) return;
 
@@ -5054,7 +5177,7 @@ class Game {
 
       if (unlockBtn) {
         unlockBtn.disabled = true;
-        unlockBtn.textContent = "Unlocking...";
+        unlockBtn.textContent = Game.tr("task.unlocking", null, "Unlocking...");
       }
       await this.api.unlockDetailedInstruction(quest.name);
       const keyAfter = this.getAuthIdentity();
@@ -5070,11 +5193,11 @@ class Game {
       if (!taskDialog || taskDialog.open) {
         this.showInstructions({ preferredTab: "detailed" });
       }
-      this.status?.(`Detailed guide unlocked (${halfMarks} / ${fullMarks} max marks). Full RPG rewards still apply.`);
+      this.status?.(Game.tr("task.unlockedStatus", { half: halfMarks, full: fullMarks }, `Detailed guide unlocked (${halfMarks} / ${fullMarks} max marks). Full RPG rewards still apply.`));
     } catch (error) {
       if (unlockBtn) {
         unlockBtn.disabled = false;
-        unlockBtn.textContent = "Unlock Detailed Guide (-50% Marks)";
+        unlockBtn.textContent = Game.tr("task.unlockGuide", null, "Unlock Detailed Guide (-50% Marks)");
       }
       this.status?.(error?.message || "Could not unlock detailed guide. Please try again.");
     } finally {
@@ -5154,7 +5277,9 @@ class Game {
     }
     if (checkLogLink) {
       checkLogLink.hidden = !safeLogUrl;
-      checkLogLink.textContent = isPass ? "View Test Report" : "View Report";
+      checkLogLink.textContent = isPass
+        ? Game.tr("banner.viewTestReport", null, "View Test Report")
+        : Game.tr("banner.viewReport", null, "View Report");
       if (safeLogUrl) checkLogLink.href = safeLogUrl;
     }
     const marksLink = document.getElementById("task-marks-link");
@@ -5428,7 +5553,7 @@ class Game {
         pillEl.textContent = `~${visitedRemMin}m`;
         pillEl.hidden = false;
       } else if (ctx.hasQuest) {
-        pillEl.textContent = "Active";
+        pillEl.textContent = Game.tr("rpg.pillActive", null, "Active");
         pillEl.hidden = false;
       } else {
         pillEl.textContent = "";
@@ -5452,21 +5577,21 @@ class Game {
       if (ctx.hasQuest) {
         acceptBtn.hidden = false;
         acceptBtn.disabled = false;
-        acceptBtn.textContent = "Mission Details";
+        acceptBtn.textContent = Game.tr("rpg.missionDetails", null, "Mission Details");
       } else if (this._packAllCompleted) {
         acceptBtn.hidden = false;
         acceptBtn.disabled = false;
-        acceptBtn.textContent = "View My Marks";
+        acceptBtn.textContent = Game.tr("task.viewMarks", null, "View My Marks");
       } else if (!ctx.hasKey) {
         acceptBtn.hidden = false;
         acceptBtn.disabled = false;
-        acceptBtn.textContent = "Sign In";
+        acceptBtn.textContent = Game.tr("common.signIn", null, "Sign In");
       } else if (ctx.visited) {
         acceptBtn.hidden = true;
       } else {
         acceptBtn.hidden = false;
         acceptBtn.disabled = false;
-        acceptBtn.textContent = "Accept Mission";
+        acceptBtn.textContent = Game.tr("rpg.acceptMission", null, "Accept Mission");
       }
     }
     const wasHidden = box.hidden;
@@ -5699,10 +5824,10 @@ class Game {
     this.talking = true;
     this.updateBusyControls?.();
     this.sound?.play?.("gradingStart");
-    this.status("Loading your next AWS task...");
+    this.status(Game.tr("quest.loadingNext", null, "Loading your next AWS task..."));
     this.setQuestCardState?.("setup");
     const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
-    if (questTitleEl) questTitleEl.textContent = "Setting up AWS mission...";
+    if (questTitleEl) questTitleEl.textContent = Game.tr("quest.settingUp", null, "Setting up AWS mission...");
     this.setTabTitle?.("⏳ Setting up... | AWS Warrior - V2");
     const expectedSetup = Number(this._nextTaskEstimates?.setupSecondsEstimate) || 0;
     this.showMissionBanner?.(
@@ -5857,8 +5982,8 @@ class Game {
     if (taskDialog?.open) taskDialog.close();
     this.setQuestCardState?.("cleanup");
     const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
-    if (questTitleEl) questTitleEl.textContent = "Cleaning up AWS mission...";
-    this.status("Resetting mission and cleaning up AWS resources...");
+    if (questTitleEl) questTitleEl.textContent = Game.tr("quest.cleaningUp", null, "Cleaning up AWS mission...");
+    this.status(Game.tr("quest.resettingStatus", null, "Resetting mission and cleaning up AWS resources..."));
     this.setTabTitle?.("⏳ Cleaning up... | AWS Warrior - V2");
     const expectedCleanup = Number(this.api?.quest?.cleanupSecondsEstimate) || 0;
     this.showMissionBanner?.(
@@ -5947,8 +6072,8 @@ class Game {
     if (taskDialog?.open) taskDialog.close();
     this.setQuestCardState?.("cleanup");
     const questTitleEl = typeof document !== "undefined" ? document.getElementById("quest-title") : null;
-    if (questTitleEl) questTitleEl.textContent = "Cleaning up AWS mission...";
-    this.status("Skipping mission and cleaning up AWS resources...");
+    if (questTitleEl) questTitleEl.textContent = Game.tr("quest.cleaningUp", null, "Cleaning up AWS mission...");
+    this.status(Game.tr("quest.skippingStatus", null, "Skipping mission and cleaning up AWS resources..."));
     this.setTabTitle?.("⏳ Cleaning up... | AWS Warrior - V2");
     const expectedCleanup = Number(this.api?.quest?.cleanupSecondsEstimate) || 0;
     this.showMissionBanner?.(
@@ -6008,8 +6133,9 @@ class Game {
   async grade(batch) {
     if (batch?.graded) return;
     const quest = this.api.quest;
+    const tr = (k, p, f) => (typeof Game !== "undefined" && typeof Game.tr === "function" ? Game.tr(k, p, f) : f);
     if (!quest) {
-      this.status("Press G near a guide to get an AWS task, complete its instructions, then defeat a monster to grade it.");
+      this.status(tr("quest.promptGuide", null, "Press G near a guide to get an AWS task, complete its instructions, then defeat a monster to grade it."));
       return;
     }
     if (this.api.grading || this._gradingActive || this.talking || this._cleaningUp || this._activeAwsOperation?.()) return;
@@ -6020,7 +6146,7 @@ class Game {
     this._pendingTabOutcome = null;
     this._gradingActive = true;
     this.updateBusyControls?.();
-    this.status("Checking AWS resources... You can keep exploring.");
+    this.status(tr("quest.checkingStatus", null, "Checking AWS resources... You can keep exploring."));
     this.setQuestCardState?.("grading");
     this.setTabTitle?.("⏳ Checking... | AWS Warrior - V2");
     const expectedCheck = Number(quest.checkSecondsEstimate) || 0;
@@ -6159,7 +6285,7 @@ class Game {
         }
       } else {
         const failMessage = result.message || "Validation failed. Review the unit test error log, fix your AWS resources, and defeat another monster to retry.";
-        this.status("Changes needed. Fix your AWS resources, then defeat another monster to retry. Your mission instructions are still saved.");
+        this.status(tr("quest.changesNeeded", null, "Changes needed. Fix your AWS resources, then defeat another monster to retry. Your mission instructions are still saved."));
         this.lastGradeOutcome = {
           isSuccess: false,
           questLabel,
@@ -7038,41 +7164,45 @@ class Game {
         : (this.sessionLocked || this.multiplayer?.replacedBySession)
           ? "Co-op: Elsewhere"
           : this.mpSafeMode
-            ? "Co-op: Safe Solo"
+            ? Game.tr("mp.btnSafeSolo", null, "Co-op: Safe Solo")
             : this.multiplayer?.disabledByAdmin
-              ? "Solo Mode (Paused)"
+              ? Game.tr("mp.btnSoloPaused", null, "Solo Mode (Paused)")
               : !this.multiplayer?.isPreferenceEnabled?.()
                 ? Game.tr("nav.soloMode", null, "Solo Mode")
                 : this.multiplayer?.closedBySchedule
-                  ? "Co-op: Closed"
+                  ? Game.tr("mp.btnClosed", null, "Co-op: Closed")
                   : this.multiplayer?.idlePaused
-                    ? "Co-op: Paused"
-                    : "Co-op: Standby";
+                    ? Game.tr("mp.btnPaused", null, "Co-op: Paused")
+                    : Game.tr("mp.btnStandby", null, "Co-op: Standby");
       mpBtn.textContent = active
-        ? `Co-op: ${count} Online`
+        ? Game.tr("mp.btnOnline", { count }, `Co-op: ${count} Online`)
         : connecting
-          ? "Co-op: Joining..."
+          ? Game.tr("mp.btnJoining", null, "Co-op: Joining...")
           : inactiveLabel;
     }
     if (mpStatus) {
       if (this.standaloneForced) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Single-Player mode (?solo=1) is active. Remove ?solo=1 from the URL to switch to Co-op Multiplayer.";
+        mpStatus.textContent = Game.tr("mp.statusSoloForced", null, "Single-Player mode (?solo=1) is active. Remove ?solo=1 from the URL to switch to Co-op Multiplayer.");
       } else if (this.mpSafeMode) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Switched to Safe Solo after repeated Co-op errors. Select Co-op Multiplayer and click Save & Connect to retry.";
+        mpStatus.textContent = Game.tr("mp.statusSafeSolo", null, "Switched to Safe Solo after repeated Co-op errors. Select Co-op Multiplayer and click Save & Connect to retry.");
       } else if (this.multiplayer?.lastJoinError?.nameRejected) {
         mpStatus.classList?.add?.("is-error");
         mpStatus.textContent = this.multiplayer.lastJoinError.message;
       } else if (active) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = `Connected to Co-op room "${this.multiplayer.roomId}" as ${this.multiplayer.displayName || "Warrior"}.`;
+        mpStatus.textContent = Game.tr(
+          "mp.statusConnected",
+          { room: this.multiplayer.roomId, name: this.multiplayer.displayName || "Warrior" },
+          `Connected to Co-op room "${this.multiplayer.roomId}" as ${this.multiplayer.displayName || "Warrior"}.`,
+        );
       } else if (!this.multiplayer?.isPreferenceEnabled?.()) {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Playing in Single-Player (Solo) mode. Your AWS missions and marks save normally.";
+        mpStatus.textContent = Game.tr("mp.statusSolo", null, "Playing in Single-Player (Solo) mode. Your AWS missions and marks save normally.");
       } else {
         mpStatus.classList?.remove?.("is-error");
-        mpStatus.textContent = "Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.";
+        mpStatus.textContent = Game.tr("mp.statusDefault", null, "Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.");
       }
     }
     if (mpRoster) {
@@ -7080,14 +7210,16 @@ class Game {
       if (active) {
         for (const peer of this.multiplayer.onlinePlayers.values()) {
           const li = document.createElement("li");
-          const meTag = peer.id === this.multiplayer.playerId ? " (You)" : "";
+          const meTag = peer.id === this.multiplayer.playerId ? Game.tr("mp.rosterYou", null, " (You)") : "";
           li.textContent = `${peer.name || peer.id}${meTag} · ${peer.hero || "daodun"}`;
           items.push(li);
         }
       }
       if (!items.length) {
         const li = document.createElement("li");
-        li.textContent = active ? "Exploring this map..." : "Not connected to Co-op room.";
+        li.textContent = active
+          ? Game.tr("mp.rosterExploring", null, "Exploring this map...")
+          : Game.tr("mp.rosterNotConnected", null, "Not connected to Co-op room.");
         items.push(li);
       }
       mpRoster.replaceChildren(...items);

@@ -15,6 +15,18 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from auth.jwt_verify import AuthError, extract_verified_user, is_teacher
+from common.aws_credentials import (
+    AUTH_MODE_CROSS_ACCOUNT_ROLE,
+    AUTH_MODE_IAM_KEY,
+    AUTH_MODE_STS_TEMP,
+    ExpiredAwsSessionError,
+    LAB_ROLE_ARN_RE,
+    assume_student_role_credentials,
+    derive_student_external_id,
+    infer_auth_mode,
+    is_aws_academy_caller_arn,
+    validate_cross_account_role_arn,
+)
 from common.s3 import refresh_report_url as _shared_refresh_report_url
 
 logger = logging.getLogger(__name__)
@@ -293,10 +305,39 @@ def _default_get_aws_account_number(access_key: str, secret_key: str, session_to
         "sts",
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
-        aws_session_token=session_token,
+        aws_session_token=session_token or None,
     )
     resp = sts.get_caller_identity()
     return str(resp["Account"])
+
+
+def _default_get_aws_identity(access_key: str, secret_key: str, session_token: str) -> tuple[str, str]:
+    sts = boto3.client(
+        "sts",
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        aws_session_token=session_token or None,
+    )
+    resp = sts.get_caller_identity()
+    return str(resp["Account"]), str(resp.get("Arn") or "")
+
+
+def _build_quick_create_url(external_id: str) -> str:
+    template_url = os.getenv("ACCOUNT_B_TEMPLATE_URL", "").strip()
+    grader_account_id = os.getenv("GRADER_ACCOUNT_ID", "").strip()
+    if not template_url or not grader_account_id:
+        return ""
+    from urllib.parse import urlencode
+
+    params = urlencode(
+        {
+            "templateURL": template_url,
+            "stackName": "aws-warrior-grader-access",
+            "param_GraderAccountId": grader_account_id,
+            "param_ExternalId": external_id,
+        }
+    )
+    return f"https://console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/quickcreate?{params}"
 
 
 def _handle_aws_account_status(
@@ -304,48 +345,138 @@ def _handle_aws_account_status(
     email: str,
     dynamodb: Any = None,
     get_account_number: Optional[Callable[[str, str, str], str]] = None,
+    assume_role_fn: Optional[Callable[..., Any]] = None,
     aws_account_table_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Inspect stored AWS Learner Lab credentials, verify live STS validity, and estimate time left."""
+    """Inspect stored Account B credentials or Cross-Account IAM Role, verify live STS validity, and estimate time left."""
     ddb = _get_dynamodb_resource(dynamodb)
     if not _is_valid_email(email):
         return _json_response(400, "Invalid email")
 
+    external_id = derive_student_external_id(email)
+    grader_account_id = os.getenv("GRADER_ACCOUNT_ID", "").strip()
+    quick_create_url = _build_quick_create_url(external_id)
+    onboarding_meta = {
+        "externalId": external_id,
+        "graderAccountId": grader_account_id,
+        "quickCreateUrl": quick_create_url,
+    }
+
     table_name = aws_account_table_name or os.getenv("AWS_ACCOUNT_TABLE", "AwsAccountTable")
     item = (ddb.Table(table_name).get_item(Key={"User": email}) or {}).get("Item") or {}
+    auth_mode = infer_auth_mode(item)
+    stored_account = str(item.get("AwsAccountNumber") or "")
+    saved_dt = _parse_saved_time_utc(str(item.get("Time") or ""))
+    now_utc = datetime.now(timezone.utc)
+    age_seconds = max(0, int((now_utc - saved_dt).total_seconds())) if saved_dt else None
+    saved_at_iso = saved_dt.isoformat().replace("+00:00", "Z") if saved_dt else None
+
+    if auth_mode == AUTH_MODE_CROSS_ACCOUNT_ROLE:
+        role_arn = str(item.get("RoleArn") or "").strip()
+        stored_ext = str(item.get("ExternalId") or "").strip() or external_id
+        if not role_arn:
+            return _json_response(
+                200,
+                {
+                    "status": "missing",
+                    "email": email,
+                    "accountId": "",
+                    "authMode": "none",
+                    "callerEnvironment": "",
+                    "isTemporary": False,
+                    "savedAt": None,
+                    "ageSeconds": None,
+                    "estimatedRemainingSeconds": None,
+                    "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+                    **onboarding_meta,
+                },
+            )
+        assumer = assume_role_fn or assume_student_role_credentials
+        try:
+            assumed = assumer(
+                email=email,
+                role_arn=role_arn,
+                external_id=stored_ext,
+                account_id=stored_account,
+                lab_role_arn=str(item.get("LabRoleArn") or ""),
+            )
+        except (ExpiredAwsSessionError, ClientError, ValueError) as exc:
+            code = "AccessDenied"
+            if isinstance(exc, ClientError):
+                code = str(exc.response.get("Error", {}).get("Code") or "AccessDenied")
+            return _json_response(
+                200,
+                {
+                    "status": "expired",
+                    "email": email,
+                    "accountId": stored_account,
+                    "authMode": AUTH_MODE_CROSS_ACCOUNT_ROLE,
+                    "roleArn": role_arn,
+                    "callerEnvironment": "aws_account",
+                    "isTemporary": False,
+                    "savedAt": saved_at_iso,
+                    "ageSeconds": age_seconds,
+                    "estimatedRemainingSeconds": None,
+                    "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+                    "errorCode": code,
+                    **onboarding_meta,
+                },
+            )
+        return _json_response(
+            200,
+            {
+                "status": "valid",
+                "email": email,
+                "accountId": getattr(assumed, "account_id", "") or stored_account,
+                "authMode": AUTH_MODE_CROSS_ACCOUNT_ROLE,
+                "roleArn": role_arn,
+                "callerEnvironment": "aws_account",
+                "isTemporary": False,
+                "savedAt": saved_at_iso,
+                "ageSeconds": age_seconds,
+                "estimatedRemainingSeconds": None,
+                "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+                **onboarding_meta,
+            },
+        )
+
     access_key = str(item.get("AccessKeyId") or "")
     secret_key = str(item.get("SecretAccessKey") or "")
     session_token = str(item.get("SessionToken") or "")
-    if not access_key or not secret_key or not session_token:
+    requires_token = not access_key.startswith("AKIA")
+    if not access_key or not secret_key or (requires_token and not session_token):
         return _json_response(
             200,
             {
                 "status": "missing",
                 "email": email,
                 "accountId": "",
+                "authMode": "none",
+                "callerEnvironment": "",
                 "isTemporary": False,
                 "savedAt": None,
                 "ageSeconds": None,
                 "estimatedRemainingSeconds": None,
                 "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+                **onboarding_meta,
             },
         )
 
-    stored_account = str(item.get("AwsAccountNumber") or "")
     is_temporary = access_key.startswith("ASIA")
-    saved_dt = _parse_saved_time_utc(str(item.get("Time") or ""))
-    now_utc = datetime.now(timezone.utc)
-    age_seconds = max(0, int((now_utc - saved_dt).total_seconds())) if saved_dt else None
     est_remaining = (
         max(0, AWS_ACADEMY_SESSION_SECONDS - age_seconds)
         if (is_temporary and age_seconds is not None)
         else None
     )
-    saved_at_iso = saved_dt.isoformat().replace("+00:00", "Z") if saved_dt else None
 
-    sts_fn = get_account_number or _default_get_aws_account_number
+    caller_arn = str(item.get("CallerArn") or "")
     try:
-        verified_account = sts_fn(access_key, secret_key, session_token)
+        if get_account_number is not None:
+            verified_account = get_account_number(access_key, secret_key, session_token)
+        else:
+            verified_account, live_arn = _default_get_aws_identity(access_key, secret_key, session_token)
+            if live_arn:
+                caller_arn = live_arn
     except ClientError as exc:
         code = str(exc.response.get("Error", {}).get("Code") or "ExpiredToken")
         return _json_response(
@@ -354,26 +485,33 @@ def _handle_aws_account_status(
                 "status": "expired",
                 "email": email,
                 "accountId": stored_account,
+                "authMode": AUTH_MODE_STS_TEMP if is_temporary else AUTH_MODE_IAM_KEY,
+                "callerEnvironment": "aws_academy" if is_aws_academy_caller_arn(caller_arn) else "aws_account",
                 "isTemporary": is_temporary,
                 "savedAt": saved_at_iso,
                 "ageSeconds": age_seconds,
-                "estimatedRemainingSeconds": 0,
+                "estimatedRemainingSeconds": 0 if is_temporary else None,
                 "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
                 "errorCode": code,
+                **onboarding_meta,
             },
         )
 
+    caller_env = "aws_academy" if is_aws_academy_caller_arn(caller_arn) else "aws_account"
     return _json_response(
         200,
         {
             "status": "valid",
             "email": email,
             "accountId": verified_account or stored_account,
+            "authMode": AUTH_MODE_STS_TEMP if is_temporary else AUTH_MODE_IAM_KEY,
+            "callerEnvironment": caller_env,
             "isTemporary": is_temporary,
             "savedAt": saved_at_iso,
             "ageSeconds": age_seconds,
             "estimatedRemainingSeconds": est_remaining,
             "labDurationSeconds": AWS_ACADEMY_SESSION_SECONDS,
+            **onboarding_meta,
         },
     )
 
@@ -492,6 +630,7 @@ def handle_aws_account(
     *,
     dynamodb: Any = None,
     get_account_number: Optional[Callable[[str, str, str], str]] = None,
+    assume_role_fn: Optional[Callable[..., Any]] = None,
     aws_account_table_name: Optional[str] = None,
     verify_jwt: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
@@ -518,6 +657,7 @@ def handle_aws_account(
                 email=email,
                 dynamodb=dynamodb,
                 get_account_number=get_account_number,
+                assume_role_fn=assume_role_fn,
                 aws_account_table_name=aws_account_table_name,
             )
         return _json_response(
@@ -536,33 +676,76 @@ def handle_aws_account(
     if body is None:
         return _json_response(400, "Invalid JSON body")
 
-    access_key = str(body.get("aws_access_key") or body.get("aws_access_key_id") or "").strip()
-    secret_key = str(body.get("aws_secret_access_key") or "").strip()
-    session_token = str(body.get("aws_session_token") or "").strip()
-    if not access_key or not secret_key or not session_token:
-        return _json_response(400, "Invalid request")
-
     ddb = _get_dynamodb_resource(dynamodb)
+    role_arn_raw = str(body.get("role_arn") or body.get("roleArn") or "").strip()
+    lab_role_arn_raw = str(body.get("lab_role_arn") or body.get("labRoleArn") or "").strip()
+    caller_arn = ""
 
-    sts_fn = get_account_number or _default_get_aws_account_number
-    try:
-        account_number = sts_fn(access_key, secret_key, session_token)
-    except ClientError as exc:
-        err_code = str(exc.response.get("Error", {}).get("Code") or "ClientError")
-        logger.warning(
-            "STS GetCallerIdentity failed during /awsaccount save: code=%s ak_prefix=%s ak_len=%d sk_len=%d token_len=%d",
-            err_code,
-            access_key[:4],
-            len(access_key),
-            len(secret_key),
-            len(session_token),
-        )
-        if err_code in ("ExpiredToken", "ExpiredTokenException"):
-            return _json_response(200, "The AWS credentials are expired")
-        return _json_response(
-            200,
-            f"The AWS credentials are invalid ({err_code}). Copy the full fresh block from AWS Details -> Show after the lab status dot turns green.",
-        )
+    if role_arn_raw:
+        try:
+            role_arn = validate_cross_account_role_arn(role_arn_raw)
+        except ValueError as exc:
+            return _json_response(200, str(exc))
+        if lab_role_arn_raw and not LAB_ROLE_ARN_RE.fullmatch(lab_role_arn_raw):
+            return _json_response(200, "Invalid lab_role_arn format.")
+        external_id = derive_student_external_id(email)
+        assumer = assume_role_fn or assume_student_role_credentials
+        try:
+            assumed = assumer(
+                email=email,
+                role_arn=role_arn,
+                external_id=external_id,
+                lab_role_arn=lab_role_arn_raw,
+            )
+        except (ExpiredAwsSessionError, ClientError, ValueError) as exc:
+            return _json_response(200, str(exc))
+        account_number = str(getattr(assumed, "account_id", "") or "").strip()
+        caller_arn = str(getattr(assumed, "caller_arn", "") or role_arn)
+        new_item_payload = {
+            "AuthMode": AUTH_MODE_CROSS_ACCOUNT_ROLE,
+            "RoleArn": role_arn,
+            "ExternalId": external_id,
+            "CallerArn": caller_arn,
+            **({"LabRoleArn": lab_role_arn_raw} if lab_role_arn_raw else {}),
+        }
+    else:
+        access_key = str(body.get("aws_access_key") or body.get("aws_access_key_id") or "").strip()
+        secret_key = str(body.get("aws_secret_access_key") or "").strip()
+        session_token = str(body.get("aws_session_token") or "").strip()
+        # Allow tokenless permanent IAM user keys (AKIA...), while keeping session_token required for ASIA/legacy keys.
+        requires_token = not access_key.startswith("AKIA")
+        if not access_key or not secret_key or (requires_token and not session_token):
+            return _json_response(400, "Invalid request")
+
+        try:
+            if get_account_number is not None:
+                account_number = get_account_number(access_key, secret_key, session_token)
+            else:
+                account_number, caller_arn = _default_get_aws_identity(access_key, secret_key, session_token)
+        except ClientError as exc:
+            err_code = str(exc.response.get("Error", {}).get("Code") or "ClientError")
+            logger.warning(
+                "STS GetCallerIdentity failed during /awsaccount save: code=%s ak_prefix=%s ak_len=%d sk_len=%d token_len=%d",
+                err_code,
+                access_key[:4],
+                len(access_key),
+                len(secret_key),
+                len(session_token),
+            )
+            if err_code in ("ExpiredToken", "ExpiredTokenException"):
+                return _json_response(200, "The AWS credentials are expired")
+            return _json_response(
+                200,
+                f"The AWS credentials are invalid ({err_code}). Copy fresh credentials or verify your IAM Access Key.",
+            )
+        auth_mode = AUTH_MODE_IAM_KEY if (access_key.startswith("AKIA") and not session_token) else AUTH_MODE_STS_TEMP
+        new_item_payload = {
+            "AuthMode": auth_mode,
+            "AccessKeyId": access_key,
+            "SecretAccessKey": secret_key,
+            "SessionToken": session_token,
+            **({"CallerArn": caller_arn} if caller_arn else {}),
+        }
 
     if not _is_valid_email(email):
         status_text = "invalid user email"
@@ -584,9 +767,7 @@ def handle_aws_account(
         new_item = {
             "User": email,
             "AwsAccountNumber": account_number,
-            "AccessKeyId": access_key,
-            "SecretAccessKey": secret_key,
-            "SessionToken": session_token,
+            **new_item_payload,
             "Time": now_stamp,
         }
 

@@ -49,8 +49,10 @@ except ImportError:  # Offline test fallback when SDK is not installed locally
 
 from common.aws_credentials import (
     ExpiredAwsSessionError,
+    IncompatibleAwsEnvironmentError,
     MissingAwsAccountError,
     StudentAwsCredentials,
+    check_pack_environment_compatibility,
     verify_student_aws_credentials,
 )
 from common.cfn_monitor import (
@@ -61,7 +63,13 @@ from common.cfn_monitor import (
     poll_setup_stack_once,
     start_setup_stack_async,
 )
-from common.database.repositories import AwsAccountRepository, ExecutionGuardRepository
+from common.database.repositories import (
+    AwsAccountRepository,
+    DEFAULT_TARGET_ENVIRONMENT,
+    ExecutionGuardRepository,
+    GraderConfigRepository,
+    normalize_target_environment,
+)
 from common.fault_injection import active_fault_context, maybe_inject_fault
 from common.models.task_manifest import TaskManifest
 from common.models.task_state import PhaseStatus, TaskState, TaskStatus
@@ -681,6 +689,7 @@ def execute_game_command_with_control(
     allow_async_cfn_wait: bool = False,
     task_service: Optional[TaskService] = None,
     account_repo: Optional[AwsAccountRepository] = None,
+    config_repo: Optional[GraderConfigRepository] = None,
     verify_creds_fn: Optional[Callable[[StudentAwsCredentials], StudentAwsCredentials]] = None,
     send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
@@ -859,6 +868,23 @@ def execute_game_command_with_control(
         if action not in {"reset", "reset-all", "skip"}:
             return done({"status": "ERROR", "message": str(exc)})
         creds = None
+
+    if creds is not None and action not in {"reset", "reset-all", "skip"}:
+        cfg_repo = config_repo or (
+            GraderConfigRepository() if os.getenv("GraderConfigTable") else None
+        )
+        if cfg_repo is not None and getattr(cfg_repo, "is_configured", True):
+            try:
+                src_meta = cfg_repo.get_source(game) or {}
+                pack_target_env = normalize_target_environment(
+                    src_meta.get("targetEnvironment"), default=DEFAULT_TARGET_ENVIRONMENT
+                )
+                check_pack_environment_compatibility(creds, pack_target_env)
+            except IncompatibleAwsEnvironmentError as exc:
+                return done({"status": "ERROR", "message": str(exc)})
+            except Exception:
+                # Non-blocking fallback if GraderConfigTable metadata is unavailable.
+                pass
 
     if action == "reset":
         progress = svc.get_game_progress(email, game)
@@ -1359,6 +1385,7 @@ def execute_game_command(
     request_id: str = "",
     task_service: Optional[TaskService] = None,
     account_repo: Optional[AwsAccountRepository] = None,
+    config_repo: Optional[GraderConfigRepository] = None,
     verify_creds_fn: Optional[Callable[[StudentAwsCredentials], StudentAwsCredentials]] = None,
     send_ws: Optional[Callable[[str, str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:

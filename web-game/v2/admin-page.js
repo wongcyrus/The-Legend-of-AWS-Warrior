@@ -1,5 +1,5 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-18";
-import { initI18n } from "./i18n.js?v=20261217-i18n-5";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-22";
+import { initI18n } from "./i18n.js?v=20261217-i18n-6";
 
 const ADMIN_BASE = "/Admin";
 const CSRF_HEADER = "AWSWarriorAdmin";
@@ -1000,11 +1000,31 @@ function initAdminApp() {
         packOpts.push(el("option", { value: src.id }, `${src.label || src.id} (${src.id})`));
         const card = el("div", { className: "admin-card" });
         const head = el("div", { className: "admin-card-head" });
+        const envLabelMap = {
+          aws_academy: "AWS Academy",
+          aws_free_plan: "AWS Free Plan",
+          any: "Any AWS",
+        };
+        const currentEnv = src.targetEnvironment || "aws_academy";
         head.append(
           el("strong", {}, `${src.label || src.id} (${src.id})`),
+          pill(envLabelMap[currentEnv] || currentEnv, currentEnv === "aws_free_plan" ? "is-info" : ""),
           pill(src.enabled ? "ENABLED" : "DISABLED", src.enabled ? "is-ok" : "is-warn"),
         );
-        const meta = el("p", { className: "admin-muted" }, `${src.source || ""} · ${(src.tasks || []).length} tasks`);
+        const meta = el("p", { className: "admin-muted" }, `${src.source || ""} · ${(src.tasks || []).length} tasks · env: ${currentEnv}`);
+        const envSelect = el("select", { "aria-label": `Target environment for ${src.id}` }, [
+          el("option", { value: "aws_academy" }, "AWS Academy (aws_academy)"),
+          el("option", { value: "aws_free_plan" }, "AWS Free Plan (aws_free_plan)"),
+          el("option", { value: "any" }, "Any AWS (any)"),
+        ]);
+        envSelect.value = currentEnv;
+        envSelect.onchange = async () => {
+          await apiFetch("/grader-config", {
+            method: "POST",
+            jsonBody: { kind: "PYTHON_SOURCE", id: src.id, source: src.source, targetEnvironment: envSelect.value },
+          });
+          await loadPacks();
+        };
         const btn = el("button", { type: "button" }, src.enabled ? "Disable Pack" : "Enable Pack");
         btn.onclick = async () => {
           await apiFetch("/grader-config", {
@@ -1013,7 +1033,8 @@ function initAdminApp() {
           });
           await loadPacks();
         };
-        card.append(head, meta, btn);
+        const actionRow = el("div", { className: "admin-action-row" }, [btn, envSelect]);
+        card.append(head, meta, actionRow);
         if (src.tasks?.length) {
           const list = el("ul", { className: "admin-muted" });
           for (const t of src.tasks) {
@@ -1035,6 +1056,7 @@ function initAdminApp() {
     const file = document.getElementById("pack-upload-file").files?.[0];
     const game = document.getElementById("pack-upload-game").value.trim();
     const label = document.getElementById("pack-upload-label").value.trim() || game;
+    const targetEnvironment = document.getElementById("pack-upload-target-env")?.value || "";
     if (!file) return;
     try {
       setStatus(statusEl, "Requesting presigned S3 upload URL...");
@@ -1049,9 +1071,15 @@ function initAdminApp() {
       setStatus(statusEl, "Validating pack metadata and registering...");
       const { data: reg } = await apiFetch("/lab-packs/register", {
         method: "POST",
-        jsonBody: { game, s3Key: u.s3Key, label, enabled: true },
+        jsonBody: {
+          game,
+          s3Key: u.s3Key,
+          label,
+          enabled: true,
+          ...(targetEnvironment ? { targetEnvironment } : {}),
+        },
       });
-      setStatus(statusEl, `Registered pack "${reg.game}" with ${reg.taskCount} tasks.`);
+      setStatus(statusEl, `Registered pack "${reg.game}" (${reg.targetEnvironment || "aws_academy"}) with ${reg.taskCount} tasks.`);
       await loadPacks();
     } catch (err) {
       setStatus(statusEl, err.message, true);

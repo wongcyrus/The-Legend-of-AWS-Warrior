@@ -1,8 +1,9 @@
 import { baseUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-18";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-22";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
+  fetchAwsAccountStatus,
   fetchGraderSources,
   fetchMarksData,
   resetStudentMarks,
@@ -10,8 +11,9 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-18";
-import { initI18n } from "./i18n.js?v=20261217-i18n-5";
+} from "./account-api.js?v=20261217-cognito-22";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-22";
+import { initI18n, t } from "./i18n.js?v=20261217-i18n-9";
 
 export function initMarksPage() {
   const playLink = document.getElementById("portal-play-link");
@@ -52,6 +54,36 @@ export function initMarksPage() {
 
   const setStatus = (msg = "") => {
     if (statusEl) statusEl.textContent = msg;
+  };
+
+  const awsConnectUi = bindAwsConnectPanel({
+    tabAcademy: document.getElementById("portal-tab-academy"),
+    tabRole: document.getElementById("portal-tab-role"),
+    panelAcademy: document.getElementById("portal-panel-academy"),
+    panelRole: document.getElementById("portal-panel-role"),
+    academyInput: credsInput,
+    roleInput: document.getElementById("portal-role-input"),
+    rolePreview: document.getElementById("portal-role-preview"),
+    iamKeyInput: document.getElementById("portal-iam-key-input"),
+    connectedCard: document.getElementById("portal-connected-card"),
+    connectedTitle: document.getElementById("portal-connected-title"),
+    connectedSubtitle: document.getElementById("portal-connected-subtitle"),
+    changeConnBtn: document.getElementById("portal-change-conn-btn"),
+    editorWrap: document.getElementById("portal-connect-editor"),
+    quickCreateLink: document.getElementById("portal-quick-create-link"),
+    graderAccountEl: document.getElementById("portal-grader-account-id"),
+    externalIdEl: document.getElementById("portal-external-id"),
+    copyGraderBtn: document.getElementById("portal-copy-grader-btn"),
+    copyExternalBtn: document.getElementById("portal-copy-external-btn"),
+    copyStatusEl: document.getElementById("portal-copy-status"),
+    mismatchHintEl: document.getElementById("portal-env-mismatch-hint"),
+    tr: (key, params, fallback) => t(key, params) || fallback || "",
+  });
+
+  const refreshAwsAccountUi = async idToken => {
+    if (!idToken) return;
+    const info = await fetchAwsAccountStatus({ baseUrl, idToken });
+    awsConnectUi.renderConnectionState(info, { signedIn: true });
   };
 
   const renderMarks = () => {
@@ -147,6 +179,7 @@ export function initMarksPage() {
       const [opts, marks] = await Promise.all([
         fetchGraderSources({ baseUrl, idToken }),
         fetchMarksData({ baseUrl, idToken }),
+        refreshAwsAccountUi(idToken),
       ]);
       const sources = opts.sources || [];
       let selected = state.selectedSource;
@@ -155,6 +188,10 @@ export function initMarksPage() {
           ? selected
           : (opts.defaultSource || sources[0].id);
         localStorage.setItem(SOURCE_STORAGE_KEY, selected);
+        const activeSrc = sources.find(s => s.id === selected);
+        if (activeSrc) {
+          awsConnectUi.setPackEnvironment(activeSrc.targetEnvironment || "aws_academy");
+        }
       }
       state = {
         passed: marks.passed,
@@ -197,16 +234,28 @@ export function initMarksPage() {
     }
     saveCredsBtn.disabled = true;
     if (credStatus) credStatus.textContent = "Saving AWS credentials...";
+    let rawCredentials = "";
+    try {
+      rawCredentials = awsConnectUi.getRawCredentialsToSubmit().raw;
+    } catch (validationErr) {
+      if (credStatus) credStatus.textContent = validationErr?.message || "Invalid AWS connection input.";
+      return;
+    }
+    if (!rawCredentials) {
+      if (credStatus) credStatus.textContent = "Enter your AWS Academy credentials or 12-digit AWS Account ID / Role ARN first.";
+      return;
+    }
     try {
       const res = await saveAwsCredentials({
         baseUrl,
         idToken,
-        rawCredentials: credsInput?.value || "",
+        rawCredentials,
       });
-      if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS credentials saved.");
-      if (credsInput) credsInput.value = "";
+      if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS account connected.");
+      awsConnectUi.clearInputs();
+      await refreshAwsAccountUi(idToken);
     } catch (error) {
-      if (credStatus) credStatus.textContent = error?.message || "Unable to save AWS credentials.";
+      if (credStatus) credStatus.textContent = error?.message || "Unable to connect AWS account.";
     } finally {
       saveCredsBtn.disabled = false;
     }

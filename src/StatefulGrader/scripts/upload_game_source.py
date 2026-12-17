@@ -18,7 +18,13 @@ _STATEFUL_ROOT = Path(__file__).resolve().parents[1]
 if str(_STATEFUL_ROOT) not in sys.path:
     sys.path.insert(0, str(_STATEFUL_ROOT))
 
-from common.database.repositories import GameSourceRepository, GraderConfigRepository  # noqa: E402
+from common.database.repositories import (  # noqa: E402
+    DEFAULT_TARGET_ENVIRONMENT,
+    GameSourceRepository,
+    GraderConfigRepository,
+    VALID_TARGET_ENVIRONMENTS,
+    normalize_target_environment,
+)
 
 _EXCLUDED_DIR_NAMES = {
     ".git",
@@ -75,9 +81,28 @@ def _write_deterministic_zip_entry(zf: zipfile.ZipFile, file_path: Path, arcname
     zf.writestr(info, file_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
 
 
+def read_pack_target_environment(source_repo: Path, *, game: str = "game01") -> str:
+    """Read optional targetEnvironment from tests/<game>/pack.json or root pack.json (defaults to aws_academy)."""
+    _validate_game_id(game)
+    for candidate in (source_repo / "tests" / game / "pack.json", source_repo / "pack.json"):
+        if not candidate.is_file():
+            continue
+        try:
+            raw = json.loads(candidate.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            raise ValueError(f"Invalid pack.json at {candidate}: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError(f"{candidate} must be a JSON object")
+        val = raw.get("targetEnvironment") or raw.get("target_environment")
+        if val is not None and str(val).strip():
+            return normalize_target_environment(str(val))
+    return DEFAULT_TARGET_ENVIRONMENT
+
+
 def validate_pack_metadata(source_repo: Path, *, game: str = "game01") -> list[str]:
     """Validate every task directory under tests/<game>/ has required files and valid metadata.json."""
     _validate_game_id(game)
+    read_pack_target_environment(source_repo, game=game)
     tests_root = source_repo / "tests" / game
     if not tests_root.exists():
         raise FileNotFoundError(f"Missing tests/{game} directory in {source_repo}")
@@ -170,9 +195,15 @@ def build_game_source_zip(
     *,
     game: str = "game01",
     require_metadata: bool = True,
+    target_environment: str | None = None,
 ) -> Path:
     """Create a clean, deterministic archive containing conftest.py, helper/, and tests/<game>/."""
     _validate_game_id(game)
+    resolved_target_env = (
+        normalize_target_environment(target_environment)
+        if target_environment is not None
+        else read_pack_target_environment(source_repo, game=game)
+    )
     resolved_repo = source_repo.resolve()
     conftest_path = source_repo / "conftest.py"
     if not conftest_path.exists():
@@ -185,11 +216,13 @@ def build_game_source_zip(
 
     include_roots: Iterable[Path] = [
         conftest_path,
+        source_repo / "pack.json",
         source_repo / "helper",
         tests_root,
     ]
 
     output_zip.parent.mkdir(parents=True, exist_ok=True)
+    wrote_game_pack_json = False
     with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root_item in include_roots:
             if not root_item.exists():
@@ -219,7 +252,23 @@ def build_game_source_zip(
                 resolved_file = file_path.resolve()
                 if not resolved_file.is_relative_to(resolved_repo):
                     raise ValueError(f"Refusing to package file outside source_repo: {rel.as_posix()}")
-                _write_deterministic_zip_entry(zf, file_path, rel.as_posix())
+                arcname = rel.as_posix()
+                if arcname == f"tests/{game}/pack.json":
+                    wrote_game_pack_json = True
+                _write_deterministic_zip_entry(zf, file_path, arcname)
+        if target_environment is not None and not wrote_game_pack_json:
+            info = zipfile.ZipInfo(
+                filename=f"tests/{game}/pack.json",
+                date_time=_DETERMINISTIC_ZIP_DATETIME,
+            )
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = _DETERMINISTIC_FILE_ATTR
+            zf.writestr(
+                info,
+                json.dumps({"targetEnvironment": resolved_target_env}, indent=2).encode("utf-8"),
+                compress_type=zipfile.ZIP_DEFLATED,
+            )
     return output_zip
 
 
@@ -238,16 +287,28 @@ def upload_and_register(
     starts_at: str | None = None,
     ends_at: str | None = None,
     allowed_emails: list[str] | None = None,
+    target_environment: str | None = None,
     require_metadata: bool = True,
     s3_client=None,
     dynamodb_resource=None,
 ) -> str:
     _validate_game_id(game)
+    resolved_target_env = (
+        normalize_target_environment(target_environment)
+        if target_environment is not None
+        else read_pack_target_environment(source_repo, game=game)
+    )
     archive_key = key or f"sources/{game}.zip"
     s3 = s3_client or boto3.client("s3")
     with tempfile.TemporaryDirectory(prefix="aws_warrior_upload_") as tmp_dir:
         tmp_zip = Path(tmp_dir) / f"{game}_upload.zip"
-        build_game_source_zip(source_repo, tmp_zip, game=game, require_metadata=require_metadata)
+        build_game_source_zip(
+            source_repo,
+            tmp_zip,
+            game=game,
+            require_metadata=require_metadata,
+            target_environment=target_environment,
+        )
         s3.upload_file(str(tmp_zip), bucket, archive_key)
     s3_uri = f"s3://{bucket}/{archive_key}"
 
@@ -266,6 +327,7 @@ def upload_and_register(
             starts_at=starts_at or "",
             ends_at=ends_at or "",
             allowed_emails=allowed_emails or [],
+            target_environment=resolved_target_env,
         )
     return s3_uri
 
@@ -288,6 +350,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--starts-at", default=None, help="Optional ISO-8601 UTC start window")
     parser.add_argument("--ends-at", default=None, help="Optional ISO-8601 UTC end window")
     parser.add_argument("--allowed-emails", default=None, help="Optional comma-separated email allowlist")
+    parser.add_argument(
+        "--target-env",
+        default=None,
+        choices=VALID_TARGET_ENVIRONMENTS,
+        help="Target AWS environment for this pack (default: from pack.json or aws_academy)",
+    )
     parser.add_argument("--key", default=None, help="Optional S3 object key")
     parser.add_argument(
         "--allow-missing-metadata",
@@ -315,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         starts_at=args.starts_at,
         ends_at=args.ends_at,
         allowed_emails=emails,
+        target_environment=args.target_env,
         require_metadata=not args.allow_missing_metadata,
     )
     print(f"Uploaded and registered {args.game} -> {s3_uri} (config_table={args.config_table or 'none'})")

@@ -1,12 +1,28 @@
-"""Isolated AWS Account B credential validation and child-process env construction."""
+"""Isolated AWS Account B credential validation, Cross-Account Role assumption, and child-process env construction."""
 from dataclasses import dataclass
+import hashlib
+import hmac
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any, Dict, Optional
 
 import boto3
 from botocore.exceptions import ClientError
+
+AUTH_MODE_STS_TEMP = "sts_temp"
+AUTH_MODE_IAM_KEY = "iam_key"
+AUTH_MODE_CROSS_ACCOUNT_ROLE = "cross_account_role"
+VALID_AUTH_MODES = (AUTH_MODE_STS_TEMP, AUTH_MODE_IAM_KEY, AUTH_MODE_CROSS_ACCOUNT_ROLE)
+
+# Scoped strictly to the AwsWarriorGraderRole* naming convention matching Account A's sts:AssumeRole IAM policy.
+CROSS_ACCOUNT_ROLE_ARN_RE = re.compile(
+    r"^arn:aws:iam::(\d{12}):role/(AwsWarriorGraderRole[A-Za-z0-9_+=,.@-]*)$"
+)
+LAB_ROLE_ARN_RE = re.compile(
+    r"^arn:aws:iam::(\d{12}):role/([A-Za-z0-9_+=,.@/-]{1,128})$"
+)
 
 _EXPIRED_TOKENS = (
     "ExpiredToken",
@@ -15,6 +31,7 @@ _EXPIRED_TOKENS = (
     "UnrecognizedClientException",
     "AuthFailure",
     "SignatureDoesNotMatch",
+    "AccessDenied",
     "voc-cancel-cred",
 )
 
@@ -27,6 +44,54 @@ class ExpiredAwsSessionError(RuntimeError):
     """Raised when Account B temporary AWS Academy session credentials are expired/invalid."""
 
 
+class IncompatibleAwsEnvironmentError(RuntimeError):
+    """Raised when the student's connected AWS Account B cannot run a pack's targetEnvironment."""
+
+
+def is_aws_academy_caller_arn(caller_arn: str) -> bool:
+    """Detect AWS Academy Learner Lab assumed-role caller ARNs (voclabs)."""
+    text = str(caller_arn or "").strip().lower()
+    return ":assumed-role/voclabs/" in text
+
+
+def validate_cross_account_role_arn(role_arn: str) -> str:
+    """Validate and normalize a student's cross-account grader role ARN."""
+    clean = str(role_arn or "").strip()
+    if not CROSS_ACCOUNT_ROLE_ARN_RE.fullmatch(clean):
+        raise ValueError(
+            "Role ARN must match arn:aws:iam::<12-digit-account-id>:role/AwsWarriorGraderRole..."
+        )
+    return clean
+
+
+def derive_student_external_id(email: str, *, secret: Optional[str] = None) -> str:
+    """Derive a stable, non-guessable per-student STS ExternalId for confused-deputy protection."""
+    clean_email = str(email or "").strip().lower()
+    key = (
+        secret
+        or os.getenv("EXTERNAL_ID_SECRET")
+        or f"{os.getenv('AWS_ACCOUNT_TABLE', 'AwsAccountTable')}:{os.getenv('GRADER_ACCOUNT_ID', 'aws-warrior')}"
+    )
+    digest = hmac.new(key.encode("utf-8"), clean_email.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    return f"awswarrior-{digest}"
+
+
+def infer_auth_mode(item: Optional[Dict[str, Any]]) -> str:
+    """Infer auth mode from an AwsAccountTable row with 100% backward compatibility."""
+    if not isinstance(item, dict):
+        return AUTH_MODE_STS_TEMP
+    explicit = str(item.get("AuthMode") or "").strip().lower()
+    if explicit in VALID_AUTH_MODES:
+        return explicit
+    if str(item.get("RoleArn") or "").strip():
+        return AUTH_MODE_CROSS_ACCOUNT_ROLE
+    access_key = str(item.get("AccessKeyId") or "").strip()
+    session_token = str(item.get("SessionToken") or "").strip()
+    if access_key.startswith("AKIA") and not session_token:
+        return AUTH_MODE_IAM_KEY
+    return AUTH_MODE_STS_TEMP
+
+
 @dataclass(frozen=True)
 class StudentAwsCredentials:
     email: str
@@ -35,10 +100,81 @@ class StudentAwsCredentials:
     secret_access_key: str
     session_token: str
     region: str = "us-east-1"
+    auth_mode: str = AUTH_MODE_STS_TEMP
+    caller_arn: str = ""
+    custom_lab_role_arn: str = ""
 
     @property
     def lab_role_arn(self) -> str:
+        if self.custom_lab_role_arn:
+            return self.custom_lab_role_arn
         return f"arn:aws:iam::{self.account_id}:role/LabRole"
+
+
+def assume_student_role_credentials(
+    *,
+    email: str,
+    role_arn: str,
+    external_id: str,
+    region: str = "us-east-1",
+    account_id: str = "",
+    lab_role_arn: str = "",
+    sts_client: Optional[Any] = None,
+) -> StudentAwsCredentials:
+    """Assume a student's cross-account IAM role (max 1h due to role chaining) using Account A's Lambda role."""
+    clean_role = validate_cross_account_role_arn(role_arn)
+    role_acct = CROSS_ACCOUNT_ROLE_ARN_RE.fullmatch(clean_role).group(1)  # type: ignore[union-attr]
+    clean_ext = str(external_id or "").strip() or derive_student_external_id(email)
+    session_slug = re.sub(r"[^A-Za-z0-9_=,.@-]", "-", str(email or "student"))[:48] or "student"
+    sts = sts_client or boto3.client("sts", region_name=region)
+    try:
+        resp = sts.assume_role(
+            RoleArn=clean_role,
+            RoleSessionName=f"awswarrior-{session_slug}"[:64],
+            ExternalId=clean_ext,
+            DurationSeconds=3600,
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        raise ExpiredAwsSessionError(
+            f"Unable to assume cross-account IAM role '{clean_role}' ({code}). "
+            "Verify the CloudFormation stack is deployed in your AWS account with the matching ExternalId."
+        ) from exc
+
+    raw_creds = resp.get("Credentials") or {}
+    ak = str(raw_creds.get("AccessKeyId") or "").strip()
+    sk = str(raw_creds.get("SecretAccessKey") or "").strip()
+    st = str(raw_creds.get("SessionToken") or "").strip()
+    assumed_arn = str((resp.get("AssumedRoleUser") or {}).get("Arn") or clean_role)
+    if not ak or not sk or not st:
+        raise ExpiredAwsSessionError(
+            f"STS AssumeRole returned incomplete credentials for '{clean_role}'."
+        )
+    return StudentAwsCredentials(
+        email=email,
+        account_id=account_id or role_acct,
+        access_key_id=ak,
+        secret_access_key=sk,
+        session_token=st,
+        region=region,
+        auth_mode=AUTH_MODE_CROSS_ACCOUNT_ROLE,
+        caller_arn=assumed_arn,
+        custom_lab_role_arn=str(lab_role_arn or "").strip(),
+    )
+
+
+def check_pack_environment_compatibility(
+    creds: StudentAwsCredentials,
+    target_environment: str,
+) -> None:
+    """Enforce pack targetEnvironment compatibility without breaking legacy AWS Academy packs."""
+    env = str(target_environment or "aws_academy").strip().lower()
+    if env == "aws_free_plan" and is_aws_academy_caller_arn(creds.caller_arn):
+        raise IncompatibleAwsEnvironmentError(
+            "This lab pack targets an AWS Free Plan / full AWS account (aws_free_plan) and requires IAM/services "
+            "that are restricted in AWS Academy Learner Lab. Connect an AWS Free Plan account via Cross-Account Role "
+            "or IAM Key in Account Settings, or select an AWS Academy lab pack."
+        )
 
 
 def verify_student_aws_credentials(
@@ -61,11 +197,12 @@ def verify_student_aws_credentials(
         msg = str(exc)
         if code in _EXPIRED_TOKENS or any(tok in msg for tok in _EXPIRED_TOKENS):
             raise ExpiredAwsSessionError(
-                "Your AWS Academy session credentials are expired or invalid. "
-                "Please update your credentials on the Home page and retry."
+                "Your AWS session credentials are expired or invalid. "
+                "Please update your credentials in Account Settings and retry."
             ) from exc
         raise
     resolved_account = str(identity.get("Account") or creds.account_id)
+    resolved_arn = str(identity.get("Arn") or creds.caller_arn or "")
     return StudentAwsCredentials(
         email=creds.email,
         account_id=resolved_account,
@@ -73,6 +210,9 @@ def verify_student_aws_credentials(
         secret_access_key=creds.secret_access_key,
         session_token=creds.session_token,
         region=creds.region,
+        auth_mode=creds.auth_mode,
+        caller_arn=resolved_arn,
+        custom_lab_role_arn=creds.custom_lab_role_arn,
     )
 
 

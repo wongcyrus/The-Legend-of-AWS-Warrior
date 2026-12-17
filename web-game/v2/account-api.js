@@ -14,16 +14,65 @@ function stripOptionalQuotes(rawVal) {
   return trimmed;
 }
 
+const CROSS_ACCOUNT_ROLE_ARN_RE = /^arn:aws:iam::\d{12}:role\/AwsWarriorGraderRole[A-Za-z0-9_+=,.@-]*$/;
+const AWS_ACCOUNT_ID_RE = /^\d{4}[-\s]?\d{4}[-\s]?\d{4}$/;
+
 /**
- * Parse AWS Academy Learner Lab INI or exported credentials pasted by the student.
+ * Resolve either a 12-digit AWS Account ID (e.g. "1234-5678-9012" or "123456789012")
+ * or a full Cross-Account Role ARN ("arn:aws:iam::<account>:role/AwsWarriorGraderRole...")
+ * into a canonical Role ARN. Returns "" if input is not a valid Account ID or Role ARN.
+ */
+export function resolveRoleArnInput(raw) {
+  const cleaned = stripOptionalQuotes(String(raw ?? "").trim());
+  if (!cleaned) return "";
+  if (CROSS_ACCOUNT_ROLE_ARN_RE.test(cleaned)) {
+    return cleaned;
+  }
+  if (AWS_ACCOUNT_ID_RE.test(cleaned)) {
+    const digits = cleaned.replace(/[-\s]/g, "");
+    return `arn:aws:iam::${digits}:role/AwsWarriorGraderRole`;
+  }
+  return "";
+}
+
+export function formatTargetEnvironmentLabel(env) {
+  const clean = String(env || "aws_academy").trim().toLowerCase();
+  if (clean === "aws_free_plan") return "AWS Free Plan";
+  if (clean === "any") return "Any AWS";
+  return "AWS Academy";
+}
+
+/**
+ * Parse AWS credentials pasted by the student:
+ * 1) Cross-Account IAM Role ARN (`arn:aws:iam::<account>:role/AwsWarriorGraderRole...`) or 12-digit AWS Account ID,
+ * 2) Permanent IAM User access keys (`AKIA...` — `aws_session_token` optional), or
+ * 3) Temporary 4-hour AWS Academy Learner Lab credentials (`ASIA...` — `aws_session_token` required).
  * Handles Windows CRLF, optional `export ` prefixes, surrounding quotes, case-insensitive keys,
  * and line-wrapped `aws_session_token` continuations.
  */
 export function extractAWSCredentials(rawKey) {
   const normalized = String(rawKey ?? "").replace(/\r\n?/g, "\n");
+  const trimmedWhole = stripOptionalQuotes(normalized.trim());
+
+  // 1. Direct Cross-Account Role ARN or 12-digit AWS Account ID paste
+  const resolvedWholeRole = resolveRoleArnInput(trimmedWhole);
+  if (resolvedWholeRole) {
+    return {
+      role_arn: resolvedWholeRole,
+    };
+  }
+
   const lines = normalized.split("\n");
   const credentials = {};
-  const targetKeys = new Set(["aws_access_key_id", "aws_secret_access_key", "aws_session_token"]);
+  const targetKeys = new Set([
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "role_arn",
+    "graderrolearn",
+    "lab_role_arn",
+    "labrolearn",
+  ]);
   let activeKey = "";
 
   for (const rawLine of lines) {
@@ -35,6 +84,12 @@ export function extractAWSCredentials(rawKey) {
     if (trimmed.startsWith("[")) {
       activeKey = "";
       continue;
+    }
+    const strippedLine = stripOptionalQuotes(trimmed);
+    if (CROSS_ACCOUNT_ROLE_ARN_RE.test(strippedLine)) {
+      return {
+        role_arn: strippedLine,
+      };
     }
     const kvMatch = trimmed.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
     if (kvMatch) {
@@ -53,13 +108,32 @@ export function extractAWSCredentials(rawKey) {
     }
   }
 
-  for (const key of targetKeys) {
-    credentials[key] = stripOptionalQuotes(credentials[key]);
-    if (!credentials[key]) {
-      throw new Error("Please paste complete AWS Academy Learner Lab credentials.");
+  const roleArn = stripOptionalQuotes(credentials.role_arn || credentials.graderrolearn || "");
+  if (roleArn) {
+    if (!CROSS_ACCOUNT_ROLE_ARN_RE.test(roleArn)) {
+      throw new Error("Role ARN must match arn:aws:iam::<12-digit-account-id>:role/AwsWarriorGraderRole...");
     }
+    const labRoleArn = stripOptionalQuotes(credentials.lab_role_arn || credentials.labrolearn || "");
+    return {
+      role_arn: roleArn,
+      ...(labRoleArn ? { lab_role_arn: labRoleArn } : {}),
+    };
   }
-  return credentials;
+
+  const accessKeyId = stripOptionalQuotes(credentials.aws_access_key_id || "");
+  const secretAccessKey = stripOptionalQuotes(credentials.aws_secret_access_key || "");
+  const sessionToken = stripOptionalQuotes(credentials.aws_session_token || "");
+  const requiresSessionToken = !accessKeyId.startsWith("AKIA");
+
+  if (!accessKeyId || !secretAccessKey || (requiresSessionToken && !sessionToken)) {
+    throw new Error("Please paste complete AWS Academy Learner Lab credentials.");
+  }
+
+  return {
+    aws_access_key_id: accessKeyId,
+    aws_secret_access_key: secretAccessKey,
+    aws_session_token: sessionToken,
+  };
 }
 
 export function safeHttpUrl(raw) {
@@ -143,7 +217,7 @@ export function clearAllQuestStorage(session = globalThis.sessionStorage) {
   }
 }
 
-const AWS_ACCOUNT_REJECTION_RE = /\b(credentials are (?:expired|invalid)|not allowed\b|not registered|invalid user email)\b/i;
+const AWS_ACCOUNT_REJECTION_RE = /\b(credentials are (?:expired|invalid)|unable to assume cross-account|role arn must match|invalid lab_role_arn|not allowed\b|not registered|invalid user email)\b/i;
 
 export function isAwsAccountRejectionMessage(message) {
   return AWS_ACCOUNT_REJECTION_RE.test(String(message || ""));
@@ -173,14 +247,21 @@ export async function saveAwsCredentials({
   const extracted = extractAWSCredentials(rawCredentials);
   const url = new URL("awsaccount", baseUrl);
 
+  const payload = extracted.role_arn
+    ? {
+        role_arn: extracted.role_arn,
+        ...(extracted.lab_role_arn ? { lab_role_arn: extracted.lab_role_arn } : {}),
+      }
+    : {
+        aws_access_key: extracted.aws_access_key_id,
+        aws_secret_access_key: extracted.aws_secret_access_key,
+        aws_session_token: extracted.aws_session_token || "",
+      };
+
   const response = await fetcher(url, {
     method: "POST",
     headers: authHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      aws_access_key: extracted.aws_access_key_id,
-      aws_secret_access_key: extracted.aws_secret_access_key,
-      aws_session_token: extracted.aws_session_token,
-    }),
+    body: JSON.stringify(payload),
     cache: "no-store",
   });
   const data = await readAwsAccountResponsePayload(response);

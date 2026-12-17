@@ -642,6 +642,17 @@ export class WarriorStack extends Stack {
     logicalId(distribution, 'CloudFrontDistribution');
 
     const cloudFrontOrigin = `https://${distribution.distributionDomainName}`;
+    if (functions.AwsAccountFunction) {
+      functions.AwsAccountFunction.addEnvironment('GRADER_ACCOUNT_ID', this.account);
+      functions.AwsAccountFunction.addEnvironment(
+        'ACCOUNT_B_TEMPLATE_URL',
+        `${cloudFrontOrigin}/resources/templates/account-b-role.cfn.yaml`,
+      );
+      functions.AwsAccountFunction.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['sts:AssumeRole'],
+        resources: [`arn:${this.partition}:iam::*:role/AwsWarriorGraderRole*`],
+      }));
+    }
     const userPoolClient = userPool.addClient('WarriorWebClient', {
       userPoolClientName: `${this.stackName}-web-spa`,
       generateSecret: false,
@@ -1137,6 +1148,11 @@ export class WarriorStack extends Stack {
     wsApi.grantManageConnections(wsFn);
 
     tables.AwsAccountTable.grantReadData(commandFn);
+    commandFn.addEnvironment('GRADER_ACCOUNT_ID', this.account);
+    commandFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['sts:AssumeRole'],
+      resources: [`arn:${this.partition}:iam::*:role/AwsWarriorGraderRole*`],
+    }));
     gameSourceTable.grantReadData(commandFn);
     graderConfigTable.grantReadData(commandFn);
     gameSourceBucket.grantRead(commandFn);

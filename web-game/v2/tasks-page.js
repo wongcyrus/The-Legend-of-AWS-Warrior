@@ -1,13 +1,16 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-18";
-import { GameApi } from "./api.js?v=20261217-cognito-18";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-24";
+import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-22";
+import { GameApi } from "./api.js?v=20261217-cognito-22";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-29";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
+  fetchAwsAccountStatus,
+  formatTargetEnvironmentLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-18";
-import { initI18n } from "./i18n.js?v=20261217-i18n-5";
+} from "./account-api.js?v=20261217-cognito-22";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-22";
+import { initI18n, t } from "./i18n.js?v=20261217-i18n-9";
 
 export function initTasksPage() {
   const playLink = document.getElementById("tasks-play-link");
@@ -92,9 +95,40 @@ export function initTasksPage() {
   });
 
   let tasks = [];
+  let sourcesById = new Map();
   let selectedTaskName = "";
   let selectedGuideTab = "challenge";
   let busy = false;
+
+  const awsConnectUi = bindAwsConnectPanel({
+    tabAcademy: document.getElementById("tasks-tab-academy"),
+    tabRole: document.getElementById("tasks-tab-role"),
+    panelAcademy: document.getElementById("tasks-panel-academy"),
+    panelRole: document.getElementById("tasks-panel-role"),
+    academyInput: credsInput,
+    roleInput: document.getElementById("tasks-role-input"),
+    rolePreview: document.getElementById("tasks-role-preview"),
+    iamKeyInput: document.getElementById("tasks-iam-key-input"),
+    connectedCard: document.getElementById("tasks-connected-card"),
+    connectedTitle: document.getElementById("tasks-connected-title"),
+    connectedSubtitle: document.getElementById("tasks-connected-subtitle"),
+    changeConnBtn: document.getElementById("tasks-change-conn-btn"),
+    editorWrap: document.getElementById("tasks-connect-editor"),
+    quickCreateLink: document.getElementById("tasks-quick-create-link"),
+    graderAccountEl: document.getElementById("tasks-grader-account-id"),
+    externalIdEl: document.getElementById("tasks-external-id"),
+    copyGraderBtn: document.getElementById("tasks-copy-grader-btn"),
+    copyExternalBtn: document.getElementById("tasks-copy-external-btn"),
+    copyStatusEl: document.getElementById("tasks-copy-status"),
+    mismatchHintEl: document.getElementById("tasks-env-mismatch-hint"),
+    tr: (key, params, fallback) => t(key, params) || fallback || "",
+  });
+
+  const refreshAwsAccountUi = async idToken => {
+    if (!idToken) return;
+    const info = await fetchAwsAccountStatus({ baseUrl, idToken });
+    awsConnectUi.renderConnectionState(info, { signedIn: true });
+  };
 
   const setBusy = nextBusy => {
     busy = nextBusy;
@@ -274,19 +308,28 @@ export function initTasksPage() {
     setBusy(true);
     setStatus(keepStatus || `Loading stateful tasks (${api.game})...`);
     try {
-      const opts = await api.fetchGraderOptions(idToken);
+      const [opts] = await Promise.all([
+        api.fetchGraderOptions(idToken),
+        refreshAwsAccountUi(idToken),
+      ]);
       const py = opts?.backends?.find(b => b.id === "python");
       const sources = Array.isArray(py?.sources) ? py.sources : [];
+      sourcesById = new Map(sources.map(s => [s.id, s]));
       if (sourceSelect && sourceWrap) {
         sourceSelect.replaceChildren();
         for (const s of sources) {
           const opt = document.createElement("option");
           opt.value = s.id;
-          opt.textContent = s.label || s.id;
+          const envTag = s.targetEnvironment ? ` [${formatTargetEnvironmentLabel(s.targetEnvironment)}]` : "";
+          opt.textContent = `${s.label || s.id}${envTag}`;
           sourceSelect.appendChild(opt);
         }
         sourceSelect.value = sources.some(s => s.id === api.game) ? api.game : (sources[0]?.id || api.game);
         sourceWrap.hidden = sources.length <= 1;
+      }
+      const activeSrc = sourcesById.get(sourceSelect?.value || api.game);
+      if (activeSrc) {
+        awsConnectUi.setPackEnvironment(activeSrc.targetEnvironment || "aws_academy");
       }
       const data = await api.sendWsCommand({ action: "accessible-list", game: api.game }, { timeoutMs: 30000 });
       tasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -308,21 +351,33 @@ export function initTasksPage() {
   saveCredsBtn?.addEventListener("click", async () => {
     const idToken = await getValidIdToken();
     if (!idToken) {
-      if (credStatus) credStatus.textContent = "Sign in first before saving AWS credentials.";
+      if (credStatus) credStatus.textContent = "Sign in first before connecting an AWS account.";
+      return;
+    }
+    let rawCredentials = "";
+    try {
+      rawCredentials = awsConnectUi.getRawCredentialsToSubmit().raw;
+    } catch (validationErr) {
+      if (credStatus) credStatus.textContent = validationErr?.message || "Invalid AWS connection input.";
+      return;
+    }
+    if (!rawCredentials) {
+      if (credStatus) credStatus.textContent = "Enter your AWS Academy credentials or 12-digit AWS Account ID / Role ARN first.";
       return;
     }
     saveCredsBtn.disabled = true;
-    if (credStatus) credStatus.textContent = "Saving AWS credentials...";
+    if (credStatus) credStatus.textContent = "Verifying AWS connection...";
     try {
       const res = await saveAwsCredentials({
         baseUrl,
         idToken,
-        rawCredentials: credsInput?.value || "",
+        rawCredentials,
       });
-      if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS credentials saved.");
-      if (credsInput) credsInput.value = "";
+      if (credStatus) credStatus.textContent = typeof res === "string" ? res : (res?.message || "AWS account connected.");
+      awsConnectUi.clearInputs();
+      await refreshAwsAccountUi(idToken);
     } catch (error) {
-      if (credStatus) credStatus.textContent = error?.message || "Unable to save AWS credentials.";
+      if (credStatus) credStatus.textContent = error?.message || "Unable to connect AWS account.";
     } finally {
       saveCredsBtn.disabled = false;
     }

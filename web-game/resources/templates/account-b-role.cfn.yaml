@@ -1,0 +1,153 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  WARNING: Deploy ONLY in an AWS Free Plan or dedicated sandbox account WITHOUT a credit card —
+  do NOT deploy in a production or personal billed AWS account.
+  Creates AwsWarriorGraderRole (least-privilege trust with per-student ExternalId, zero static keys)
+  and an optional LabRole for backward compatibility with AWS Academy lab packs.
+  Delete this stack at any time to immediately revoke grader access.
+
+Parameters:
+  GraderAccountId:
+    Type: String
+    AllowedPattern: '^[0-9]{12}$'
+    ConstraintDescription: Must be a 12-digit AWS Account ID.
+    Description: AWS Account ID hosting the AWS Warrior grader platform (pre-filled automatically).
+  ExternalId:
+    Type: String
+    MinLength: 12
+    MaxLength: 128
+    AllowedPattern: '^[A-Za-z0-9_+=,.@:/-]+$'
+    Description: Your personal ExternalId from AWS Warrior Account Settings (confused-deputy protection).
+  CreateLabRole:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Create LabRole for compatibility with AWS Academy lab packs (set false if LabRole already exists).
+
+Conditions:
+  ShouldCreateLabRole: !Equals [!Ref CreateLabRole, 'true']
+
+Resources:
+  AwsWarriorGraderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AwsWarriorGraderRole
+      Description: Cross-account grading role for The Legend of AWS Warrior (PowerUser + IAM read/simulate + scoped PassRole; explicit IAM mutation & Org/Account deny).
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAwsWarriorGraderWithExternalId
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${GraderAccountId}:root'
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/PowerUserAccess'
+      Policies:
+        - PolicyName: GraderIamInspectAndGuardrails
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AllowIamReadAndPolicySimulationForGrading
+                Effect: Allow
+                Action:
+                  - iam:Get*
+                  - iam:List*
+                  - iam:SimulatePrincipalPolicy
+                  - iam:SimulateCustomPolicy
+                Resource: '*'
+              - Sid: AllowScopedPassRoleForLabWorkloadsOnly
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AwsWarriorLab*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService:
+                      - lambda.amazonaws.com
+                      - ec2.amazonaws.com
+                      - ecs-tasks.amazonaws.com
+                      - states.amazonaws.com
+                      - apigateway.amazonaws.com
+                      - events.amazonaws.com
+                      - glue.amazonaws.com
+                      - codebuild.amazonaws.com
+                      - bedrock.amazonaws.com
+                      - scheduler.amazonaws.com
+              - Sid: DenyIamPrivilegeEscalationAndOrgAccountChanges
+                Effect: Deny
+                Action:
+                  - iam:AttachGroupPolicy
+                  - iam:AttachRolePolicy
+                  - iam:AttachUserPolicy
+                  - iam:CreateAccessKey
+                  - iam:CreateLoginProfile
+                  - iam:CreatePolicy
+                  - iam:CreatePolicyVersion
+                  - iam:CreateRole
+                  - iam:CreateUser
+                  - iam:DeletePolicy
+                  - iam:DeleteRole
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PutGroupPolicy
+                  - iam:PutRolePolicy
+                  - iam:PutUserPolicy
+                  - iam:UpdateAssumeRolePolicy
+                  - organizations:*
+                  - account:*
+                Resource: '*'
+
+  LabRole:
+    Type: AWS::IAM::Role
+    Condition: ShouldCreateLabRole
+    Properties:
+      RoleName: LabRole
+      Description: Execution role for AWS Warrior lab workloads (compatible with AWS Academy Learner Lab packs).
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+                - ec2.amazonaws.com
+                - ecs-tasks.amazonaws.com
+                - states.amazonaws.com
+                - apigateway.amazonaws.com
+                - events.amazonaws.com
+                - glue.amazonaws.com
+                - codebuild.amazonaws.com
+                - bedrock.amazonaws.com
+                - scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/PowerUserAccess'
+      Policies:
+        - PolicyName: LabRoleScopedPassRole
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AwsWarriorLab*'
+
+Outputs:
+  GraderRoleArn:
+    Description: Copy and paste this Role ARN into AWS Warrior -> Account Settings.
+    Value: !GetAtt AwsWarriorGraderRole.Arn
+  LabRoleArn:
+    Description: Workload execution role ARN for lab packs.
+    Value: !If
+      - ShouldCreateLabRole
+      - !GetAtt LabRole.Arn
+      - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole'

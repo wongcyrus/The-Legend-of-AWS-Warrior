@@ -471,7 +471,8 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .key-dialog { width: min(540px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); overflow-y: auto; }
 .key-cred-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(116, 147, 139, 0.35); }
 .key-cred-section label { margin-top: 4px; }
-#aws-credentials, .aws-credentials-input { width: 100%; box-sizing: border-box; padding: 10px; background: #0f272c; color: #e2f5ec; border: 1px solid #74938b; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; resize: vertical; }
+#aws-credentials, #aws-iam-key-input, .aws-credentials-input, .aws-advanced-key-body textarea { display: block; width: 100%; min-height: 76px; box-sizing: border-box; padding: 10px; background: #0f272c; color: #e2f5ec; border: 1px solid #74938b; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; resize: vertical; }
+#aws-credentials:focus-visible, #aws-iam-key-input:focus-visible, .aws-credentials-input:focus-visible { outline: 2px solid #ffd381; border-color: #ffd381; }
 .key-cred-status, #aws-credentials-status { margin: 6px 0 0; font-size: 12px; color: #9be8d8; }
 .key-cred-status.is-error, #aws-credentials-status.is-error { color: #ffab96; }
 .marks-dialog[open] { gap: 12px; }
@@ -562,15 +563,14 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .portal-badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #173a42; border: 1px solid #6b9188; color: #e4f7f2; }
 .portal-badge.is-gold { background: rgba(255, 211, 129, 0.16); border-color: #ffd381; color: #ffd381; }
 .portal-task-box { margin-top: 12px; padding: 16px; border-radius: 8px; border: 1px solid #517970; background: #0e2226; }
+.account-nav-btn { display: inline-flex; align-items: center; gap: 7px; }
 #key-button.needs-key { border-color: #ffd381; background: rgba(145, 92, 18, 0.72); color: #fff6de; box-shadow: 0 0 12px rgba(255, 211, 129, 0.4); }
 #key-button.needs-key:hover { background: rgba(180, 114, 22, 0.88); }
-.aws-session-pill { border-radius: 999px; font-size: 11px; font-weight: 700; padding: 6px 11px; white-space: nowrap; }
+.aws-session-pill { display: inline-flex; align-items: center; border-radius: 999px; font-size: 10.5px; font-weight: 700; padding: 2px 8px; line-height: 1.3; border: 1px solid transparent; white-space: nowrap; }
+.aws-session-pill[hidden] { display: none; }
 .aws-session-pill.is-valid { color: #b7f7cf; border-color: rgba(108, 227, 154, 0.55); background: rgba(16, 56, 38, 0.85); }
-.aws-session-pill.is-valid:hover { background: rgba(24, 78, 52, 0.92); }
 .aws-session-pill.is-expiring { color: #ffe2a3; border-color: #ffb454; background: rgba(120, 68, 12, 0.88); }
-.aws-session-pill.is-expiring:hover { background: rgba(145, 84, 18, 0.94); }
-.aws-session-pill.is-expired, .aws-session-pill.is-missing { color: #ffe7e1; border-color: #ff8e72; background: rgba(145, 34, 24, 0.92); box-shadow: 0 0 12px rgba(255, 110, 88, 0.45); }
-.aws-session-pill.is-expired:hover, .aws-session-pill.is-missing:hover { background: rgba(176, 44, 32, 0.96); }
+.aws-session-pill.is-expired, .aws-session-pill.is-missing { color: #ffe7e1; border-color: #ff8e72; background: rgba(145, 34, 24, 0.92); box-shadow: 0 0 8px rgba(255, 110, 88, 0.45); }
 #npc-bubbles { position: fixed; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
 .npc-bubble { position: absolute; top: 0; left: 0; max-width: 240px; padding: 6px 11px; border-radius: 10px; background: rgba(15, 36, 41, 0.94); color: #fff4d2; border: 1.5px solid #ffd381; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); font-size: 12px; font-weight: 600; line-height: 1.35; text-align: center; text-wrap: balance; transition: opacity 0.16s ease; }
 .npc-bubble::after { content: ""; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); border-width: 7px 6px 0; border-style: solid; border-color: #ffd381 transparent transparent; }
@@ -645,4 +645,47 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .nav-lang-select { padding: 5px 8px; border-radius: 6px; border: 1px solid #74938b; background: #12262bed; color: #f6efe0; font-size: 11px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
 .nav-lang-select:hover, .nav-lang-select:focus-visible { border-color: #ffd381; color: #fff8e7; }
 .portal-header-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.aws-account-warning { margin: 0 0 10px; padding: 9px 12px; border-radius: 6px; border: 1px solid rgba(255, 138, 101, 0.72); border-left: 4px solid #ff7043; background: rgba(92, 26, 18, 0.72); color: #ffe0c8; font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+.aws-connected-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 11px 13px; border-radius: 8px; border: 1px solid rgba(110, 231, 183, 0.48); background: rgba(15, 58, 47, 0.72); }
+.aws-connected-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.aws-connected-dot { width: 10px; height: 10px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 8px rgba(74, 222, 128, 0.7); flex: none; }
+.aws-connected-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aws-connected-copy strong { color: #ecfdf5; font-size: 13.5px; }
+.aws-connected-copy small { color: #a7f3d0; font-size: 12px; line-height: 1.35; }
+.aws-change-conn-btn { padding: 6px 11px; border-radius: 6px; border: 1px solid rgba(167, 243, 208, 0.45); background: rgba(10, 32, 28, 0.72); color: #d1fae5; font-size: 12px; font-weight: 700; cursor: pointer; flex: none; }
+.aws-change-conn-btn:hover, .aws-change-conn-btn:focus-visible { border-color: #ffd381; color: #fff8e7; }
+.aws-connect-tablist { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border-bottom: 1px solid rgba(155, 232, 216, 0.28); margin-bottom: 10px; }
+.aws-connect-tablist [role="tab"] { position: relative; min-width: 0; padding: 9px 10px; border: 0; border-radius: 6px 6px 0 0; background: rgba(12, 31, 36, 0.55); color: #b9d2c4; font-size: 12.5px; font-weight: 700; line-height: 1.3; text-align: center; cursor: pointer; white-space: normal; }
+.aws-connect-tablist [role="tab"]:hover { color: #fff8e7; background: rgba(20, 48, 54, 0.85); }
+.aws-connect-tablist [role="tab"][aria-selected="true"] { color: #ffd381; background: rgba(24, 58, 62, 0.92); }
+.aws-connect-tablist [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 3px solid #ffd381; }
+.aws-connect-panel-inner { padding: 4px 0 2px; }
+.aws-env-mismatch-hint { margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255, 211, 129, 0.52); background: rgba(74, 52, 16, 0.55); color: #ffe7b3; font-size: 12px; line-height: 1.4; }
+.aws-step-hint { margin: 0 0 8px; color: #d7e7e0; font-size: 12.5px; line-height: 1.45; }
+.aws-role-step { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 10px; border-radius: 7px; border: 1px solid rgba(155, 232, 216, 0.24); background: rgba(12, 31, 36, 0.68); }
+.aws-step-badge { flex: none; padding: 3px 8px; border-radius: 999px; background: rgba(255, 211, 129, 0.16); border: 1px solid rgba(255, 211, 129, 0.45); color: #ffd381; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; margin-top: 1px; }
+.aws-step-body { flex: 1 1 auto; min-width: 0; }
+.aws-role-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; }
+.aws-cfn-launch-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 6px; text-decoration: none; font-weight: 700; font-size: 13px; background: linear-gradient(180deg, #f3c165, #d5952a); color: #162324; border: 1px solid #ffe0a3; }
+.aws-cfn-launch-btn:hover, .aws-cfn-launch-btn:focus-visible { filter: brightness(1.07); color: #101b1c; }
+.aws-cfn-launch-btn.is-disabled { opacity: 0.55; pointer-events: none; }
+.aws-manual-details { margin-top: 6px; font-size: 12px; color: #c4ddd3; }
+.aws-manual-details summary { cursor: pointer; font-weight: 600; color: #9be8d8; }
+.aws-role-meta-grid { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.aws-copy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 5px 8px; border-radius: 5px; background: rgba(0, 0, 0, 0.28); word-break: break-all; }
+.aws-copy-row code { color: #ffd381; font-size: 12px; }
+.aws-copy-btn { padding: 3px 9px; border-radius: 4px; border: 1px solid rgba(155, 232, 216, 0.45); background: rgba(16, 44, 48, 0.85); color: #e2f5ee; font-size: 11.5px; font-weight: 700; cursor: pointer; min-width: 52px; }
+.aws-copy-btn[data-copied] { border-color: #4ade80; color: #bbf7d0; }
+.aws-copy-btn[data-failed] { border-color: #ff8a65; color: #ffd5c8; }
+.aws-copy-status { margin: 0; min-height: 16px; font-size: 11.5px; color: #9be8d8; }
+.aws-role-revoke-note { margin: 2px 0 0; font-size: 11.5px; color: #a7c5ba; }
+.aws-role-input { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 9px 10px; border-radius: 6px; border: 1px solid rgba(155, 232, 216, 0.4); background: rgba(6, 18, 22, 0.85); color: #f6efe0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.aws-role-input:focus-visible { outline: 2px solid #ffd381; border-color: #ffd381; }
+.aws-role-preview { margin: 6px 0 0; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #86efac; word-break: break-all; }
+.aws-role-preview.is-error { color: #ffb4a2; font-family: inherit; }
+.aws-step-body label, .aws-connect-panel-inner label, .aws-advanced-key-body label { display: block; margin: 0 0 6px; font-size: 12.5px; color: #e8dec8; }
+.aws-advanced-key-details { margin-top: 4px; padding: 7px 10px; border-radius: 6px; border: 1px dashed rgba(155, 232, 216, 0.25); font-size: 12px; color: #b9d2c4; }
+.aws-advanced-key-details summary { cursor: pointer; color: #b9d2c4; font-weight: 600; }
+.aws-advanced-key-body { margin-top: 8px; }
+
 

@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-29">
   <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
@@ -40,14 +40,13 @@
         </svg>
         <span data-i18n="nav.manual">Combat Guide</span>
       </button>
-      <button id="key-button" type="button" data-i18n="common.signIn" data-i18n-title="nav.accountTitle" title="Sign in, select Lab Pack, and manage AWS Academy credentials">Sign In</button>
+      <button id="key-button" type="button" class="account-nav-btn" data-i18n-title="nav.accountTitle" title="Sign in, select Lab Pack, and manage AWS connection"><span id="key-button-label" data-i18n="common.signIn">Sign In</span><span id="aws-session-pill" class="aws-session-pill" hidden></span></button>
       <button id="mp-button" type="button" class="mp-nav-pill" aria-haspopup="dialog" hidden data-i18n="nav.soloMode" data-i18n-title="nav.mpTitle" title="Switch between Co-op Multiplayer and Single-Player (Solo) mode">Solo Mode</button>
-      <button id="aws-session-pill" type="button" class="aws-session-pill" hidden title="AWS Academy Learner Lab credential status"></button>
       <button id="sound-button" type="button" aria-pressed="false" data-i18n="nav.soundOn" data-i18n-title="nav.soundTitle" title="Toggle game sound effects on or off">Sound: On</button>
       <select id="nav-lang-select" class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language" data-i18n-title="common.language" title="Language">
         <option value="en">EN</option>
       </select>
-      <button id="settings-button" type="button" aria-haspopup="dialog" data-i18n="nav.settings" data-i18n-title="nav.settingsTitle" title="Audio volume, voice, language, and graphics quality settings">Settings</button>
+      <button id="settings-button" type="button" aria-haspopup="dialog" data-i18n="nav.settings" data-i18n-title="nav.settingsTitle" title="Audio volume, voice, and graphics quality settings">Settings</button>
     </nav>
   </div>
   <section class="v2-ui location"><span id="cloud-region" class="eyebrow" data-i18n="location.hub">AWS Learning Hub</span><h2 id="region" data-i18n="location.village">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status" data-i18n="save.guest">Local play - sign in to save</p><button id="game-save-retry" type="button" hidden data-i18n="save.retry">Retry save</button></section>
@@ -103,7 +102,7 @@
     <p id="status" role="status" aria-live="polite" data-i18n="quest.defaultStatus">Sign in to connect chat and quest grading. You can explore without signing in.</p>
     <a id="result-link" hidden data-i18n="quest.viewTestLog">View test log</a>
   </aside>
-  <aside class="v2-ui minimap"><canvas id="map" width="200" height="200" aria-label="Map of the village, forest, lake and ruins"></canvas><span id="map-label">THE CLOUDLANDS &middot; N &uarr;</span></aside>
+  <aside class="v2-ui minimap"><canvas id="map" width="200" height="200" aria-label="Map of the village, forest, lake and ruins"></canvas><span id="map-label" data-i18n="hud.mapLabel">THE CLOUDLANDS &middot; N &uarr;</span></aside>
   <div class="v2-ui player-hud">
     <div class="health-heading"><strong data-i18n="hud.hp">HP</strong><span id="health-value">100 / 100</span></div>
     <div class="health-track"><div id="health-bar"></div></div>
@@ -136,7 +135,7 @@
     <p id="explore-hint" hidden></p>
   </div>
   <footer class="v2-ui controls"><span><kbd>W A S D</kbd> <span data-i18n="controls.move">Move &amp; turn</span></span><span><kbd>Shift</kbd> <span data-i18n="controls.run">Run</span></span><span data-control-action="attack" role="button" tabindex="0" title="Click or press Space to attack"><kbd>Space</kbd> <span data-i18n="controls.attack">Attack</span></span><span data-control-action="magic" role="button" tabindex="0" title="Click or press X to cast selected Cloud Arts"><kbd>X</kbd> <span data-i18n="controls.magic">Magic</span></span><span data-control-action="cycle-art" role="button" tabindex="0" title="Click or press Z / [ ] to cycle available Cloud Arts (3-7 manual toggle)"><kbd>Z</kbd> <span data-i18n="controls.cycleArt">Cycle arts</span></span><span><kbd>R</kbd> <span data-i18n="controls.block">Block</span></span><span data-control-action="dodge" role="button" tabindex="0" title="Click or press Q to dodge"><kbd>Q</kbd> <span data-i18n="controls.dodge">Dodge</span></span><button type="button" data-control-action="task" title="Click or press G near a guide to get a task"><kbd>G</kbd> <span data-i18n="controls.getTask">Get task</span></button><span data-control-action="weapon" role="button" tabindex="0" title="Click or press C / V to cycle weapons and shields"><kbd>C / V</kbd> <span data-i18n="controls.cycleGear">Cycle gear</span></span><span data-control-action="camera" role="button" tabindex="0" title="Click or press E (Shift+E reverse) to switch camera views or reset drag/zoom"><kbd>E</kbd> <span id="camera-view-label">View: Default</span></span><span><kbd>Scroll</kbd> <span data-i18n="controls.cameraHint">Zoom &middot; Drag Orbit &middot; Double-click Reset</span></span></footer>
-  <div class="v2-ui credits">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" data-in-game-doc="1" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json" data-in-game-doc="1">Sources</a></div>
+  <div class="v2-ui credits" data-i18n-html="credits.barHtml">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" data-in-game-doc="1" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json" data-in-game-doc="1">Sources</a></div>
   <section id="loading" class="loading" aria-label="Loading the enhanced world">
     <div class="brand-logos loading-logos">
       <img src="./resources/branding/hkiit-logo.png" alt="HKIIT" width="230" height="219" fetchpriority="high">
@@ -206,8 +205,82 @@
         </div>
       </div>
       <div id="key-cred-section" class="key-cred-section">
-        <label for="aws-credentials" data-i18n="key.awsCredsLabel">AWS Academy Learner Lab credentials (optional &mdash; paste when starting or refreshing a 4-hour lab)</label>
-        <textarea id="aws-credentials" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
+        <div id="aws-connected-card" class="aws-connected-card" hidden>
+          <div class="aws-connected-meta">
+            <span class="aws-connected-dot" aria-hidden="true"></span>
+            <div class="aws-connected-copy">
+              <strong id="aws-connected-title">Connected to AWS</strong>
+              <small id="aws-connected-subtitle"></small>
+            </div>
+          </div>
+          <button type="button" id="aws-change-conn-btn" class="aws-change-conn-btn" aria-expanded="false" data-i18n="key.changeConnection">Change Connection</button>
+        </div>
+
+        <div id="aws-connect-editor" class="aws-connect-editor">
+          <p class="aws-account-warning" role="note" data-i18n="key.noRealCardWarning">&#9888; Warning: Do NOT connect a production or personal AWS account linked to a credit card. Use only an AWS Academy Learner Lab or a credit-capped AWS Free Plan / sandbox account without a credit card.</p>
+
+          <div class="aws-connect-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="AWS connection method">
+            <button type="button" id="aws-tab-academy" role="tab" aria-selected="true" focusgroupstart data-i18n="key.tabAcademy">AWS Academy (4h)</button>
+            <button type="button" id="aws-tab-role" role="tab" aria-selected="false" tabindex="-1" data-i18n="key.tabRole">AWS Free Plan (Role)</button>
+          </div>
+
+          <p id="aws-env-mismatch-hint" class="aws-env-mismatch-hint" role="note" hidden></p>
+
+          <div id="aws-panel-academy" class="aws-connect-panel" role="tabpanel" aria-labelledby="aws-tab-academy">
+            <div class="aws-connect-panel-inner">
+              <p class="aws-step-hint" data-i18n="key.academyStepHint">In AWS Academy Learner Lab, click AWS Details &rarr; Show, copy the [default] block, and paste it below.</p>
+              <label for="aws-credentials" data-i18n="key.academyCredsLabel">AWS Academy Learner Lab credentials ([default] block)</label>
+              <textarea id="aws-credentials" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=ASIA...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
+            </div>
+          </div>
+
+          <div id="aws-panel-role" class="aws-connect-panel" role="tabpanel" aria-labelledby="aws-tab-role" hidden>
+            <div id="aws-role-onboarding" class="aws-connect-panel-inner">
+              <div class="aws-role-step">
+                <span class="aws-step-badge" data-i18n="key.step1">Step 1</span>
+                <div class="aws-step-body">
+                  <p class="aws-step-hint" data-i18n="key.roleStep1Desc">Create the grading role in your AWS Free Plan / sandbox account (1 click, zero access keys, never expires).</p>
+                  <div class="aws-role-actions">
+                    <a id="aws-quick-create-link" class="mission-banner-btn aws-cfn-launch-btn" target="_blank" rel="noopener noreferrer" data-i18n="key.launchCfnRole">Launch CloudFormation Stack &#8599;</a>
+                  </div>
+                  <details class="aws-manual-details">
+                    <summary data-i18n="key.manualDetailsSummary">Manual setup details (Grader Account ID &amp; ExternalId)</summary>
+                    <div class="aws-role-meta-grid">
+                      <div class="aws-copy-row">
+                        <span><strong data-i18n="key.graderAccountLabel">Grader Account ID:</strong> <code id="aws-grader-account-id">—</code></span>
+                        <button type="button" id="aws-copy-grader-btn" class="aws-copy-btn" data-i18n="common.copy">Copy</button>
+                      </div>
+                      <div class="aws-copy-row">
+                        <span><strong data-i18n="key.externalIdLabel">ExternalId:</strong> <code id="aws-external-id">—</code></span>
+                        <button type="button" id="aws-copy-external-btn" class="aws-copy-btn" data-i18n="common.copy">Copy</button>
+                      </div>
+                      <p id="aws-copy-status" class="aws-copy-status" role="status" aria-live="polite"></p>
+                      <p class="aws-role-revoke-note" data-i18n="key.roleRevokeNote">Delete the CloudFormation stack in your AWS account anytime to revoke access immediately.</p>
+                    </div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="aws-role-step">
+                <span class="aws-step-badge" data-i18n="key.step2">Step 2</span>
+                <div class="aws-step-body">
+                  <label for="aws-role-input" data-i18n="key.roleStep2Label">Your 12-digit AWS Account ID (or GraderRoleArn from Outputs)</label>
+                  <input id="aws-role-input" class="aws-role-input" type="text" autocomplete="off" spellcheck="false" placeholder="1234-5678-9012 or arn:aws:iam::123456789012:role/AwsWarriorGraderRole">
+                  <p id="aws-role-preview" class="aws-role-preview" hidden></p>
+                </div>
+              </div>
+
+              <details class="aws-advanced-key-details">
+                <summary data-i18n="key.advancedKeySummary">Advanced: Use static IAM Access Key (AKIA…) instead</summary>
+                <div class="aws-advanced-key-body">
+                  <label for="aws-iam-key-input" data-i18n="key.iamKeyLabel">IAM User Access Key (AKIA…, no session token required)</label>
+                  <textarea id="aws-iam-key-input" class="aws-credentials-input" rows="3" autocomplete="off" spellcheck="false" placeholder="aws_access_key_id=AKIA...&#10;aws_secret_access_key=..."></textarea>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+
         <p id="aws-credentials-status" class="key-cred-status" role="status" aria-live="polite" hidden></p>
       </div>
       <div class="dialog-actions"><button type="button" id="cancel-key" data-i18n="key.exploreGuest">Explore without signing in</button><button type="submit" id="save-key-submit" data-i18n="common.save">Save</button></div>
@@ -222,7 +295,7 @@
         </div>
         <button id="mp-close-x" type="button" class="dialog-close-x" aria-label="Close Play Mode settings">&times;</button>
       </div>
-      <p id="mp-dialog-status" class="key-cred-status" role="status" aria-live="polite">Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.</p>
+      <p id="mp-dialog-status" class="key-cred-status" role="status" aria-live="polite" data-i18n="mp.statusDefault">Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.</p>
       <fieldset class="mp-mode-fieldset">
         <legend data-i18n="mp.chooseLegend">Choose how you want to play</legend>
         <label class="mp-mode-option is-selected" for="mp-mode-coop">
@@ -243,11 +316,11 @@
       <div id="mp-coop-options" class="mp-coop-options">
         <label for="mp-display-name" data-i18n="mp.displayName">Display name (optional)</label>
         <input id="mp-display-name" name="mp-display-name" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="Warrior" aria-describedby="mp-display-name-hint">
-        <p id="mp-display-name-hint" class="mp-field-hint">2-20 characters: letters, numbers, CJK, spaces, <code>-</code>, or <code>_</code>.</p>
+        <p id="mp-display-name-hint" class="mp-field-hint" data-i18n-html="mp.displayNameHintHtml">2-20 characters: letters, numbers, CJK, spaces, <code>-</code>, or <code>_</code>.</p>
         <div id="mp-room-field" class="mp-room-field">
           <label id="mp-room-label" for="mp-room-input" data-i18n="mp.roomLabel">Co-op room</label>
           <div id="mp-room-locked" class="mp-room-locked" hidden>
-            Shared class room: <strong id="mp-room-locked-name">cloudlands</strong> (all classmates join together)
+            <span data-i18n="mp.roomLockedPrefix">Shared class room:</span> <strong id="mp-room-locked-name">cloudlands</strong> <span data-i18n="mp.roomLockedSuffix">(all classmates join together)</span>
           </div>
           <select id="mp-room-select" class="mp-room-select" hidden aria-labelledby="mp-room-label"></select>
           <input id="mp-room-input" type="text" maxlength="24" autocomplete="off" placeholder="cloudlands">
@@ -257,7 +330,7 @@
           <ul id="mp-roster" class="mp-roster-list"></ul>
         </div>
       </div>
-      <p class="mp-standalone-note">Need a quick solo URL or non-3D view? Open with <code>?solo=1</code> or switch to the lightweight <a href="./tasks.html">Standalone Tasks Portal</a> anytime.</p>
+      <p class="mp-standalone-note" data-i18n-html="mp.standaloneNoteHtml">Need a quick solo URL or non-3D view? Open with <code>?solo=1</code> or switch to the lightweight <a href="./tasks.html">Standalone Tasks Portal</a> anytime.</p>
       <div class="dialog-actions">
         <button type="button" id="mp-close" data-i18n="common.close">Close</button>
         <button type="submit" id="mp-save" data-i18n="mp.saveConnect">Save &amp; Connect</button>
@@ -269,7 +342,7 @@
       <span class="eyebrow" data-i18n="lock.eyebrow">SINGLE ACTIVE SESSION</span>
       <h2 id="session-lock-title" data-i18n="lock.heading">Session Active Elsewhere</h2>
       <p id="session-lock-message" data-i18n="lock.message">Your account is now active in another browser tab or device. Only one active game session is allowed per account.</p>
-      <p class="mp-standalone-note">Want to check results or manage tasks without interrupting your active run? Open <a href="./marks.html">Marks</a> or the <a href="./tasks.html">Standalone Tasks Portal</a>.</p>
+      <p class="mp-standalone-note" data-i18n-html="lock.standaloneNoteHtml">Want to check results or manage tasks without interrupting your active run? Open <a href="./marks.html">Marks</a> or the <a href="./tasks.html">Standalone Tasks Portal</a>.</p>
       <div class="dialog-actions">
         <button type="button" id="session-switch-key-btn" data-i18n="common.signOut">Sign Out</button>
         <button type="button" id="session-takeover-btn" class="primary-close-btn" data-i18n="lock.takeOver">Take Over Here</button>
@@ -358,7 +431,7 @@
     <h2 id="confirm-dialog-title" data-i18n="common.confirm">Confirm</h2>
     <p id="confirm-dialog-message" class="confirm-dialog-message"></p>
     <div id="confirm-dialog-guard" class="confirm-dialog-guard" hidden>
-      <label id="confirm-dialog-input-label" for="confirm-dialog-input">Type <strong>RESET</strong> to confirm</label>
+      <label id="confirm-dialog-input-label" for="confirm-dialog-input" data-i18n-html="confirm.typeResetHtml">Type <strong>RESET</strong> to confirm</label>
       <input id="confirm-dialog-input" type="text" autocomplete="off" spellcheck="false" placeholder="Type RESET">
     </div>
     <div class="dialog-actions confirm-dialog-actions">
@@ -514,15 +587,6 @@
       <button id="settings-close-x" type="button" class="dialog-close-x" aria-label="Close settings">&times;</button>
     </div>
     <div class="settings-groups">
-      <section class="settings-group" aria-labelledby="settings-lang-heading">
-        <h3 id="settings-lang-heading" data-i18n="settings.languageGroup">Interface Language</h3>
-        <div class="settings-field">
-          <label for="settings-lang-select" data-i18n="settings.languageLabel">Display language</label>
-          <select id="settings-lang-select" class="settings-select" data-lang-select>
-            <option value="en" selected>English</option>
-          </select>
-        </div>
-      </section>
       <section class="settings-group" aria-labelledby="settings-audio-heading">
         <h3 id="settings-audio-heading" data-i18n="settings.audioGroup">Audio &amp; Voice</h3>
         <label class="settings-toggle" for="settings-sound-toggle">
@@ -578,7 +642,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261217-cognito-18" type="module"></script>
+  <script src="./v2/main.js?v=20261217-cognito-22" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#182e30">
   <title data-i18n="admin.title">AWS Warrior - Teacher Admin Portal</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
-  <link rel="stylesheet" href="./v2/admin.css?v=20261217-mp-sync-24">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-29">
+  <link rel="stylesheet" href="./v2/admin.css?v=20261217-mp-sync-29">
   <script src="./src/auth-config.js"></script>
 </head>
 <body class="admin-body">
@@ -286,6 +286,13 @@
             <input id="pack-upload-game" type="text" required pattern="[A-Za-z0-9_-]{1,40}" placeholder="lab02">
             <label for="pack-upload-label">Display Label</label>
             <input id="pack-upload-label" type="text" placeholder="Week 4 VPC Lab">
+            <label for="pack-upload-target-env" data-i18n="admin.targetEnvLabel">Target AWS Environment</label>
+            <select id="pack-upload-target-env">
+              <option value="" data-i18n="admin.targetEnvAuto">Auto from pack.json (default: AWS Academy)</option>
+              <option value="aws_academy" data-i18n="admin.targetEnvAcademy">AWS Academy Learner Lab (aws_academy)</option>
+              <option value="aws_free_plan" data-i18n="admin.targetEnvFreePlan">AWS Free Plan / Sandbox (aws_free_plan)</option>
+              <option value="any" data-i18n="admin.targetEnvAny">Any AWS Account (any)</option>
+            </select>
             <label for="pack-upload-file">Zip Archive (contains <code>conftest.py</code> and <code>tests/&lt;packId&gt;/</code>)</label>
             <input id="pack-upload-file" type="file" accept=".zip,application/zip" required>
             <div class="admin-action-row">
@@ -551,6 +558,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="./v2/admin-page.js?v=20261217-cognito-18"></script>
+  <script type="module" src="./v2/admin-page.js?v=20261217-cognito-22"></script>
 </body>
 </html>

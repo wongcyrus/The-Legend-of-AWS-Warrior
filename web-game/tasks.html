@@ -7,7 +7,7 @@
   <title data-i18n="tasks.title">AWS Warrior - Tasks Runner</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-29">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
   <script src="./src/auth-config.js"></script>
 </head>
@@ -35,14 +35,78 @@
           <button id="tasks-signout-btn" type="button" hidden data-i18n="common.signOut">Sign Out</button>
         </div>
       </form>
-      <details style="margin-top: 14px;">
-        <summary style="cursor: pointer; font-weight: 700; color: #ffd381;" data-i18n="tasks.updateCreds">Update AWS Academy Learner Lab Credentials</summary>
+      <details id="tasks-cred-details" style="margin-top: 14px;">
+        <summary style="cursor: pointer; font-weight: 700; color: #ffd381;" data-i18n="tasks.updateCreds">AWS Account Connection (AWS Academy or Free Plan Role)</summary>
         <div style="margin-top: 10px;">
-          <label for="tasks-aws-creds">Paste <code>[default]</code> credentials block from AWS Academy Learner Lab</label>
-          <textarea id="tasks-aws-creds" class="aws-credentials-input" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
-          <div class="portal-actions">
-            <button id="tasks-save-creds" type="button" data-i18n="tasks.saveCreds">Save AWS Account credentials</button>
-            <span id="tasks-cred-status" role="status" aria-live="polite"></span>
+          <div id="tasks-connected-card" class="aws-connected-card" hidden>
+            <div class="aws-connected-meta">
+              <span class="aws-connected-dot" aria-hidden="true"></span>
+              <div class="aws-connected-copy">
+                <strong id="tasks-connected-title">Connected to AWS</strong>
+                <small id="tasks-connected-subtitle"></small>
+              </div>
+            </div>
+            <button type="button" id="tasks-change-conn-btn" class="aws-change-conn-btn" aria-expanded="false" data-i18n="key.changeConnection">Change Connection</button>
+          </div>
+          <div id="tasks-connect-editor" class="aws-connect-editor">
+            <p class="aws-account-warning" role="note" data-i18n="key.noRealCardWarning">&#9888; Warning: Do NOT connect a production or personal AWS account linked to a credit card. Use only an AWS Academy Learner Lab or a credit-capped AWS Free Plan / sandbox account without a credit card.</p>
+            <div class="aws-connect-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="AWS connection method">
+              <button type="button" id="tasks-tab-academy" role="tab" aria-selected="true" focusgroupstart data-i18n="key.tabAcademy">AWS Academy (4h)</button>
+              <button type="button" id="tasks-tab-role" role="tab" aria-selected="false" tabindex="-1" data-i18n="key.tabRole">AWS Free Plan (Role)</button>
+            </div>
+            <p id="tasks-env-mismatch-hint" class="aws-env-mismatch-hint" role="note" hidden></p>
+            <div id="tasks-panel-academy" class="aws-connect-panel" role="tabpanel" aria-labelledby="tasks-tab-academy">
+              <div class="aws-connect-panel-inner">
+                <label for="tasks-aws-creds" data-i18n="key.academyCredsLabel">AWS Academy Learner Lab credentials ([default] block)</label>
+                <textarea id="tasks-aws-creds" class="aws-credentials-input" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=ASIA...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
+              </div>
+            </div>
+            <div id="tasks-panel-role" class="aws-connect-panel" role="tabpanel" aria-labelledby="tasks-tab-role" hidden>
+              <div class="aws-connect-panel-inner">
+                <div class="aws-role-step">
+                  <span class="aws-step-badge" data-i18n="key.step1">Step 1</span>
+                  <div class="aws-step-body">
+                    <p class="aws-step-hint" data-i18n="key.roleStep1Desc">Create the grading role in your AWS Free Plan / sandbox account (1 click, zero access keys, never expires).</p>
+                    <div class="aws-role-actions">
+                      <a id="tasks-quick-create-link" class="mission-banner-btn aws-cfn-launch-btn" target="_blank" rel="noopener noreferrer" data-i18n="key.launchCfnRole">Launch CloudFormation Stack &#8599;</a>
+                    </div>
+                    <details class="aws-manual-details">
+                      <summary data-i18n="key.manualDetailsSummary">Manual setup details (Grader Account ID &amp; ExternalId)</summary>
+                      <div class="aws-role-meta-grid">
+                        <div class="aws-copy-row">
+                          <span><strong data-i18n="key.graderAccountLabel">Grader Account ID:</strong> <code id="tasks-grader-account-id">—</code></span>
+                          <button type="button" id="tasks-copy-grader-btn" class="aws-copy-btn" data-i18n="common.copy">Copy</button>
+                        </div>
+                        <div class="aws-copy-row">
+                          <span><strong data-i18n="key.externalIdLabel">ExternalId:</strong> <code id="tasks-external-id">—</code></span>
+                          <button type="button" id="tasks-copy-external-btn" class="aws-copy-btn" data-i18n="common.copy">Copy</button>
+                        </div>
+                        <p id="tasks-copy-status" class="aws-copy-status" role="status" aria-live="polite"></p>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+                <div class="aws-role-step">
+                  <span class="aws-step-badge" data-i18n="key.step2">Step 2</span>
+                  <div class="aws-step-body">
+                    <label for="tasks-role-input" data-i18n="key.roleStep2Label">Your 12-digit AWS Account ID (or GraderRoleArn from Outputs)</label>
+                    <input id="tasks-role-input" class="aws-role-input" type="text" autocomplete="off" spellcheck="false" placeholder="1234-5678-9012 or arn:aws:iam::123456789012:role/AwsWarriorGraderRole">
+                    <p id="tasks-role-preview" class="aws-role-preview" hidden></p>
+                  </div>
+                </div>
+                <details class="aws-advanced-key-details">
+                  <summary data-i18n="key.advancedKeySummary">Advanced: Use static IAM Access Key (AKIA…) instead</summary>
+                  <div class="aws-advanced-key-body">
+                    <label for="tasks-iam-key-input" data-i18n="key.iamKeyLabel">IAM User Access Key (AKIA…, no session token required)</label>
+                    <textarea id="tasks-iam-key-input" class="aws-credentials-input" rows="3" autocomplete="off" spellcheck="false" placeholder="aws_access_key_id=AKIA...&#10;aws_secret_access_key=..."></textarea>
+                  </div>
+                </details>
+              </div>
+            </div>
+            <div class="portal-actions">
+              <button id="tasks-save-creds" type="button" data-i18n="tasks.saveCreds">Verify &amp; Connect AWS Account</button>
+              <span id="tasks-cred-status" role="status" aria-live="polite"></span>
+            </div>
           </div>
         </div>
       </details>
@@ -103,6 +167,6 @@
       <a id="tasks-result-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden data-i18n="tasks.viewTestLog">View Test Log (S3)</a>
     </section>
   </main>
-  <script type="module" src="./v2/tasks-page.js?v=20261217-cognito-18"></script>
+  <script type="module" src="./v2/tasks-page.js?v=20261217-cognito-22"></script>
 </body>
 </html>

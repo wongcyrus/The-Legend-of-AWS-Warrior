@@ -64,6 +64,7 @@ if (!exam) {
     'logo512.png',
     'robots.txt',
     'resources/branding',
+    'resources/templates',
     'v2/auth.js',
     'v2/admin-page.js',
     'v2/admin.css',

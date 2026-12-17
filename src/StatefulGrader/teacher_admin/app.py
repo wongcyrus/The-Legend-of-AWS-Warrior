@@ -26,11 +26,13 @@ from botocore.exceptions import ClientError
 
 from auth.jwt_verify import AuthError, extract_verified_user, is_teacher
 from common.database.repositories import (
+    DEFAULT_TARGET_ENVIRONMENT,
     ExecutionGuardRepository,
     GameSourceRepository,
     GraderConfigRepository,
     TaskStateRepository,
     VoiceWalletRewardRepository,
+    normalize_target_environment,
 )
 from common.s3 import refresh_report_url
 from multiplayer_handler import app as mp_app
@@ -2090,6 +2092,26 @@ def _handle_provision_users(
     )
 
 
+def _inspect_pack_environment(zip_bytes: bytes, game: str) -> str:
+    """Read optional targetEnvironment from tests/<game>/pack.json or root pack.json inside a zip."""
+    candidates = (f"tests/{game}/pack.json", "pack.json")
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        names = set(zf.namelist())
+        for cand in candidates:
+            if cand not in names:
+                continue
+            try:
+                raw = json.loads(zf.read(cand).decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ValueError(f"Invalid {cand}: {exc}") from exc
+            if not isinstance(raw, dict):
+                raise ValueError(f"{cand} must be a JSON object")
+            val = raw.get("targetEnvironment") or raw.get("target_environment")
+            if val is not None and str(val).strip():
+                return normalize_target_environment(str(val))
+    return DEFAULT_TARGET_ENVIRONMENT
+
+
 def _inspect_pack_tasks(zip_bytes: bytes, game: str) -> List[Dict[str, Any]]:
     """Inspect a rule pack zip in memory (enforcing zip-slip & size limits) and extract mission summaries."""
     if len(zip_bytes) > _MAX_UPLOAD_ZIP_BYTES:
@@ -2184,6 +2206,7 @@ def _handle_get_grader_config(ddb: Any, s3_client: Any, cfg: Dict[str, Any]) -> 
     enriched_sources = []
     for src in sources:
         item = dict(src)
+        item["targetEnvironment"] = normalize_target_environment(item.get("targetEnvironment"))
         bkt, key = _parse_s3_uri(str(item.get("source") or ""))
         if bkt and key:
             try:
@@ -2222,6 +2245,7 @@ def _handle_post_grader_config(ddb: Any, audit_table: Any, cfg: Dict[str, Any], 
                 starts_at=body.get("startsAt"),
                 ends_at=body.get("endsAt"),
                 allowed_emails=body.get("allowedEmails"),
+                target_environment=body.get("targetEnvironment"),
             )
         else:
             return _json_response(400, {"error": "kind must be BACKEND or PYTHON_SOURCE"})
@@ -2247,6 +2271,8 @@ def _handle_register_lab_pack(ddb: Any, s3_client: Any, audit_table: Any, cfg: D
     try:
         raw_bytes = s3.get_object(Bucket=bucket, Key=s3_key)["Body"].read()
         tasks = _inspect_pack_tasks(raw_bytes, game)
+        zip_target_env = _inspect_pack_environment(raw_bytes, game)
+        target_env = normalize_target_environment(body.get("targetEnvironment") or zip_target_env)
     except (ValueError, zipfile.BadZipFile) as exc:
         return _json_response(400, {"error": f"Invalid lab pack zip: {exc}"})
 
@@ -2262,9 +2288,26 @@ def _handle_register_lab_pack(ddb: Any, s3_client: Any, audit_table: Any, cfg: D
         source=s3_uri,
         label=str(body.get("label") or game).strip(),
         description=str(body.get("description") or "").strip(),
+        target_environment=target_env,
     )
-    write_audit(audit_table, action="REGISTER_LAB_PACK", target=game, details={"s3Uri": s3_uri, "taskCount": len(tasks)}, ip_hash=ip_hash)
-    return _json_response(200, {"game": game, "s3Uri": s3_uri, "taskCount": len(tasks), "tasks": tasks, "item": saved})
+    write_audit(
+        audit_table,
+        action="REGISTER_LAB_PACK",
+        target=game,
+        details={"s3Uri": s3_uri, "taskCount": len(tasks), "targetEnvironment": target_env},
+        ip_hash=ip_hash,
+    )
+    return _json_response(
+        200,
+        {
+            "game": game,
+            "s3Uri": s3_uri,
+            "taskCount": len(tasks),
+            "targetEnvironment": target_env,
+            "tasks": tasks,
+            "item": saved,
+        },
+    )
 
 
 def _handle_mp_status(ddb: Any, vm_client: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:

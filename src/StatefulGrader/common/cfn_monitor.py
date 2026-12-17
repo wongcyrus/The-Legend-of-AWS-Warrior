@@ -80,7 +80,7 @@ def create_student_cfn_client(creds: StudentAwsCredentials) -> Any:
     session = boto3.Session(
         aws_access_key_id=creds.access_key_id,
         aws_secret_access_key=creds.secret_access_key,
-        aws_session_token=creds.session_token,
+        aws_session_token=creds.session_token or None,
         region_name=creds.region,
     )
     return session.client("cloudformation", region_name=creds.region)

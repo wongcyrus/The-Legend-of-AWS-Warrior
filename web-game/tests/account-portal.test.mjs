@@ -15,8 +15,11 @@ import {
   resetStudentMarks,
   resolveActiveLastFailed,
   formatTaskLabel,
+  formatTargetEnvironmentLabel,
+  resolveRoleArnInput,
   safeHttpUrl,
 } from '../v2/account-api.js';
+import { bindAwsConnectPanel } from '../v2/aws-connect-ui.js';
 import {
   formatVoiceMarkDate,
   describeVoiceActivity,
@@ -459,7 +462,7 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.match(marksHtml, /src="\.\/v2\/marks-page\.js\?v=[^"]+"/);
   assert.match(tasksHtml, /src="\.\/v2\/tasks-page\.js\?v=[^"]+"/);
   assert.match(gameV2Html, /id="marks-button"[^>]*>My Marks</);
-  assert.match(gameV2Html, /id="key-button"[^>]*>Sign In</);
+  assert.match(gameV2Html, /id="key-button"[^>]*>.*id="key-button-label"[^>]*>Sign In</);
   assert.match(gameV2Html, /id="auth-signin-btn"/);
   assert.match(gameV2Html, /id="auth-signout-btn"/);
   assert.match(gameV2Html, /id="sound-button"[^>]*>Sound: On</);
@@ -476,14 +479,18 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.doesNotMatch(gameV2Html, /Open in Tab/);
   assert.doesNotMatch(gameV2Html, /id="marks-refresh"/);
   assert.match(gameV2Html, /id="aws-credentials"/);
+  assert.match(gameV2Html, /class="aws-account-warning"[^>]*data-i18n="key\.noRealCardWarning"/);
+  assert.match(tasksHtml, /class="aws-account-warning"[^>]*data-i18n="key\.noRealCardWarning"/);
+  assert.match(marksHtml, /class="aws-account-warning"[^>]*data-i18n="key\.noRealCardWarning"/);
   assert.match(gameV2Html, /id="save-key-submit"[^>]*>Save</);
   assert.doesNotMatch(gameV2Html, /id="save-aws-credentials"/);
   assert.match(gameV2Html, /href="\.\/tasks\.html"/);
 
-  // Only external third-party links (AWS docs and Kenney/CC0) may open in a new tab
+  // Only external third-party links (AWS docs, AWS CloudFormation quick-create, and Kenney/CC0) may open in a new tab
   const blankLinks = [...gameV2Html.matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)].map(m => m[0]);
-  assert.equal(blankLinks.length, 2);
+  assert.equal(blankLinks.length, 3);
   assert.ok(blankLinks.some(tag => /id="service-source"/.test(tag)));
+  assert.ok(blankLinks.some(tag => /id="aws-quick-create-link"/.test(tag)));
   assert.ok(blankLinks.some(tag => /kenney\.nl/.test(tag)));
 
   // Modern CSS dialog scroll containment and single-scroll modal layout
@@ -602,17 +609,23 @@ test('fetchAwsAccountStatus and checkAwsCredentialStatus alert on expiry and sho
   mockStatus = { status: 'expired', accountId: '111122223333', isTemporary: true, estimatedRemainingSeconds: 0, checkedAtMs: Date.now() };
   await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
   assert.equal(els['aws-session-pill'].classList.contains('is-expired'), true);
-  assert.equal(els['aws-session-pill'].textContent, 'AWS Key Expired');
+  assert.equal(els['aws-session-pill'].textContent, 'Reconnect AWS');
   assert.equal(els['mission-result-banner'].hidden, false);
   assert.equal(els['mission-result-badge'].textContent, 'AWS KEY EXPIRED');
   assert.equal(els['mission-result-open'].textContent, 'Update AWS Key');
   assert.match(statuses.at(-1), /expired/i);
 
-  // 4. Missing -> red Set AWS Key pill
+  // 4. Missing -> red Connect AWS pill
   mockStatus = { status: 'missing', accountId: '', isTemporary: false, estimatedRemainingSeconds: null, checkedAtMs: Date.now() };
   await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
   assert.equal(els['aws-session-pill'].classList.contains('is-missing'), true);
-  assert.equal(els['aws-session-pill'].textContent, 'Set AWS Key');
+  assert.equal(els['aws-session-pill'].textContent, 'Connect AWS');
+
+  // 5. Cross-Account Role valid -> emerald AWS: Role ✓ pill
+  mockStatus = { status: 'valid', accountId: '123456789012', authMode: 'cross_account_role', isTemporary: false, estimatedRemainingSeconds: null, checkedAtMs: Date.now() };
+  await Game.prototype.checkAwsCredentialStatus.call(game, { alertOnExpired: true });
+  assert.equal(els['aws-session-pill'].classList.contains('is-valid'), true);
+  assert.equal(els['aws-session-pill'].textContent, 'AWS: Role ✓');
 });
 
 test('Game.prototype.promptForKeyIfMissing auto-opens key dialog once when signed out and updateKeyButtonState reflects state', () => {
@@ -838,4 +851,167 @@ test('saveAwsCredentials rejects HTTP 200 business rejections and submitKeyDialo
   assert.equal(els['aws-credentials-status'].classList.contains('is-error'), true);
   assert.equal(els['aws-credentials-status'].textContent, sharedRejection);
   assert.equal(els['save-key-submit'].disabled, false);
+});
+
+test('extractAWSCredentials and saveAwsCredentials support tokenless AKIA keys and Cross-Account Role ARNs without breaking ASIA rules', async () => {
+  // 1. Tokenless AKIA permanent IAM key succeeds
+  const sampleAkiaKey = ['AKIA', 'UNITTEST00000001'].join('');
+  const sampleSecret = ['unit-test-secret', 'placeholder-0001'].join('-');
+  const akia = extractAWSCredentials(`aws_access_key_id=${sampleAkiaKey}\naws_secret_access_key=${sampleSecret}`);
+  assert.deepEqual(akia, {
+    aws_access_key_id: sampleAkiaKey,
+    aws_secret_access_key: sampleSecret,
+    aws_session_token: '',
+  });
+
+  // 2. ASIA key without session token still throws
+  const sampleAsiaKey = ['ASIA', 'UNITTEST00000001'].join('');
+  assert.throws(() => extractAWSCredentials(`aws_access_key_id=${sampleAsiaKey}\naws_secret_access_key=${sampleSecret}`));
+
+  // 3. Direct Cross-Account Role ARN or 12-digit AWS Account ID paste
+  const roleArn = 'arn:aws:iam::123456789012:role/AwsWarriorGraderRole';
+  const roleParsed = extractAWSCredentials(roleArn);
+  assert.deepEqual(roleParsed, { role_arn: roleArn });
+  assert.equal(resolveRoleArnInput('1234-5678-9012'), roleArn);
+  assert.equal(resolveRoleArnInput('1234 5678 9012'), roleArn);
+  assert.equal(resolveRoleArnInput('123456789012'), roleArn);
+  assert.equal(resolveRoleArnInput('not-an-account'), '');
+  assert.deepEqual(extractAWSCredentials('1234-5678-9012'), { role_arn: roleArn });
+
+  // 4. Key-value Role ARN + invalid role prefix rejected
+  const roleKv = extractAWSCredentials(`GraderRoleArn = ${roleArn}\nLabRoleArn = arn:aws:iam::123456789012:role/LabRole`);
+  assert.deepEqual(roleKv, { role_arn: roleArn, lab_role_arn: 'arn:aws:iam::123456789012:role/LabRole' });
+  assert.throws(() => extractAWSCredentials('role_arn=arn:aws:iam::123456789012:role/AdminRole'));
+
+  // 5. saveAwsCredentials sends { role_arn } payload for cross-account role
+  const capturedBodies = [];
+  await saveAwsCredentials({
+    baseUrl: 'https://example.com/Prod/',
+    idToken: 'jwt-bob',
+    rawCredentials: roleArn,
+    fetcher: async (_url, opts) => {
+      capturedBodies.push(JSON.parse(opts.body));
+      return { ok: true, status: 200, async json() { return 'Your AWS account is 123456789012 and newly registered.'; } };
+    },
+  });
+  assert.deepEqual(capturedBodies[0], { role_arn: roleArn });
+
+  // 6. formatTargetEnvironmentLabel + UI & template files exist
+  assert.equal(formatTargetEnvironmentLabel('aws_academy'), 'AWS Academy');
+  assert.equal(formatTargetEnvironmentLabel('aws_free_plan'), 'AWS Free Plan');
+  assert.equal(formatTargetEnvironmentLabel('any'), 'Any AWS');
+  assert.equal(existsSync(new URL('../resources/templates/account-b-role.cfn.yaml', import.meta.url)), true);
+  const gameHtml = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(gameHtml, /id="aws-role-onboarding"/);
+  assert.match(gameHtml, /id="aws-tab-academy"/);
+  assert.match(gameHtml, /id="aws-tab-role"/);
+  assert.match(gameHtml, /id="aws-role-input"/);
+  assert.match(gameHtml, /id="aws-connected-card"/);
+  assert.match(readFileSync(new URL('../admin.html', import.meta.url), 'utf8'), /id="pack-upload-target-env"/);
+});
+
+test('bindAwsConnectPanel switches tabs, auto-selects from Lab Pack env, previews Account ID -> Role ARN, and collapses editor when connected', () => {
+  const makeNode = (extra = {}) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      hidden: false,
+      value: '',
+      textContent: '',
+      href: '',
+      tabIndex: 0,
+      ariaSelected: 'false',
+      focused: false,
+      focus() { this.focused = true; },
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      dispatch(type, evt = {}) { listeners.get(type)?.(evt); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      toggleAttribute(k, f) { if (f) attrs.set(k, ''); else attrs.delete(k); },
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      ...extra,
+    };
+  };
+
+  const tabAcademy = makeNode();
+  const tabRole = makeNode();
+  const panelAcademy = makeNode();
+  const panelRole = makeNode({ hidden: true });
+  const academyInput = makeNode();
+  const roleInput = makeNode();
+  const rolePreview = makeNode({ hidden: true });
+  const iamKeyInput = makeNode();
+  const connectedCard = makeNode({ hidden: true });
+  const connectedTitle = makeNode();
+  const connectedSubtitle = makeNode();
+  const changeConnBtn = makeNode();
+  const editorWrap = makeNode();
+  const quickCreateLink = makeNode();
+  const graderAccountEl = makeNode();
+  const externalIdEl = makeNode();
+  const mismatchHintEl = makeNode({ hidden: true });
+
+  const ui = bindAwsConnectPanel({
+    tabAcademy,
+    tabRole,
+    panelAcademy,
+    panelRole,
+    academyInput,
+    roleInput,
+    rolePreview,
+    iamKeyInput,
+    connectedCard,
+    connectedTitle,
+    connectedSubtitle,
+    changeConnBtn,
+    editorWrap,
+    quickCreateLink,
+    graderAccountEl,
+    externalIdEl,
+    mismatchHintEl,
+  });
+
+  // Auto-selects Role tab when pack requires aws_free_plan
+  ui.setPackEnvironment('aws_free_plan');
+  assert.equal(ui.getActiveTab(), 'role');
+  assert.equal(panelRole.hidden, false);
+  assert.equal(panelAcademy.hidden, true);
+  assert.equal(mismatchHintEl.hidden, true);
+
+  // Live preview turns 12-digit Account ID into Role ARN
+  roleInput.value = '1234-5678-9012';
+  roleInput.dispatch('input');
+  assert.equal(rolePreview.hidden, false);
+  assert.match(rolePreview.textContent, /arn:aws:iam::123456789012:role\/AwsWarriorGraderRole/);
+  assert.equal(ui.getRawCredentialsToSubmit().raw, 'arn:aws:iam::123456789012:role/AwsWarriorGraderRole');
+
+  // Connected Role state shows summary card and collapses editor until Change Connection clicked
+  ui.renderConnectionState({
+    status: 'valid',
+    accountId: '123456789012',
+    authMode: 'cross_account_role',
+    graderAccountId: '111964674713',
+    externalId: 'awswarrior-abc123',
+    quickCreateUrl: 'https://console.aws.amazon.com/cloudformation/home',
+  }, { signedIn: true });
+  assert.equal(connectedCard.hidden, false);
+  assert.equal(editorWrap.hidden, true);
+  assert.match(connectedTitle.textContent, /123456789012/);
+  assert.match(connectedSubtitle.textContent, /Never expires/);
+  assert.equal(graderAccountEl.textContent, '111964674713');
+  assert.equal(externalIdEl.textContent, 'awswarrior-abc123');
+
+  changeConnBtn.dispatch('click');
+  assert.equal(editorWrap.hidden, false);
+
+  // Switching to Academy tab while Free Plan pack is selected displays mismatch hint
+  tabAcademy.dispatch('click');
+  assert.equal(ui.getActiveTab(), 'academy');
+  assert.equal(mismatchHintEl.hidden, false);
 });

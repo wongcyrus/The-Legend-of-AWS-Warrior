@@ -12,10 +12,37 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common.aws_credentials import MissingAwsAccountError, StudentAwsCredentials
+from common.aws_credentials import (
+    AUTH_MODE_CROSS_ACCOUNT_ROLE,
+    AUTH_MODE_IAM_KEY,
+    AUTH_MODE_STS_TEMP,
+    MissingAwsAccountError,
+    StudentAwsCredentials,
+    assume_student_role_credentials,
+    infer_auth_mode,
+)
 from common.models.task_state import TaskState
 
 logger = logging.getLogger(__name__)
+
+VALID_TARGET_ENVIRONMENTS: tuple[str, ...] = ("aws_academy", "aws_free_plan", "any")
+DEFAULT_TARGET_ENVIRONMENT: str = "aws_academy"
+
+
+def normalize_target_environment(
+    value: Optional[str],
+    *,
+    default: str = DEFAULT_TARGET_ENVIRONMENT,
+) -> str:
+    """Normalize a lab pack targetEnvironment ('aws_academy' | 'aws_free_plan' | 'any')."""
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return default
+    if raw not in VALID_TARGET_ENVIRONMENTS:
+        raise ValueError(
+            f"targetEnvironment must be one of {', '.join(VALID_TARGET_ENVIRONMENTS)} (got {value!r})"
+        )
+    return raw
 
 
 def _to_plain_python(value: Any) -> Any:
@@ -58,16 +85,36 @@ class AwsAccountRepository:
         item = resp.get("Item")
         if not item:
             raise MissingAwsAccountError(
-                "No AWS Academy account registered. Please submit your AWS credentials on the Home page first."
+                "No AWS account registered. Please submit your AWS credentials or Cross-Account Role ARN in Account Settings first."
             )
+        auth_mode = infer_auth_mode(item)
+        account_id = str(item.get("AwsAccountNumber", "")).strip()
+        region = str(item.get("Region", "")).strip() or "us-east-1"
+        caller_arn = str(item.get("CallerArn", "")).strip()
+        lab_role_arn = str(item.get("LabRoleArn", "")).strip()
+
+        if auth_mode == AUTH_MODE_CROSS_ACCOUNT_ROLE:
+            role_arn = str(item.get("RoleArn", "")).strip()
+            external_id = str(item.get("ExternalId", "")).strip()
+            if not role_arn:
+                raise MissingAwsAccountError(
+                    "Incomplete Cross-Account IAM Role configuration. Please update your Role ARN in Account Settings."
+                )
+            return assume_student_role_credentials(
+                email=email,
+                role_arn=role_arn,
+                external_id=external_id,
+                region=region,
+                account_id=account_id,
+                lab_role_arn=lab_role_arn,
+            )
+
         access_key = str(item.get("AccessKeyId", "")).strip()
         secret_key = str(item.get("SecretAccessKey", "")).strip()
         session_token = str(item.get("SessionToken", "")).strip()
-        account_id = str(item.get("AwsAccountNumber", "")).strip()
-        region = str(item.get("Region", "")).strip() or "us-east-1"
         if not access_key or not secret_key:
             raise MissingAwsAccountError(
-                "Incomplete AWS Academy credentials. Please update your credentials on the Home page."
+                "Incomplete AWS credentials. Please update your credentials in Account Settings."
             )
         return StudentAwsCredentials(
             email=email,
@@ -76,6 +123,9 @@ class AwsAccountRepository:
             secret_access_key=secret_key,
             session_token=session_token,
             region=region,
+            auth_mode=auth_mode,
+            caller_arn=caller_arn,
+            custom_lab_role_arn=lab_role_arn,
         )
 
 
@@ -810,6 +860,7 @@ class GraderConfigRepository:
         starts_at: Optional[str] = None,
         ends_at: Optional[str] = None,
         allowed_emails: Optional[List[str]] = None,
+        target_environment: Optional[str] = None,
     ) -> Dict[str, Any]:
         clean_id = (source_id or "").strip()
         if not clean_id:
@@ -825,6 +876,12 @@ class GraderConfigRepository:
         if ends_at is not None and ends_at != "":
             _parse_iso_utc(ends_at)
 
+        resolved_target_env = (
+            normalize_target_environment(target_environment)
+            if target_environment is not None
+            else normalize_target_environment(existing.get("targetEnvironment"))
+        )
+
         item: Dict[str, Any] = {
             "kind": self.KIND_PYTHON_SOURCE,
             "id": clean_id,
@@ -835,6 +892,7 @@ class GraderConfigRepository:
             "order": int(order if order is not None else existing.get("order", 10)),
             "startsAt": starts_at if starts_at is not None else existing.get("startsAt", ""),
             "endsAt": ends_at if ends_at is not None else existing.get("endsAt", ""),
+            "targetEnvironment": resolved_target_env,
             "allowedEmails": (
                 sorted({e.strip().lower() for e in allowed_emails if e and e.strip()})
                 if allowed_emails is not None
@@ -935,12 +993,19 @@ class GraderConfigRepository:
                         "order": int(src.get("order", 10)),
                         "startsAt": src.get("startsAt") or "",
                         "endsAt": src.get("endsAt") or "",
+                        "targetEnvironment": normalize_target_environment(src.get("targetEnvironment")),
                     }
                 )
         elif fallback_sources:
             for idx, sid in enumerate(fallback_sources):
                 accessible_sources.append(
-                    {"id": sid, "label": sid, "description": "", "order": 10 + idx}
+                    {
+                        "id": sid,
+                        "label": sid,
+                        "description": "",
+                        "order": 10 + idx,
+                        "targetEnvironment": DEFAULT_TARGET_ENVIRONMENT,
+                    }
                 )
 
         if python_enabled and accessible_sources:
