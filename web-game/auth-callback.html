@@ -54,13 +54,20 @@
     </div>
   </main>
   <script type="module">
-    import { handleAuthCallback, signIn } from "./v2/auth.js";
+    import { handleAuthCallback, signIn } from "./v2/auth.js?v=20261217-cognito-29";
 
     const titleEl = document.getElementById("cb-title");
     const msgEl = document.getElementById("cb-msg");
     const errEl = document.getElementById("cb-err");
     const actionsEl = document.getElementById("cb-actions");
     const retryBtn = document.getElementById("cb-retry");
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const isPasskeyFlow = searchParams.has("result");
+    if (isPasskeyFlow) {
+      titleEl.textContent = "Completing passkey setup...";
+      msgEl.textContent = "Returning you to AWS Warrior with your new passkey.";
+    }
 
     retryBtn.addEventListener("click", () => {
       void signIn({ returnTo: "/" });
@@ -71,8 +78,12 @@
         const res = await handleAuthCallback(window.location.search);
         window.location.replace(res.returnTo || "/");
       } catch (err) {
-        titleEl.textContent = "Sign-in could not be completed";
-        msgEl.textContent = "If you were trying to register, make sure your email address or institution domain has been approved by your instructor.";
+        titleEl.textContent = isPasskeyFlow
+          ? "Passkey setup could not be completed"
+          : "Sign-in could not be completed";
+        msgEl.textContent = isPasskeyFlow
+          ? "Sign in again to refresh your Cognito browser session, then click Add Passkey inside Account."
+          : "If you were trying to sign in, make sure your account has been created by your instructor.";
         errEl.textContent = err?.message || "Authentication failed.";
         errEl.style.display = "block";
         actionsEl.style.display = "flex";

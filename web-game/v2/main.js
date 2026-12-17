@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-28";
+import { consumePasskeyResult, enrollPasskey, getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-28";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-29";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261217-cognito-28";
+} from "./multiplayer-client.js?v=20261217-cognito-29";
 import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-32";
-import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-28";
+import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -39,15 +39,15 @@ import {
   formatTargetEnvironmentLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261217-cognito-28";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-28";
+} from "./account-api.js?v=20261217-cognito-29";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-29";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261217-cognito-28";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-28";
+} from "./voice-marks.js?v=20261217-cognito-29";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -73,8 +73,8 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-28";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-28";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-29";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-29";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 
@@ -2198,6 +2198,7 @@ class Game {
     const credEl = document.getElementById("aws-credentials");
     const emailEl = document.getElementById("auth-account-email");
     const signInBtn = document.getElementById("auth-signin-btn");
+    const passkeyBtn = document.getElementById("auth-passkey-btn");
     const signOutBtn = document.getElementById("auth-signout-btn");
     const adminLink = document.getElementById("auth-admin-link");
     const submitBtn = document.getElementById("save-key-submit");
@@ -2210,6 +2211,7 @@ class Game {
         : Game.tr("common.notSignedIn", null, "Not signed in");
     }
     if (signInBtn) signInBtn.hidden = signedIn;
+    if (passkeyBtn) passkeyBtn.hidden = !signedIn;
     if (signOutBtn) signOutBtn.hidden = !signedIn;
     if (adminLink) adminLink.hidden = !Boolean(user?.isTeacher);
     if (submitBtn) submitBtn.hidden = !signedIn;
@@ -3359,6 +3361,11 @@ class Game {
     bindInGameReportLink(document.getElementById("marks-last-failed-log"), "Last Failed Check Report");
     const authSignInBtn = document.getElementById("auth-signin-btn");
     if (authSignInBtn) authSignInBtn.onclick = () => { void signIn({ returnTo: "/" }); };
+    const authPasskeyBtn = document.getElementById("auth-passkey-btn");
+    if (authPasskeyBtn) authPasskeyBtn.onclick = () => { enrollPasskey({ returnTo: "/" }); };
+    if (consumePasskeyResult() === "success") {
+      this.status?.(Game.tr("common.passkeyAdded", null, "Passkey added! Next time you sign in, you can choose Passkey."));
+    }
     const authSignOutBtn = document.getElementById("auth-signout-btn");
     if (authSignOutBtn) {
       authSignOutBtn.onclick = async () => {

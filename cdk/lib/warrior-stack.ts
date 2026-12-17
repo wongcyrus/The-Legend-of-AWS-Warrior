@@ -60,6 +60,12 @@ export interface WarriorStackProps extends StackProps {
   readonly mpNameBlocklist?: string;
   readonly mpNameMaxChangesPerDay?: number;
   readonly cognitoDomainPrefix?: string;
+  readonly emailOtp?: boolean;
+  readonly sesDomain?: string;
+  readonly sesFromEmail?: string;
+  readonly sesFromName?: string;
+  readonly sesReplyToEmail?: string;
+  readonly sesConfigurationSet?: string;
 }
 
 const RESERVED_COGNITO_WORDS = ['aws', 'amazon', 'cognito'] as const;
@@ -464,9 +470,32 @@ export class WarriorStack extends Stack {
     const cfnUserPool = userPool.node.defaultChild as cognito.CfnUserPool;
     cfnUserPool.userPoolTier = 'ESSENTIALS';
     cfnUserPool.webAuthnUserVerification = 'preferred';
+    const sesFromEmail = props.sesFromEmail?.trim();
+    const emailOtpEnabled = Boolean(props.emailOtp || sesFromEmail);
+    const allowedFirstAuthFactors = emailOtpEnabled
+      ? ['PASSWORD', 'WEB_AUTHN', 'EMAIL_OTP']
+      : ['PASSWORD', 'WEB_AUTHN'];
     cfnUserPool.addPropertyOverride('Policies.SignInPolicy', {
-      AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN'],
+      AllowedFirstAuthFactors: allowedFirstAuthFactors,
     });
+    if (sesFromEmail) {
+      const atIdx = sesFromEmail.lastIndexOf('@');
+      const inferredDomain = atIdx > 0 ? sesFromEmail.slice(atIdx + 1).trim() : '';
+      const sesIdentity = (props.sesDomain?.trim() || inferredDomain).toLowerCase();
+      if (!inferredDomain || !sesIdentity) {
+        throw new Error(`Invalid sesFromEmail '${sesFromEmail}': expected a valid email address.`);
+      }
+      const sesFromName = props.sesFromName?.trim();
+      const sesReplyTo = props.sesReplyToEmail?.trim();
+      const sesConfigSet = props.sesConfigurationSet?.trim();
+      cfnUserPool.emailConfiguration = {
+        emailSendingAccount: 'DEVELOPER',
+        sourceArn: `arn:${this.partition}:ses:${this.region}:${this.account}:identity/${sesIdentity}`,
+        from: sesFromName ? `${sesFromName} <${sesFromEmail}>` : sesFromEmail,
+        ...(sesReplyTo ? { replyToEmailAddress: sesReplyTo } : {}),
+        ...(sesConfigSet ? { configurationSet: sesConfigSet } : {}),
+      };
+    }
     cfnUserPool.addPropertyOverride('AccountRecoverySetting', {
       RecoveryMechanisms: [{ Name: 'admin_only', Priority: 1 }],
     });

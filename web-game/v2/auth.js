@@ -7,6 +7,8 @@
 
 export const AUTH_TOKENS_KEY = "aws_warrior_cognito_tokens_v1";
 export const AUTH_PKCE_KEY = "aws_warrior_cognito_pkce_v1";
+export const AUTH_PASSKEY_RETURN_KEY = "aws_warrior_passkey_return_v1";
+export const AUTH_PASSKEY_RESULT_KEY = "aws_warrior_passkey_result_v1";
 const REFRESH_SKEW_MS = 60_000;
 
 function base64UrlEncode(bytes) {
@@ -250,12 +252,82 @@ export function createAuthClient({
     return url;
   }
 
+  function buildPasskeyAddUrl({ returnTo = "" } = {}) {
+    const cfg = config();
+    if (!cfg.domain || !cfg.clientId) {
+      throw new Error("Cognito authentication is not configured for this environment.");
+    }
+    const loc = resolveLocation();
+    const safeReturn = sanitizeReturnTo(
+      returnTo || `${loc?.pathname || "/"}${loc?.search || ""}${loc?.hash || ""}`,
+    );
+    try {
+      resolveStorage()?.setItem?.(AUTH_PASSKEY_RETURN_KEY, safeReturn);
+    } catch {
+      // Ignore storage failures.
+    }
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: redirectUri(),
+      response_type: "code",
+      scope: "openid email profile",
+    });
+    return `${cfg.domain}/passkeys/add?${params.toString()}`;
+  }
+
+  function enrollPasskey(options = {}) {
+    const url = buildPasskeyAddUrl(options);
+    const loc = resolveLocation();
+    if (loc && typeof loc.assign === "function") {
+      loc.assign(url);
+    } else if (loc) {
+      loc.href = url;
+    }
+    return url;
+  }
+
+  function consumePasskeyResult() {
+    try {
+      const store = resolveStorage();
+      const val = store?.getItem?.(AUTH_PASSKEY_RESULT_KEY) || "";
+      if (val) store?.removeItem?.(AUTH_PASSKEY_RESULT_KEY);
+      return val;
+    } catch {
+      return "";
+    }
+  }
+
   async function handleAuthCallback(searchStr = resolveLocation()?.search || "") {
     const cfg = config();
     if (!cfg.domain || !cfg.clientId) {
       throw new Error("Cognito authentication is not configured.");
     }
     const params = new URLSearchParams(String(searchStr || "").replace(/^\?/, ""));
+    const passkeyResult = params.get("result");
+    if (passkeyResult) {
+      let returnTo = "/";
+      try {
+        const store = resolveStorage();
+        const saved = store?.getItem?.(AUTH_PASSKEY_RETURN_KEY);
+        if (saved) returnTo = sanitizeReturnTo(saved);
+        store?.removeItem?.(AUTH_PASSKEY_RETURN_KEY);
+      } catch {}
+      if (passkeyResult === "success") {
+        try {
+          resolveStorage()?.setItem?.(AUTH_PASSKEY_RESULT_KEY, "success");
+        } catch {}
+        return {
+          ok: true,
+          passkeyResult: "success",
+          returnTo,
+          user: getCurrentUser(),
+        };
+      }
+      if (passkeyResult === "invalid_session") {
+        throw new Error("Your Cognito login cookie expired. Click Try Sign In Again, then click Add Passkey right after signing in.");
+      }
+      throw new Error(`Passkey setup did not complete (${passkeyResult}).`);
+    }
     const oauthErr = params.get("error");
     if (oauthErr) {
       const desc = params.get("error_description") || oauthErr;
@@ -429,6 +501,9 @@ export function createAuthClient({
     isSignedIn,
     buildAuthorizeUrl,
     signIn,
+    buildPasskeyAddUrl,
+    enrollPasskey,
+    consumePasskeyResult,
     handleAuthCallback,
     getValidIdToken,
     signOut,
@@ -445,6 +520,8 @@ export const clearStoredTokens = () => defaultAuth.clearTokens();
 export const getCurrentUser = () => defaultAuth.getCurrentUser();
 export const isSignedIn = () => defaultAuth.isSignedIn();
 export const signIn = opts => defaultAuth.signIn(opts);
+export const enrollPasskey = opts => defaultAuth.enrollPasskey(opts);
+export const consumePasskeyResult = () => defaultAuth.consumePasskeyResult();
 export const handleAuthCallback = search => defaultAuth.handleAuthCallback(search);
 export const getValidIdToken = opts => defaultAuth.getValidIdToken(opts);
 export const signOut = opts => defaultAuth.signOut(opts);

@@ -1337,3 +1337,21 @@ test('provisions Teacher Admin API with Cognito authorizer, Cognito admin IAM, A
     assert.ok(json.Outputs?.[outName], `Missing output ${outName}`);
   }
 });
+
+test('WarriorStack enables EMAIL_OTP and Amazon SES DEVELOPER EmailConfiguration when configured', () => {
+  const json = synth(false, false, true, false, {
+    emailOtp: true,
+    sesDomain: 'example.org',
+    sesFromEmail: 'noreply@example.org',
+    sesFromName: 'AWS Warrior',
+    sesReplyToEmail: 'support@example.org',
+  }).toJSON();
+  const poolProps = json.Resources.WarriorUserPool.Properties;
+  assert.deepEqual(poolProps.Policies.SignInPolicy, {
+    AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN', 'EMAIL_OTP'],
+  });
+  assert.equal(poolProps.EmailConfiguration.EmailSendingAccount, 'DEVELOPER');
+  assert.equal(poolProps.EmailConfiguration.From, 'AWS Warrior <noreply@example.org>');
+  assert.equal(poolProps.EmailConfiguration.ReplyToEmailAddress, 'support@example.org');
+  assert.match(JSON.stringify(poolProps.EmailConfiguration.SourceArn), /ses.*us-east-1.*111111111111.*identity\/example\.org/);
+});

@@ -10,6 +10,8 @@
   "common.reset": "Reset",
   "common.signIn": "Sign In",
   "common.signOut": "Sign Out",
+  "common.addPasskey": "Add Passkey",
+  "common.passkeyAdded": "Passkey added! Next time you sign in, you can choose Passkey.",
   "common.notSignedIn": "Not signed in",
   "common.signedInAs": "Signed in as {email}",
   "common.backToGame": "Back to game",

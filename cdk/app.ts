@@ -26,6 +26,10 @@ const mpNameGuardrail = app.node.tryGetContext('mpNameGuardrail') ?? 'true';
 if (mpNameGuardrail !== 'true' && mpNameGuardrail !== 'false') {
   throw new Error('mpNameGuardrail must be true or false');
 }
+const emailOtp = app.node.tryGetContext('emailOtp') ?? 'false';
+if (emailOtp !== 'true' && emailOtp !== 'false') {
+  throw new Error('emailOtp must be true or false');
+}
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
@@ -69,4 +73,10 @@ new WarriorStack(app, stackName, {
   mpNameBlocklist: strCtx('mpNameBlocklist'),
   mpNameMaxChangesPerDay: intCtx('mpNameMaxChangesPerDay'),
   cognitoDomainPrefix: strCtx('cognitoDomainPrefix'),
+  emailOtp: emailOtp === 'true',
+  sesDomain: strCtx('sesDomain'),
+  sesFromEmail: strCtx('sesFromEmail'),
+  sesFromName: strCtx('sesFromName'),
+  sesReplyToEmail: strCtx('sesReplyToEmail'),
+  sesConfigurationSet: strCtx('sesConfigurationSet'),
 });

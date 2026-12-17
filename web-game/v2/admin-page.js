@@ -1,4 +1,4 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-28";
+import { authHeaders, consumePasskeyResult, enrollPasskey, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
 import { initI18n } from "./i18n.js?v=20261217-i18n-6";
 
 const ADMIN_BASE = "/Admin";
@@ -1546,6 +1546,12 @@ function initAdminApp() {
     };
   }
 
+  document.getElementById("admin-passkey-btn")?.addEventListener("click", () => {
+    enrollPasskey({ returnTo: "/admin.html" });
+  });
+  if (consumePasskeyResult() === "success") {
+    showGlobalBanner("Passkey added! Next time you sign in, you can choose Passkey.", false);
+  }
   document.getElementById("admin-logout-btn").onclick = () => {
     void signOut({ returnTo: "/admin.html" });
   };

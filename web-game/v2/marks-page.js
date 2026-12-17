@@ -1,5 +1,5 @@
 import { baseUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-28";
+import { consumePasskeyResult, enrollPasskey, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
 import {
   SOURCE_STORAGE_KEY,
   saveAwsCredentials,
@@ -11,8 +11,8 @@ import {
   resolveActiveLastFailed,
   formatTaskLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-28";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-28";
+} from "./account-api.js?v=20261217-cognito-29";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-29";
 import { initI18n, t } from "./i18n.js?v=20261217-i18n-10";
 
 export function initMarksPage() {
@@ -26,6 +26,7 @@ export function initMarksPage() {
   const keyForm = document.getElementById("portal-key-form");
   const authUserEl = document.getElementById("portal-auth-user");
   const signInBtn = document.getElementById("portal-signin-btn");
+  const passkeyBtn = document.getElementById("portal-passkey-btn");
   const signOutBtn = document.getElementById("portal-signout-btn");
   const reloadBtn = document.getElementById("portal-save-key");
   const credsInput = document.getElementById("portal-aws-creds");
@@ -157,12 +158,17 @@ export function initMarksPage() {
     const signedIn = Boolean(user?.email);
     if (authUserEl) authUserEl.textContent = signedIn ? `Signed in as ${user.email}` : "Not signed in";
     if (signInBtn) signInBtn.hidden = signedIn;
+    if (passkeyBtn) passkeyBtn.hidden = !signedIn;
     if (signOutBtn) signOutBtn.hidden = !signedIn;
     if (reloadBtn) reloadBtn.hidden = !signedIn;
     return signedIn;
   };
   signInBtn?.addEventListener("click", () => { void signIn(); });
+  passkeyBtn?.addEventListener("click", () => { enrollPasskey({ returnTo: "/marks.html" }); });
   signOutBtn?.addEventListener("click", () => { void signOut({ returnTo: "/marks.html" }); });
+  if (consumePasskeyResult() === "success") {
+    setStatus(t("common.passkeyAdded", null, "Passkey added! Next time you sign in, you can choose Passkey."));
+  }
 
   const loadAll = async () => {
     syncAuthUi();

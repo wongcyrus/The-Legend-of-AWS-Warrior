@@ -1,6 +1,6 @@
 import { baseUrl, wsUrl, examMode, statefulGameId } from "../src/constant.js";
-import { getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-28";
-import { GameApi } from "./api.js?v=20261217-cognito-28";
+import { consumePasskeyResult, enrollPasskey, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
+import { GameApi } from "./api.js?v=20261217-cognito-29";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import {
   SOURCE_STORAGE_KEY,
@@ -8,8 +8,8 @@ import {
   fetchAwsAccountStatus,
   formatTargetEnvironmentLabel,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-28";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-28";
+} from "./account-api.js?v=20261217-cognito-29";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-29";
 import { initI18n, t } from "./i18n.js?v=20261217-i18n-10";
 
 export function initTasksPage() {
@@ -23,6 +23,7 @@ export function initTasksPage() {
   const keyForm = document.getElementById("tasks-key-form");
   const authUserEl = document.getElementById("tasks-auth-user");
   const signInBtn = document.getElementById("tasks-signin-btn");
+  const passkeyBtn = document.getElementById("tasks-passkey-btn");
   const signOutBtn = document.getElementById("tasks-signout-btn");
   const reloadBtn = document.getElementById("tasks-save-key");
   const credsInput = document.getElementById("tasks-aws-creds");
@@ -290,12 +291,17 @@ export function initTasksPage() {
     const signedIn = Boolean(user?.email);
     if (authUserEl) authUserEl.textContent = signedIn ? `Signed in as ${user.email}` : "Not signed in";
     if (signInBtn) signInBtn.hidden = signedIn;
+    if (passkeyBtn) passkeyBtn.hidden = !signedIn;
     if (signOutBtn) signOutBtn.hidden = !signedIn;
     if (reloadBtn) reloadBtn.hidden = !signedIn;
     return signedIn;
   };
   signInBtn?.addEventListener("click", () => { void signIn(); });
+  passkeyBtn?.addEventListener("click", () => { enrollPasskey({ returnTo: "/tasks.html" }); });
   signOutBtn?.addEventListener("click", () => { void signOut({ returnTo: "/tasks.html" }); });
+  if (consumePasskeyResult() === "success") {
+    setStatus(t("common.passkeyAdded", null, "Passkey added! Next time you sign in, you can choose Passkey."));
+  }
 
   const loadTasks = async (keepStatus = "") => {
     syncAuthUi();

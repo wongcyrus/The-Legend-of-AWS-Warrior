@@ -10,6 +10,8 @@
   "common.reset": "重置",
   "common.signIn": "登录",
   "common.signOut": "退出登录",
+  "common.addPasskey": "设置通行密钥 (Passkey)",
+  "common.passkeyAdded": "已添加通行密钥！下次登录时即可使用 Passkey 快速验证。",
   "common.notSignedIn": "尚未登录",
   "common.signedInAs": "已登录：{email}",
   "common.backToGame": "返回游戏",

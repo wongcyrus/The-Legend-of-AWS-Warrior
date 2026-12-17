@@ -153,3 +153,43 @@ test("decodeJwtPayload and userFromIdToken handle malformed inputs safely", () =
   assert.equal(decodeJwtPayload("not-a-jwt"), null);
   assert.equal(userFromIdToken(""), null);
 });
+
+test("enrollPasskey targets Cognito Managed Login /passkeys/add and handleAuthCallback handles success & invalid_session", async () => {
+  const storage = makeMemoryStorage();
+  let assignedUrl = "";
+  const client = createAuthClient({
+    getConfig: () => ({
+      region: "us-east-1",
+      userPoolId: "us-east-1_abc123",
+      clientId: "cid-123",
+      domain: "https://warrior-test.auth.us-east-1.amazoncognito.com",
+    }),
+    storage,
+    locationObj: {
+      origin: "https://app.example.edu",
+      pathname: "/game-v2.html",
+      search: "",
+      hash: "",
+      assign: u => { assignedUrl = u; },
+    },
+  });
+
+  const url = client.enrollPasskey({ returnTo: "/tasks.html" });
+  assert.equal(assignedUrl, url);
+  const parsed = new URL(url);
+  assert.equal(parsed.pathname, "/passkeys/add");
+  assert.equal(parsed.searchParams.get("client_id"), "cid-123");
+  assert.equal(parsed.searchParams.get("redirect_uri"), "https://app.example.edu/auth-callback.html");
+
+  const okRes = await client.handleAuthCallback("?result=success");
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.passkeyResult, "success");
+  assert.equal(okRes.returnTo, "/tasks.html");
+  assert.equal(client.consumePasskeyResult(), "success");
+  assert.equal(client.consumePasskeyResult(), "");
+
+  await assert.rejects(
+    () => client.handleAuthCallback("?result=invalid_session"),
+    /Cognito login cookie expired/i,
+  );
+});
