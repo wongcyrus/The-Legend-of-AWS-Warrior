@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-26";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-27";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-26";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-27";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261217-cognito-26";
+} from "./multiplayer-client.js?v=20261217-cognito-27";
 import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-31";
-import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-26";
+import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-27";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -39,15 +39,15 @@ import {
   formatTargetEnvironmentLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261217-cognito-26";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-26";
+} from "./account-api.js?v=20261217-cognito-27";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-27";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261217-cognito-26";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-26";
+} from "./voice-marks.js?v=20261217-cognito-27";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-27";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -73,8 +73,8 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-31";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-26";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-26";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-27";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-27";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-31";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 
@@ -402,7 +402,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
 
 class BasicCharacterControllerInput extends player_input.BasicCharacterControllerInput {
   _onKeyDown(event) {
-    if (event.target?.closest?.("input, select, dialog")) return;
+    if (event.target?.closest?.("input, textarea, select, dialog[open]")) return;
     const game = this._params.game;
     if (game?.player && !game.player.GetComponent("HealthComponent")?.IsAlive?.()) {
       if (!event.repeat && ["Space", "Enter", "KeyR", "KeyH"].includes(event.code)) {
@@ -411,7 +411,8 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
         return;
       }
     }
-    if (event.code === "KeyX") {
+    const noMods = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (event.code === "KeyX" || (noMods && event.key?.toLowerCase() === "x")) {
       event.preventDefault();
       if (!event.repeat) this._params.game.castMagic();
       return;
@@ -426,7 +427,7 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._params.game.useGate();
       return;
     }
-    if (event.code === "KeyG" && !event.repeat) {
+    if (!event.repeat && (event.code === "KeyG" || (noMods && event.key?.toLowerCase() === "g"))) {
       event.preventDefault();
       this._params.game.talkToGuide();
       return;
@@ -1963,7 +1964,7 @@ class Game {
     if (!this.readingService) return;
     const serviceDialog = document.getElementById?.("service-dialog");
     const voiceDialog = document.getElementById?.("voice-desktop-dialog");
-    if (serviceDialog && voiceDialog && serviceDialog.open === false && voiceDialog.open === false) {
+    if ((!serviceDialog || !serviceDialog.open) && (!voiceDialog || !voiceDialog.open)) {
       this.readingService = false;
     }
   }
@@ -1975,9 +1976,6 @@ class Game {
     if (!this.ready || !this.magic) return block("Magic is still loading.");
     if (this.traveling || this.progressChanging) {
       return block("Wait for travel or account loading to finish before casting.");
-    }
-    if (this.talking) {
-      return block("Wait for mission setup to finish before casting.");
     }
     if (this.readingService || document.querySelector("dialog[open]")) {
       return block("Close the reader or conversation before casting.");
@@ -2225,9 +2223,16 @@ class Game {
     this.updateKeyButtonState?.();
     this.dodge.remaining = 0;
     this.guard.release();
+    if (this.dodge) this.dodge.remaining = 0;
+    this.guard?.release?.();
     if (this.player) {
       const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
       Object.keys(keys).forEach(key => { keys[key] = false; });
+      const controller = this.player.GetComponent?.("BasicCharacterController");
+      if (controller?._stateMachine?._currentState?.Name === "attack") {
+        controller._attackElapsed = 0;
+        controller._stateMachine.SetState("idle");
+      }
     }
     if (!dialog.open) dialog.showModal();
     this._awsConnectUi?.resetDialogView?.();
@@ -3369,7 +3374,8 @@ class Game {
     }
     const closeDialog = () => {
       dialog.close();
-      this.renderer?.domElement.focus();
+      if (document.activeElement?.closest?.("dialog")) document.activeElement.blur?.();
+      this.renderer?.domElement?.focus?.({ preventScroll: true });
     };
     document.getElementById("cancel-key").onclick = closeDialog;
     dialog.addEventListener("close", () => {
@@ -3381,7 +3387,8 @@ class Game {
           return;
         }
       }
-      this.renderer?.domElement.focus();
+      if (document.activeElement?.closest?.("dialog")) document.activeElement.blur?.();
+      this.renderer?.domElement?.focus?.({ preventScroll: true });
     });
     document.getElementById("key-form").onsubmit = event => this.submitKeyDialog(event);
     this._awsConnectUi = bindAwsConnectPanel({
@@ -3501,7 +3508,10 @@ class Game {
     if (skipTaskBtn) {
       skipTaskBtn.onclick = () => this.skipTask();
     }
-    taskDialog.addEventListener("close", () => this.renderer?.domElement.focus());
+    taskDialog.addEventListener("close", () => {
+      if (document.activeElement?.closest?.("dialog")) document.activeElement.blur?.();
+      this.renderer?.domElement?.focus?.({ preventScroll: true });
+    });
     document.getElementById("home-button").onclick = () => this.returnHome();
     document.getElementById("reload-button").onclick = () => location.reload();
     const quality = document.getElementById("quality");
@@ -5318,9 +5328,16 @@ class Game {
     const skipBtn = document.getElementById("skip-task");
     if (resetBtn) resetBtn.hidden = !showStatefulControls;
     if (skipBtn) skipBtn.hidden = !showStatefulControls;
+    if (this.dodge) this.dodge.remaining = 0;
+    this.guard?.release?.();
     if (this.player) {
       const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
       Object.keys(keys).forEach(key => { keys[key] = false; });
+      const controller = this.player.GetComponent?.("BasicCharacterController");
+      if (controller?._stateMachine?._currentState?.Name === "attack") {
+        controller._attackElapsed = 0;
+        controller._stateMachine.SetState("idle");
+      }
     }
     if (!dialog.open) dialog.showModal();
   }
@@ -5528,6 +5545,10 @@ class Game {
       if (playSound) this.sound?.play?.("uiClick");
     }
     this._npcDialogGuide = null;
+    if (typeof document !== "undefined" && document.activeElement?.closest?.("#rpg-dialogue")) {
+      document.activeElement.blur?.();
+    }
+    this.renderer?.domElement?.focus?.({ preventScroll: true });
   }
 
   openNpcDialog(guide = null) {

@@ -712,11 +712,22 @@ test('magic game actions reject blocked states before spending and use normal da
     player: { GetComponent: () => ({ IsAlive: () => true }) } };
   assert.equal(Game.prototype.canCastMagic.call(game), false);
   assert.ok(notices.at(-1).length > 10);
-  for (const key of ['traveling', 'progressChanging', 'readingService', 'talking']) {
+  for (const key of ['traveling', 'progressChanging', 'readingService']) {
     game.ready = true; game[key] = true;
     assert.equal(Game.prototype.canCastMagic.call(game), false);
     game[key] = false;
   }
+  // Background AWS mission setup (this.talking) does NOT block combat magic (grade() already guards against premature grading).
+  game.ready = true;
+  game.talking = true;
+  game.dodge = { active: false };
+  game.player = {
+    GetComponent: name => name === 'HealthComponent'
+      ? { IsAlive: () => true }
+      : { _stateMachine: { _currentState: { Name: 'idle' } } },
+  };
+  assert.equal(Game.prototype.canCastMagic.call(game), true);
+  game.talking = false;
   assert.match(main, /target\.actor\.Broadcast\(\{ topic: "health.damage", value, attacker: this.player, gradingBatch \}\)/);
   assert.match(main, /event.code === "KeyX"[\s\S]*?!event.repeat[\s\S]*?castMagic/);
   assert.match(main, /controller\.magicSlow = 0/);
@@ -1773,15 +1784,20 @@ test('Infinitive Magic supports Unidentified/IME Ctrl+Alt+M, setInfinitiveMagic,
   assert.equal(game.canCastMagic(), true);
   assert.equal(game.magic.cooldown, 0);
 
-  // 4. Blocked casts during talking or attack emit visible HUD status() messages
+  // 4. Background NPC mission setup (talking) does NOT block Free Mode magic, while open dialogs & active attacks still emit clear notices
   game.talking = true;
-  assert.equal(game.canCastMagic(), false);
-  assert.match(statusNotices.at(-1), /Wait for mission setup to finish before casting/);
+  assert.equal(game.canCastMagic(), true);
   game.talking = false;
 
   currentState = 'attack';
   assert.equal(game.canCastMagic(), false);
   assert.match(statusNotices.at(-1), /Finish your attack or dodge before casting/);
+  currentState = 'idle';
+
+  // Closed <dialog> focus retention must NOT swallow KeyX / KeyG in BasicCharacterControllerInput._onKeyDown
+  assert.match(main, /event\.target\?\.closest\?\.\("input, textarea, select, dialog\[open\]"\)/);
+  assert.match(main, /event\.code === "KeyX" \|\| \(noMods && event\.key\?\.toLowerCase\(\) === "x"\)/);
+  assert.match(main, /if \(this\.dodge\) this\.dodge\.remaining = 0;/);
 
   // 5. Alt+Click fallback is wired to .mp-track / #mp-value -> setInfinitiveMagic
   assert.match(main, /querySelector\?\.\("\.mp-track"\)/);

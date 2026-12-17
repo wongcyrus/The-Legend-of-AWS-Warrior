@@ -116,14 +116,14 @@ test('#153-1: saveAwsCredentials sends POST JSON body without query params', asy
 });
 
 test('#153-2: cache-busting ?v= query strings and SW version stay aligned across entrypoints and v2 imports', () => {
-  const cognitoTag = '20261217-cognito-26';
+  const cognitoTag = '20261217-cognito-27';
   const mpTag = '20261217-mp-sync-31';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${mpTag}`, `v2/main.js?v=${cognitoTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
-    ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-26']],
+    ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-27']],
     ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${cognitoTag}`, `./remote-players.js?v=${mpTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${mpTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${cognitoTag}`, `./magic-effects.js?v=${mpTag}`]],
     ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${mpTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
     ['../v2/magic-effects.js', [`./magic.js?v=${mpTag}`]],
@@ -138,7 +138,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261217-49/);
+  assert.match(sw, /aws-warrior-assets-v20261217-50/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
