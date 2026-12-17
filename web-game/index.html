@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#182e30">
-  <title>AWS Warrior - Cloudlands Portal</title>
+  <title data-i18n="index.title">AWS Warrior - Cloudlands Portal</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261211-in-game-portal-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
   <script type="module">
     import { examMode } from "./src/constant.js";
 
@@ -23,15 +23,22 @@
 </head>
 <body class="voice-mobile-page voice-marks-page">
   <main class="voice-mobile-card voice-marks-layout">
-    <span class="eyebrow">THE LEGEND OF AWS WARRIOR</span>
-    <h1>Redirecting...</h1>
-    <p>Choose a destination if your browser does not redirect automatically:</p>
+    <div class="portal-header-row">
+      <span class="eyebrow" data-i18n="index.eyebrow">THE LEGEND OF AWS WARRIOR</span>
+      <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
+    </div>
+    <h1 data-i18n="index.redirecting">Redirecting...</h1>
+    <p data-i18n="index.chooseDestination">Choose a destination if your browser does not redirect automatically:</p>
     <nav class="portal-nav" aria-label="Portal destinations">
-      <a class="is-primary" href="./game-v2.html">Play AWS Warrior V2</a>
-      <a href="./tasks.html">Open Tasks</a>
-      <a href="./marks.html">View My Marks</a>
-      <a href="./voice-marks.html">Voice Marks</a>
+      <a class="is-primary" href="./game-v2.html" data-i18n="index.playV2">Play AWS Warrior V2</a>
+      <a href="./tasks.html" data-i18n="index.openTasks">Open Tasks</a>
+      <a href="./marks.html" data-i18n="index.viewMarks">View My Marks</a>
+      <a href="./voice-marks.html" data-i18n="index.voiceMarks">Voice Marks</a>
     </nav>
   </main>
+  <script type="module">
+    import { initI18n } from "./v2/i18n.js?v=20261217-i18n-5";
+    void initI18n();
+  </script>
 </body>
 </html>

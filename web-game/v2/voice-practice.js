@@ -2,6 +2,7 @@ import { baseUrl } from "../src/constant.js";
 import { getStoredTokens, getTokenIdentity, getValidIdToken } from "./auth.js";
 import { AWS_SERVICES } from "./aws-theme.js?v=20261028-voice-1";
 import { qrcode } from "./vendor/qrcode-generator.mjs";
+import { t } from "./i18n.js?v=20261217-i18n-5";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";
@@ -375,14 +376,14 @@ export function bindVoicePractice(game) {
     }
     transfer.disabled = starting || checkingAvailability || !state || state.status !== "ready" ||
       state.inputDevice === "phone" || speech.isBusy();
-    transfer.textContent = "Use phone microphone (QR)";
+    transfer.textContent = t("voice.usePhoneQr", null, "Use phone microphone (QR)");
     taskType.disabled = starting || checkingAvailability || speech.isBusy() || state?.status === "evaluating";
     const availableOptions = [readingOption, questionOption].filter(option => !option.disabled);
     taskType.replaceChildren(...availableOptions);
     taskType.hidden = availableOptions.length < 2;
     taskType.value = selectedType;
     if (!state && selectedType === "question_answer") {
-      start.textContent = "Start Q&A";
+      start.textContent = t("service.startQa", null, "Start Q&A");
       start.disabled ||= !taskAvailable("question_answer");
     }
     if (taskPills) {
@@ -673,6 +674,7 @@ export function bindVoicePractice(game) {
       finally { serviceDialog._suspendingForVoice = false; }
     }
     if (!dialog.open) dialog.showModal();
+    game.bgm?.setVoiceDuck?.(true);
     game.readingService = true;
     (start.hidden ? check : start).focus();
     const epoch = generation;
@@ -759,7 +761,7 @@ export function bindVoicePractice(game) {
         showSessionError(unavailableMessage(error) ||
           "Connection interrupted. Your task is saved. Choose Retry connection.");
         check.hidden = false;
-        check.textContent = "Retry connection";
+        check.textContent = t("voice.retryConnection", null, "Retry connection");
       }
     }
   };
@@ -818,6 +820,7 @@ export function bindVoicePractice(game) {
   });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    game.bgm?.setVoiceDuck?.(false);
     speech.suspend();
     const serviceDialog = document.getElementById("service-dialog");
     const shouldRestore = restoreServiceOnClose && suspendedServiceDialog;
@@ -1036,11 +1039,17 @@ export function bindMobileVoicePractice({
     const ready = canAnswer() && !isBusy();
     languageSelect.disabled = isBusy() || !languageOptions.length;
     startSpeech.disabled = !SpeechRecognitionClass || (!holding && !ready);
-    startSpeech.textContent = holding ? toggleSpeech ? "Stop speaking" : "Listening... release when finished"
-      : finishing ? "Finishing speech..." : toggleSpeech ? "Start speaking" : "Hold to speak";
+    startSpeech.textContent = holding
+      ? toggleSpeech ? t("voice.stopSpeaking", null, "Stop speaking") : "Listening... release when finished"
+      : finishing ? "Finishing speech..."
+      : toggleSpeech ? t("voice.startSpeaking", null, "Start speaking") : t("voiceMobile.holdToSpeak", null, "Hold to speak");
     startSpeech.setAttribute?.("aria-pressed", String(holding));
     sendAnswer.disabled = !ready || !finalSpeechReady;
-    sendAnswer.textContent = submitting ? "Submitting..." : isQuestionAnswer(session) ? "Submit answer" : "Submit spoken reading";
+    sendAnswer.textContent = submitting
+      ? "Submitting..."
+      : isQuestionAnswer(session)
+        ? t("voice.submitAnswer", null, "Submit answer")
+        : t("voice.submitReading", null, "Submit spoken reading");
     if (holding || finishing) submitStatus.textContent = holding
       ? toggleSpeech ? "Click Stop speaking before submitting." : "Release the microphone button before submitting."
       : "Waiting for the browser to finish your speech...";
@@ -1178,7 +1187,7 @@ export function bindMobileVoicePractice({
             : terminal
               ? "This reading session could not be opened. On your computer, choose Start a new QR session and scan the new code."
               : "Your phone could not connect to the reading session. Check your internet connection, then tap Retry connection."));
-      refreshButton.textContent = "Retry connection";
+      refreshButton.textContent = t("voice.retryConnection", null, "Retry connection");
       refreshButton.hidden = terminal;
       refreshButton.disabled = terminal;
       if (terminal) hidePairingLink();

@@ -133,8 +133,8 @@ test('equipment panel omits repeated controls and only shows active guard and do
   assert.doesNotMatch(hud, /Hold R|Q:|Walk to|Click \/ scroll|equipped at start|cloud-art-title/);
   assert.doesNotMatch(html, /block-button/);
   assert.doesNotMatch(html, /id="(?:weapon-summary|magic-summary|magic-tactics|magic-help|magic-feedback)"/);
-  assert.match(html, /<kbd>R<\/kbd> Block/);
-  assert.match(html, /<kbd>Q<\/kbd> Dodge/);
+  assert.match(html, /<kbd>R<\/kbd>\s*(?:<span[^>]*>)?Block/);
+  assert.match(html, /<kbd>Q<\/kbd>\s*(?:<span[^>]*>)?Dodge/);
   assert.doesNotMatch(html, /Walk into gates to travel/);
   const css = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
   assert.match(css, /#cloud-art-title\s*\{[\s\S]*?top:\s*62px;[\s\S]*?left:\s*50%;[\s\S]*?transform:\s*translateX\(-50%\);[\s\S]*?width:\s*fit-content;/);
@@ -466,7 +466,7 @@ test('keyboard shortcuts 3-7 toggle cloud arts, C/V cycle gear, and control bar 
 
 test('HP HUD is labeled HP and returning to village recovers HP and revives player', () => {
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /<div class="health-heading"><strong>HP<\/strong><span id="health-value">100 \/ 100<\/span><\/div>/);
+  assert.match(html, /<div class="health-heading"><strong[^>]*>HP<\/strong><span id="health-value">100 \/ 100<\/span><\/div>/);
   assert.doesNotMatch(html, /<div class="health-heading"><strong>Warrior<\/strong>/);
 
   let healthText = '', barWidth = '', homeBtnText = '', reviveClass = true, stopped = false, played = false;

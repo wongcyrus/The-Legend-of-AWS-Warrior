@@ -642,4 +642,7 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
 .mp-standalone-note { margin: 12px 0 0; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(255, 211, 129, 0.28); background: rgba(12, 28, 33, 0.65); font-size: 11.5px; line-height: 1.5; color: #d5dfcc; }
 .mp-standalone-note a { color: #ffd381; text-decoration: underline; }
 .mp-standalone-note code { color: #9cf2ff; }
+.nav-lang-select { padding: 5px 8px; border-radius: 6px; border: 1px solid #74938b; background: #12262bed; color: #f6efe0; font-size: 11px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.nav-lang-select:hover, .nav-lang-select:focus-visible { border-color: #ffd381; color: #fff8e7; }
+.portal-header-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 

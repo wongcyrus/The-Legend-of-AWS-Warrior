@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#182e30">
-  <title>AWS Warrior - Teacher Admin Portal</title>
+  <title data-i18n="admin.title">AWS Warrior - Teacher Admin Portal</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261216-mp-sync-19">
-  <link rel="stylesheet" href="./v2/admin.css?v=20261216-mp-sync-19">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
+  <link rel="stylesheet" href="./v2/admin.css?v=20261217-mp-sync-24">
   <script src="./src/auth-config.js"></script>
 </head>
 <body class="admin-body">
@@ -17,18 +17,19 @@
       <div class="admin-brand-row">
         <img src="./resources/branding/hkiit-logo.png" alt="HKIIT" width="44" height="42">
         <img src="./resources/branding/it114115-logo.png" alt="IT114115" width="44" height="44">
-        <div>
-          <span class="eyebrow">INSTRUCTOR CONSOLE</span>
-          <h1 id="admin-login-title">Teacher Admin Portal</h1>
+        <div style="flex: 1;">
+          <span class="eyebrow" data-i18n="admin.consoleEyebrow">INSTRUCTOR CONSOLE</span>
+          <h1 id="admin-login-title" data-i18n="admin.portalHeading">Teacher Admin Portal</h1>
         </div>
+        <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
       </div>
       <p class="admin-subtitle">Sign in with your approved instructor account via <strong>Amazon Cognito</strong>. Access is enforced by Cognito User Pools and requires membership in the <code>teachers</code> group.</p>
       <form id="admin-login-form" class="admin-login-form">
         <p id="admin-login-status" class="admin-status" role="status" aria-live="polite"></p>
         <div class="admin-login-actions">
-          <a class="admin-btn-link" href="./">Back to Game</a>
-          <button id="admin-login-signout" type="button" class="admin-btn-secondary" hidden>Sign Out</button>
-          <button id="admin-login-submit" type="submit">Sign In with Cognito</button>
+          <a class="admin-btn-link" href="./" data-i18n="admin.backToGame">Back to Game</a>
+          <button id="admin-login-signout" type="button" class="admin-btn-secondary" hidden data-i18n="common.signOut">Sign Out</button>
+          <button id="admin-login-submit" type="submit" data-i18n="admin.signInCognito">Sign In with Cognito</button>
         </div>
       </form>
     </section>
@@ -36,28 +37,29 @@
     <section id="admin-app-view" class="admin-app" hidden aria-label="Teacher Admin Workspace">
       <header class="admin-topbar">
         <div class="admin-topbar-title">
-          <span class="eyebrow">TEACHER ADMIN PORTAL</span>
+          <span class="eyebrow" data-i18n="admin.topbarEyebrow">TEACHER ADMIN PORTAL</span>
           <div class="admin-title-row">
-            <h1 id="admin-stack-heading">AWS Warrior Admin</h1>
-            <span id="admin-session-timer" class="admin-pill">Session active</span>
+            <h1 id="admin-stack-heading" data-i18n="admin.stackHeading">AWS Warrior Admin</h1>
+            <span id="admin-session-timer" class="admin-pill" data-i18n="admin.sessionActive">Session active</span>
           </div>
         </div>
         <div class="admin-topbar-actions">
-          <button id="admin-mask-emails-btn" type="button" class="admin-btn-secondary" aria-pressed="true">Emails: Masked (PII Safe)</button>
-          <button id="admin-refresh-all" type="button">Refresh</button>
-          <button id="admin-logout-btn" type="button" class="admin-btn-secondary">Sign Out</button>
+          <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
+          <button id="admin-mask-emails-btn" type="button" class="admin-btn-secondary" aria-pressed="true" data-i18n="admin.emailsMasked">Emails: Masked (PII Safe)</button>
+          <button id="admin-refresh-all" type="button" data-i18n="common.refresh">Refresh</button>
+          <button id="admin-logout-btn" type="button" class="admin-btn-secondary" data-i18n="common.signOut">Sign Out</button>
         </div>
       </header>
 
       <div id="admin-global-banner" class="admin-banner" role="status" aria-live="polite" hidden></div>
 
       <div class="admin-tablist" role="tablist" aria-label="Teacher Admin sections">
-        <button type="button" role="tab" id="tab-overview" aria-selected="true" tabindex="0">Overview</button>
-        <button type="button" role="tab" id="tab-gradebook" aria-selected="false" tabindex="-1">Gradebook</button>
-        <button type="button" role="tab" id="tab-keys" aria-selected="false" tabindex="-1">User Accounts</button>
-        <button type="button" role="tab" id="tab-packs" aria-selected="false" tabindex="-1">Lab Packs</button>
-        <button type="button" role="tab" id="tab-coop" aria-selected="false" tabindex="-1">Co-op &amp; Names</button>
-        <button type="button" role="tab" id="tab-voice" aria-selected="false" tabindex="-1">Voice Q&amp;A</button>
+        <button type="button" role="tab" id="tab-overview" aria-selected="true" tabindex="0" data-i18n="admin.tabOverview">Overview</button>
+        <button type="button" role="tab" id="tab-gradebook" aria-selected="false" tabindex="-1" data-i18n="admin.tabGradebook">Gradebook</button>
+        <button type="button" role="tab" id="tab-keys" aria-selected="false" tabindex="-1" data-i18n="admin.tabAccounts">User Accounts</button>
+        <button type="button" role="tab" id="tab-packs" aria-selected="false" tabindex="-1" data-i18n="admin.tabPacks">Lab Packs</button>
+        <button type="button" role="tab" id="tab-coop" aria-selected="false" tabindex="-1" data-i18n="admin.tabCoop">Co-op &amp; Names</button>
+        <button type="button" role="tab" id="tab-voice" aria-selected="false" tabindex="-1" data-i18n="admin.tabVoice">Voice Q&amp;A</button>
       </div>
 
       <!-- Tab 1: Overview & Audit -->
@@ -66,18 +68,18 @@
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Quick Classroom Actions</h2>
+            <h2 data-i18n="admin.quickActions">Quick Classroom Actions</h2>
           </div>
           <div class="admin-action-row">
-            <button id="ov-toggle-coop-btn" type="button">Pause Co-op (Solo Mode)</button>
-            <button id="ov-export-xlsx-btn" type="button">Export Gradebook Excel (.xlsx)</button>
-            <button id="ov-refresh-audit-btn" type="button" class="admin-btn-secondary">Reload Audit Log</button>
+            <button id="ov-toggle-coop-btn" type="button" data-i18n="admin.pauseCoop">Pause Co-op (Solo Mode)</button>
+            <button id="ov-export-xlsx-btn" type="button" data-i18n="admin.exportXlsx">Export Gradebook Excel (.xlsx)</button>
+            <button id="ov-refresh-audit-btn" type="button" class="admin-btn-secondary" data-i18n="admin.reloadAudit">Reload Audit Log</button>
           </div>
         </div>
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Admin Audit Log</h2>
+            <h2 data-i18n="admin.auditLog">Admin Audit Log</h2>
             <span class="admin-muted">Newest 100 actions (1-year TTL)</span>
           </div>
           <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Admin audit log">
@@ -102,13 +104,13 @@
         <div class="admin-card">
           <div class="admin-toolbar">
             <div class="admin-field-inline">
-              <label for="gb-pack-select">Lab Pack</label>
+              <label for="gb-pack-select" data-i18n="key.labPack">Lab Pack</label>
               <select id="gb-pack-select">
-                <option value="">All Packs</option>
+                <option value="" data-i18n="admin.allPacks">All Packs</option>
               </select>
             </div>
             <div class="admin-field-inline">
-              <label for="gb-sort-select">Sort by</label>
+              <label for="gb-sort-select" data-i18n="admin.sortBy">Sort by</label>
               <select id="gb-sort-select">
                 <option value="rank">Rank (Marks &amp; Time)</option>
                 <option value="flags">Integrity Flags (High First)</option>
@@ -117,12 +119,12 @@
               </select>
             </div>
             <div class="admin-field-inline">
-              <label for="gb-search">Search student</label>
+              <label for="gb-search" data-i18n="admin.searchStudent">Search student</label>
               <input id="gb-search" type="search" placeholder="Filter by email...">
             </div>
             <div class="admin-toolbar-actions">
-              <button id="gb-refresh-btn" type="button" class="admin-btn-secondary">Reload Matrix</button>
-              <button id="gb-export-xlsx-btn" type="button">Download Excel (.xlsx)</button>
+              <button id="gb-refresh-btn" type="button" class="admin-btn-secondary" data-i18n="admin.reloadMatrix">Reload Matrix</button>
+              <button id="gb-export-xlsx-btn" type="button" data-i18n="admin.downloadXlsx">Download Excel (.xlsx)</button>
             </div>
           </div>
           <p id="gb-summary" class="admin-muted"></p>
@@ -136,7 +138,7 @@
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Academic Integrity &amp; Cheating Triage</h2>
+            <h2 data-i18n="admin.integrityHeading">Academic Integrity &amp; Cheating Triage</h2>
             <span id="gb-integrity-summary" class="admin-muted">Checking telemetry...</span>
           </div>
           <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Academic integrity triage">
@@ -162,7 +164,7 @@
       <section id="panel-keys" role="tabpanel" aria-labelledby="tab-keys" class="admin-panel" hidden>
         <div class="admin-grid-2">
           <form id="provision-ids-form" class="admin-card">
-            <h2>Provision Accounts from Student IDs</h2>
+            <h2 data-i18n="admin.provisionIds">Provision Accounts from Student IDs</h2>
             <p class="admin-muted">Public self-registration is disabled. Create accounts with synthetic non-routable logins (e.g. <code>240123456@example.org</code> or <code>student.invalid</code>) — zero real emails are stored or sent. Existing users are skipped safely.</p>
             <label for="prov-ids">Student IDs or Logins (one per line or comma-separated, max 200)</label>
             <textarea id="prov-ids" rows="4" placeholder="240123456&#10;240123457&#10;warrior01@example.org"></textarea>
@@ -184,7 +186,7 @@
           </form>
 
           <form id="provision-batch-form" class="admin-card">
-            <h2>Quick Sequential Batch Generator</h2>
+            <h2 data-i18n="admin.provisionBatch">Quick Sequential Batch Generator</h2>
             <p class="admin-muted">Generate numbered anonymous class accounts (e.g. <code>stu001@example.org</code> … <code>stu030@example.org</code> or <code>student.invalid</code>) and export a one-time CSV for Moodle/LMS distribution.</p>
             <label for="batch-prefix">Login Prefix (<code>a-z, 0-9, ., _, -</code>)</label>
             <input id="batch-prefix" type="text" value="stu" required pattern="[A-Za-z0-9._-]{1,32}">
@@ -218,7 +220,7 @@
 
         <div id="provision-results-card" class="admin-card" hidden>
           <div class="admin-card-head">
-            <h2>One-Time Generated Credentials</h2>
+            <h2 data-i18n="admin.generatedCreds">One-Time Generated Credentials</h2>
             <div class="admin-toolbar-actions">
               <button id="prov-download-csv-btn" type="button">Download Credentials CSV</button>
               <button id="prov-clear-creds-btn" type="button" class="admin-btn-secondary">Clear Credentials</button>
@@ -247,7 +249,7 @@
               <input id="key-search" type="search" placeholder="Filter login ID...">
             </div>
             <div class="admin-toolbar-actions">
-              <button id="key-refresh-btn" type="button">Reload Users</button>
+              <button id="key-refresh-btn" type="button" data-i18n="admin.reloadUsers">Reload Users</button>
             </div>
           </div>
           <p id="key-orphan-status" class="admin-muted" role="status"></p>
@@ -273,13 +275,13 @@
         <div class="admin-grid-2">
           <div class="admin-card">
             <div class="admin-card-head">
-              <h2>Grader Backends</h2>
+              <h2 data-i18n="admin.graderBackends">Grader Backends</h2>
             </div>
             <div id="packs-backends-list" class="admin-stack-list"></div>
           </div>
 
           <form id="pack-upload-form" class="admin-card">
-            <h2>Upload New Lab Pack Zip</h2>
+            <h2 data-i18n="admin.uploadPack">Upload New Lab Pack Zip</h2>
             <label for="pack-upload-game">Pack ID (<code>a-z, 0-9, -, _</code>)</label>
             <input id="pack-upload-game" type="text" required pattern="[A-Za-z0-9_-]{1,40}" placeholder="lab02">
             <label for="pack-upload-label">Display Label</label>
@@ -295,8 +297,8 @@
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Stateful Lab Packs</h2>
-            <button id="packs-refresh-btn" type="button">Reload Packs</button>
+            <h2 data-i18n="admin.statefulPacks">Stateful Lab Packs</h2>
+            <button id="packs-refresh-btn" type="button" data-i18n="admin.reloadPacks">Reload Packs</button>
           </div>
           <div id="packs-sources-list" class="admin-pack-cards"></div>
         </div>
@@ -307,7 +309,7 @@
         <div class="admin-grid-2">
           <form id="coop-config-form" class="admin-card">
             <div class="admin-card-head">
-              <h2>Co-op Governance &amp; Kill Switch</h2>
+              <h2 data-i18n="admin.coopGov">Co-op Governance &amp; Kill Switch</h2>
               <span id="coop-state-pill" class="admin-pill">Checking...</span>
             </div>
             <label class="admin-check-row" for="coop-enabled-chk">
@@ -323,15 +325,15 @@
             <label for="coop-hours-input">Active Hours UTC (optional, e.g. <code>01:00-14:00</code>)</label>
             <input id="coop-hours-input" type="text" placeholder="Leave blank for always open">
             <div class="admin-action-row">
-              <button type="submit">Save Co-op Config</button>
-              <button id="coop-sweep-btn" type="button" class="admin-btn-danger">Force-Sweep Active VMs</button>
+              <button type="submit" data-i18n="admin.saveCoop">Save Co-op Config</button>
+              <button id="coop-sweep-btn" type="button" class="admin-btn-danger" data-i18n="admin.sweepVms">Force-Sweep Active VMs</button>
             </div>
             <p id="coop-config-status" class="admin-status" role="status"></p>
           </form>
 
           <div class="admin-card">
             <div class="admin-card-head">
-              <h2>Option C Display-Name Guardrails</h2>
+              <h2 data-i18n="admin.guardrails">Option C Display-Name Guardrails</h2>
               <span id="coop-guardrail-pill" class="admin-pill">Guardrail</span>
             </div>
             <form id="coop-blocklist-form">
@@ -360,7 +362,7 @@
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Active MicroVMs &amp; Rooms</h2>
+            <h2 data-i18n="admin.activeVms">Active MicroVMs &amp; Rooms</h2>
             <span id="coop-cost-readout" class="admin-muted"></span>
           </div>
           <div id="coop-vms-list" class="admin-stack-list"></div>
@@ -368,7 +370,7 @@
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Saved Player Display Names</h2>
+            <h2 data-i18n="admin.savedNames">Saved Player Display Names</h2>
           </div>
           <div class="admin-table-wrap" role="region" tabindex="0" aria-label="Saved multiplayer display names">
             <table class="admin-table">
@@ -411,8 +413,8 @@
               <input id="voice-search" type="search" placeholder="Question title or ID...">
             </div>
             <div class="admin-toolbar-actions">
-              <button id="voice-new-btn" type="button">New Question</button>
-              <button id="voice-export-btn" type="button">Export Private JSON</button>
+              <button id="voice-new-btn" type="button" data-i18n="admin.newQuestion">New Question</button>
+              <button id="voice-export-btn" type="button" data-i18n="admin.exportPrivateJson">Export Private JSON</button>
             </div>
           </div>
           <p id="voice-coverage-summary" class="admin-muted"></p>
@@ -435,7 +437,7 @@
 
         <div class="admin-card">
           <div class="admin-card-head">
-            <h2>Service Q&amp;A Coverage</h2>
+            <h2 data-i18n="admin.serviceCoverage">Service Q&amp;A Coverage</h2>
             <label class="admin-check-row" for="voice-gaps-only" style="margin:0;">
               <input id="voice-gaps-only" type="checkbox">
               <span>Show gaps only (0 approved)</span>
@@ -452,7 +454,7 @@
     <div class="admin-dialog-head">
       <div>
         <span class="eyebrow">STUDENT DRILLDOWN</span>
-        <h2 id="sd-title">Student Details</h2>
+        <h2 id="sd-title" data-i18n="admin.studentDetails">Student Details</h2>
       </div>
       <button id="sd-close-x" type="button" class="dialog-close-x" aria-label="Close student drilldown">&times;</button>
     </div>
@@ -463,7 +465,7 @@
       <button id="sd-clear-all-hints" type="button">Clear All Hints</button>
       <button id="sd-reset-voice-all" type="button">Reset Voice Cooldowns</button>
       <button id="sd-reset-all-marks" type="button" class="admin-btn-danger">Reset All Marks</button>
-      <button id="sd-close-btn" type="button">Close</button>
+      <button id="sd-close-btn" type="button" data-i18n="common.close">Close</button>
     </div>
   </dialog>
 
@@ -473,7 +475,7 @@
       <div class="admin-dialog-head">
         <div>
           <span class="eyebrow">VOICE Q&amp;A AUTHORING</span>
-          <h2 id="ve-title">Edit Voice Question</h2>
+          <h2 id="ve-title" data-i18n="admin.editVoiceQuestion">Edit Voice Question</h2>
         </div>
         <button id="ve-close-x" type="button" class="dialog-close-x" aria-label="Close question editor">&times;</button>
       </div>
@@ -527,7 +529,7 @@
         <p id="ve-error" class="admin-status is-error" role="status" aria-live="polite"></p>
       </div>
       <div class="dialog-actions">
-        <button id="ve-cancel-btn" type="button">Cancel</button>
+        <button id="ve-cancel-btn" type="button" data-i18n="common.cancel">Cancel</button>
         <button id="ve-save-btn" type="submit">Save Question</button>
       </div>
     </form>
@@ -536,19 +538,19 @@
   <!-- Typed Confirm Modal -->
   <dialog id="admin-confirm-dialog" class="admin-dialog" closedby="any" aria-labelledby="ac-title">
     <form id="admin-confirm-form">
-      <span class="eyebrow">CONFIRM DESTRUCTIVE ACTION</span>
-      <h2 id="ac-title">Confirm</h2>
+      <span class="eyebrow" data-i18n="admin.confirmDestructive">CONFIRM DESTRUCTIVE ACTION</span>
+      <h2 id="ac-title" data-i18n="common.confirm">Confirm</h2>
       <p id="ac-message"></p>
       <label for="ac-input" id="ac-label">Type keyword to confirm</label>
       <input id="ac-input" type="text" autocomplete="off" required>
       <p id="ac-error" class="admin-status is-error" role="status"></p>
       <div class="dialog-actions">
-        <button id="ac-cancel-btn" type="button">Cancel</button>
-        <button id="ac-submit-btn" type="submit" class="admin-btn-danger">Confirm</button>
+        <button id="ac-cancel-btn" type="button" data-i18n="common.cancel">Cancel</button>
+        <button id="ac-submit-btn" type="submit" class="admin-btn-danger" data-i18n="common.confirm">Confirm</button>
       </div>
     </form>
   </dialog>
 
-  <script type="module" src="./v2/admin-page.js?v=20261215-cognito-2"></script>
+  <script type="module" src="./v2/admin-page.js?v=20261217-cognito-18"></script>
 </body>
 </html>

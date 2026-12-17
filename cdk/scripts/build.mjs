@@ -69,6 +69,8 @@ if (!exam) {
     'v2/admin.css',
     'v2/api.js',
     'v2/account-api.js',
+    'v2/i18n.js',
+    'v2/locales',
     'v2/markdown.js',
     'v2/marks-page.js',
     'v2/tasks-page.js',

@@ -1,0 +1,32 @@
+Background Music Assets (CC0 1.0 Universal — Public Domain)
+
+All background music tracks in this directory are sourced from OpenGameArt.org under the
+Creative Commons Zero (CC0 1.0 Universal) Public Domain Dedication:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Tracks:
+1. village.mp3 — "Town Theme RPG" (TownTheme.mp3)
+   Source: https://opengameart.org/content/town-theme-rpg
+   Author: cynicmusic / Bonsaiheldin
+   License: CC0 1.0 Universal
+
+2. mountains.mp3 — "Fields of Ice" (Fields of Ice_0.mp3)
+   Source: https://opengameart.org/content/fields-of-ice
+   License: CC0 1.0 Universal
+
+3. desert.mp3 — "Desert Loop" (desert_loop_0.mp3)
+   Source: https://opengameart.org/content/desert-loop
+   License: CC0 1.0 Universal
+
+4. dungeon.mp3 — "Spooky Dungeon" (Memoraphile - Spooky Dungeon.mp3)
+   Source: https://opengameart.org/content/spooky-dungeon
+   Author: Memoraphile / You're Perfect Studio (uploaded by Jrpeee)
+   License: CC0 1.0 Universal
+
+5. boss.mp3 — "RPG Battle Theme II (Fighting is not an option)" (Fighting is not an option_0.mp3)
+   Source: https://opengameart.org/content/rpg-battle-theme-ii
+   Author: looneybits
+   License: CC0 1.0 Universal
+
+You are free to copy, modify, distribute, and perform these works, even for commercial
+purposes, without asking permission. Credits above are included with appreciation.

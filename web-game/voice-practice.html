@@ -4,53 +4,56 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#182e30">
-  <title>AWS Warrior - Voice Practice</title>
+  <title data-i18n="voiceMobile.title">AWS Warrior - Voice Practice</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261216-mp-sync-19">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
 </head>
 <body class="voice-mobile-page">
   <main class="voice-mobile-card" aria-labelledby="mobile-voice-title">
-    <span class="eyebrow">AWS WARRIOR · LEARNING PRACTICE</span>
+    <div class="portal-header-row">
+      <span class="eyebrow" data-i18n="voiceMobile.eyebrow">AWS WARRIOR · LEARNING PRACTICE</span>
+      <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
+    </div>
     <div class="voice-header-row">
-      <h1 id="mobile-voice-title">Read a service passage aloud</h1>
+      <h1 id="mobile-voice-title" data-i18n="voiceMobile.heading">Read a service passage aloud</h1>
       <div class="task-font-controls" role="group" aria-label="Voice practice text size">
         <button id="mobile-voice-font-dec" type="button" aria-label="Decrease voice practice text size" title="Smaller text">A&minus;</button>
         <span id="mobile-voice-font-readout" class="task-font-readout" aria-live="polite">100%</span>
         <button id="mobile-voice-font-inc" type="button" aria-label="Increase voice practice text size" title="Larger text">A+</button>
-        <button id="mobile-voice-font-reset" type="button" aria-label="Default voice practice text size" title="Default text size">Default</button>
+        <button id="mobile-voice-font-reset" type="button" aria-label="Default voice practice text size" title="Default text size" data-i18n="common.default">Default</button>
       </div>
     </div>
-    <p id="mobile-voice-intro">Pass at 60/100 to earn MP once per activity.</p>
-    <p id="mobile-voice-status" role="status" aria-live="polite">Connecting securely to your desktop session…</p>
+    <p id="mobile-voice-intro" data-i18n="voiceMobile.intro">Pass at 60/100 to earn MP once per activity.</p>
+    <p id="mobile-voice-status" role="status" aria-live="polite" data-i18n="voiceMobile.connecting">Connecting securely to your desktop session…</p>
     <section id="mobile-practice-content" aria-label="Voice practice" hidden>
     <section aria-labelledby="mobile-question-heading">
-      <h2 id="mobile-question-heading">Text to read aloud</h2>
+      <h2 id="mobile-question-heading" data-i18n="voice.textHeading">Text to read aloud</h2>
       <p id="mobile-voice-question" class="voice-mobile-question"></p>
     </section>
     <p id="mobile-voice-attempts" role="status"></p>
     <section id="mobile-chat-section" aria-labelledby="mobile-chat-heading" hidden>
-      <h2 id="mobile-chat-heading">Practice history</h2>
+      <h2 id="mobile-chat-heading" data-i18n="voiceMobile.historyHeading">Practice history</h2>
       <div id="mobile-voice-chat" class="voice-chat" role="log" aria-live="polite" aria-label="Spoken practice conversation" tabindex="0"></div>
     </section>
-    <label class="voice-language" for="mobile-voice-language">Speaking language
+    <label class="voice-language" for="mobile-voice-language"><span data-i18n="voiceMobile.speakingLang">Speaking language</span>
       <select id="mobile-voice-language" disabled></select>
     </label>
-    <p>Hold to speak, release when finished, then submit. Changing language discards unsent speech.</p>
-    <button id="mobile-speak" type="button" aria-pressed="false" disabled>Hold to speak</button>
+    <p data-i18n="voiceMobile.holdHelp">Hold to speak, release when finished, then submit. Changing language discards unsent speech.</p>
+    <button id="mobile-speak" type="button" aria-pressed="false" disabled data-i18n="voiceMobile.holdToSpeak">Hold to speak</button>
     <section aria-labelledby="mobile-transcript-heading">
-      <h2 id="mobile-transcript-heading">Read-only speech transcript</h2>
-      <p id="mobile-voice-transcript" class="voice-transcript" aria-live="polite">Your final spoken words will appear here. Typing and pasting are not available.</p>
-      <button id="mobile-send-answer" type="button" disabled>Submit spoken reading</button>
+      <h2 id="mobile-transcript-heading" data-i18n="voice.transcriptHeading">Read-only speech transcript</h2>
+      <p id="mobile-voice-transcript" class="voice-transcript" aria-live="polite" data-i18n="voiceMobile.transcriptPlaceholder">Your final spoken words will appear here. Typing and pasting are not available.</p>
+      <button id="mobile-send-answer" type="button" disabled data-i18n="voice.submitReading">Submit spoken reading</button>
     </section>
     <section aria-labelledby="mobile-result-heading">
-      <h2 id="mobile-result-heading">Grade and MP reward</h2>
+      <h2 id="mobile-result-heading" data-i18n="voice.gradeHeading">Grade and MP reward</h2>
       <p id="mobile-voice-result" aria-live="polite"></p>
     </section>
-    <p class="voice-teacher-help">If you cannot use a microphone or speech recognition, ask your teacher for assistance. Teacher assistance does not submit speech or mark this practice complete.</p>
+    <p class="voice-teacher-help" data-i18n="voiceMobile.teacherHelp">If you cannot use a microphone or speech recognition, ask your teacher for assistance. Teacher assistance does not submit speech or mark this practice complete.</p>
     </section>
-    <button id="mobile-refresh" type="button" disabled>Retry connection</button>
-    <a href="./game-v2.html">Open AWS Warrior</a>
+    <button id="mobile-refresh" type="button" disabled data-i18n="voice.retryConnection">Retry connection</button>
+    <a href="./game-v2.html" data-i18n="common.openGame">Open AWS Warrior</a>
   </main>
-  <script type="module" src="./v2/voice-mobile.js?v=20261216-cognito-13"></script>
+  <script type="module" src="./v2/voice-mobile.js?v=20261217-cognito-18"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 import { baseUrl } from "../src/constant.js";
 import { authHeaders, getCurrentUser, getValidIdToken, signIn } from "./auth.js";
-import { validWallet } from "./magic.js?v=20261216-mp-sync-19";
+import { validWallet } from "./magic.js?v=20261217-mp-sync-24";
+import { initI18n } from "./i18n.js?v=20261217-i18n-5";
 
 export function formatVoiceMarkDate(value) {
   return Number.isFinite(value) && value > 0
@@ -234,4 +235,7 @@ export function bindVoiceMarks({ document = globalThis.document,
   if (getUser?.()?.email) void refresh();
 }
 
-if (globalThis.document?.getElementById("voice-marks-form")) bindVoiceMarks();
+if (globalThis.document?.getElementById("voice-marks-form")) {
+  void initI18n();
+  bindVoiceMarks();
+}

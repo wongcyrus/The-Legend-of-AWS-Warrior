@@ -879,7 +879,7 @@ test('legacy game.html redirects to V2 and V2 assets include their licenses', ()
   assert.match(beta, /id="task-instructions"[^>]*role="region"/);
   assert.doesNotMatch(beta, /id="grade-button"|Retry quest grading/);
   assert.doesNotMatch(beta, /id="talk-button"/);
-  assert.match(beta, /<kbd>G<\/kbd> Get task/);
+  assert.match(beta, /<kbd>G<\/kbd>\s*(?:<span[^>]*>)?Get task/);
   assert.doesNotMatch(beta, /Open chest/);
   assert.doesNotMatch(beta, /click them/i);
   const models = fileURLToPath(new URL('../v2/assets/kenney/', import.meta.url));
@@ -2877,14 +2877,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261216-mp-sync-19/);
-  assert.match(html, /v2\/main\.js\?v=20261216-cognito-13/);
+  assert.match(html, /v2\/style\.css\?v=20261217-mp-sync-24/);
+  assert.match(html, /v2\/main\.js\?v=20261217-cognito-18/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261216-33/);
+  assert.match(sw, /aws-warrior-assets-v20261217-38/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {

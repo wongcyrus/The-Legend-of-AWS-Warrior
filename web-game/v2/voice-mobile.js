@@ -1,3 +1,5 @@
-import { bindMobileVoicePractice } from "./voice-practice.js?v=20261216-cognito-13";
+import { bindMobileVoicePractice } from "./voice-practice.js?v=20261217-cognito-18";
+import { initI18n } from "./i18n.js?v=20261217-i18n-5";
 
+void initI18n();
 bindMobileVoicePractice();

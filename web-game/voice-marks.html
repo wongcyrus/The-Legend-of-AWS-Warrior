@@ -4,23 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#182e30">
-  <title>AWS Warrior - Voice Marks</title>
+  <title data-i18n="voiceMarks.title">AWS Warrior - Voice Marks</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261028-marks-layout-1">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
   <script src="./src/auth-config.js"></script>
 </head>
 <body class="voice-mobile-page voice-marks-page">
   <main class="voice-mobile-card voice-marks-layout" aria-labelledby="marks-title">
-    <span class="eyebrow">AWS WARRIOR</span>
-    <h1 id="marks-title">My voice-practice marks</h1>
-    <p>Check your voice grades, feedback and MP rewards. These are separate from project assessment marks.</p>
+    <div class="portal-header-row">
+      <span class="eyebrow">AWS WARRIOR</span>
+      <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
+    </div>
+    <h1 id="marks-title" data-i18n="voiceMarks.heading">My voice-practice marks</h1>
+    <p data-i18n="voiceMarks.intro">Check your voice grades, feedback and MP rewards. These are separate from project assessment marks.</p>
     <form id="voice-marks-form">
-      <p id="voice-marks-user" style="margin: 0 0 10px; font-weight: 700;">Not signed in</p>
-      <p>Sign in with your approved account to load your voice scores and MP wallet.</p>
+      <p id="voice-marks-user" style="margin: 0 0 10px; font-weight: 700;" data-i18n="common.notSignedIn">Not signed in</p>
+      <p data-i18n="voiceMarks.signInPrompt">Sign in with your approved account to load your voice scores and MP wallet.</p>
       <div class="portal-actions">
-        <button id="voice-marks-signin" type="button">Sign In</button>
-        <button id="voice-marks-refresh" type="submit">Check my voice marks</button>
+        <button id="voice-marks-signin" type="button" data-i18n="common.signIn">Sign In</button>
+        <button id="voice-marks-refresh" type="submit" data-i18n="voiceMarks.checkBtn">Check my voice marks</button>
       </div>
     </form>
     <p id="voice-marks-status" role="status" aria-live="polite"></p>
@@ -28,23 +31,23 @@
       <h2 id="voice-marks-summary"></h2>
       <p id="voice-marks-wallet"></p>
       <div class="voice-marks-controls">
-        <label for="voice-marks-search">Search services
-          <input id="voice-marks-search" type="search" placeholder="Service name or ID" aria-controls="voice-marks-activities" disabled>
+        <label for="voice-marks-search"><span data-i18n="voiceMarks.searchServices">Search services</span>
+          <input id="voice-marks-search" type="search" placeholder="Service name or ID" data-i18n-placeholder="voiceMarks.searchPlaceholder" aria-controls="voice-marks-activities" disabled>
         </label>
-        <label for="voice-marks-type">Task type
+        <label for="voice-marks-type"><span data-i18n="voiceMarks.taskType">Task type</span>
           <select id="voice-marks-type" aria-controls="voice-marks-activities" disabled>
-            <option value="all">All task types</option>
-            <option value="read_aloud">Read aloud</option>
-            <option value="question_answer">Q&amp;A</option>
+            <option value="all" data-i18n="voiceMarks.allTaskTypes">All task types</option>
+            <option value="read_aloud" data-i18n="marks.typeRead">Read aloud</option>
+            <option value="question_answer" data-i18n="marks.typeQa">Q&amp;A</option>
           </select>
         </label>
-        <label for="voice-marks-filter">Activity status
+        <label for="voice-marks-filter"><span data-i18n="voiceMarks.activityStatus">Activity status</span>
           <select id="voice-marks-filter" aria-controls="voice-marks-activities" disabled>
-            <option value="all">All</option>
-            <option value="attempted">Attempted</option>
-            <option value="passed">Passed</option>
-            <option value="needs-retry">Needs retry</option>
-            <option value="not-started">Not started</option>
+            <option value="all" data-i18n="voiceMarks.all">All</option>
+            <option value="attempted" data-i18n="marks.statusAttempted">Attempted</option>
+            <option value="passed" data-i18n="marks.statusPassed">Passed</option>
+            <option value="needs-retry" data-i18n="marks.statusNeedsRetry">Needs retry</option>
+            <option value="not-started" data-i18n="marks.statusNotStarted">Not started</option>
           </select>
         </label>
       </div>
@@ -54,22 +57,22 @@
         <table role="table">
           <caption>Graded voice activities. Completion times are shown in Hong Kong time. No raw transcripts are displayed.</caption>
           <colgroup><col class="marks-service"><col class="marks-round"><col class="marks-status"><col class="marks-grade"><col class="marks-feedback"><col class="marks-mp"><col class="marks-date"></colgroup>
-          <thead><tr><th scope="col">Activity</th><th scope="col">Round</th><th scope="col">Status</th><th scope="col">Grade</th><th scope="col">Feedback</th><th scope="col">MP awarded</th><th scope="col">Completed (Hong Kong)</th></tr></thead>
+          <thead><tr><th scope="col" data-i18n="marks.colActivity">Activity</th><th scope="col" data-i18n="voiceMarks.colRound">Round</th><th scope="col" data-i18n="marks.colStatus">Status</th><th scope="col" data-i18n="marks.colGrade">Grade</th><th scope="col" data-i18n="marks.colFeedback">Feedback</th><th scope="col" data-i18n="voiceMarks.colMpAwarded">MP awarded</th><th scope="col" data-i18n="voiceMarks.colCompletedHk">Completed (Hong Kong)</th></tr></thead>
           <tbody id="voice-marks-activities"></tbody>
         </table>
       </div>
-      <h3>Service participation history</h3>
+      <h3 data-i18n="voiceMarks.participationHeading">Service participation history</h3>
       <div class="manual-table">
         <table>
           <caption>Saved participation is not a grade or an MP reward.</caption>
-          <thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Completed (Hong Kong)</th></tr></thead>
+          <thead><tr><th scope="col" data-i18n="voiceMarks.colService">Service</th><th scope="col" data-i18n="marks.colStatus">Status</th><th scope="col" data-i18n="voiceMarks.colCompletedHk">Completed (Hong Kong)</th></tr></thead>
           <tbody id="voice-marks-rows"></tbody>
         </table>
       </div>
     </section>
-    <p>If you opened marks from the game, close this tab or switch back to your game tab to continue playing.</p>
-    <a href="./">Open AWS Warrior</a>
+    <p data-i18n="voiceMarks.returnNote">If you opened marks from the game, close this tab or switch back to your game tab to continue playing.</p>
+    <a href="./" data-i18n="common.openGame">Open AWS Warrior</a>
   </main>
-  <script type="module" src="./v2/voice-marks.js?v=20261216-cognito-13"></script>
+  <script type="module" src="./v2/voice-marks.js?v=20261217-cognito-18"></script>
 </body>
 </html>

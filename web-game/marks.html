@@ -4,41 +4,44 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#182e30">
-  <title>AWS Warrior - My Marks &amp; Credentials</title>
+  <title data-i18n="marksPortal.title">AWS Warrior - My Marks &amp; Credentials</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261216-mp-sync-19">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
   <link rel="stylesheet" href="./v2/voice-marks.css?v=20261028-marks-filter-1">
   <script src="./src/auth-config.js"></script>
 </head>
 <body class="voice-mobile-page voice-marks-page">
   <main class="voice-mobile-card voice-marks-layout" aria-labelledby="marks-page-title">
-    <span class="eyebrow">AWS WARRIOR PORTAL</span>
-    <h1 id="marks-page-title">My AWS Marks &amp; Credentials</h1>
-    <p>Check your passed AWS missions, review failed test logs, reset your marks, or refresh your 4-hour AWS Academy credentials.</p>
+    <div class="portal-header-row">
+      <span class="eyebrow" data-i18n="tasks.eyebrow">AWS WARRIOR PORTAL</span>
+      <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
+    </div>
+    <h1 id="marks-page-title" data-i18n="marksPortal.heading">My AWS Marks &amp; Credentials</h1>
+    <p data-i18n="marksPortal.intro">Check your passed AWS missions, review failed test logs, reset your marks, or refresh your 4-hour AWS Academy credentials.</p>
     <nav class="portal-nav" aria-label="Portal navigation">
-      <a id="portal-play-link" class="is-primary" href="./">Play AWS Warrior V2</a>
-      <a href="./tasks.html">Tasks</a>
-      <a id="portal-voice-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer">Voice Marks</a>
+      <a id="portal-play-link" class="is-primary" href="./" data-i18n="index.playV2">Play AWS Warrior V2</a>
+      <a href="./tasks.html" data-i18n="marksPortal.tasksLink">Tasks</a>
+      <a id="portal-voice-link" href="./voice-marks.html" target="_blank" rel="noopener noreferrer" data-i18n="index.voiceMarks">Voice Marks</a>
     </nav>
 
     <section class="portal-section" aria-label="Account and AWS Credentials">
       <form id="portal-key-form">
-        <p id="portal-auth-user" style="margin: 0 0 10px; font-weight: 700;">Not signed in</p>
+        <p id="portal-auth-user" style="margin: 0 0 10px; font-weight: 700;" data-i18n="common.notSignedIn">Not signed in</p>
         <div class="portal-actions">
-          <button id="portal-signin-btn" type="button">Sign In</button>
-          <button id="portal-save-key" type="submit" hidden>Reload marks</button>
-          <button id="portal-signout-btn" type="button" hidden>Sign Out</button>
+          <button id="portal-signin-btn" type="button" data-i18n="common.signIn">Sign In</button>
+          <button id="portal-save-key" type="submit" hidden data-i18n="marksPortal.reloadMarks">Reload marks</button>
+          <button id="portal-signout-btn" type="button" hidden data-i18n="common.signOut">Sign Out</button>
         </div>
       </form>
 
       <details id="portal-cred-details" style="margin-top: 14px;">
-        <summary style="cursor: pointer; font-weight: 700; color: #ffd381;">Update AWS Academy Learner Lab Credentials</summary>
+        <summary style="cursor: pointer; font-weight: 700; color: #ffd381;" data-i18n="tasks.updateCreds">Update AWS Academy Learner Lab Credentials</summary>
         <div style="margin-top: 10px;">
           <label for="portal-aws-creds">Paste <code>[default]</code> credentials block from AWS Academy Learner Lab</label>
           <textarea id="portal-aws-creds" class="aws-credentials-input" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
           <div class="portal-actions">
-            <button id="portal-save-creds" type="button">Save AWS Account credentials</button>
+            <button id="portal-save-creds" type="button" data-i18n="tasks.saveCreds">Save AWS Account credentials</button>
             <span id="portal-cred-status" role="status" aria-live="polite"></span>
           </div>
         </div>
@@ -49,32 +52,32 @@
 
     <section id="portal-marks-results" class="portal-section" aria-label="Mission marks" hidden>
       <div class="task-dialog-header">
-        <h2 id="portal-marks-summary" style="margin: 0;">Passed Missions</h2>
+        <h2 id="portal-marks-summary" style="margin: 0;" data-i18n="marksPortal.passedMissions">Passed Missions</h2>
         <div id="portal-source-wrap" class="marks-source-wrap" hidden>
-          <label for="portal-source-select">Stateful Lab Pack</label>
+          <label for="portal-source-select" data-i18n="key.labPack">Stateful Lab Pack</label>
           <select id="portal-source-select"></select>
         </div>
       </div>
 
       <div class="portal-actions">
-        <button id="portal-marks-refresh" type="button">Refresh marks</button>
-        <button id="portal-marks-reset" type="button" class="danger-btn">Reset my marks</button>
+        <button id="portal-marks-refresh" type="button" data-i18n="marksPortal.refreshMarks">Refresh marks</button>
+        <button id="portal-marks-reset" type="button" class="danger-btn" data-i18n="marksPortal.resetMyMarks">Reset my marks</button>
       </div>
 
       <div id="portal-last-failed" class="task-check-banner" style="margin-top: 14px;" hidden>
         <p id="portal-last-failed-text"></p>
-        <a id="portal-last-failed-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden>View Error Log (S3)</a>
+        <a id="portal-last-failed-log" class="task-check-log" target="_blank" rel="noopener noreferrer" hidden data-i18n="marksPortal.viewErrorLog">View Error Log (S3)</a>
       </div>
 
-      <p id="portal-marks-empty" hidden>No passed AWS missions recorded for this lab pack yet.</p>
+      <p id="portal-marks-empty" hidden data-i18n="marksPortal.empty">No passed AWS missions recorded for this lab pack yet.</p>
       <div id="portal-marks-table-wrap" class="manual-table" style="margin-top: 14px;" hidden>
         <table>
-          <thead><tr><th scope="col">Task</th><th scope="col">Marks</th><th scope="col">Time</th><th scope="col">Report</th></tr></thead>
+          <thead><tr><th scope="col" data-i18n="marks.colTask">Task</th><th scope="col" data-i18n="marks.colMarks">Marks</th><th scope="col" data-i18n="marks.colTime">Time</th><th scope="col" data-i18n="marks.colReport">Report</th></tr></thead>
           <tbody id="portal-marks-body"></tbody>
         </table>
       </div>
     </section>
   </main>
-  <script type="module" src="./v2/marks-page.js?v=20261216-cognito-13"></script>
+  <script type="module" src="./v2/marks-page.js?v=20261217-cognito-18"></script>
 </body>
 </html>

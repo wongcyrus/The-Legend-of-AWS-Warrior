@@ -1,4 +1,5 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-13";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-18";
+import { initI18n } from "./i18n.js?v=20261217-i18n-5";
 
 const ADMIN_BASE = "/Admin";
 const CSRF_HEADER = "AWSWarriorAdmin";
@@ -1446,5 +1447,6 @@ function initAdminApp() {
 }
 
 if (typeof document !== "undefined" && document.getElementById("admin-login-form")) {
+  void initI18n();
   initAdminApp();
 }

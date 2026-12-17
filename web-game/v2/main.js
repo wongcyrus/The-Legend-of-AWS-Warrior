@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261216-cognito-13";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-18";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261216-cognito-13";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-18";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261216-cognito-13";
-import { RemotePlayerManager } from "./remote-players.js?v=20261216-mp-sync-19";
-import { GameSessionGuard } from "./game-session.js?v=20261216-cognito-13";
+} from "./multiplayer-client.js?v=20261217-cognito-18";
+import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-24";
+import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-18";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -38,18 +38,18 @@ import {
   formatTaskLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261216-cognito-13";
+} from "./account-api.js?v=20261217-cognito-18";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261216-cognito-13";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261216-cognito-13";
+} from "./voice-marks.js?v=20261217-cognito-18";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-18";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261216-mp-sync-19";
+import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-24";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -57,22 +57,24 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261216-mp-sync-19";
-import { SoundEffects } from "./audio.js?v=20261216-mp-sync-19";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261216-mp-sync-19";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-24";
+import { SoundEffects } from "./audio.js?v=20261217-mp-sync-24";
+import { BackgroundMusic } from "./bgm.js?v=20261217-bgm-2";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-24";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261216-mp-sync-19";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-24";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261216-mp-sync-19";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-24";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261216-cognito-13";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261216-cognito-13";
-import { MagicEffects } from "./magic-effects.js?v=20261216-mp-sync-19";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-18";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-18";
+import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-24";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-5";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -1116,7 +1118,7 @@ class HealthComponent extends health_component.HealthComponent {
         const doc = typeof document !== "undefined" ? document : null;
         const homeBtn = doc?.getElementById("home-button");
         if (homeBtn) {
-          homeBtn.textContent = "Revive in village (Full HP)";
+          homeBtn.textContent = Game.tr("hud.reviveVillage", null, "Revive in village (Full HP)");
           homeBtn.classList.add("revive-needed");
         }
         this._params.game.status("You fell in battle! Returning to Cloudhaven Village in 2s (or press Space / click Revive now).");
@@ -1385,6 +1387,8 @@ class Game {
       onStatus: (message, data) => this.onGraderStatus(message, data),
     });
     this.sound = new SoundEffects();
+    this.bgm = new BackgroundMusic();
+    this.bgm.setMasterMuted(this.sound.muted);
     this.progress = new AdventureProgress();
     this.guideRotation = new GuideRotation({ storage: localStorage, maps: MAPS });
     this.activeGuideInfo = null;
@@ -1406,6 +1410,7 @@ class Game {
     this._packSummary = null;
     this.taskFontSize = this.loadTaskFontSize();
     this.map = MAPS.village;
+    this.bgm?.setScene?.(this.map.id);
     this.dodge = new DodgeMotion();
     this.guard = new ShieldGuard();
     this.worldEvents = new WorldEvents();
@@ -1460,13 +1465,22 @@ class Game {
       baseUrl,
       getToken: () => this.getFreshIdToken(),
       changed: save => {
-        const labels = { guest: "Local play - sign in to save", loading: "Loading save...",
-          saving: "Saving...", saved: "Saved", offline: "Offline - retrying",
-          conflict: "Newer save found. Load it to continue saving.", blocked: "Save unavailable - sign in again or reload" };
-        document.getElementById("game-save-status").textContent = labels[save.status] +
+        this._lastGameSaveState = save;
+        const labels = {
+          guest: Game.tr("save.guest", null, "Local play - sign in to save"),
+          loading: Game.tr("save.loading", null, "Loading save..."),
+          saving: Game.tr("save.saving", null, "Saving..."),
+          saved: Game.tr("save.saved", null, "Saved"),
+          offline: Game.tr("save.offline", null, "Offline - retrying"),
+          conflict: Game.tr("save.conflict", null, "Newer save found. Load it to continue saving."),
+          blocked: Game.tr("save.blocked", null, "Save unavailable - sign in again or reload"),
+        };
+        document.getElementById("game-save-status").textContent = (labels[save.status] || "") +
           (save.cacheUnavailable ? " (local recovery unavailable)" : "");
         document.getElementById("game-save-retry").hidden = !["offline", "conflict", "blocked"].includes(save.status);
-        document.getElementById("game-save-retry").textContent = save.status === "conflict" ? "Load latest save" : "Retry save";
+        document.getElementById("game-save-retry").textContent = save.status === "conflict"
+          ? Game.tr("save.loadLatest", null, "Load latest save")
+          : Game.tr("save.retry", null, "Retry save");
       },
       restored: state => {
         if (getTokenIdentity(this.gameSave.key) === this.getAuthIdentity()) this.resumeSave = state;
@@ -1478,6 +1492,62 @@ class Game {
     this.setupSessionLockUI?.();
     this.setupMultiplayerUI?.();
     this.refreshVoiceWallet();
+  }
+
+  static tr(key, vars = null, fallback = "") {
+    if (typeof t === "function") return t(key, vars, fallback);
+    if (!vars || !fallback) return fallback || key;
+    return String(fallback).replace(/\{(\w+)\}/g, (_, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : `{${k}}`));
+  }
+
+  refreshLocalizedUI() {
+    this._magicCatalogKey = "";
+    this._magicCatalogListKey = "";
+    this.updateMagicUI?.();
+    this.syncCameraViewportUI?.();
+    this.updateKeyButtonState?.();
+    this.renderAwsSessionStatus?.();
+    this.updateAdventure?.();
+    this.setQuestCardState?.(this._lastQuestCardState || "explore");
+    if (this.api) this.showQuest?.();
+    if (this.lastGradeOutcome !== undefined) {
+      this.updateLastResultPill?.(this.lastGradeOutcome);
+    }
+    this._updateSoundUI?.();
+    this.refreshMultiplayerUI?.();
+    if (this._lastGameSaveState) {
+      const save = this._lastGameSaveState;
+      const labels = {
+        guest: Game.tr("save.guest", null, "Local play - sign in to save"),
+        loading: Game.tr("save.loading", null, "Loading save..."),
+        saving: Game.tr("save.saving", null, "Saving..."),
+        saved: Game.tr("save.saved", null, "Saved"),
+        offline: Game.tr("save.offline", null, "Offline - retrying"),
+        conflict: Game.tr("save.conflict", null, "Newer save found. Load it to continue saving."),
+        blocked: Game.tr("save.blocked", null, "Save unavailable - sign in again or reload"),
+      };
+      const statusEl = typeof document !== "undefined" ? document.getElementById("game-save-status") : null;
+      const retryEl = typeof document !== "undefined" ? document.getElementById("game-save-retry") : null;
+      if (statusEl && labels[save.status]) {
+        statusEl.textContent = labels[save.status] + (save.cacheUnavailable ? " (local recovery unavailable)" : "");
+      }
+      if (retryEl) {
+        retryEl.textContent = save.status === "conflict"
+          ? Game.tr("save.loadLatest", null, "Load latest save")
+          : Game.tr("save.retry", null, "Retry save");
+      }
+    }
+    const homeBtn = typeof document !== "undefined" ? document.getElementById("home-button") : null;
+    if (homeBtn) {
+      const dead = homeBtn.classList?.contains?.("revive-needed");
+      homeBtn.textContent = dead
+        ? Game.tr("hud.reviveVillage", null, "Revive in village (Full HP)")
+        : Game.tr("hud.returnVillage", null, "Return to village");
+    }
+    const manualDialog = typeof document !== "undefined" ? document.getElementById("combat-manual") : null;
+    if (manualDialog?.open) {
+      this.showCombatManual?.();
+    }
   }
 
   status(message) {
@@ -1559,8 +1629,9 @@ class Game {
       health._health = health._maxHealth;
       const homeButton = typeof document !== "undefined" ? document.getElementById("home-button") : null;
       homeButton?.classList?.remove?.("revive-needed");
-      if (homeButton && homeButton.textContent !== "Return to village") {
-        homeButton.textContent = "Return to village";
+      const returnLabel = Game.tr("hud.returnVillage", null, "Return to village");
+      if (homeButton && homeButton.textContent !== returnLabel) {
+        homeButton.textContent = returnLabel;
       }
     } else if (health._health > health._maxHealth) {
       health._health = health._maxHealth;
@@ -1605,9 +1676,11 @@ class Game {
       meter.setAttribute("aria-valuenow", String(balance));
       meter.setAttribute("aria-valuemax", String(max));
     }
-    const state = busy ? "Reserving MP..." : checking ? "Checking MP..." :
-      pending ? "Retry reserved selection — MP pending" :
-      wallet ? `${balance} MP available` : error || "Sign in to load MP.";
+    const state = busy ? Game.tr("magic.reserving", null, "Reserving MP...")
+      : checking ? Game.tr("magic.checking", null, "Checking MP...")
+      : pending ? Game.tr("magic.pending", null, "Retry reserved selection — MP pending")
+      : wallet ? Game.tr("magic.available", { balance }, "{balance} MP available")
+      : error || Game.tr("magic.signInToLoad", null, "Sign in to load MP.");
     document.getElementById("magic-badges").textContent = state;
     const selected = this.selectedSpells ?? [this.spell];
     const cost = selected.reduce((sum, id) => sum + SPELLS[id].cost, 0);
@@ -1617,24 +1690,33 @@ class Game {
       ? JSON.stringify([...ids].sort()) === JSON.stringify(pending.spells)
       : ids.length === 1 && ids[0] === pending.spell && this.magicLevel === pending.level);
     const summary = document.getElementById("magic-selection");
-    if (summary) summary.textContent = `${ultimate ? "全域部署 · " : combo ? `${combo.label} (${combo.englishLabel}) · ` : ""}${selected.length} selected · ${cost} MP · ${
-      selected.length ? Math.max(...selected.map(id => SPELLS[id].cooldown)) : 0}s cooldown`;
+    const prefix = ultimate ? "全域部署 · " : combo ? `${combo.label} (${combo.englishLabel}) · ` : "";
+    const cooldownSec = selected.length ? Math.max(...selected.map(id => SPELLS[id].cooldown)) : 0;
+    if (summary) summary.textContent = Game.tr(
+      "magic.selection",
+      { prefix, count: selected.length, cost, cooldown: cooldownSec },
+      "{prefix}{count} selected · {cost} MP · {cooldown}s cooldown",
+    );
     const readyCount = typeof availableCloudArts === "function"
       ? availableCloudArts(balance, this.infinitiveMagic === true).length
       : 0;
     const readyTab = document.querySelector?.('[data-magic-tab="ready"]');
-    if (readyTab) readyTab.textContent = readyCount ? `Ready (${readyCount})` : "Ready";
+    if (readyTab) {
+      readyTab.textContent = readyCount
+        ? Game.tr("hud.tabReadyCount", { count: readyCount }, "Ready ({count})")
+        : Game.tr("hud.tabReady", null, "Ready");
+    }
     if (mpBar) mpBar.classList?.toggle("is-infinitive", this.infinitiveMagic === true);
     if (this.infinitiveMagic) {
       if (mpValue) mpValue.textContent = `∞ / ${max}`;
       if (mpBar) mpBar.style.width = "100%";
-      document.getElementById("magic-badges").textContent = "Infinitive Magic Mode";
+      document.getElementById("magic-badges").textContent = Game.tr("magic.infinitiveMode", null, "Infinitive Magic Mode");
       const cast = document.getElementById("magic-cast");
       cast.disabled = !this.ready || busy || Boolean(pending) || !selected.length;
       cast.classList?.toggle("ultimate-ready", ultimate || Boolean(combo));
       cast.textContent = ultimate
         ? (this._nextUltimateRumbling ? "地鳴・踏境 · Free (X)" : "全域部署 · Free (X)")
-        : combo ? `${combo.label} · Free (X)` : "Cast: free (X)";
+        : combo ? `${combo.label} · Free (X)` : Game.tr("magic.castFree", null, "Cast: free (X)");
       cast.title = "Infinitive Magic Mode - no MP cost or cooldown";
       document.querySelectorAll("[data-spell]").forEach(button => {
         button.disabled = !this.ready || busy || Boolean(pending);
@@ -1648,9 +1730,13 @@ class Game {
     const cast = document.getElementById("magic-cast");
     cast.disabled = unavailable || !selected.length || !matchesPending || (!pending && balance < cost);
     cast.classList?.toggle("ultimate-ready", ultimate || Boolean(combo));
-    cast.textContent = busy ? "Reserving MP..." : checking ? "Checking MP..." :
-      cooldown > 0 ? `Cooldown ${cooldown.toFixed(1)}s` : pending ? "Retry reserved cast (X)" :
-        `${ultimate ? (this._nextUltimateRumbling ? "地鳴・踏境 ·" : "全域部署 ·") : combo ? `${combo.label} ·` : "Cast:"} ${cost} MP (X)`;
+    cast.textContent = busy ? Game.tr("magic.reserving", null, "Reserving MP...")
+      : checking ? Game.tr("magic.checking", null, "Checking MP...")
+      : cooldown > 0 ? Game.tr("magic.cooldown", { seconds: cooldown.toFixed(1) }, "Cooldown {seconds}s")
+      : pending ? Game.tr("magic.retryReserved", null, "Retry reserved cast (X)")
+      : (ultimate || combo)
+        ? `${ultimate ? (this._nextUltimateRumbling ? "地鳴・踏境 ·" : "全域部署 ·") : `${combo.label} ·`} ${cost} MP (X)`
+        : Game.tr("magic.castCost", { cost }, "Cast: {cost} MP (X)");
     cast.title = error || (ultimate ? `${FULL_RELEASE_RANGE}-unit radius. Three outward waves defeat enemies, including bosses, when reached; walls block hits.` : state);
     document.querySelectorAll("[data-spell]").forEach(button => {
       button.disabled = busy || checking > 0 || Boolean(pending);
@@ -1705,7 +1791,7 @@ class Game {
     if (tab === "ready") {
       items = typeof availableCloudArts === "function" ? availableCloudArts(balance, isInfinitive) : [];
       if (!items.length) {
-        emptyNote = "0–11 MP: earn MP via AWS Labs (+20) or Voice Practice (5–30) to unlock arts:";
+        emptyNote = Game.tr("magic.emptyReady", null, "0–11 MP: earn MP via AWS Labs (+20) or Voice Practice (5–30) to unlock arts:");
         items = (typeof CLOUD_ART_CATALOG !== "undefined" ? CLOUD_ART_CATALOG : []).filter(art => art.tier === "base");
       }
     } else {
@@ -1741,7 +1827,7 @@ class Game {
       zh.textContent = art.label;
       const badge = document.createElement("span");
       badge.className = "art-preset-cost";
-      badge.textContent = isInfinitive ? "FREE" : `${art.cost} MP`;
+      badge.textContent = isInfinitive ? Game.tr("magic.freeBadge", null, "FREE") : `${art.cost} MP`;
 
       button.replaceChildren?.(en, zh, badge);
       if (!button.replaceChildren) button.textContent = `${art.englishLabel} · ${badge.textContent}\n${art.label}`;
@@ -2094,7 +2180,7 @@ class Game {
   }
 
   showKeyDialog(
-    message = "Sign in with your approved account to sync marks, cloud saves, co-op multiplayer, and AWS lab grading.",
+    message = Game.tr("key.help", null, "Sign in with your approved account to sync marks, cloud saves, co-op multiplayer, and AWS lab grading."),
     focusField = "aws-credentials",
   ) {
     const dialog = document.getElementById("key-dialog");
@@ -2106,7 +2192,11 @@ class Game {
     const submitBtn = document.getElementById("save-key-submit");
     const user = getCurrentUser();
     const signedIn = Boolean(this.getAuthToken());
-    if (emailEl) emailEl.textContent = user?.email ? `Signed in as ${user.email}` : "Not signed in";
+    if (emailEl) {
+      emailEl.textContent = user?.email
+        ? Game.tr("common.signedInAs", { email: user.email }, "Signed in as {email}")
+        : Game.tr("common.notSignedIn", null, "Not signed in");
+    }
     if (signInBtn) signInBtn.hidden = signedIn;
     if (signOutBtn) signOutBtn.hidden = !signedIn;
     if (adminLink) adminLink.hidden = !Boolean(user?.isTeacher);
@@ -2158,40 +2248,40 @@ class Game {
       } else if (info.status === "expired") {
         pill.hidden = false;
         pill.classList?.add?.("is-expired");
-        pill.textContent = "AWS Key Expired";
+        pill.textContent = Game.tr("awsPill.expired", null, "AWS Key Expired");
         pill.title = "Your AWS Academy Learner Lab credentials expired. Click to paste fresh credentials.";
       } else if (info.status === "missing") {
         pill.hidden = false;
         pill.classList?.add?.("is-missing");
-        pill.textContent = "Set AWS Key";
+        pill.textContent = Game.tr("awsPill.setKey", null, "Set AWS Key");
         pill.title = "Paste your AWS Academy Learner Lab credentials before grading missions.";
       } else if (info.status === "unauthenticated") {
         pill.hidden = false;
         pill.classList?.add?.("is-expired");
-        pill.textContent = "Session Expired";
+        pill.textContent = Game.tr("awsPill.sessionExpired", null, "Session Expired");
         pill.title = "Your sign-in session expired. Click to sign in again.";
       } else if (info.status === "valid") {
         const rem = this.getRemainingAwsSessionSeconds(info);
         pill.hidden = false;
         if (rem === null) {
           pill.classList?.add?.("is-valid");
-          pill.textContent = "AWS: Connected";
+          pill.textContent = Game.tr("awsPill.connected", null, "AWS: Connected");
           pill.title = info.accountId
             ? `AWS account ${info.accountId} connected. Click to manage credentials.`
             : "AWS account connected. Click to manage credentials.";
         } else if (rem <= 0) {
           pill.classList?.add?.("is-expiring");
-          pill.textContent = "AWS: Active (4h+)";
+          pill.textContent = Game.tr("awsPill.active4h", null, "AWS: Active (4h+)");
           pill.title = "Credentials were saved over 4 hours ago and may expire any moment. Click to refresh.";
         } else if (rem <= 1800) {
           const text = formatRemainingTime(rem);
           pill.classList?.add?.("is-expiring");
-          pill.textContent = `AWS: ~${text} left`;
+          pill.textContent = Game.tr("awsPill.timeLeft", { time: text }, "AWS: ~{time} left");
           pill.title = `AWS account ${info.accountId || ""} · Estimated ~${text} remaining in 4-hour Learner Lab session.`;
         } else {
           const text = formatRemainingTime(rem);
           pill.classList?.add?.("is-valid");
-          pill.textContent = `AWS: ~${text}`;
+          pill.textContent = Game.tr("awsPill.timeRemaining", { time: text }, "AWS: ~{time}");
           pill.title = `AWS account ${info.accountId || ""} · Estimated ~${text} remaining in 4-hour Learner Lab session.`;
         }
       } else {
@@ -2275,7 +2365,7 @@ class Game {
           const linkEl = document.getElementById("mission-result-link");
           if (openBtn) {
             openBtn.hidden = false;
-            openBtn.textContent = "Update AWS Key";
+            openBtn.textContent = Game.tr("awsPill.updateKey", null, "Update AWS Key");
           }
           if (linkEl) linkEl.hidden = true;
         }
@@ -2299,12 +2389,16 @@ class Game {
     const keyBtn = typeof document !== "undefined" ? document.getElementById("key-button") : null;
     if (keyBtn) {
       keyBtn.classList?.toggle?.("needs-key", !hasAuth);
-      keyBtn.textContent = hasAuth ? "Account" : "Sign In";
+      keyBtn.textContent = hasAuth
+        ? Game.tr("nav.account", null, "Account")
+        : Game.tr("common.signIn", null, "Sign In");
       if (user?.email) keyBtn.title = `Signed in as ${user.email}. Click to manage AWS credentials or sign out.`;
     }
     const cancelBtn = typeof document !== "undefined" ? document.getElementById("cancel-key") : null;
     if (cancelBtn) {
-      cancelBtn.textContent = hasAuth ? "Close" : "Explore without signing in";
+      cancelBtn.textContent = hasAuth
+        ? Game.tr("common.close", null, "Close")
+        : Game.tr("key.exploreGuest", null, "Explore without signing in");
     }
     return hasAuth;
   }
@@ -2413,8 +2507,15 @@ class Game {
     this.player?.GetComponent("EquipShield").applyFinish();
     this.applyMissionStats?.(false, 0);
     this.refreshGuideMarkers?.();
-    document.getElementById("village-progress").textContent =
-      `AWS missions: ${data.passed.length} | Village: ${Math.min(data.passed.length, BUILDINGS.length)} / ${BUILDINGS.length} restored`;
+    document.getElementById("village-progress").textContent = Game.tr(
+      "location.progress",
+      {
+        passed: data.passed.length,
+        restored: Math.min(data.passed.length, BUILDINGS.length),
+        total: BUILDINGS.length,
+      },
+      "AWS missions: {passed} | Village: {restored} / {total} restored",
+    );
   }
 
   saveCheckpoint() {
@@ -2601,7 +2702,10 @@ class Game {
     const preset = list[idx] || list[0];
     const labelEl = typeof document !== "undefined" ? document.getElementById?.("camera-view-label") : null;
     if (labelEl) {
-      labelEl.textContent = this.cameraViewportCustom ? "View: Custom" : `View: ${preset.label}`;
+      const viewLabel = this.cameraViewportCustom
+        ? Game.tr("camera.custom", null, "Custom")
+        : Game.tr(`camera.${preset.id}`, null, preset.label);
+      labelEl.textContent = Game.tr("controls.viewPrefix", { label: viewLabel }, "View: {label}");
     }
     const selectEl = typeof document !== "undefined" ? document.getElementById?.("camera-view") : null;
     if (selectEl && selectEl.value !== preset.id) {
@@ -2742,13 +2846,19 @@ class Game {
         body.appendChild(row);
       }
     };
-    document.getElementById("manual-mode").textContent =
+    document.getElementById("manual-mode").textContent = Game.tr(
+      "manual.mode",
+      null,
       "Each cloud art has a fixed MP cost, reserved on the server before casting. Misses still cost MP. " +
       "Earn MP through graded voice activities or passed AWS lab missions (+20 MP), not by marking signs as read. " +
-      "MP is capped at 100. Use the Ready tab (or press Z / [ ]) to pick from arts your MP can currently cast without memorizing key combos, or press Ctrl+Alt+M for practice Infinitive Magic Mode (all 18 arts unlocked). " +
-      "Combat effects run locally; only the MP wallet and reservation cooldown are server-enforced.";
-    document.getElementById("manual-strength").textContent =
-      `Weapon damage below uses your current Power (${strength}). Damage = Power x weapon multiplier; speed is an animation multiplier, not attacks per second. Reach and spell ranges use world units.`;
+      "MP is capped at 100. Use the Ready tab (or press Z / [ ]) to pick from arts your MP can currently cast without memorizing key combos. " +
+      "Combat effects run locally; only the MP wallet and reservation cooldown are server-enforced.",
+    );
+    document.getElementById("manual-strength").textContent = Game.tr(
+      "manual.strength",
+      { strength },
+      "Weapon damage below uses your current Power ({strength}). Damage = Power x weapon multiplier; speed is an animation multiplier, not attacks per second. Reach and spell ranges use world units.",
+    );
     table("manual-weapons", Object.entries(WEAPONS).map(([name, weapon]) => [
       weapon.label, Math.round(strength * (name === "Unarmed" ? 1 : weapon.damage)),
       `${name === "Unarmed" ? 1 : weapon.damage}x`,
@@ -2758,8 +2868,11 @@ class Game {
       `${spell.label} (${spell.service})`, spellDamage(id, 1, strength),
       spell.range, `${spell.cost} MP / ${spell.cooldown}s`, spell.tradeoff, spell.bestFor,
     ]));
-    document.getElementById("manual-shields").textContent =
-      `${Object.values(SHIELDS).join(", ")}. All five have the same protection; appearance differs. Hold R to block frontal hits within 60 degrees of facing. Sides and rear remain exposed. Heavy hits deal half damage (rounded up), break guard for 1.5 seconds, and require a fresh R press. Timed Perfect Parry: pressing R within 0.25 seconds of a frontal hit negates all damage without breaking guard, reflects ranged spikes for 2x damage, and staggers melee attackers (+25% bonus damage taken for 2.5 seconds).`;
+    document.getElementById("manual-shields").textContent = Game.tr(
+      "manual.shieldsText",
+      { shields: Object.values(SHIELDS).join(", ") },
+      "{shields}. All five have the same protection; appearance differs. Hold R to block frontal hits within 60 degrees of facing. Sides and rear remain exposed. Heavy hits deal half damage (rounded up), break guard for 1.5 seconds, and require a fresh R press. Timed Perfect Parry: pressing R within 0.25 seconds of a frontal hit negates all damage without breaking guard, reflects ranged spikes for 2x damage, and staggers melee attackers (+25% bonus damage taken for 2.5 seconds).",
+    );
     this.guard.release();
     if (this.player) {
       const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
@@ -2774,6 +2887,12 @@ class Game {
   }
 
   bindUI() {
+    if (typeof initI18n === "function") {
+      void initI18n({
+        onChanged: () => this.refreshLocalizedUI(),
+        focusTarget: () => this.renderer?.domElement,
+      }).then(() => this.refreshLocalizedUI());
+    }
     bindServiceReader(this, THREE);
     document.getElementById("game-save-retry").onclick = () =>
       this.gameSave.status === "conflict" ? this.gameSave.load({ discard: true }) :
@@ -2834,6 +2953,9 @@ class Game {
     const soundVolume = document.getElementById("sound-volume");
     const soundVolumeValue = document.getElementById("sound-volume-value");
     const settingsSoundToggle = document.getElementById("settings-sound-toggle");
+    const settingsBgmToggle = document.getElementById("settings-bgm-toggle");
+    const bgmVolume = document.getElementById("bgm-volume");
+    const bgmVolumeValue = document.getElementById("bgm-volume-value");
     const voiceSelect = document.getElementById("attack-voice");
     const settingsButton = document.getElementById("settings-button");
     const settingsDialog = document.getElementById("settings-dialog");
@@ -2872,10 +2994,19 @@ class Game {
     this.sound.synthesis?.addEventListener("voiceschanged", updateVoices);
     updateVoices();
     const updateSound = () => {
-      soundButton.textContent = this.sound.available
-        ? this.sound.muted ? "Sound: Off" : "Sound: On" : "Sound: N/A";
-      soundButton.setAttribute("aria-pressed", String(this.sound.muted));
-      soundButton.disabled = soundVolume.disabled = !this.sound.available;
+      const anyAudioOn = Boolean(
+        (this.sound.available && !this.sound.muted) ||
+        (this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted),
+      );
+      const anyAudioAvailable = Boolean(this.sound.available || this.bgm?.available);
+      soundButton.textContent = anyAudioAvailable
+        ? anyAudioOn
+          ? Game.tr("nav.soundOn", null, "Sound: On")
+          : Game.tr("nav.soundOff", null, "Sound: Off")
+        : Game.tr("nav.soundNa", null, "Sound: N/A");
+      soundButton.setAttribute("aria-pressed", String(!anyAudioOn));
+      soundButton.disabled = !anyAudioAvailable;
+      soundVolume.disabled = !this.sound.available;
       if (settingsSoundToggle) {
         settingsSoundToggle.checked = Boolean(this.sound.available && !this.sound.muted);
         settingsSoundToggle.disabled = !this.sound.available;
@@ -2883,11 +3014,61 @@ class Game {
       const pct = Math.round(this.sound.volume * 100);
       soundVolume.value = pct;
       if (soundVolumeValue) soundVolumeValue.textContent = `${pct}%`;
+      if (this.bgm) {
+        if (settingsBgmToggle) {
+          settingsBgmToggle.checked = Boolean(this.bgm.available && this.bgm.enabled && !this.bgm.masterMuted);
+          settingsBgmToggle.disabled = !this.bgm.available;
+        }
+        const bgmPct = Math.round(this.bgm.volume * 100);
+        if (bgmVolume) {
+          bgmVolume.value = bgmPct;
+          bgmVolume.disabled = !this.bgm.available;
+        }
+        if (bgmVolumeValue) bgmVolumeValue.textContent = `${bgmPct}%`;
+      }
     };
-    const unlockSound = () => this.sound.unlock().then(updateSound);
+    this._updateSoundUI = updateSound;
+    const unlockSound = () => {
+      if (this.bgm?.enabled && !this.bgm.masterMuted) this.bgm.unlock();
+      return this.sound.unlock().then(updateSound);
+    };
+    if (settingsBgmToggle && this.bgm) {
+      settingsBgmToggle.onchange = () => {
+        if (settingsBgmToggle.checked) {
+          this.bgm.setMasterMuted(false);
+          this.bgm.setEnabled(true);
+          this.bgm.unlock();
+        } else {
+          this.bgm.setEnabled(false);
+        }
+        updateSound();
+      };
+    }
+    if (bgmVolume && this.bgm) {
+      bgmVolume.oninput = () => {
+        const pct = Number(bgmVolume.value);
+        this.bgm.setVolume(pct / 100);
+        if (bgmVolumeValue) bgmVolumeValue.textContent = `${Math.round(pct)}%`;
+        if (pct > 0 && this.bgm.enabled && !this.bgm.masterMuted) this.bgm.unlock();
+      };
+      bgmVolume.onchange = () => {
+        bgmVolume.blur?.();
+        this.renderer?.domElement?.focus?.();
+      };
+      bgmVolume.onpointerup = () => {
+        bgmVolume.blur?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
     soundButton.onclick = () => {
-      this.sound.setMuted(!this.sound.muted);
-      unlockSound();
+      const anyAudioOn = Boolean(
+        (this.sound.available && !this.sound.muted) ||
+        (this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted),
+      );
+      const nextMuted = anyAudioOn;
+      this.sound.setMuted(nextMuted);
+      this.bgm?.setMasterMuted?.(nextMuted);
+      if (!nextMuted) unlockSound();
       updateSound();
       this.renderer?.domElement.focus();
     };
@@ -2960,6 +3141,7 @@ class Game {
     }
     document.addEventListener("visibilitychange", () => {
       this.sound.setPaused(document.hidden);
+      this.bgm?.setPaused?.(document.hidden);
       if (document.hidden) this.guard.release();
     });
     updateSound();
@@ -3644,6 +3826,7 @@ class Game {
     const arrival = arrivalGate ? [arrivalGate.x, arrivalGate.z] : map.spawn;
     const previous = this.worldRoot;
     this.map = map;
+    this.bgm?.setScene?.(map.id);
     this._coopSpawnApplied = null;
     this._pendingCoopSpawn = null;
     this.enteredGate = arrivalGate;
@@ -3756,18 +3939,19 @@ class Game {
   }
 
   setQuestCardState(state = "explore") {
+    this._lastQuestCardState = state;
     const labels = {
-      grading: "GRADING...",
-      setup: "SETTING UP...",
-      cleanup: "CLEANING UP...",
-      passed: "PASSED ✓",
-      failed: "NEEDS FIX ✕",
-      active: "ACTIVE",
-      complete: "COMPLETE",
-      explore: "EXPLORE",
+      grading: Game.tr("quest.state.grading", null, "GRADING..."),
+      setup: Game.tr("quest.state.setup", null, "SETTING UP..."),
+      cleanup: Game.tr("quest.state.cleanup", null, "CLEANING UP..."),
+      passed: Game.tr("quest.state.passed", null, "PASSED ✓"),
+      failed: Game.tr("quest.state.failed", null, "NEEDS FIX ✕"),
+      active: Game.tr("quest.state.active", null, "ACTIVE"),
+      complete: Game.tr("quest.state.complete", null, "COMPLETE"),
+      explore: Game.tr("quest.state.explore", null, "EXPLORE"),
     };
     const questStateEl = document.getElementById("quest-state");
-    if (questStateEl) questStateEl.textContent = labels[state] || "EXPLORE";
+    if (questStateEl) questStateEl.textContent = labels[state] || labels.explore;
     const card = document.querySelector?.(".quest-card");
     if (card?.classList) {
       card.classList.remove("state-grading", "state-passed", "state-failed", "state-active", "state-complete");
@@ -3916,7 +4100,9 @@ class Game {
     }
     pill.classList?.remove?.("is-pass", "is-fail");
     pill.classList?.add?.(outcome.isSuccess ? "is-pass" : "is-fail");
-    pill.textContent = outcome.isSuccess ? "Last check: PASSED ✓" : "Last check: NEEDS FIX ✕";
+    pill.textContent = outcome.isSuccess
+      ? Game.tr("quest.lastPassed", null, "Last check: PASSED ✓")
+      : Game.tr("quest.lastFailed", null, "Last check: NEEDS FIX ✕");
     pill.hidden = false;
   }
 
@@ -4095,17 +4281,20 @@ class Game {
     }
     const displayTitle = quest
       ? (quest.title || quest.name.split(".").pop().replace(/_/g, " "))
-      : completed ? "All AWS tasks complete" : "A world worth saving";
+      : completed
+        ? Game.tr("quest.allCompleteTitle", null, "All AWS tasks complete")
+        : Game.tr("quest.defaultTitle", null, "A world worth saving");
     document.getElementById("quest-title").textContent = displayTitle;
     const exploreHint = this.guideRotation?.visited?.size > 0
       ? this.guideRotation.describeRouteHint(
           this.guideRotation.suggestNext({ currentMapId: this.map?.id || "village" }),
           this.map?.id || "village",
         )
-      : "Press G near a character with a golden marker to receive an AWS task.";
+      : Game.tr("quest.defaultDesc", null, "Press G near a character with a golden marker to receive an AWS task.");
     document.getElementById("quest-description").textContent = quest
-      ? "Complete the AWS task, then defeat a monster to check your work."
-      : completed ? "Every available task has passed. Your marks are saved."
+      ? Game.tr("quest.activeDesc", null, "Complete the AWS task, then defeat a monster to check your work.")
+      : completed
+        ? Game.tr("quest.allCompleteDesc", null, "Every available task has passed. Your marks are saved.")
         : exploreHint;
     if (typeof this.setQuestCardState === "function") {
       this.setQuestCardState(quest ? "active" : completed ? "complete" : "explore");
@@ -6094,7 +6283,7 @@ class Game {
     if (barEl) barEl.style.width = "100%";
     const homeBtn = doc?.getElementById?.("home-button");
     if (homeBtn) {
-      homeBtn.textContent = "Return to village";
+      homeBtn.textContent = Game.tr("hud.returnVillage", null, "Return to village");
       homeBtn.classList.remove("revive-needed");
     }
     const controller = this.player.GetComponent("BasicCharacterController");
@@ -6362,16 +6551,57 @@ class Game {
     }
     this.sun.position.set(position.x - 55, 95, position.z + 40);
     this.sun.target.position.copy(position);
-    document.getElementById("region").textContent = this.map.id === "village" ? regionAt(position.x, position.z) : this.map.name;
-    document.getElementById("cloud-region").textContent = CLOUD_REGIONS[this.map.id].subtitle;
+    const rawRegion = this.map.id === "village" ? regionAt(position.x, position.z) : this.map.name;
+    const regionKeyMap = {
+      "Cloudhaven Village": "location.village",
+      "The Crystal Ruins": "location.crystalRuins",
+      "Mirrorwater Lake": "location.mirrorwaterLake",
+      "Whispering Forest": "location.whisperingForest",
+      "Frostpeak Highlands": "location.frostpeak",
+      "Sunspire Desert": "location.sunspire",
+      "Forgotten Vault": "location.forgottenVault",
+    };
+    const subtitleKeyMap = {
+      village: "location.hub",
+      mountains: "location.computeHighlands",
+      desert: "location.networkingFrontier",
+      dungeon: "location.storageVault",
+    };
+    document.getElementById("region").textContent = regionKeyMap[rawRegion]
+      ? Game.tr(regionKeyMap[rawRegion], null, rawRegion)
+      : rawRegion;
+    document.getElementById("cloud-region").textContent = subtitleKeyMap[this.map.id]
+      ? Game.tr(subtitleKeyMap[this.map.id], null, CLOUD_REGIONS[this.map.id].subtitle)
+      : CLOUD_REGIONS[this.map.id].subtitle;
     document.getElementById("shield-state").textContent = this.guard.broken > 0
-      ? `Guard broken: ${this.guard.broken.toFixed(1)}s`
-      : this.guard.active ? "Blocking" : "";
+      ? (typeof t === "function" ? t("hud.guardBroken", { seconds: this.guard.broken.toFixed(1) }, `Guard broken: ${this.guard.broken.toFixed(1)}s`) : `Guard broken: ${this.guard.broken.toFixed(1)}s`)
+      : this.guard.active ? (typeof t === "function" ? t("hud.blocking", null, "Blocking") : "Blocking") : "";
     document.getElementById("shield-state").hidden = !this.guard.active && this.guard.broken <= 0;
-    document.getElementById("dodge-state").textContent = this.dodge.active ? "Dodging: invulnerable" :
-      this.dodge.cooldown > 0 ? `Dodge: ${this.dodge.cooldown.toFixed(1)}s` : "";
+    document.getElementById("dodge-state").textContent = this.dodge.active
+      ? (typeof t === "function" ? t("hud.dodging", null, "Dodging: invulnerable") : "Dodging: invulnerable")
+      : this.dodge.cooldown > 0
+        ? (typeof t === "function" ? t("hud.dodgeCd", { seconds: this.dodge.cooldown.toFixed(1) }, `Dodge: ${this.dodge.cooldown.toFixed(1)}s`) : `Dodge: ${this.dodge.cooldown.toFixed(1)}s`)
+        : "";
     document.getElementById("dodge-state").hidden = !this.dodge.active && this.dodge.cooldown <= 0;
     const boss = this.boss.GetComponent("HealthComponent"), gate = nearbyGate(this.map, position);
+    if (this.bgm) {
+      const playerAlive = Boolean(this.player?.GetComponent?.("HealthComponent")?.IsAlive?.());
+      if (!playerAlive) {
+        this.bgm.setBossActive(false);
+      } else {
+        const wasBoss = this.bgm.bossActive;
+        const bossRange = wasBoss ? 44 : 34;
+        const eliteRange = wasBoss ? 42 : 30;
+        const bossNear = Boolean(boss?.IsAlive?.() && this.boss?._position?.distanceTo?.(position) < bossRange);
+        const eliteNear = !bossNear && this.enemies.some(actor => {
+          const ctrl = actor.GetComponent?.("NPCController");
+          return ctrl?.profile?.elite && ctrl._target?.visible &&
+            actor.GetComponent?.("HealthComponent")?.IsAlive?.() &&
+            actor._position.distanceTo(position) < eliteRange;
+        });
+        this.bgm.setBossActive(bossNear || eliteNear);
+      }
+    }
     const nearbyEnemy = this.enemies.filter(actor => actor.GetComponent("NPCController")._target?.visible &&
       actor.GetComponent("HealthComponent").IsAlive() && actor._position.distanceTo(position) < 30)
       .sort((a, b) => a._position.distanceToSquared(position) - b._position.distanceToSquared(position))[0];
@@ -6804,7 +7034,7 @@ class Game {
       mpBtn.classList?.toggle?.("is-connecting", connecting && !active);
       mpBtn.classList?.toggle?.("is-safe-solo", isSafeSolo);
       const inactiveLabel = this.standaloneForced
-        ? "Solo Mode"
+        ? Game.tr("nav.soloMode", null, "Solo Mode")
         : (this.sessionLocked || this.multiplayer?.replacedBySession)
           ? "Co-op: Elsewhere"
           : this.mpSafeMode
@@ -6812,7 +7042,7 @@ class Game {
             : this.multiplayer?.disabledByAdmin
               ? "Solo Mode (Paused)"
               : !this.multiplayer?.isPreferenceEnabled?.()
-                ? "Solo Mode"
+                ? Game.tr("nav.soloMode", null, "Solo Mode")
                 : this.multiplayer?.closedBySchedule
                   ? "Co-op: Closed"
                   : this.multiplayer?.idlePaused

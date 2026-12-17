@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261216-mp-sync-19">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-24">
   <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
@@ -32,22 +32,25 @@
       <div><span class="eyebrow">THE LEGEND OF</span><h1><img class="aws-title-logo" src="./resources/branding/aws-logo.webp" alt="AWS" width="400" height="360"> Warrior <span>V2</span></h1></div>
     </div>
     <nav aria-label="Game navigation">
-      <button id="marks-button" type="button" aria-haspopup="dialog" title="View your AWS lab marks, voice practice scores, and test reports">My Marks</button>
-      <button id="manual-button" type="button" aria-haspopup="dialog" title="Combat manual / 戰鬥手冊">
+      <button id="marks-button" type="button" aria-haspopup="dialog" data-i18n="nav.marks" data-i18n-title="nav.marksTitle" title="View your AWS lab marks, voice practice scores, and test reports">My Marks</button>
+      <button id="manual-button" type="button" aria-haspopup="dialog" data-i18n-title="nav.manualTitle" title="Combat manual / 戰鬥手冊">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <path d="M12 5C9 3 5 3 2 4v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1Z"/>
           <path d="M12 5v15M5 8h4M5 12h4M15 8h4M15 12h4"/>
         </svg>
-        <span>Combat Guide</span>
+        <span data-i18n="nav.manual">Combat Guide</span>
       </button>
-      <button id="key-button" type="button" title="Sign in, select Lab Pack, and manage AWS Academy credentials">Sign In</button>
-      <button id="mp-button" type="button" class="mp-nav-pill" aria-haspopup="dialog" hidden title="Switch between Co-op Multiplayer and Single-Player (Solo) mode">Solo Mode</button>
+      <button id="key-button" type="button" data-i18n="common.signIn" data-i18n-title="nav.accountTitle" title="Sign in, select Lab Pack, and manage AWS Academy credentials">Sign In</button>
+      <button id="mp-button" type="button" class="mp-nav-pill" aria-haspopup="dialog" hidden data-i18n="nav.soloMode" data-i18n-title="nav.mpTitle" title="Switch between Co-op Multiplayer and Single-Player (Solo) mode">Solo Mode</button>
       <button id="aws-session-pill" type="button" class="aws-session-pill" hidden title="AWS Academy Learner Lab credential status"></button>
-      <button id="sound-button" type="button" aria-pressed="false" title="Toggle game sound effects on or off">Sound: On</button>
-      <button id="settings-button" type="button" aria-haspopup="dialog" title="Audio volume, voice, and graphics quality settings">Settings</button>
+      <button id="sound-button" type="button" aria-pressed="false" data-i18n="nav.soundOn" data-i18n-title="nav.soundTitle" title="Toggle game sound effects on or off">Sound: On</button>
+      <select id="nav-lang-select" class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language" data-i18n-title="common.language" title="Language">
+        <option value="en">EN</option>
+      </select>
+      <button id="settings-button" type="button" aria-haspopup="dialog" data-i18n="nav.settings" data-i18n-title="nav.settingsTitle" title="Audio volume, voice, language, and graphics quality settings">Settings</button>
     </nav>
   </div>
-  <section class="v2-ui location"><span id="cloud-region" class="eyebrow">AWS Learning Hub</span><h2 id="region">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status">Local play - sign in to save</p><button id="game-save-retry" type="button" hidden>Retry save</button></section>
+  <section class="v2-ui location"><span id="cloud-region" class="eyebrow" data-i18n="location.hub">AWS Learning Hub</span><h2 id="region" data-i18n="location.village">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status" data-i18n="save.guest">Local play - sign in to save</p><button id="game-save-retry" type="button" hidden data-i18n="save.retry">Retry save</button></section>
   <div id="combat-feedback" aria-hidden="true"></div>
   <div id="npc-bubbles" aria-hidden="true"></div>
   <div id="mp-toasts" class="mp-toasts" role="region" aria-label="Co-op notifications" aria-live="polite"></div>
@@ -65,8 +68,8 @@
     </div>
     <p id="rpg-dialogue-speech" class="rpg-dialogue-speech" title="Click or press G for next line"></p>
     <div class="rpg-dialogue-actions">
-      <button id="rpg-dialogue-next" type="button" class="rpg-dialogue-next">Press G or click for more &#9656;</button>
-      <button id="rpg-accept-mission" type="button" class="rpg-btn-primary">Accept Mission</button>
+      <button id="rpg-dialogue-next" type="button" class="rpg-dialogue-next" data-i18n="rpg.nextLine">Press G or click for more &#9656;</button>
+      <button id="rpg-accept-mission" type="button" class="rpg-btn-primary" data-i18n="rpg.acceptMission">Accept Mission</button>
     </div>
   </section>
   <div id="cloud-art-title" role="status" aria-live="polite"></div>
@@ -80,49 +83,49 @@
       <span id="mission-result-detail"></span>
     </div>
     <div class="mission-result-actions">
-      <button id="mission-result-notify" type="button" class="mission-banner-btn is-secondary" hidden>Notify me</button>
-      <button id="mission-result-open" type="button" class="mission-banner-btn" hidden>Open details</button>
-      <a id="mission-result-link" class="mission-banner-btn is-secondary" hidden>View Report</a>
+      <button id="mission-result-notify" type="button" class="mission-banner-btn is-secondary" hidden data-i18n="banner.notifyMe">Notify me</button>
+      <button id="mission-result-open" type="button" class="mission-banner-btn" hidden data-i18n="banner.openDetails">Open details</button>
+      <a id="mission-result-link" class="mission-banner-btn is-secondary" hidden data-i18n="banner.viewReport">View Report</a>
       <button id="mission-result-close" type="button" class="mission-banner-close" aria-label="Dismiss grading notification">&times;</button>
     </div>
   </div>
   <aside class="v2-ui quest-card" aria-label="Current AWS mission">
-    <div class="card-heading"><span class="eyebrow">AWS MISSION</span><span id="quest-state">EXPLORE</span></div>
+    <div class="card-heading"><span class="eyebrow" data-i18n="quest.eyebrow">AWS MISSION</span><span id="quest-state" data-i18n="quest.state.explore">EXPLORE</span></div>
     <div id="mission-services" aria-label="Mission services" hidden></div>
     <div id="quest-meta" class="quest-meta" aria-label="Mission metadata" hidden></div>
-    <h2 id="quest-title">A world worth saving</h2>
-    <p id="quest-description">Press G near a character with a golden marker to receive an AWS task.</p>
+    <h2 id="quest-title" data-i18n="quest.defaultTitle">A world worth saving</h2>
+    <p id="quest-description" data-i18n="quest.defaultDesc">Press G near a character with a golden marker to receive an AWS task.</p>
     <div class="quest-actions">
-      <button id="instructions-button" type="button" aria-haspopup="dialog" hidden>Mission details</button>
-      <button id="conversation-button" type="button" aria-haspopup="dialog" hidden>Read conversation</button>
+      <button id="instructions-button" type="button" aria-haspopup="dialog" hidden data-i18n="quest.missionDetails">Mission details</button>
+      <button id="conversation-button" type="button" aria-haspopup="dialog" hidden data-i18n="quest.readConversation">Read conversation</button>
       <button id="last-result-pill" type="button" class="last-result-pill" hidden></button>
     </div>
-    <p id="status" role="status" aria-live="polite">Sign in to connect chat and quest grading. You can explore without signing in.</p>
-    <a id="result-link" hidden>View test log</a>
+    <p id="status" role="status" aria-live="polite" data-i18n="quest.defaultStatus">Sign in to connect chat and quest grading. You can explore without signing in.</p>
+    <a id="result-link" hidden data-i18n="quest.viewTestLog">View test log</a>
   </aside>
   <aside class="v2-ui minimap"><canvas id="map" width="200" height="200" aria-label="Map of the village, forest, lake and ruins"></canvas><span id="map-label">THE CLOUDLANDS &middot; N &uarr;</span></aside>
   <div class="v2-ui player-hud">
-    <div class="health-heading"><strong>HP</strong><span id="health-value">100 / 100</span></div>
+    <div class="health-heading"><strong data-i18n="hud.hp">HP</strong><span id="health-value">100 / 100</span></div>
     <div class="health-track"><div id="health-bar"></div></div>
-    <div class="health-heading"><strong>MP</strong><span id="mp-value">0 / 100</span></div>
+    <div class="health-heading"><strong data-i18n="hud.mp">MP</strong><span id="mp-value">0 / 100</span></div>
     <div class="health-track mp-track" role="meter" aria-label="Magic points" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mp-bar"></div></div>
-    <div class="player-stats"><span>XP <b id="stats-experience">0</b></span><span>Power <b id="stats-strength">50</b></span><span>Monsters <b id="defeated">0</b></span></div>
+    <div class="player-stats"><span><span data-i18n="hud.xp">XP</span> <b id="stats-experience">0</b></span><span><span data-i18n="hud.power">Power</span> <b id="stats-strength">50</b></span><span><span data-i18n="hud.monsters">Monsters</span> <b id="defeated">0</b></span></div>
     <div hidden><span id="stats-wisdomness"></span><span id="stats-benchpress"></span><span id="stats-curl"></span></div>
-    <div class="equipment-heading">Hero</div>
+    <div class="equipment-heading" data-i18n="hud.hero">Hero</div>
     <div id="hero-bar" class="equipment-bar hero-bar" role="group" aria-label="Select hero character"></div>
-    <div class="equipment-heading">Weapons</div>
+    <div class="equipment-heading" data-i18n="hud.weapons">Weapons</div>
     <div id="weapon-bar" class="equipment-bar" role="group" aria-label="Equip a weapon"></div>
-    <div class="equipment-heading">Shields</div>
+    <div class="equipment-heading" data-i18n="hud.shields">Shields</div>
     <div id="shield-bar" class="equipment-bar shield-bar" role="group" aria-label="Equip a shield"></div>
     <p id="shield-state" role="status" hidden></p>
     <p id="dodge-state" hidden></p>
-    <button id="home-button" type="button">Return to village</button>
-    <div class="equipment-heading"><span>雲術絕招 · Cloud arts</span><span id="magic-badges">0 MP</span></div>
+    <button id="home-button" type="button" data-i18n="hud.returnVillage">Return to village</button>
+    <div class="equipment-heading"><span data-i18n="hud.cloudArts">雲術絕招 · Cloud arts</span><span id="magic-badges">0 MP</span></div>
     <div id="magic-tabs" class="magic-tabs" role="tablist" aria-label="Cloud art tiers">
-      <button type="button" role="tab" data-magic-tab="ready" aria-selected="true">Ready</button>
-      <button type="button" role="tab" data-magic-tab="base" aria-selected="false">Base</button>
-      <button type="button" role="tab" data-magic-tab="combo" aria-selected="false">Combos</button>
-      <button type="button" role="tab" data-magic-tab="ultimate" aria-selected="false">Ult</button>
+      <button type="button" role="tab" data-magic-tab="ready" aria-selected="true" data-i18n="hud.tabReady">Ready</button>
+      <button type="button" role="tab" data-magic-tab="base" aria-selected="false" data-i18n="hud.tabBase">Base</button>
+      <button type="button" role="tab" data-magic-tab="combo" aria-selected="false" data-i18n="hud.tabCombos">Combos</button>
+      <button type="button" role="tab" data-magic-tab="ultimate" aria-selected="false" data-i18n="hud.tabUlt">Ult</button>
     </div>
     <div id="magic-preset-bar" class="magic-preset-bar" role="group" aria-label="One-click cloud arts"></div>
     <div id="magic-bar" class="magic-bar" role="group" aria-label="Select one or more cloud arts"></div>
@@ -132,117 +135,117 @@
     </div>
     <p id="explore-hint" hidden></p>
   </div>
-  <footer class="v2-ui controls"><span><kbd>W A S D</kbd> Move &amp; turn</span><span><kbd>Shift</kbd> Run</span><span data-control-action="attack" role="button" tabindex="0" title="Click or press Space to attack"><kbd>Space</kbd> Attack</span><span data-control-action="magic" role="button" tabindex="0" title="Click or press X to cast selected Cloud Arts"><kbd>X</kbd> Magic</span><span data-control-action="cycle-art" role="button" tabindex="0" title="Click or press Z / [ ] to cycle available Cloud Arts (3-7 manual toggle)"><kbd>Z</kbd> Cycle arts</span><span><kbd>R</kbd> Block</span><span data-control-action="dodge" role="button" tabindex="0" title="Click or press Q to dodge"><kbd>Q</kbd> Dodge</span><button type="button" data-control-action="task" title="Click or press G near a guide to get a task"><kbd>G</kbd> Get task</button><span data-control-action="weapon" role="button" tabindex="0" title="Click or press C / V to cycle weapons and shields"><kbd>C / V</kbd> Cycle gear</span><span data-control-action="camera" role="button" tabindex="0" title="Click or press E (Shift+E reverse) to switch camera views or reset drag/zoom"><kbd>E</kbd> <span id="camera-view-label">View: Default</span></span><span><kbd>Scroll</kbd> Zoom &middot; <kbd>Drag</kbd> Orbit &middot; <kbd>Double-click</kbd> Reset</span></footer>
+  <footer class="v2-ui controls"><span><kbd>W A S D</kbd> <span data-i18n="controls.move">Move &amp; turn</span></span><span><kbd>Shift</kbd> <span data-i18n="controls.run">Run</span></span><span data-control-action="attack" role="button" tabindex="0" title="Click or press Space to attack"><kbd>Space</kbd> <span data-i18n="controls.attack">Attack</span></span><span data-control-action="magic" role="button" tabindex="0" title="Click or press X to cast selected Cloud Arts"><kbd>X</kbd> <span data-i18n="controls.magic">Magic</span></span><span data-control-action="cycle-art" role="button" tabindex="0" title="Click or press Z / [ ] to cycle available Cloud Arts (3-7 manual toggle)"><kbd>Z</kbd> <span data-i18n="controls.cycleArt">Cycle arts</span></span><span><kbd>R</kbd> <span data-i18n="controls.block">Block</span></span><span data-control-action="dodge" role="button" tabindex="0" title="Click or press Q to dodge"><kbd>Q</kbd> <span data-i18n="controls.dodge">Dodge</span></span><button type="button" data-control-action="task" title="Click or press G near a guide to get a task"><kbd>G</kbd> <span data-i18n="controls.getTask">Get task</span></button><span data-control-action="weapon" role="button" tabindex="0" title="Click or press C / V to cycle weapons and shields"><kbd>C / V</kbd> <span data-i18n="controls.cycleGear">Cycle gear</span></span><span data-control-action="camera" role="button" tabindex="0" title="Click or press E (Shift+E reverse) to switch camera views or reset drag/zoom"><kbd>E</kbd> <span id="camera-view-label">View: Default</span></span><span><kbd>Scroll</kbd> <span data-i18n="controls.cameraHint">Zoom &middot; Drag Orbit &middot; Double-click Reset</span></span></footer>
   <div class="v2-ui credits">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" data-in-game-doc="1" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json" data-in-game-doc="1">Sources</a></div>
   <section id="loading" class="loading" aria-label="Loading the enhanced world">
     <div class="brand-logos loading-logos">
       <img src="./resources/branding/hkiit-logo.png" alt="HKIIT" width="230" height="219" fetchpriority="high">
       <img src="./resources/branding/it114115-logo.png" alt="Cloud and Data Centre Administration programme" width="512" height="512" fetchpriority="high">
     </div>
-    <span class="eyebrow">A NEW CHAPTER</span><h2>The Cloudlands await.</h2>
-    <p id="loading-message">Preparing the village, forest and ancient ruins...</p>
+    <span class="eyebrow" data-i18n="loading.eyebrow">A NEW CHAPTER</span><h2 data-i18n="loading.heading">The Cloudlands await.</h2>
+    <p id="loading-message" data-i18n="loading.message">Preparing the village, forest and ancient ruins...</p>
     <p id="graphics-help" hidden>Enable graphics acceleration in your browser settings and restart the browser. Close other 3D game tabs, or try another WebGL-capable browser with an up-to-date graphics driver.</p>
     <progress id="loading-progress" max="100" value="0">Loading</progress>
-    <div id="loading-actions" hidden><button id="reload-button" type="button">Try again</button><a href="./tasks.html">Open Tasks</a></div>
+    <div id="loading-actions" hidden><button id="reload-button" type="button" data-i18n="loading.tryAgain">Try again</button><a href="./tasks.html" data-i18n="index.openTasks">Open Tasks</a></div>
   </section>
   <dialog id="task-dialog" class="v2-ui task-dialog" aria-labelledby="task-title">
     <div class="task-dialog-header">
-      <span id="reader-kind" class="eyebrow">AWS TASK INSTRUCTIONS</span>
+      <span id="reader-kind" class="eyebrow" data-i18n="task.eyebrow">AWS TASK INSTRUCTIONS</span>
       <div class="task-font-controls" role="group" aria-label="Task text size">
         <button id="task-font-dec" type="button" aria-label="Decrease task text size" title="Smaller task text">A&minus;</button>
         <span id="task-font-readout" class="task-font-readout" aria-live="polite">100%</span>
         <button id="task-font-inc" type="button" aria-label="Increase task text size" title="Larger task text">A+</button>
-        <button id="task-font-reset" type="button" aria-label="Default task text size" title="Default task text size">Default</button>
+        <button id="task-font-reset" type="button" aria-label="Default task text size" title="Default task text size" data-i18n="common.default">Default</button>
       </div>
     </div>
     <h2 id="task-title"></h2>
     <div id="task-marks-bar" class="task-marks-bar" hidden>
       <span id="task-marks-badge" class="task-marks-badge"></span>
       <div id="task-guide-tabs" class="task-guide-tabs" role="tablist" aria-label="Mission instructions view" hidden>
-        <button id="task-tab-challenge" type="button" role="tab" aria-selected="true">Challenge</button>
-        <button id="task-tab-detailed" type="button" role="tab" aria-selected="false">Detailed Guide</button>
+        <button id="task-tab-challenge" type="button" role="tab" aria-selected="true" data-i18n="task.challenge">Challenge</button>
+        <button id="task-tab-detailed" type="button" role="tab" aria-selected="false" data-i18n="task.detailed">Detailed Guide</button>
       </div>
-      <button id="unlock-guide-btn" type="button" class="unlock-guide-btn" hidden>Unlock Detailed Guide (-50% Marks)</button>
+      <button id="unlock-guide-btn" type="button" class="unlock-guide-btn" hidden data-i18n="task.unlockGuide">Unlock Detailed Guide (-50% Marks)</button>
     </div>
     <div id="task-wait-summary" class="task-wait-summary" aria-label="Estimated AWS wait times" hidden></div>
     <div id="task-check-banner" class="task-check-banner" role="alert" hidden>
       <p id="task-check-message"></p>
-      <a id="task-check-log" class="task-check-log" hidden>View Report</a>
+      <a id="task-check-log" class="task-check-log" hidden data-i18n="banner.viewReport">View Report</a>
     </div>
     <div id="task-instructions" class="task-instructions" tabindex="0" role="region" aria-labelledby="task-title"></div>
-    <p id="task-help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
+    <p id="task-help" data-i18n="task.help">Complete these steps in your AWS account. Defeat a monster to grade your work. After a failed attempt, fix your AWS resources and defeat another monster to retry.</p>
     <div class="dialog-actions task-dialog-actions">
       <div class="task-danger-actions">
-        <button id="reset-task" type="button" class="danger-btn" hidden>Reset task</button>
-        <button id="skip-task" type="button" class="danger-btn" hidden>Skip task</button>
+        <button id="reset-task" type="button" class="danger-btn" hidden data-i18n="task.reset">Reset task</button>
+        <button id="skip-task" type="button" class="danger-btn" hidden data-i18n="task.skip">Skip task</button>
       </div>
       <div class="task-primary-actions">
-        <button id="task-marks-link" type="button" class="task-marks-link" hidden>View My Marks</button>
-        <button id="close-task" type="button" class="primary-close-btn">Back to game</button>
+        <button id="task-marks-link" type="button" class="task-marks-link" hidden data-i18n="task.viewMarks">View My Marks</button>
+        <button id="close-task" type="button" class="primary-close-btn" data-i18n="common.backToGame">Back to game</button>
       </div>
     </div>
   </dialog>
   <dialog id="key-dialog" class="v2-ui key-dialog" aria-describedby="key-help">
     <form id="key-form">
-      <span class="eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2>Account &amp; AWS Credentials</h2>
-      <p id="key-help">Sign in with your instructor-issued account (password or passkey) to sync marks, cloud saves, co-op multiplayer, and AWS lab grading.</p>
+      <span class="eyebrow" data-i18n="key.eyebrow">YOUR ADVENTURE, SAME PROGRESS</span><h2 data-i18n="key.heading">Account &amp; AWS Credentials</h2>
+      <p id="key-help" data-i18n="key.help">Sign in with your instructor-issued account (password or passkey) to sync marks, cloud saves, co-op multiplayer, and AWS lab grading.</p>
       <div id="auth-account-box" class="auth-account-box">
         <div class="auth-account-row">
-          <strong id="auth-account-email">Not signed in</strong>
-          <a id="auth-admin-link" href="./admin.html" hidden>Teacher Admin</a>
+          <strong id="auth-account-email" data-i18n="common.notSignedIn">Not signed in</strong>
+          <a id="auth-admin-link" href="./admin.html" hidden data-i18n="key.teacherAdmin">Teacher Admin</a>
         </div>
         <div class="dialog-actions" style="margin-top: 8px; justify-content: flex-start;">
-          <button type="button" id="auth-signin-btn">Sign In</button>
-          <button type="button" id="auth-signout-btn" hidden>Sign Out</button>
+          <button type="button" id="auth-signin-btn" data-i18n="common.signIn">Sign In</button>
+          <button type="button" id="auth-signout-btn" hidden data-i18n="common.signOut">Sign Out</button>
         </div>
       </div>
       <div id="grader-mode-picker" hidden>
         <div id="grader-source-group" hidden>
-          <label for="grader-source">Stateful Lab Pack</label>
+          <label for="grader-source" data-i18n="key.labPack">Stateful Lab Pack</label>
           <select id="grader-source"></select>
         </div>
       </div>
       <div id="key-cred-section" class="key-cred-section">
-        <label for="aws-credentials">AWS Academy Learner Lab credentials (optional &mdash; paste when starting or refreshing a 4-hour lab)</label>
+        <label for="aws-credentials" data-i18n="key.awsCredsLabel">AWS Academy Learner Lab credentials (optional &mdash; paste when starting or refreshing a 4-hour lab)</label>
         <textarea id="aws-credentials" rows="5" autocomplete="off" spellcheck="false" placeholder="[default]&#10;aws_access_key_id=...&#10;aws_secret_access_key=...&#10;aws_session_token=..."></textarea>
         <p id="aws-credentials-status" class="key-cred-status" role="status" aria-live="polite" hidden></p>
       </div>
-      <div class="dialog-actions"><button type="button" id="cancel-key">Explore without signing in</button><button type="submit" id="save-key-submit">Save</button></div>
+      <div class="dialog-actions"><button type="button" id="cancel-key" data-i18n="key.exploreGuest">Explore without signing in</button><button type="submit" id="save-key-submit" data-i18n="common.save">Save</button></div>
     </form>
   </dialog>
   <dialog id="mp-dialog" class="v2-ui key-dialog mp-dialog" closedby="any" aria-labelledby="mp-dialog-title">
     <form id="mp-form">
       <div class="marks-dialog-header">
         <div>
-          <span class="eyebrow">PLAY MODE &amp; CO-OP</span>
-          <h2 id="mp-dialog-title">Play Mode</h2>
+          <span class="eyebrow" data-i18n="mp.eyebrow">PLAY MODE &amp; CO-OP</span>
+          <h2 id="mp-dialog-title" data-i18n="mp.heading">Play Mode</h2>
         </div>
         <button id="mp-close-x" type="button" class="dialog-close-x" aria-label="Close Play Mode settings">&times;</button>
       </div>
       <p id="mp-dialog-status" class="key-cred-status" role="status" aria-live="polite">Co-op Multiplayer is selected. Sign in to join classmates in the shared 3D world.</p>
       <fieldset class="mp-mode-fieldset">
-        <legend>Choose how you want to play</legend>
+        <legend data-i18n="mp.chooseLegend">Choose how you want to play</legend>
         <label class="mp-mode-option is-selected" for="mp-mode-coop">
           <input id="mp-mode-coop" type="radio" name="mp-play-mode" value="coop" checked>
           <span class="mp-mode-copy">
-            <strong>Co-op Multiplayer</strong>
-            <small>Play together with classmates in a shared 3D world (shared monsters, bosses &amp; magic).</small>
+            <strong data-i18n="mp.coopTitle">Co-op Multiplayer</strong>
+            <small data-i18n="mp.coopDesc">Play together with classmates in a shared 3D world (shared monsters, bosses &amp; magic).</small>
           </span>
         </label>
         <label class="mp-mode-option" for="mp-mode-solo">
           <input id="mp-mode-solo" type="radio" name="mp-play-mode" value="solo">
           <span class="mp-mode-copy">
-            <strong>Single-Player (Solo)</strong>
-            <small>Play alone locally. All AWS missions, grading, voice practice &amp; marks work the same.</small>
+            <strong data-i18n="mp.soloTitle">Single-Player (Solo)</strong>
+            <small data-i18n="mp.soloDesc">Play alone locally. All AWS missions, grading, voice practice &amp; marks work the same.</small>
           </span>
         </label>
       </fieldset>
       <div id="mp-coop-options" class="mp-coop-options">
-        <label for="mp-display-name">Display name (optional)</label>
+        <label for="mp-display-name" data-i18n="mp.displayName">Display name (optional)</label>
         <input id="mp-display-name" name="mp-display-name" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="Warrior" aria-describedby="mp-display-name-hint">
         <p id="mp-display-name-hint" class="mp-field-hint">2-20 characters: letters, numbers, CJK, spaces, <code>-</code>, or <code>_</code>.</p>
         <div id="mp-room-field" class="mp-room-field">
-          <label id="mp-room-label" for="mp-room-input">Co-op room</label>
+          <label id="mp-room-label" for="mp-room-input" data-i18n="mp.roomLabel">Co-op room</label>
           <div id="mp-room-locked" class="mp-room-locked" hidden>
             Shared class room: <strong id="mp-room-locked-name">cloudlands</strong> (all classmates join together)
           </div>
@@ -250,53 +253,53 @@
           <input id="mp-room-input" type="text" maxlength="24" autocomplete="off" placeholder="cloudlands">
         </div>
         <div class="mp-roster-box">
-          <span class="eyebrow">ONLINE ON THIS MAP</span>
+          <span class="eyebrow" data-i18n="mp.onlineMap">ONLINE ON THIS MAP</span>
           <ul id="mp-roster" class="mp-roster-list"></ul>
         </div>
       </div>
       <p class="mp-standalone-note">Need a quick solo URL or non-3D view? Open with <code>?solo=1</code> or switch to the lightweight <a href="./tasks.html">Standalone Tasks Portal</a> anytime.</p>
       <div class="dialog-actions">
-        <button type="button" id="mp-close">Close</button>
-        <button type="submit" id="mp-save">Save &amp; Connect</button>
+        <button type="button" id="mp-close" data-i18n="common.close">Close</button>
+        <button type="submit" id="mp-save" data-i18n="mp.saveConnect">Save &amp; Connect</button>
       </div>
     </form>
   </dialog>
   <dialog id="session-lock-dialog" class="v2-ui key-dialog session-lock-dialog" aria-labelledby="session-lock-title" aria-describedby="session-lock-message">
     <div class="session-lock-content">
-      <span class="eyebrow">SINGLE ACTIVE SESSION</span>
-      <h2 id="session-lock-title">Session Active Elsewhere</h2>
-      <p id="session-lock-message">Your account is now active in another browser tab or device. Only one active game session is allowed per account.</p>
+      <span class="eyebrow" data-i18n="lock.eyebrow">SINGLE ACTIVE SESSION</span>
+      <h2 id="session-lock-title" data-i18n="lock.heading">Session Active Elsewhere</h2>
+      <p id="session-lock-message" data-i18n="lock.message">Your account is now active in another browser tab or device. Only one active game session is allowed per account.</p>
       <p class="mp-standalone-note">Want to check results or manage tasks without interrupting your active run? Open <a href="./marks.html">Marks</a> or the <a href="./tasks.html">Standalone Tasks Portal</a>.</p>
       <div class="dialog-actions">
-        <button type="button" id="session-switch-key-btn">Sign Out</button>
-        <button type="button" id="session-takeover-btn" class="primary-close-btn">Take Over Here</button>
+        <button type="button" id="session-switch-key-btn" data-i18n="common.signOut">Sign Out</button>
+        <button type="button" id="session-takeover-btn" class="primary-close-btn" data-i18n="lock.takeOver">Take Over Here</button>
       </div>
     </div>
   </dialog>
   <dialog id="marks-dialog" class="v2-ui task-dialog marks-dialog" closedby="any" aria-labelledby="marks-dialog-title">
     <div class="marks-dialog-header">
-      <h2 id="marks-dialog-title">My Marks</h2>
+      <h2 id="marks-dialog-title" data-i18n="marks.heading">My Marks</h2>
       <button id="marks-close-x" type="button" class="dialog-close-x" aria-label="Close marks">&times;</button>
     </div>
     <div class="marks-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Marks categories">
-      <button type="button" id="marks-tab-aws" role="tab" aria-selected="true" focusgroupstart>AWS Labs</button>
-      <button type="button" id="marks-tab-voice" role="tab" aria-selected="false" tabindex="-1">Voice Scores</button>
+      <button type="button" id="marks-tab-aws" role="tab" aria-selected="true" focusgroupstart data-i18n="marks.tabAws">AWS Labs</button>
+      <button type="button" id="marks-tab-voice" role="tab" aria-selected="false" tabindex="-1" data-i18n="marks.tabVoice">Voice Scores</button>
     </div>
     <div id="marks-panel-aws" class="marks-panel" role="tabpanel" aria-labelledby="marks-tab-aws">
       <div class="marks-toolbar">
-        <p id="marks-summary" class="marks-summary">Loading your AWS mission marks...</p>
+        <p id="marks-summary" class="marks-summary" data-i18n="marks.loading">Loading your AWS mission marks...</p>
         <span id="marks-pack-label" class="marks-pack-tag" hidden></span>
       </div>
       <p id="marks-status" class="marks-status" role="status" aria-live="polite" hidden></p>
       <div id="marks-last-failed" class="task-check-banner marks-last-failed" hidden>
         <p id="marks-last-failed-text"></p>
-        <a id="marks-last-failed-log" class="task-check-log" hidden>View Report</a>
+        <a id="marks-last-failed-log" class="task-check-log" hidden data-i18n="banner.viewReport">View Report</a>
       </div>
       <div id="marks-scroll" class="marks-panel-scroll" tabindex="0" role="region" aria-label="Completed AWS missions">
-        <p id="marks-empty" class="marks-empty-msg" hidden>No completed AWS tasks yet. Press G near a guide with a golden marker to start.</p>
+        <p id="marks-empty" class="marks-empty-msg" hidden data-i18n="marks.empty">No completed AWS tasks yet. Press G near a guide with a golden marker to start.</p>
         <div id="marks-table-wrap" class="responsive-table-wrap" hidden>
           <table>
-            <thead><tr><th scope="col">Task</th><th scope="col">Marks</th><th scope="col">Time</th><th scope="col">Report</th></tr></thead>
+            <thead><tr><th scope="col" data-i18n="marks.colTask">Task</th><th scope="col" data-i18n="marks.colMarks">Marks</th><th scope="col" data-i18n="marks.colTime">Time</th><th scope="col" data-i18n="marks.colReport">Report</th></tr></thead>
             <tbody id="marks-passed-body"></tbody>
           </table>
         </div>
@@ -309,18 +312,18 @@
           <p id="in-game-voice-summary" class="marks-summary"></p>
         </div>
         <div class="voice-filter-row">
-          <input id="in-game-voice-search" type="search" placeholder="Search AWS service or topic..." aria-label="Search voice activities">
+          <input id="in-game-voice-search" type="search" data-i18n-placeholder="marks.searchVoice" placeholder="Search AWS service or topic..." aria-label="Search voice activities">
           <select id="in-game-voice-type" aria-label="Activity type">
-            <option value="all">All types</option>
-            <option value="read_aloud">Read aloud</option>
-            <option value="question_answer">Q&amp;A</option>
+            <option value="all" data-i18n="marks.typeAll">All types</option>
+            <option value="read_aloud" data-i18n="marks.typeRead">Read aloud</option>
+            <option value="question_answer" data-i18n="marks.typeQa">Q&amp;A</option>
           </select>
           <select id="in-game-voice-filter" aria-label="Activity status">
-            <option value="all">All status</option>
-            <option value="attempted">Attempted</option>
-            <option value="passed">Passed</option>
-            <option value="needs-retry">Needs retry</option>
-            <option value="not-started">Not started</option>
+            <option value="all" data-i18n="marks.statusAll">All status</option>
+            <option value="attempted" data-i18n="marks.statusAttempted">Attempted</option>
+            <option value="passed" data-i18n="marks.statusPassed">Passed</option>
+            <option value="needs-retry" data-i18n="marks.statusNeedsRetry">Needs retry</option>
+            <option value="not-started" data-i18n="marks.statusNotStarted">Not started</option>
           </select>
         </div>
         <p id="in-game-voice-count" class="marks-voice-count" role="status" aria-live="polite"></p>
@@ -330,15 +333,15 @@
         <p id="in-game-voice-empty" class="marks-empty-msg" hidden></p>
         <div id="in-game-voice-table-wrap" class="responsive-table-wrap voice-scores-table-wrap" hidden>
           <table>
-            <thead><tr><th scope="col">Activity</th><th scope="col">Status</th><th scope="col">Grade</th><th scope="col">Feedback</th><th scope="col">MP</th><th scope="col">Completed</th></tr></thead>
+            <thead><tr><th scope="col" data-i18n="marks.colActivity">Activity</th><th scope="col" data-i18n="marks.colStatus">Status</th><th scope="col" data-i18n="marks.colGrade">Grade</th><th scope="col" data-i18n="marks.colFeedback">Feedback</th><th scope="col" data-i18n="marks.colMp">MP</th><th scope="col" data-i18n="marks.colCompleted">Completed</th></tr></thead>
             <tbody id="in-game-voice-body"></tbody>
           </table>
         </div>
         <details id="in-game-voice-legacy" class="voice-legacy-details" hidden>
-          <summary>Earlier ungraded participation (6 services)</summary>
+          <summary data-i18n="marks.legacySummary">Earlier ungraded participation (6 services)</summary>
           <div class="responsive-table-wrap">
             <table>
-              <thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Completed</th></tr></thead>
+              <thead><tr><th scope="col" data-i18n="voiceMarks.colService">Service</th><th scope="col" data-i18n="marks.colStatus">Status</th><th scope="col" data-i18n="marks.colCompleted">Completed</th></tr></thead>
               <tbody id="in-game-voice-legacy-body"></tbody>
             </table>
           </div>
@@ -346,32 +349,32 @@
       </div>
     </div>
     <div class="dialog-actions marks-dialog-actions">
-      <button id="marks-reset" type="button" class="danger-btn">Reset Marks</button>
-      <button id="marks-close" type="button" class="primary-close-btn">Close</button>
+      <button id="marks-reset" type="button" class="danger-btn" data-i18n="marks.resetMarks">Reset Marks</button>
+      <button id="marks-close" type="button" class="primary-close-btn" data-i18n="common.close">Close</button>
     </div>
   </dialog>
   <dialog id="confirm-dialog" class="v2-ui confirm-dialog" aria-labelledby="confirm-dialog-title">
-    <span id="confirm-dialog-eyebrow" class="eyebrow">CONFIRM ACTION</span>
-    <h2 id="confirm-dialog-title">Confirm</h2>
+    <span id="confirm-dialog-eyebrow" class="eyebrow" data-i18n="confirm.eyebrow">CONFIRM ACTION</span>
+    <h2 id="confirm-dialog-title" data-i18n="common.confirm">Confirm</h2>
     <p id="confirm-dialog-message" class="confirm-dialog-message"></p>
     <div id="confirm-dialog-guard" class="confirm-dialog-guard" hidden>
       <label id="confirm-dialog-input-label" for="confirm-dialog-input">Type <strong>RESET</strong> to confirm</label>
       <input id="confirm-dialog-input" type="text" autocomplete="off" spellcheck="false" placeholder="Type RESET">
     </div>
     <div class="dialog-actions confirm-dialog-actions">
-      <button id="confirm-dialog-ok" type="button" class="danger-btn">Confirm</button>
-      <button id="confirm-dialog-cancel" type="button" class="primary-close-btn">Cancel</button>
+      <button id="confirm-dialog-ok" type="button" class="danger-btn" data-i18n="common.confirm">Confirm</button>
+      <button id="confirm-dialog-cancel" type="button" class="primary-close-btn" data-i18n="common.cancel">Cancel</button>
     </div>
   </dialog>
   <dialog id="report-dialog" class="v2-ui report-dialog" closedby="any" aria-labelledby="report-dialog-title">
     <div class="report-dialog-header">
       <div class="report-dialog-heading">
-        <span id="report-dialog-eyebrow" class="eyebrow">TEST REPORT</span>
-        <h2 id="report-dialog-title">Grading Report</h2>
+        <span id="report-dialog-eyebrow" class="eyebrow" data-i18n="report.eyebrow">TEST REPORT</span>
+        <h2 id="report-dialog-title" data-i18n="report.heading">Grading Report</h2>
       </div>
       <div class="report-dialog-actions">
-        <button id="report-reload" type="button">Reload</button>
-        <button id="report-close" type="button" autofocus>Close</button>
+        <button id="report-reload" type="button" data-i18n="common.reload">Reload</button>
+        <button id="report-close" type="button" autofocus data-i18n="common.close">Close</button>
       </div>
     </div>
     <p id="report-status" class="report-status" role="status" aria-live="polite" hidden></p>
@@ -388,35 +391,35 @@
         <button id="service-font-dec" type="button" aria-label="Decrease service text size" title="Smaller text">A&minus;</button>
         <span id="service-font-readout" class="task-font-readout" aria-live="polite">100%</span>
         <button id="service-font-inc" type="button" aria-label="Increase service text size" title="Larger text">A+</button>
-        <button id="service-font-reset" type="button" aria-label="Default service text size" title="Default text size">Default</button>
+        <button id="service-font-reset" type="button" aria-label="Default service text size" title="Default text size" data-i18n="common.default">Default</button>
       </div>
     </div>
     <section id="service-content" class="service-detail" tabindex="0" aria-label="Service introduction and example">
       <img id="service-icon" alt="" width="96" height="96">
       <h2 id="service-title"></h2>
       <p id="service-description"></p>
-      <h3>In a game like this</h3>
+      <h3 data-i18n="service.inGame">In a game like this</h3>
       <p id="service-example"></p>
-      <h3 id="service-benefit-heading" hidden>Why it helps</h3>
+      <h3 id="service-benefit-heading" hidden data-i18n="service.whyHelps">Why it helps</h3>
       <p id="service-benefit"></p>
-      <p>This collection follows the AWS icon archive and includes tools, programs, and historical offerings. An icon does not guarantee current availability. Check the linked AWS documentation before using an offering.</p>
-      <p>Reading earns no MP. Open Voice practice for graded reading or approved Q&amp;A questions.</p>
-      <a id="service-source" target="_blank" rel="noopener noreferrer">Learn more on AWS</a>
+      <p data-i18n="service.disclaimer">This collection follows the AWS icon archive and includes tools, programs, and historical offerings. An icon does not guarantee current availability. Check the linked AWS documentation before using an offering.</p>
+      <p data-i18n="service.mpNote">Reading earns no MP. Open Voice practice for graded reading or approved Q&amp;A questions.</p>
+      <a id="service-source" target="_blank" rel="noopener noreferrer" data-i18n="service.learnMore">Learn more on AWS</a>
     </section>
-    <div class="dialog-actions"><button id="service-close" type="button">Back to game</button><button id="service-start-speech" type="button" hidden>Start Speech</button><button id="service-start-qa" type="button" hidden>Start Q&amp;A</button><button id="service-explain" type="button" hidden>Voice practice</button></div>
+    <div class="dialog-actions"><button id="service-close" type="button" data-i18n="common.backToGame">Back to game</button><button id="service-start-speech" type="button" hidden data-i18n="service.startSpeech">Start Speech</button><button id="service-start-qa" type="button" hidden data-i18n="service.startQa">Start Q&amp;A</button><button id="service-explain" type="button" hidden data-i18n="service.voicePractice">Voice practice</button></div>
   </dialog>
   <dialog id="voice-desktop-dialog" class="v2-ui voice-dialog" aria-labelledby="voice-desktop-title">
-    <span class="eyebrow">VOICE PRACTICE</span>
+    <span class="eyebrow" data-i18n="voice.eyebrow">VOICE PRACTICE</span>
     <div class="voice-header-row">
-      <h2 id="voice-desktop-title">Read this AWS service aloud</h2>
+      <h2 id="voice-desktop-title" data-i18n="voice.defaultTitle">Read this AWS service aloud</h2>
       <div class="task-font-controls" role="group" aria-label="Voice practice text size">
         <button id="voice-font-dec" type="button" aria-label="Decrease voice practice text size" title="Smaller text">A&minus;</button>
         <span id="voice-font-readout" class="task-font-readout" aria-live="polite">100%</span>
         <button id="voice-font-inc" type="button" aria-label="Increase voice practice text size" title="Larger text">A+</button>
-        <button id="voice-font-reset" type="button" aria-label="Default voice practice text size" title="Default text size">Default</button>
+        <button id="voice-font-reset" type="button" aria-label="Default voice practice text size" title="Default text size" data-i18n="common.default">Default</button>
       </div>
     </div>
-    <p id="voice-desktop-intro">Pass at 60/100 to earn MP once per activity. Grades assess recognised content, not pronunciation or comprehension. Use your computer's microphone, or transfer the activity to your phone.</p>
+    <p id="voice-desktop-intro" data-i18n="voice.defaultIntro">Pass at 60/100 to earn MP once per activity. Grades assess recognised content, not pronunciation or comprehension. Use your computer's microphone, or transfer the activity to your phone.</p>
     <div id="voice-task-pills" class="voice-pill-group" role="group" aria-label="Quick task selection" hidden></div>
     <label class="voice-language" for="voice-task-type" hidden>Task
       <select id="voice-task-type">
@@ -427,135 +430,155 @@
     <p id="voice-question-availability" role="status" aria-live="polite"></p>
     <div id="voice-desktop-panel"></div>
     <section id="pc-practice-content" aria-label="Speak on this computer" hidden>
-      <h3 id="pc-question-heading">Text to read aloud</h3>
+      <h3 id="pc-question-heading" data-i18n="voice.textHeading">Text to read aloud</h3>
       <p id="pc-voice-question" class="voice-mobile-question"></p>
       <p id="pc-voice-attempts"></p>
       <div id="pc-voice-language-pills" class="voice-pill-group" role="group" aria-label="Speaking language"></div>
       <label class="voice-language" for="pc-voice-language" hidden>Speaking language
         <select id="pc-voice-language" disabled></select>
       </label>
-      <p>Click Start speaking, then Stop speaking when finished, then submit. Changing language or transferring to your phone discards unsent speech.</p>
-      <button id="pc-speak" type="button" aria-pressed="false" disabled>Start speaking</button>
-      <h3>Read-only speech transcript</h3>
+      <p data-i18n="voice.pcHelp">Click Start speaking, then Stop speaking when finished, then submit. Changing language or transferring to your phone discards unsent speech.</p>
+      <button id="pc-speak" type="button" aria-pressed="false" disabled data-i18n="voice.startSpeaking">Start speaking</button>
+      <h3 data-i18n="voice.transcriptHeading">Read-only speech transcript</h3>
       <p id="pc-voice-transcript" class="voice-transcript" aria-live="polite"></p>
-      <button id="pc-send-answer" type="button" disabled>Submit spoken reading</button>
+      <button id="pc-send-answer" type="button" disabled data-i18n="voice.submitReading">Submit spoken reading</button>
       <p id="pc-voice-status" role="status" aria-live="polite"></p>
-      <h3>Grade and MP reward</h3>
+      <h3 data-i18n="voice.gradeHeading">Grade and MP reward</h3>
     </section>
     <p id="pc-voice-result" aria-live="polite"></p>
     <div class="voice-actions">
-      <button id="voice-start" type="button">Start voice practice</button>
-      <button id="voice-transfer" type="button" disabled>Use phone microphone (QR)</button>
-      <button id="voice-check" type="button" hidden disabled>Retry connection</button>
-      <button id="voice-desktop-close" type="button">Back to service</button>
+      <button id="voice-start" type="button" data-i18n="voice.startPractice">Start voice practice</button>
+      <button id="voice-transfer" type="button" disabled data-i18n="voice.usePhoneQr">Use phone microphone (QR)</button>
+      <button id="voice-check" type="button" hidden disabled data-i18n="voice.retryConnection">Retry connection</button>
+      <button id="voice-desktop-close" type="button" data-i18n="voice.backToService">Back to service</button>
     </div>
   </dialog>
   <dialog id="combat-manual" class="v2-ui task-dialog" closedby="any" aria-labelledby="manual-title">
-    <span class="eyebrow">WARRIOR FIELD GUIDE</span>
-    <h2 id="manual-title">Weapons, shields and magic</h2>
+    <span class="eyebrow" data-i18n="manual.eyebrow">WARRIOR FIELD GUIDE</span>
+    <h2 id="manual-title" data-i18n="manual.heading">Weapons, shields and magic</h2>
     <div id="manual-content" class="combat-manual-content" tabindex="0" role="region" aria-label="Combat instructions and power tables">
-      <p>The game pauses while this manual is open. Complete AWS tasks in your account, then defeat a monster to grade your work. Magic kills use the same grading rules as melee kills.</p>
-      <h3>How to play &amp; quest loop</h3>
-      <p>1. Sign in with your approved account and save your AWS Academy credentials using Account in the top bar (or explore freely without signing in). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
-      <h3>Controls &amp; Playable Heroes</h3>
-      <p>WASD: move and turn. Shift: run. Space: melee attack (Shiba Inu, Husky, and Fox leap forward with a horizontal blade slash). X or Cast: unleash your selected Cloud Art. Z / [ ] (or Shift + Z): cycle through currently available Cloud Arts based on your MP (or all 18 arts in Infinitive Magic Mode). Cloud Arts tabs (Ready / Base / Combos / Ult): use Ready to see every art your current MP can cast with 1 click (click once to arm, click again or press X to cast — no combo memorization required), or open Base / press 3-7 to toggle individual runes manually. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. E / Shift + E: switch camera views (Default, Close, Wide, Overhead, Front) or reset custom drag/zoom; double-click also resets to Default. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Use the Hero bar in the left HUD to switch anytime between 6 playable heroes: 我的刀盾 (default, auto-wields Chef&apos;s Knife for Sword), Shiba Inu, Husky, Fox, Robot Mecha, and Cloud Knight. G near a guide: get a task. Walk into a glowing gate at a road end to travel automatically.</p>
-      <h3>All weapons</h3>
+      <p data-i18n="manual.intro">The game pauses while this manual is open. Complete AWS tasks in your account, then defeat a monster to grade your work. Magic kills use the same grading rules as melee kills.</p>
+      <h3 data-i18n="manual.howToPlay">How to play &amp; quest loop</h3>
+      <p data-i18n="manual.howToPlayBody">1. Sign in with your approved account and save your AWS Academy credentials using Account in the top bar (or explore freely without signing in). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
+      <h3 data-i18n="manual.controlsHeroes">Controls &amp; Playable Heroes</h3>
+      <p data-i18n="manual.controlsHeroesBody">WASD: move and turn. Shift: run. Space: melee attack (Shiba Inu, Husky, and Fox leap forward with a horizontal blade slash). X or Cast: unleash your selected Cloud Art. Z / [ ] (or Shift + Z): cycle through currently available Cloud Arts based on your MP. Cloud Arts tabs (Ready / Base / Combos / Ult): use Ready to see every art your current MP can cast with 1 click (click once to arm, click again or press X to cast — no combo memorization required), or open Base / press 3-7 to toggle individual runes manually. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. E / Shift + E: switch camera views (Default, Close, Wide, Overhead, Front) or reset custom drag/zoom; double-click also resets to Default. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Use the Hero bar in the left HUD to switch anytime between 6 playable heroes: 我的刀盾 (default, auto-wields Chef&apos;s Knife for Sword), Shiba Inu, Husky, Fox, Robot Mecha, and Cloud Knight. G near a guide: get a task. Walk into a glowing gate at a road end to travel automatically.</p>
+      <h3 data-i18n="manual.allWeapons">All weapons</h3>
       <p id="manual-strength"></p>
-      <p>Unarmed uses your full Power because no weapon is equipped; weapon multipliers apply only to equipped items.</p>
-      <div class="manual-table"><table><caption>Melee damage per landed hit</caption><thead><tr><th scope="col">Weapon</th><th scope="col">Damage</th><th scope="col">Power multiplier</th><th scope="col">Speed</th><th scope="col">Reach</th><th scope="col">Style</th></tr></thead><tbody id="manual-weapons"></tbody></table></div>
-      <h3>All magic (MP-Driven Ready Arts &amp; Combinations)</h3>
+      <p data-i18n="manual.unarmedNote">Unarmed uses your full Power because no weapon is equipped; weapon multipliers apply only to equipped items.</p>
+      <div class="manual-table"><table><caption data-i18n="manual.weaponsCaption">Melee damage per landed hit</caption><thead><tr><th scope="col" data-i18n="manual.colWeapon">Weapon</th><th scope="col" data-i18n="manual.colDamage">Damage</th><th scope="col" data-i18n="manual.colMultiplier">Power multiplier</th><th scope="col" data-i18n="manual.colSpeed">Speed</th><th scope="col" data-i18n="manual.colReach">Reach</th><th scope="col" data-i18n="manual.colStyle">Style</th></tr></thead><tbody id="manual-weapons"></tbody></table></div>
+      <h3 data-i18n="manual.allMagic">All magic (MP-Driven Ready Arts &amp; Combinations)</h3>
       <p id="manual-mode"></p>
-      <p>No combo memorization needed: the <strong>Ready</strong> tab automatically lists every Base Art, Awakening Combo, and Ultimate you can afford right now (selecting each combo&apos;s cheapest MP recipe automatically; in Infinitive Magic Mode all 18 arts show <strong>FREE</strong>). Use <strong>Z</strong> (or <strong>[</strong> / <strong>]</strong>) during combat to cycle affordable Cloud Arts, click a card once to arm it, and click it again or press <strong>X</strong> to cast. Prefer manual runes? Open <strong>Base</strong> (or press <strong>3-7</strong>) to toggle spells manually: MP costs add and the longest shared cooldown applies. The entire selection is reserved in one server transaction. Selecting all five (87 MP, 60s shared cooldown) unlocks the Ultimate slot, alternating each cast between Global Deployment (全域部署 — four 6x Cloud Avatars and judgement pillars) and Hyperscale Rumbling (地鳴・超大規模踏境 — Founding Titan ribcage and 7.5x crimson Colossal Titans of your active hero). Their three waves expand across 128 units over 1.2s each and defeat enemies, including bosses, when reached; walls block hits. The avatars and titans last 6 seconds without collision or invulnerability. Travel, death and account changes remove the formation and cancel pending waves.</p>
+      <p data-i18n="manual.magicOverview">No combo memorization needed: the Ready tab automatically lists every Base Art, Awakening Combo, and Ultimate you can afford right now (selecting each combo&apos;s cheapest MP recipe automatically). Use Z (or [ / ]) during combat to cycle affordable Cloud Arts, click a card once to arm it, and click it again or press X to cast. Prefer manual runes? Open Base (or press 3-7) to toggle spells manually: MP costs add and the longest shared cooldown applies. The entire selection is reserved in one server transaction. Selecting all five (87 MP, 60s shared cooldown) unlocks the Ultimate slot, alternating each cast between Global Deployment (全域部署 — four 6x Cloud Avatars and judgement pillars) and Hyperscale Rumbling (地鳴・超大規模踏境 — Founding Titan ribcage and 7.5x crimson Colossal Titans of your active hero). Their three waves expand across 128 units over 1.2s each and defeat enemies, including bosses, when reached; walls block hits. The avatars and titans last 6 seconds without collision or invulnerability. Travel, death and account changes remove the formation and cancel pending waves.</p>
       <p id="manual-cast-status" role="status"></p>
-      <p>Damage scales with Power. Storage's listed damage is the total of six pulses plus its final burst. Army summons five shadows of your character, advancing forward and attacking three times each; listed damage is each shadow's total across three hits. Walls stop shadows and each strike checks nearby enemies. Event lightning chains to three targets at 100%, 50%, then 25% damage. The ward deals damage once per intruder and halves incoming damage while you remain inside. Recovery instantly restores 35% HP on cast; its anchor also catches a hit taking HP to 25% or below to return you and restore another 35% HP (requires a clear landing spot).</p>
-      <p>Cooldown is shared across arts, so switching cannot bypass it. Obstacles block attacks. Fields stay where cast; moving away does not move them. Travel, account changes and death remove fields, clones and recovery anchors. These are fictional AWS-inspired combat metaphors, not actual AWS service capabilities.</p>
-      <div class="manual-table"><table><caption>Cloud arts, situations and tradeoffs</caption><thead><tr><th scope="col">Art</th><th scope="col">Damage</th><th scope="col">Range</th><th scope="col">MP / shared cooldown</th><th scope="col">Effect</th><th scope="col">Best situation</th></tr></thead><tbody id="manual-spells"></tbody></table></div>
-      <h3>Anime &times; AWS Awakening Combo Arts</h3>
-      <p>The <strong>Ready</strong> and <strong>Combos</strong> tabs unlock any Awakening Combo directly with 1 click using its cheapest valid MP recipe below (you can also toggle the matching keys manually with <strong>3-7</strong>). Each cast shows a 2-line English + Chinese banner and speaks only the Awakening Combo Art name in Cantonese:</p>
-      <div class="manual-table"><table><caption>Awakening Combo Arts (cheapest 1-click MP &amp; manual keys)</caption><thead><tr><th scope="col">Combo Art</th><th scope="col">Cheapest MP &amp; Keys</th><th scope="col">AWS Theme</th><th scope="col">Effect</th></tr></thead><tbody id="manual-combos">
-        <tr><th scope="row">Fargate Blade Barrage / 千刃・容器萬解</th><td>27 MP &middot; 2 Arts: [3]+[4] or [4]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="ecs"><img src="./v2/assets/aws/ecs.png" alt="" width="16" height="16"> AWS Fargate / ECS</button></td><td>Opens 5 golden container portals behind you and fires 18 glowing blades up to 75 units ahead across 3 volleys (2.2x Power per volley).</td></tr>
-        <tr><th scope="row">Dynamo Singularity / 赫式・毫秒爆裂</th><td>32 MP &middot; 2 Arts: [3]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="dynamodb"><img src="./v2/assets/aws/dynamodb.png" alt="" width="16" height="16"> Amazon DynamoDB</button></td><td>Fuses Blue (蒼) and Red (赫) orbs in front of the Warrior and shoots a giant 18-unit Hollow Purple (茈) singularity sphere 115 units across the map (3.4x Power x 4 waves + knockback, plus Cold-Start Surge lightning).</td></tr>
-        <tr><th scope="row">ALB Almighty Push / 神羅・負載天征</th><td>27 MP &middot; 2 Arts: [3]+[6] or [4]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="elb"><img src="./v2/assets/aws/elb.png" alt="" width="16" height="16"> Elastic Load Balancing</button></td><td>The Warrior flies up into the sky while a 360&deg; gravity sphere and 16 radial spikes expand outward from his body across 32 units (3.0x Power + knockback per wave) alongside VPC Peered Fleet shadow clones.</td></tr>
-        <tr><th scope="row">CloudWatch Omniscience / 天照・全知之眼</th><td>35 MP &middot; 2 Arts: [5]+[6] or [6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudwatch"><img src="./v2/assets/aws/cloudwatch.png" alt="" width="16" height="16"> Amazon CloudWatch &amp; X-Ray</button></td><td>Erupts 24 pitch-black Amaterasu flame pillars and a 28-unit Sharingan mandala with a sweeping X-Ray beam that pulses 6 times over 7s (1.8x Power + slow).</td></tr>
-        <tr><th scope="row">CloudFront Edge Flash / 炎呼吸・邊緣瞬閃</th><td>37 MP &middot; 2 Arts: [3]+[7] or [4]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudfront"><img src="./v2/assets/aws/cloudfront.png" alt="" width="16" height="16"> Amazon CloudFront</button></td><td>Unleashes twin spiraling flame-and-thunder dragon helices and 8 Edge-PoP fire pillars along a 65-unit corridor for 3 rapid slashes (3.2x Power each).</td></tr>
-        <tr><th scope="row">Bedrock Titan Meteor / 天礙震星・基岩星隕</th><td>45 MP &middot; 2 Arts: [5]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-bedrock"><img src="./v2/assets/aws/bedrock.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon Bedrock</button></td><td>Summons twin colossal rocky meteors dropping straight down from a sky portal 22 units ahead after 1.2s, dealing 9.0x Power AoE damage across a 26-unit radius.</td></tr>
-        <tr><th scope="row">EKS Susanoo Mecha / 須佐能乎・容器魔神</th><td>42 MP &middot; 3 Arts: [3]+[4]+[6] (or +[5]/[7])</td><td><button type="button" class="manual-service-link" data-aws-service="eks"><img src="./v2/assets/aws/eks.png" alt="" width="16" height="16"> Amazon EKS</button></td><td>Manifests a 3.8x glowing cyan spectral colossus of your active hero with Susanoo armor &amp; ribcage, cleaving 4 times with twin energy katanas across a 42-unit radius (4.2x Power + knockback per cleave).</td></tr>
-        <tr><th scope="row">Step Functions Malevolent Shrine / 伏魔御廚子・無伺服器斬界</th><td>47 MP &middot; 3 Arts: [3]+[5]+[6] or [4]+[5]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="aws-step-functions"><img src="./v2/assets/aws/stepfunctions.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Step Functions</button></td><td>Summons a dark-crimson torii shrine and unleashes 8 rapid omnidirectional Cleave &amp; Dismantle slash waves across a 38-unit radius over 4.5s (2.8x Power + slow per wave).</td></tr>
-        <tr><th scope="row">Lake Formation Planetary Devastation / 地爆天星・資料湖封印</th><td>52 MP &middot; 3 Arts: [3]+[6]+[7] (or [3/4]+[5]+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aws-lake-formation"><img src="./v2/assets/aws/lakeformation.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Lake Formation</button></td><td>Launches a black gravity core into the sky 22 units ahead that rips 18 earthen boulders upward into a floating planetoid, pulling enemies inward 3 times before an 8.5x Power AoE crush.</td></tr>
-        <tr><th scope="row">EBS Snapshot Time Rewind / 時空回溯・快照結界</th><td>55 MP &middot; 3 Arts: [4]+[6]+[7] or [5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-elastic-block-store"><img src="./v2/assets/aws/ebs.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon EBS Snapshots</button></td><td>Projects a 34-unit golden celestial clockwork astrolabe with counter-rotating hands that freezes/heavily slows enemies and pulses 4 golden time-shockwaves (3.4x Power each).</td></tr>
-        <tr><th scope="row">Aurora Excalibur / 誓約勝利・極光聖劍</th><td>62 MP &middot; 4 Arts: [3]+[4]+[5]+[6] (or +[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aurora"><img src="./v2/assets/aws/aurora.png" alt="" width="16" height="16"> Amazon Aurora</button></td><td>First points a 92-unit towering light beam to the sky gathering photon rings, then cuts down from the heavens with a colossal holy sword into a 110-unit blinding golden-cyan Excalibur beam (4 devastating ticks of 4.8x Power each).</td></tr>
-        <tr><th scope="row">SageMaker Infinite Void / 無量空處・全知星圖</th><td>72 MP &middot; 4 Arts: [3]+[5]+[6]+[7] (or [4]+[5]+[6]+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-sagemaker"><img src="./v2/assets/aws/sagemaker.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon SageMaker</button></td><td>Encloses a 44-unit radius in a deep-space cosmic black dome with an event-horizon ring and 24 orbiting stars, heavily slowing enemies for 6s across 6 neural-overload bursts.</td></tr>
+      <p data-i18n="manual.magicMechanics">Damage scales with Power. Storage's listed damage is the total of six pulses plus its final burst. Army summons five shadows of your character, advancing forward and attacking three times each; listed damage is each shadow's total across three hits. Walls stop shadows and each strike checks nearby enemies. Event lightning chains to three targets at 100%, 50%, then 25% damage. The ward deals damage once per intruder and halves incoming damage while you remain inside. Recovery instantly restores 35% HP on cast; its anchor also catches a hit taking HP to 25% or below to return you and restore another 35% HP (requires a clear landing spot).</p>
+      <p data-i18n="manual.magicCooldownNote">Cooldown is shared across arts, so switching cannot bypass it. Obstacles block attacks. Fields stay where cast; moving away does not move them. Travel, account changes and death remove fields, clones and recovery anchors. These are fictional AWS-inspired combat metaphors, not actual AWS service capabilities.</p>
+      <div class="manual-table"><table><caption data-i18n="manual.spellsCaption">Cloud arts, situations and tradeoffs</caption><thead><tr><th scope="col" data-i18n="manual.colArt">Art</th><th scope="col" data-i18n="manual.colDamage">Damage</th><th scope="col" data-i18n="manual.colRange">Range</th><th scope="col" data-i18n="manual.colMpCd">MP / shared cooldown</th><th scope="col" data-i18n="manual.colEffect">Effect</th><th scope="col" data-i18n="manual.colBestFor">Best situation</th></tr></thead><tbody id="manual-spells"></tbody></table></div>
+      <h3 data-i18n="manual.combos">Anime &times; AWS Awakening Combo Arts</h3>
+      <p data-i18n="manual.combosIntro">The Ready and Combos tabs unlock any Awakening Combo directly with 1 click using its cheapest valid MP recipe below (you can also toggle the matching keys manually with 3-7). Each cast shows a 2-line English + Chinese banner and speaks only the Awakening Combo Art name in Cantonese:</p>
+      <div class="manual-table"><table><caption data-i18n="manual.combosCaption">Awakening Combo Arts (cheapest 1-click MP &amp; manual keys)</caption><thead><tr><th scope="col" data-i18n="manual.colComboArt">Combo Art</th><th scope="col" data-i18n="manual.colCheapestKeys">Cheapest MP &amp; Keys</th><th scope="col" data-i18n="manual.colAwsTheme">AWS Theme</th><th scope="col" data-i18n="manual.colEffect">Effect</th></tr></thead><tbody id="manual-combos">
+        <tr><th scope="row">Fargate Blade Barrage / 千刃・容器萬解</th><td>27 MP &middot; [3]+[4] / [4]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="ecs"><img src="./v2/assets/aws/ecs.png" alt="" width="16" height="16"> AWS Fargate / ECS</button></td><td data-i18n="manual.combo.fargate">Opens 5 golden container portals behind you and fires 18 glowing blades up to 75 units ahead across 3 volleys (2.2x Power per volley).</td></tr>
+        <tr><th scope="row">Dynamo Singularity / 赫式・毫秒爆裂</th><td>32 MP &middot; [3]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="dynamodb"><img src="./v2/assets/aws/dynamodb.png" alt="" width="16" height="16"> Amazon DynamoDB</button></td><td data-i18n="manual.combo.dynamo">Fuses Blue (蒼) and Red (赫) orbs in front of the Warrior and shoots a giant 18-unit Hollow Purple (茈) singularity sphere 115 units across the map (3.4x Power x 4 waves + knockback, plus Cold-Start Surge lightning).</td></tr>
+        <tr><th scope="row">ALB Almighty Push / 神羅・負載天征</th><td>27 MP &middot; [3]+[6] / [4]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="elb"><img src="./v2/assets/aws/elb.png" alt="" width="16" height="16"> Elastic Load Balancing</button></td><td data-i18n="manual.combo.alb">The Warrior flies up into the sky while a 360&deg; gravity sphere and 16 radial spikes expand outward from his body across 32 units (3.0x Power + knockback per wave) alongside VPC Peered Fleet shadow clones.</td></tr>
+        <tr><th scope="row">CloudWatch Omniscience / 天照・全知之眼</th><td>35 MP &middot; [5]+[6] / [6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudwatch"><img src="./v2/assets/aws/cloudwatch.png" alt="" width="16" height="16"> Amazon CloudWatch &amp; X-Ray</button></td><td data-i18n="manual.combo.cloudwatch">Erupts 24 pitch-black Amaterasu flame pillars and a 28-unit Sharingan mandala with a sweeping X-Ray beam that pulses 6 times over 7s (1.8x Power + slow).</td></tr>
+        <tr><th scope="row">CloudFront Edge Flash / 炎呼吸・邊緣瞬閃</th><td>37 MP &middot; [3]+[7] / [4]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudfront"><img src="./v2/assets/aws/cloudfront.png" alt="" width="16" height="16"> Amazon CloudFront</button></td><td data-i18n="manual.combo.cloudfront">Unleashes twin spiraling flame-and-thunder dragon helices and 8 Edge-PoP fire pillars along a 65-unit corridor for 3 rapid slashes (3.2x Power each).</td></tr>
+        <tr><th scope="row">Bedrock Titan Meteor / 天礙震星・基岩星隕</th><td>45 MP &middot; [5]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-bedrock"><img src="./v2/assets/aws/bedrock.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon Bedrock</button></td><td data-i18n="manual.combo.bedrock">Summons twin colossal rocky meteors dropping straight down from a sky portal 22 units ahead after 1.2s, dealing 9.0x Power AoE damage across a 26-unit radius.</td></tr>
+        <tr><th scope="row">EKS Susanoo Mecha / 須佐能乎・容器魔神</th><td>42 MP &middot; [3]+[4]+[6] (+[5]/[7])</td><td><button type="button" class="manual-service-link" data-aws-service="eks"><img src="./v2/assets/aws/eks.png" alt="" width="16" height="16"> Amazon EKS</button></td><td data-i18n="manual.combo.eks">Manifests a 3.8x glowing cyan spectral colossus of your active hero with Susanoo armor &amp; ribcage, cleaving 4 times with twin energy katanas across a 42-unit radius (4.2x Power + knockback per cleave).</td></tr>
+        <tr><th scope="row">Step Functions Malevolent Shrine / 伏魔御廚子・無伺服器斬界</th><td>47 MP &middot; [3]+[5]+[6] / [4]+[5]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="aws-step-functions"><img src="./v2/assets/aws/stepfunctions.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Step Functions</button></td><td data-i18n="manual.combo.stepfunctions">Summons a dark-crimson torii shrine and unleashes 8 rapid omnidirectional Cleave &amp; Dismantle slash waves across a 38-unit radius over 4.5s (2.8x Power + slow per wave).</td></tr>
+        <tr><th scope="row">Lake Formation Planetary Devastation / 地爆天星・資料湖封印</th><td>52 MP &middot; [3]+[6]+[7] ([3/4]+[5]+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aws-lake-formation"><img src="./v2/assets/aws/lakeformation.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Lake Formation</button></td><td data-i18n="manual.combo.lakeformation">Launches a black gravity core into the sky 22 units ahead that rips 18 earthen boulders upward into a floating planetoid, pulling enemies inward 3 times before an 8.5x Power AoE crush.</td></tr>
+        <tr><th scope="row">EBS Snapshot Time Rewind / 時空回溯・快照結界</th><td>55 MP &middot; [4]+[6]+[7] / [5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-elastic-block-store"><img src="./v2/assets/aws/ebs.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon EBS Snapshots</button></td><td data-i18n="manual.combo.ebs">Projects a 34-unit golden celestial clockwork astrolabe with counter-rotating hands that freezes/heavily slows enemies and pulses 4 golden time-shockwaves (3.4x Power each).</td></tr>
+        <tr><th scope="row">Aurora Excalibur / 誓約勝利・極光聖劍</th><td>62 MP &middot; [3]+[4]+[5]+[6] (+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aurora"><img src="./v2/assets/aws/aurora.png" alt="" width="16" height="16"> Amazon Aurora</button></td><td data-i18n="manual.combo.aurora">First points a 92-unit towering light beam to the sky gathering photon rings, then cuts down from the heavens with a colossal holy sword into a 110-unit blinding golden-cyan Excalibur beam (4 devastating ticks of 4.8x Power each).</td></tr>
+        <tr><th scope="row">SageMaker Infinite Void / 無量空處・全知星圖</th><td>72 MP &middot; [3]+[5]+[6]+[7] / [4]+[5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-sagemaker"><img src="./v2/assets/aws/sagemaker.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon SageMaker</button></td><td data-i18n="manual.combo.sagemaker">Encloses a 44-unit radius in a deep-space cosmic black dome with an event-horizon ring and 24 orbiting stars, heavily slowing enemies for 6s across 6 neural-overload bursts.</td></tr>
       </tbody></table></div>
-      <h3>Ultimate Super Attacks (All 5 selected arts) / 終極全域奧義</h3>
-      <p>Selecting all five Cloud Arts ([3]+[4]+[5]+[6]+[7]) unlocks the Ultimate cast costing <strong>87 MP</strong> (60-second shared cooldown). Each cast <strong>alternates</strong> between two cataclysmic 128-unit execution formations that defeat all regular monsters and bosses upon wave contact:</p>
-      <div class="manual-table"><table><caption>Ultimate Super Attacks (5 selected arts, 87 MP, alternates each cast)</caption><thead><tr><th scope="col">Super Attack</th><th scope="col">Trigger &amp; Rotation</th><th scope="col">AWS Theme</th><th scope="col">Effect</th></tr></thead><tbody id="manual-ultimates">
-        <tr><th scope="row">Global Deployment / 全域部署</th><td>All 5 Arts: [3]+[4]+[5]+[6]+[7]<br>(1st, 3rd, 5th… cast)</td><td><button type="button" class="manual-service-link" data-aws-service="globalaccelerator"><img src="./v2/assets/aws/globalaccelerator.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Global Infrastructure</button></td><td>Summons four giant Cloud Avatars (6x player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone. Unleashes three expanding execution waves that defeat ordinary monsters and bosses on contact.</td></tr>
-        <tr><th scope="row">Hyperscale Rumbling / 地鳴・超大規模踏境</th><td>All 5 Arts: [3]+[4]+[5]+[6]+[7]<br>(2nd, 4th, 6th… cast)</td><td><button type="button" class="manual-service-link" data-aws-service="ec2"><img src="./v2/assets/aws/ec2.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Hyperscale Infrastructure</button></td><td>Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a ring of 7.5x crimson Colossal Titans marching outward across the 128-unit radius in clouds of scalding steam and molten footsteps. Unleashes three expanding execution waves that defeat all enemies on contact.</td></tr>
+      <h3 data-i18n="manual.ultimates">Ultimate Super Attacks (All 5 selected arts) / 終極全域奧義</h3>
+      <p data-i18n="manual.ultimatesIntro">Selecting all five Cloud Arts ([3]+[4]+[5]+[6]+[7]) unlocks the Ultimate cast costing 87 MP (60-second shared cooldown). Each cast alternates between two cataclysmic 128-unit execution formations that defeat all regular monsters and bosses upon wave contact:</p>
+      <div class="manual-table"><table><caption data-i18n="manual.ultimatesCaption">Ultimate Super Attacks (5 selected arts, 87 MP, alternates each cast)</caption><thead><tr><th scope="col" data-i18n="manual.colSuperAttack">Super Attack</th><th scope="col" data-i18n="manual.colTriggerRotation">Trigger &amp; Rotation</th><th scope="col" data-i18n="manual.colAwsTheme">AWS Theme</th><th scope="col" data-i18n="manual.colEffect">Effect</th></tr></thead><tbody id="manual-ultimates">
+        <tr><th scope="row">Global Deployment / 全域部署</th><td data-i18n="manual.ult.rotOdd">All 5 Arts: [3]+[4]+[5]+[6]+[7] (1st, 3rd, 5th… cast)</td><td><button type="button" class="manual-service-link" data-aws-service="globalaccelerator"><img src="./v2/assets/aws/globalaccelerator.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Global Infrastructure</button></td><td data-i18n="manual.ult.global">Summons four giant Cloud Avatars (6x player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone. Unleashes three expanding execution waves that defeat ordinary monsters and bosses on contact.</td></tr>
+        <tr><th scope="row">Hyperscale Rumbling / 地鳴・超大規模踏境</th><td data-i18n="manual.ult.rotEven">All 5 Arts: [3]+[4]+[5]+[6]+[7] (2nd, 4th, 6th… cast)</td><td><button type="button" class="manual-service-link" data-aws-service="ec2"><img src="./v2/assets/aws/ec2.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Hyperscale Infrastructure</button></td><td data-i18n="manual.ult.rumbling">Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a ring of 7.5x crimson Colossal Titans marching outward across the 128-unit radius in clouds of scalding steam and molten footsteps. Unleashes three expanding execution waves that defeat all enemies on contact.</td></tr>
       </tbody></table></div>
-      <p>MP comes from passed voice activities (60-74 earns 5 MP, 75-89 earns 10 MP, and 90-100 earns 15 MP) and passed AWS missions (+20 MP once per mission), credited up to the 100 MP capacity. Each activity or mission rewards MP once. Reading, repeated passes, kills, and waiting never replenish MP. Dialogs, loading, travel and death block casting.</p>
-      <h3>Shields &amp; Perfect Parry</h3>
+      <p data-i18n="manual.mpSources">MP comes from passed voice activities (60-74 earns 5 MP, 75-89 earns 10 MP, and 90-100 earns 15 MP) and passed AWS missions (+20 MP once per mission), credited up to the 100 MP capacity. Each activity or mission rewards MP once. Reading, repeated passes, kills, and waiting never replenish MP. Dialogs, loading, travel and death block casting.</p>
+      <h3 data-i18n="manual.shields">Shields &amp; Perfect Parry</h3>
       <p id="manual-shields"></p>
-      <h3>World regions, dynamic events &amp; bestiary</h3>
-      <p>Explore four interconnected regions: Cloudlands Village, Frostpeak Highlands (Tailwind: +20% movement speed in northern highlands), Sunspire Desert (Sunspire Oasis: +4 HP/s regeneration), and the nine-room Forgotten Vault (Compute Overclock: +20% melee attack speed in the central chamber). Across the four maps you will encounter 16 distinct creature types including Whispering Treants, Mirrorwater Crabs, Cloud Hornets, Crimson Demons, Sunspire Wyverns, Void Stalkers, Vault Sentinels, Highland Stags, and Bamboo Guardians.</p>
-      <h3>Super monsters</h3>
-      <p>Look for the orange SUPER MONSTER nameplate: Frostpeak Titan (Glacial Shockwave &amp; chill), Sunspire Overlord (3-way Spike Volley), or Vault Nightlord (Shadow Step ambush). They are larger, tougher and hit harder. They respawn normally and give no extra reading badges or mission marks.</p>
+      <h3 data-i18n="manual.world">World regions, dynamic events &amp; bestiary</h3>
+      <p data-i18n="manual.worldBody">Explore four interconnected regions: Cloudlands Village, Frostpeak Highlands (Tailwind: +20% movement speed in northern highlands), Sunspire Desert (Sunspire Oasis: +4 HP/s regeneration), and the nine-room Forgotten Vault (Compute Overclock: +20% melee attack speed in the central chamber). Across the four maps you will encounter 16 distinct creature types including Whispering Treants, Mirrorwater Crabs, Cloud Hornets, Crimson Demons, Sunspire Wyverns, Void Stalkers, Vault Sentinels, Highland Stags, and Bamboo Guardians.</p>
+      <h3 data-i18n="manual.superMonsters">Super monsters</h3>
+      <p data-i18n="manual.superMonstersBody">Look for the orange SUPER MONSTER nameplate: Frostpeak Titan (Glacial Shockwave &amp; chill), Sunspire Overlord (3-way Spike Volley), or Vault Nightlord (Shadow Step ambush). They are larger, tougher and hit harder. They respawn normally and give no extra reading badges or mission marks.</p>
     </div>
-    <div class="dialog-actions"><button id="manual-close" type="button">Back to game</button></div>
+    <div class="dialog-actions"><button id="manual-close" type="button" data-i18n="common.backToGame">Back to game</button></div>
   </dialog>
   <dialog id="settings-dialog" class="v2-ui settings-dialog" closedby="any" aria-labelledby="settings-title">
     <div class="marks-dialog-header">
       <div class="settings-dialog-heading">
-        <span class="eyebrow">GAME PREFERENCES</span>
-        <h2 id="settings-title">Settings</h2>
+        <span class="eyebrow" data-i18n="settings.eyebrow">GAME PREFERENCES</span>
+        <h2 id="settings-title" data-i18n="settings.heading">Settings</h2>
       </div>
       <button id="settings-close-x" type="button" class="dialog-close-x" aria-label="Close settings">&times;</button>
     </div>
     <div class="settings-groups">
+      <section class="settings-group" aria-labelledby="settings-lang-heading">
+        <h3 id="settings-lang-heading" data-i18n="settings.languageGroup">Interface Language</h3>
+        <div class="settings-field">
+          <label for="settings-lang-select" data-i18n="settings.languageLabel">Display language</label>
+          <select id="settings-lang-select" class="settings-select" data-lang-select>
+            <option value="en" selected>English</option>
+          </select>
+        </div>
+      </section>
       <section class="settings-group" aria-labelledby="settings-audio-heading">
-        <h3 id="settings-audio-heading">Audio &amp; Voice</h3>
+        <h3 id="settings-audio-heading" data-i18n="settings.audioGroup">Audio &amp; Voice</h3>
         <label class="settings-toggle" for="settings-sound-toggle">
           <input id="settings-sound-toggle" type="checkbox" checked>
-          <span>Enable sound effects</span>
+          <span data-i18n="settings.enableSound">Enable sound effects</span>
         </label>
         <div class="settings-field">
           <div class="settings-label-row">
-            <label for="sound-volume">Volume</label>
+            <label for="sound-volume" data-i18n="settings.volume">Volume</label>
             <output id="sound-volume-value" class="settings-value" for="sound-volume">100%</output>
           </div>
           <input id="sound-volume" class="settings-range" type="range" min="0" max="100" step="5" aria-label="Sound effects volume">
         </div>
+        <label class="settings-toggle" for="settings-bgm-toggle">
+          <input id="settings-bgm-toggle" type="checkbox" checked>
+          <span data-i18n="settings.enableBgm">Enable background music</span>
+        </label>
         <div class="settings-field">
-          <label for="attack-voice">聲線 / Voice</label>
+          <div class="settings-label-row">
+            <label for="bgm-volume" data-i18n="settings.bgmVolume">Music volume</label>
+            <output id="bgm-volume-value" class="settings-value" for="bgm-volume">35%</output>
+          </div>
+          <input id="bgm-volume" class="settings-range" type="range" min="0" max="100" step="5" value="35" aria-label="Background music volume">
+        </div>
+        <div class="settings-field">
+          <label for="attack-voice" data-i18n="settings.attackVoice">聲線 / Voice</label>
           <select id="attack-voice" class="settings-select" title="Available Cantonese system voices; male voices depend on your device"></select>
         </div>
       </section>
       <section class="settings-group" aria-labelledby="settings-graphics-heading">
-        <h3 id="settings-graphics-heading">Graphics</h3>
+        <h3 id="settings-graphics-heading" data-i18n="settings.graphicsGroup">Graphics</h3>
         <div class="settings-field">
-          <label for="quality">Quality</label>
+          <label for="quality" data-i18n="settings.quality">Quality</label>
           <select id="quality" class="settings-select">
-            <option value="low">Low (Best FPS)</option>
-            <option value="medium" selected>Medium (Balanced)</option>
-            <option value="high">High (Sharper shadows)</option>
+            <option value="low" data-i18n="settings.qualityLow">Low (Best FPS)</option>
+            <option value="medium" selected data-i18n="settings.qualityMed">Medium (Balanced)</option>
+            <option value="high" data-i18n="settings.qualityHigh">High (Sharper shadows)</option>
           </select>
         </div>
         <div class="settings-field">
-          <label for="camera-view">Camera view (E)</label>
+          <label for="camera-view" data-i18n="settings.cameraView">Camera view (E)</label>
           <select id="camera-view" class="settings-select">
-            <option value="default" selected>Default</option>
-            <option value="close">Close</option>
-            <option value="wide">Wide</option>
-            <option value="overhead">Overhead</option>
-            <option value="front">Front</option>
+            <option value="default" selected data-i18n="camera.default">Default</option>
+            <option value="close" data-i18n="camera.close">Close</option>
+            <option value="wide" data-i18n="camera.wide">Wide</option>
+            <option value="overhead" data-i18n="camera.overhead">Overhead</option>
+            <option value="front" data-i18n="camera.front">Front</option>
           </select>
         </div>
       </section>
     </div>
     <div class="dialog-actions">
-      <button id="settings-close" type="button" class="primary-close-btn" autofocus>Done</button>
+      <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261216-cognito-13" type="module"></script>
+  <script src="./v2/main.js?v=20261217-cognito-18" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
