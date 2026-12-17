@@ -14,18 +14,18 @@ import { level_up_component } from "../src/level-up-component.js";
 import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
-import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-24";
+import { getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-25";
 import { Assets } from "./assets.js?v=20261027-maps-1";
-import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-24";
+import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-25";
 import {
   MultiplayerClient,
   MP_EMOTES,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261217-cognito-24";
-import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-29";
-import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-24";
+} from "./multiplayer-client.js?v=20261217-cognito-25";
+import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-30";
+import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-25";
 import {
   saveAwsCredentials,
   fetchMarksData,
@@ -39,19 +39,19 @@ import {
   formatTargetEnvironmentLabel,
   safeHttpUrl as _accountSafeHttpUrl,
   SOURCE_STORAGE_KEY,
-} from "./account-api.js?v=20261217-cognito-24";
-import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-24";
+} from "./account-api.js?v=20261217-cognito-25";
+import { bindAwsConnectPanel } from "./aws-connect-ui.js?v=20261217-cognito-25";
 import {
   fetchVoiceMarksData,
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261217-cognito-24";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-24";
+} from "./voice-marks.js?v=20261217-cognito-25";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-25";
 import { World } from "./world.js?v=20261031-controls-1";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
-import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-29";
+import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-30";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
@@ -59,23 +59,23 @@ import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
-import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-29";
-import { SoundEffects } from "./audio.js?v=20261217-mp-sync-29";
+import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-30";
+import { SoundEffects } from "./audio.js?v=20261217-mp-sync-30";
 import { BackgroundMusic } from "./bgm.js?v=20261217-bgm-2";
-import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-29";
+import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-30";
 import { CombatFeedback } from "./feedback.js";
-import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-29";
+import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-30";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
 import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
-import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-29";
+import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-30";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
 import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-24";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-24";
-import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-29";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-25";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-25";
+import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-30";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
@@ -1508,6 +1508,7 @@ class Game {
     this.updateMagicUI?.();
     this.syncCameraViewportUI?.();
     this.updateKeyButtonState?.();
+    this._awsConnectUi?.refreshCopy?.();
     this.renderAwsSessionStatus?.();
     this.updateAdventure?.();
     this.setQuestCardState?.(this._lastQuestCardState || "explore");
@@ -2433,6 +2434,12 @@ class Game {
         keyBtn.textContent = labelText;
       }
       if (user?.email) keyBtn.title = `Signed in as ${user.email}. Click to manage AWS connection or sign out.`;
+    }
+    const authStatusEl = typeof document !== "undefined" ? document.getElementById("auth-account-email") : null;
+    if (authStatusEl) {
+      authStatusEl.textContent = hasAuth && user?.email
+        ? Game.tr("common.signedInAs", { email: user.email }, "Signed in as {email}")
+        : Game.tr("common.notSignedIn", null, "Not signed in");
     }
     const cancelBtn = typeof document !== "undefined" ? document.getElementById("cancel-key") : null;
     if (cancelBtn) {

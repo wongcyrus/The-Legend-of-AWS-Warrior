@@ -86,6 +86,9 @@ Supported values (`VALID_TARGET_ENVIRONMENTS` in [`src/StatefulGrader/common/dat
 
 Teachers can set or override `targetEnvironment` via `--target-env` in [`upload_game_source.py`](../../src/StatefulGrader/scripts/upload_game_source.py) or directly in the **Lab Packs** upload modal in [`web-game/admin.html`](../../web-game/admin.html). The game UI reads `targetEnvironment` from `/Prod/grader-options`, tags packs in the selector (`[AWS Academy]` / `[AWS Free Plan]`), and **automatically switches the connection tab** to match the selected pack.
 
+![Teacher Admin Lab Packs tab with Target AWS Environment badges and inline selectors](../images/part12_screen_07_admin_lab_packs_env.jpg)
+*Teacher Admin `/admin.html` Lab Packs tab: each pack displays its `Target AWS Environment` badge (`AWS Academy`, `AWS Free Plan`, or `Any AWS`) with inline environment switching and upload-time auto-detection from `pack.json`.*
+
 ---
 
 ## 4. Rethinking the Account & AWS Connection UX
@@ -97,6 +100,15 @@ Early live testing exposed three subtle UX friction points that we fixed immedia
    - **Tab 2 — `AWS Free Plan (Role)`**: Step 1 launches the 1-click CloudFormation stack (with collapsible manual `GraderAccountId` / `ExternalId` Copy buttons); Step 2 accepts **just the student's 12-digit AWS Account ID** (e.g., `1234-5678-9012`) *or* a full Role ARN, rendering a live preview (`Will assume: arn:aws:iam::123456789012:role/AwsWarriorGraderRole`) via `resolveRoleArnInput()`; static `AKIA...` keys are tucked neatly under an **Advanced** disclosure.
 2. **Connected Account Summary Card & Unified Top-Bar Button**: Returning players already connected to AWS now see a compact **`Connected · Account <id>`** card (with a **Change Connection** toggle) instead of an empty credential box. In the top navigation bar, we merged the old separate **Account** and **Connect AWS** buttons into **one unified button** displaying the live status badge right inside it (`Connect AWS`, `AWS: ~3h 20m`, `AWS: Role ✓`, or `Reconnect AWS`), and hid the AWS connection form until the user is signed in.
 3. **Single Language Picker**: Removed the redundant language dropdown inside `#settings-dialog`, keeping one clean top-bar selector across every page.
+
+![Account and AWS Credentials modal showing AWS Free Plan Role tab with 12-digit Account ID live ARN preview](../images/part12_screen_02_free_plan_role_setup.jpg)
+*Redesigned 2-tab Account & AWS Connection modal (English): selecting a `[AWS Free Plan]` Lab Pack auto-activates the **AWS Free Plan (Role)** tab, displays the prominent credit-card safety banner, offers a 1-click CloudFormation launch button, and converts a student's 12-digit Account ID (`1234-5678-9012`) into a live-previewed `AwsWarriorGraderRole` ARN.*
+
+![Account and AWS Credentials modal in Traditional Chinese with zero tab overflow and styled advanced AKIA fallback](../images/part12_screen_03_free_plan_role_zhhk.jpg)
+*Same 2-tab connection panel live-switched to Traditional Chinese (`zh-HK`): balanced 2-column tabs with zero horizontal scrollbar, localized credit-card warning and Role ARN preview, and the dark-themed optional static `AKIA...` key fallback tucked under Advanced.*
+
+![Connected Account Summary Card collapsing the editor with AWS Role badge in the unified top-bar button](../images/part12_screen_04_connected_summary_card.jpg)
+*After binding the Cross-Account Role, the unified top-bar **Account** button shows `AWS: Role ✓` and reopening the modal shows the compact **Connected · Account 123456789012** card with a **Change Connection** toggle.*
 
 ---
 
@@ -114,6 +126,9 @@ Instead of requiring AWS CLI intervention, instructors can now handle this clean
   - Unbinds also write a standard `UNBIND_AWS_ACCOUNT` entry into the global 1-year `AUDIT` log.
   - Inside **Student Details** (reachable from both **Gradebook** and the new **AWS / Details** button in **Users**), instructors see the student's current bound account, an inline reason input + **Unbind AWS Account** button, and the complete chronological **`Account Change History`** table (`Time`, `Event`, `AWS Account`, `Mode`, `By`, `Reason`).
 
+![Teacher Admin Student Drilldown showing unbound status and permanent 2-row Account Change History](../images/part12_screen_06_admin_unbind_history.jpg)
+*Teacher Admin `/admin.html` Student Details modal (with PII email masking active): after typing `UNBIND` with a reason (`"Exhausted AWS Free Plan credits"`), the status refreshes to `not bound` while preserving the permanent chronological `BOUND` → `UNBOUND` audit trail.*
+
 ---
 
 ## 6. Extensible Trilingual UI (`en` / `zh-HK` / `zh-CN`) & Per-Scene CC0 BGM
@@ -126,12 +141,18 @@ Instead of requiring AWS CLI intervention, instructors can now handle this clean
 - Adding a fourth language (e.g., `ja` or `ko`) requires only adding one entry to `SUPPORTED_LANGUAGES` and one `<lang>.json` file.
 - Automated regression test [`web-game/tests/i18n.test.mjs`](../../web-game/tests/i18n.test.mjs) enforces **100% key parity** and placeholder `{var}` consistency across every locale file and verifies every `data-i18n*` attribute across all HTML portals exists in `en.json`.
 
+![AWS Warrior V2 3D Cloudhaven Village HUD live-switched to Traditional Chinese with unified Account Role pill and single language selector](../images/part12_screen_01_trilingual_hud_zhhk.jpg)
+*Live 3D Cloudhaven Village HUD in Traditional Chinese (`zh-HK`): unified top-bar `帳戶 [AWS : Role ✓]` button, single `繁中` language picker, translated minimap (`雲境大陸 · 北 ↑`), Cloud Arts wallet (`60 / 100 MP`), quest card, and bottom action chips.*
+
 ### 6.2 Per-Scene & Boss CC0 Background Music (`web-game/v2/bgm.js`)
 
 We bundled 5 CC0 1.0 Public Domain MP3 tracks under `web-game/resources/bgm/` (attributed in `LICENSE.txt`):
 
 - **Region-Aware Crossfading**: Distinct themes for *Cloudhaven Village*, *Frostpeak Highlands*, *Sunspire Desert*, *The Forgotten Vault*, and an automatic **Boss / Super-Monster** combat theme when engaging elites or bosses.
 - **Voice Practice Auto-Ducking & Master Mute**: BGM ducks smoothly during microphone recording/speech recognition so it never interferes with speech-to-text, offers an independent **Enable background music** toggle and volume slider inside **Settings**, and respects the top-bar **`Sound: On / Off`** master mute button alongside SFX.
+
+![Game Settings modal showing independent Sound Effects and Background Music controls](../images/part12_screen_05_settings_bgm.jpg)
+*In-game **Settings** modal: independent toggles and volume sliders for **Sound effects** and per-scene **Background music**, with the duplicate language selector removed in favor of the single top-bar picker.*
 
 ---
 
@@ -140,5 +161,6 @@ We bundled 5 CC0 1.0 Public Domain MP3 tracks under `web-game/resources/bgm/` (a
 All changes were verified end-to-end across backend, infrastructure, and frontend test suites before deploying to `AwsWarriorDev`:
 
 - **Frontend Unit & Parity Tests (`node --test web-game/tests/*.test.mjs`)**: **395 / 395 passed** (including `i18n.test.mjs` 100% key parity across 3 locales, `account-portal.test.mjs` Account ID → Role ARN + `bindAwsConnectPanel` tests, and `admin-page.test.mjs` Unbind UI + history checks).
+- **Real Headless Chrome E2E & Visual Layout Suite (`node web-game/tests/cross-account-i18n-browser-integration.mjs`)**: **10 critical-step visual & DOM layout checkpoints passed with 0 runtime exceptions** — verifying live 3D WebGL boot, zero horizontal overflow across `en` & `zh-HK`, zero `[object HTML*]` DOM leaks, Account ID → Role ARN binding, Settings BGM modal, Teacher Admin unbind + permanent history, and Lab Packs `targetEnvironment` rendering (capturing all screenshots above directly from the suite).
 - **StatefulGrader Python Tests (`pytest src/StatefulGrader/tests/ -q`)**: **91 / 91 passed** (including Cross-Account `sts:AssumeRole`, tokenless `AKIA`, `targetEnvironment` compatibility guard, and full `BOUND → UNBOUND → BOUND` permanent history + cross-student lock safety).
-- **CloudFormation & CDK Checks**: `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (**0 errors / 0 warnings**) and `cd cdk && npx tsc --noEmit` (**0 errors**).
+- **CloudFormation & CDK Checks**: `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (**0 errors / 0 warnings**), `cd cdk && npm test` (**16 / 16 passed**), and `cd cdk && npx tsc --noEmit` (**0 errors**).

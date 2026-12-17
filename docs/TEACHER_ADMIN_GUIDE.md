@@ -113,11 +113,13 @@ Provision single or bulk student/teacher Cognito accounts from Student IDs or se
 
 ![User Accounts tab with bulk synthetic provisioning and Reset Password](images/part11_screen_02_admin_user_accounts.jpg)
 
+![Student Details modal after unbinding AWS account with permanent 2-row Account Change History](images/part12_screen_06_admin_unbind_history.jpg)
+
 ### 3.4 Lab Packs
 
 Inspect DynamoDB `GraderConfigTable` active mission packs, S3 ZIP archive bindings, **`Target AWS Environment`** (`aws_academy` | `aws_free_plan` | `any` — auto-detected from `pack.json` or overridden during upload), and challenge metadata.
 
-![Lab Packs tab](images/part10_admin_05_lab_packs.jpg)
+![Lab Packs tab showing Target AWS Environment badges, inline selectors, and upload form](images/part12_screen_07_admin_lab_packs_env.jpg)
 
 ### 3.5 Co-op Governance
 

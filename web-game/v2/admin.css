@@ -118,6 +118,11 @@
   margin-top: 12px;
 }
 
+.admin-action-row select {
+  width: auto;
+  min-width: 220px;
+}
+
 .admin-tablist {
   display: flex;
   gap: 4px;

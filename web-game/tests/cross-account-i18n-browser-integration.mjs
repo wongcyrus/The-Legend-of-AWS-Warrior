@@ -1,34 +1,42 @@
 /**
- * Real Headless Chrome Browser E2E Integration Suite ($0 offline, local HTTP + CDP).
+ * Real Headless Chrome Browser E2E Integration & Visual Layout Suite ($0 offline, local HTTP + CDP).
  *
- * Exercises:
+ * Captures high-DPI screenshots at every critical UI step into:
+ *   web-game/tests/.screenshots/cross-account-i18n/
+ * Pass `--export-docs` or `EXPORT_DOCS_IMAGES=1` to also export curated screenshots into `docs/images/`.
+ *
+ * Exercises & asserts layout invariants across:
  *   1. /game-v2.html (signed out):
  *      - Unified #key-button ("Sign In"), hidden #aws-session-pill, hidden #key-cred-section
  *      - Single language picker (#nav-lang-select only; no duplicate #settings-lang-select)
- *      - Live trilingual switching (en -> zh-HK -> zh-CN -> en) updating HUD, minimap, credits,
- *        Play Mode dialog, and 2-tab AWS connection labels with 0 runtime exceptions
+ *      - Live trilingual switching (en -> zh-HK -> en) updating HUD, minimap, tabs, and warning banner
  *   2. /game-v2.html (signed in):
  *      - Unified #key-button ("Account" + inline "Connect AWS" badge)
  *      - Lab Pack targetEnvironment ("aws_free_plan") auto-selects AWS Free Plan (Role) tab
- *      - Zero horizontal scrollbar on .aws-connect-tablist in zh-HK and styled #aws-iam-key-input
+ *      - Zero horizontal scrollbar on .aws-connect-tablist in en & zh-HK, styled #aws-iam-key-input
  *      - 12-digit AWS Account ID ("1234-5678-9012") live-previews canonical Role ARN and submits
  *        { role_arn } to POST /Prod/awsaccount (zero access keys)
  *      - Post-save status pill switches to "AWS: Role ✓" and reopening Account shows Connected Card
+ *      - Trilingual zh-HK 3D HUD & Settings modal (per-scene BGM controls, no duplicate language picker)
  *   3. /admin.html (Teacher Admin Portal):
  *      - Users tab -> "AWS / Details" opens Student Details with bound Cross-Account Role & history
  *      - Enters reason -> clicks "Unbind AWS Account" -> confirms "UNBIND" -> POSTs
  *        /Admin/students/{email}/unbind-aws-account with X-Requested-With CSRF header
  *      - Student Details refreshes to "not bound" with permanent 2-row Account Change History
+ *      - Lab Packs tab renders targetEnvironment badges & dropdowns with zero [object HTML*] bugs
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
-import { readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
 
 const repoRoot = resolve(new URL("../..", import.meta.url).pathname);
 const webGameRoot = resolve(repoRoot, "web-game");
+const docsImagesDir = resolve(repoRoot, "docs/images");
+const screenshotsDir = resolve(repoRoot, process.env.CAPTURE_SCREENSHOTS_DIR || "web-game/tests/.screenshots/cross-account-i18n");
+const exportDocsImages = process.env.EXPORT_DOCS_IMAGES === "1" || process.argv.includes("--export-docs");
 const port = 18785;
 const debugPort = 19245;
 const profile = resolve(repoRoot, "web-game/tests/.cross-account-chrome-profile");
@@ -49,6 +57,8 @@ const mime = {
   ".mp3": "audio/mpeg",
   ".ogg": "audio/ogg",
   ".wav": "audio/wav",
+  ".glb": "model/gltf-binary",
+  ".fbx": "application/octet-stream",
 };
 
 function makeFakeJwt(claims) {
@@ -76,6 +86,41 @@ const state = {
   history: [],
   awsAccountPosts: [],
   unbindPosts: [],
+  graderSources: [
+    {
+      id: "sample",
+      label: "Sample Pack",
+      source: "s3://warrior-game-source/sample.zip",
+      targetEnvironment: "aws_academy",
+      enabled: true,
+      tasks: [
+        { taskId: "001_s3_beginner", title: "S3 Static Bucket Security", difficulty: "beginner", marks: 20 },
+        { taskId: "002_sqs_beginner", title: "SQS Queue & DLQ Wiring", difficulty: "beginner", marks: 20 },
+        { taskId: "003_lambda_intermediate", title: "Lambda Event Processing", difficulty: "intermediate", marks: 40 },
+      ],
+    },
+    {
+      id: "free_pack",
+      label: "Free Plan IAM Pack",
+      source: "s3://warrior-game-source/free_pack.zip",
+      targetEnvironment: "aws_free_plan",
+      enabled: true,
+      tasks: [
+        { taskId: "101_iam_least_privilege", title: "Least-Privilege IAM Role & Policy", difficulty: "intermediate", marks: 40 },
+        { taskId: "102_kms_envelope_encryption", title: "KMS CMK Rotation & S3 Encryption", difficulty: "advanced", marks: 60 },
+      ],
+    },
+    {
+      id: "cloud_core",
+      label: "Cloud Fundamentals (Any AWS)",
+      source: "s3://warrior-game-source/cloud_core.zip",
+      targetEnvironment: "any",
+      enabled: true,
+      tasks: [
+        { taskId: "201_vpc_public_private", title: "Two-Tier VPC Subnet Design", difficulty: "beginner", marks: 20 },
+      ],
+    },
+  ],
 };
 
 function jsonResponse(res, code, body) {
@@ -128,16 +173,21 @@ const server = createServer(async (req, res) => {
   if (path === "/Prod/game-session") {
     return jsonResponse(res, 200, { active: true, sessionId: "test-sess-1" });
   }
+  if (path === "/Prod/game/save") {
+    return jsonResponse(res, 200, { saved: true, version: 1, state: null });
+  }
   if (path === "/Prod/grader-options") {
     return jsonResponse(res, 200, {
       defaultSource: "sample",
       backends: [{
         id: "python",
         label: "Python Stateful Grader",
-        sources: [
-          { id: "sample", label: "Sample Pack", targetEnvironment: "aws_academy", enabled: true },
-          { id: "free_pack", label: "Free Plan IAM Pack", targetEnvironment: "aws_free_plan", enabled: true },
-        ],
+        sources: state.graderSources.map(s => ({
+          id: s.id,
+          label: s.label,
+          targetEnvironment: s.targetEnvironment,
+          enabled: s.enabled,
+        })),
       }],
     });
   }
@@ -147,8 +197,11 @@ const server = createServer(async (req, res) => {
   if (path === "/Prod/getthelastfailedtest") {
     return jsonResponse(res, 200, {});
   }
+  if (path === "/Prod/voice/wallet") {
+    return jsonResponse(res, 200, { balance: 60, max: 100, earned: 60, spent: 0, revision: 1 });
+  }
   if (path.startsWith("/Prod/voice/")) {
-    return jsonResponse(res, 200, { wallet: { balance: 40, max: 100, earned: 40, spent: 0 }, activities: [], services: [] });
+    return jsonResponse(res, 200, { wallet: { balance: 60, max: 100, earned: 60, spent: 0, revision: 1 }, activities: [], services: [] });
   }
   if (path === "/Prod/awsaccount") {
     if (req.method === "GET") {
@@ -220,9 +273,9 @@ const server = createServer(async (req, res) => {
   }
   if (path === "/Admin/overview") {
     return jsonResponse(res, 200, {
-      studentsTotal: 1,
-      passedTotal: 0,
-      failedTotal: 0,
+      studentsCount: 1,
+      missions: { activeStudents: 1, totalPassed: 2, totalFailedRows: 1 },
+      labPacks: { enabled: 3, total: 3 },
       awsCredentials: { valid: state.boundAccount ? 1 : 0, expiringSoon: 0, expired: 0, missing: state.boundAccount ? 0 : 1 },
       voice: { available: false },
       multiplayer: { enabled: false },
@@ -232,7 +285,35 @@ const server = createServer(async (req, res) => {
     return jsonResponse(res, 200, { entries: [] });
   }
   if (path === "/Admin/gradebook") {
-    return jsonResponse(res, 200, { students: [], integrityFlags: [], packs: [{ id: "sample", label: "Sample Pack" }] });
+    return jsonResponse(res, 200, {
+      students: [],
+      integrityFlags: [],
+      packs: state.graderSources.map(s => ({ id: s.id, label: s.label })),
+    });
+  }
+  if (path === "/Admin/grader-config") {
+    if (req.method === "GET") {
+      return jsonResponse(res, 200, {
+        backends: [
+          {
+            id: "python",
+            label: "Python Stateful Grader",
+            description: "Durable pytest + CloudFormation sandbox grader (Account B isolated)",
+            enabled: true,
+          },
+        ],
+        sources: state.graderSources,
+      });
+    }
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      const target = state.graderSources.find(s => s.id === body.id);
+      if (target) {
+        if (typeof body.enabled === "boolean") target.enabled = body.enabled;
+        if (body.targetEnvironment) target.targetEnvironment = body.targetEnvironment;
+      }
+      return jsonResponse(res, 200, { ok: true });
+    }
   }
   if (path === "/Admin/users") {
     return jsonResponse(res, 200, {
@@ -309,7 +390,9 @@ const server = createServer(async (req, res) => {
   }
 
   // Static files under web-game/
-  const relPath = path === "/" ? "game-v2.html" : path.replace(/^\/+/, "");
+  let decodedPath = path;
+  try { decodedPath = decodeURIComponent(path); } catch {}
+  const relPath = decodedPath === "/" ? "game-v2.html" : decodedPath.replace(/^\/+/, "");
   const filePath = resolve(webGameRoot, relPath);
   if (!filePath.startsWith(webGameRoot + sep) && filePath !== webGameRoot) {
     res.writeHead(403);
@@ -323,6 +406,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": mime[extname(filePath)] || "application/octet-stream" });
     res.end(content);
   } catch {
+    console.warn(`  [mock-404] ${req.method} ${path}`);
     res.writeHead(404);
     res.end("Not found");
   }
@@ -355,6 +439,12 @@ class Cdp {
     const cdp = new Cdp(sock);
     await cdp.call("Page.enable");
     await cdp.call("Runtime.enable");
+    await cdp.call("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1.5,
+      mobile: false,
+    });
     return cdp;
   }
   call(method, params = {}) {
@@ -387,9 +477,118 @@ class Cdp {
     }
     throw new Error(`Timed out waiting for: ${predicateExpr}`);
   }
+  async settleFrames(frames = 4, delayMs = 80) {
+    await this.eval(`new Promise(resolve => {
+      let n = ${frames};
+      const tick = () => (--n <= 0 ? resolve(true) : requestAnimationFrame(tick));
+      requestAnimationFrame(tick);
+    })`);
+    if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+  }
   close() {
     this.socket.close();
   }
+}
+
+const capturedFiles = [];
+
+/**
+ * Verifies DOM layout invariants and captures a JPEG screenshot for visual inspection.
+ */
+async function assertLayoutAndCapture(cdp, fileName, {
+  dialogId = null,
+  mustBeVisible = [],
+  noHorizontalOverflow = [],
+  docExportName = null,
+} = {}) {
+  await cdp.settleFrames(4, 100);
+  const report = await cdp.eval(`(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const docOverflow = document.documentElement.scrollWidth > vw + 2;
+    const bodyText = document.body?.innerText || "";
+    const objectLeakMatch = bodyText.match(/\\[object\\s+[A-Za-z0-9_]+\\]/);
+    let dialogMetrics = null;
+    const dlgId = ${JSON.stringify(dialogId)};
+    if (dlgId) {
+      const dlg = document.getElementById(dlgId);
+      const r = dlg?.getBoundingClientRect();
+      dialogMetrics = {
+        open: Boolean(dlg?.open),
+        width: r?.width || 0,
+        height: r?.height || 0,
+        left: r?.left ?? -999,
+        right: r?.right ?? 99999,
+        top: r?.top ?? -999,
+        bottom: r?.bottom ?? 99999,
+        scrollWidth: dlg?.scrollWidth || 0,
+        clientWidth: dlg?.clientWidth || 0,
+      };
+    }
+    const visChecks = ${JSON.stringify(mustBeVisible)}.map(sel => {
+      const node = document.querySelector(sel);
+      if (!node) return { sel, ok: false, reason: "missing" };
+      const r = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const ok = style.display !== "none" && style.visibility !== "hidden" && r.width > 1 && r.height > 1;
+      return { sel, ok, width: Math.round(r.width), height: Math.round(r.height) };
+    });
+    const overflowChecks = ${JSON.stringify(noHorizontalOverflow)}.map(sel => {
+      const node = document.querySelector(sel);
+      if (!node) return { sel, ok: false, reason: "missing" };
+      return {
+        sel,
+        ok: node.scrollWidth <= node.clientWidth + 2,
+        scrollWidth: node.scrollWidth,
+        clientWidth: node.clientWidth,
+      };
+    });
+    return {
+      vw,
+      vh,
+      docOverflow,
+      docScrollWidth: document.documentElement.scrollWidth,
+      objectLeak: objectLeakMatch ? objectLeakMatch[0] : null,
+      dialogMetrics,
+      visChecks,
+      overflowChecks,
+    };
+  })()`);
+
+  assert.equal(report.docOverflow, false, `[${fileName}] Page horizontal overflow: scrollWidth=${report.docScrollWidth} > vw=${report.vw}`);
+  assert.equal(report.objectLeak, null, `[${fileName}] Rendered DOM object string leak: ${report.objectLeak}`);
+  if (dialogId) {
+    const dm = report.dialogMetrics;
+    assert.equal(dm.open, true, `[${fileName}] Expected dialog #${dialogId} to be open`);
+    assert.ok(dm.width > 100 && dm.height > 80, `[${fileName}] Dialog #${dialogId} collapsed (${dm.width}x${dm.height})`);
+    assert.ok(dm.left >= -2 && dm.right <= report.vw + 2, `[${fileName}] Dialog #${dialogId} clips horizontally (left=${dm.left}, right=${dm.right}, vw=${report.vw})`);
+    assert.ok(dm.top >= -2 && dm.bottom <= report.vh + 2, `[${fileName}] Dialog #${dialogId} clips vertically (top=${dm.top}, bottom=${dm.bottom}, vh=${report.vh})`);
+    assert.ok(dm.scrollWidth <= dm.clientWidth + 3, `[${fileName}] Dialog #${dialogId} has horizontal scroll (${dm.scrollWidth} > ${dm.clientWidth})`);
+  }
+  for (const v of report.visChecks) {
+    assert.equal(v.ok, true, `[${fileName}] Expected visible element ${v.sel} (${JSON.stringify(v)})`);
+  }
+  for (const o of report.overflowChecks) {
+    assert.equal(o.ok, true, `[${fileName}] Horizontal overflow on ${o.sel}: scrollWidth=${o.scrollWidth} > clientWidth=${o.clientWidth}`);
+  }
+
+  const shot = await cdp.call("Page.captureScreenshot", {
+    format: "jpeg",
+    quality: 90,
+  });
+  const buf = Buffer.from(shot.data, "base64");
+  assert.ok(buf.length > 10_000, `[${fileName}] Screenshot unexpectedly small (${buf.length} bytes)`);
+
+  await mkdir(screenshotsDir, { recursive: true });
+  const outPath = resolve(screenshotsDir, fileName);
+  await writeFile(outPath, buf);
+  capturedFiles.push({ fileName, outPath, kb: Math.round(buf.length / 1024), docExportName });
+
+  if (exportDocsImages && docExportName) {
+    await mkdir(docsImagesDir, { recursive: true });
+    await writeFile(resolve(docsImagesDir, docExportName), buf);
+  }
+  console.log(`  📸 Captured ${fileName} (${Math.round(buf.length / 1024)} KB)${exportDocsImages && docExportName ? ` -> docs/images/${docExportName}` : ""}`);
 }
 
 async function run() {
@@ -399,8 +598,12 @@ async function run() {
   const chrome = spawn(chromeBin, [
     "--headless=new",
     "--no-sandbox",
-    "--disable-gpu",
-    "--window-size=1280,900",
+    "--enable-webgl",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--disable-dev-shm-usage",
+    "--window-size=1440,900",
     `--remote-debugging-port=${debugPort}`,
     `--user-data-dir=${profile}`,
     "about:blank",
@@ -422,7 +625,11 @@ async function run() {
 
     // 1. Signed-out /game-v2.html: unified button, hidden cred section, single lang picker, trilingual switch
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${port}/game-v2.html` });
+    await cdp.waitFor(`document.body?.dataset?.ready === 'true' || document.getElementById('loading-actions')?.hidden === false`, 35000);
+    const bootState1 = await cdp.eval(`({ ready: document.body?.dataset?.ready, msg: document.getElementById('loading-message')?.textContent })`);
+    assert.equal(bootState1.ready, "true", `3D world failed to boot: ${bootState1.msg}`);
     await cdp.waitFor(`Boolean(document.getElementById('nav-lang-select') && document.getElementById('nav-lang-select').options.length >= 3)`);
+    await cdp.settleFrames(8, 250);
 
     const signedOutCheck = await cdp.eval(`(() => {
       const keyBtn = document.getElementById('key-button');
@@ -444,6 +651,10 @@ async function run() {
     assert.equal(signedOutCheck.pillHidden, true);
     assert.equal(signedOutCheck.credSectionHidden, true);
     assert.equal(signedOutCheck.hasDuplicateSettingsLang, false);
+    await assertLayoutAndCapture(cdp, "01_signed_out_account_en.jpg", {
+      dialogId: "key-dialog",
+      mustBeVisible: ["#key-button", "#nav-lang-select"],
+    });
     console.log("✔ Signed-out /game-v2.html: unified Account button, hidden cred form, single language picker");
 
     // Switch language to zh-HK and verify live DOM translation
@@ -467,7 +678,7 @@ async function run() {
     assert.match(zhHkCheck.warning, /信用卡/);
     console.log("✔ Live zh-HK language switch updated HUD, minimap, tabs, and credit-card warning");
 
-    // 2. Signed-in /game-v2.html: auto-tab from targetEnvironment, no tab scrollbar, Account ID -> Role ARN save
+    // 2. Signed-in /game-v2.html (EN first for global doc screenshot, then zh-HK for CJK overflow check)
     const tokenPayload = JSON.stringify({
       idToken: studentJwt,
       accessToken: studentJwt,
@@ -476,10 +687,14 @@ async function run() {
     });
     await cdp.eval(`(() => {
       sessionStorage.setItem('aws_warrior_cognito_tokens_v1', ${JSON.stringify(tokenPayload)});
-      localStorage.setItem('aws-warrior:lang', 'zh-HK');
+      localStorage.setItem('aws-warrior:v2:lang', 'en');
     })()`);
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${port}/game-v2.html?signedin=1` });
-    await cdp.waitFor(`document.getElementById('key-button-label')?.textContent?.trim() === '帳戶'`, 10000);
+    await cdp.waitFor(`document.body?.dataset?.ready === 'true' || document.getElementById('loading-actions')?.hidden === false`, 35000);
+    const bootState2 = await cdp.eval(`({ ready: document.body?.dataset?.ready, msg: document.getElementById('loading-message')?.textContent })`);
+    assert.equal(bootState2.ready, "true", `Signed-in 3D world failed to boot: ${bootState2.msg}`);
+    await cdp.waitFor(`document.getElementById('key-button-label')?.textContent?.trim() === 'Account'`, 15000);
+    await cdp.settleFrames(8, 250);
 
     // Open Account dialog (triggers checkAwsCredentialStatus + refreshGraderModePicker)
     await cdp.eval(`document.getElementById('key-button').click()`);
@@ -489,35 +704,14 @@ async function run() {
       accountLabel: document.getElementById('key-button-label')?.textContent?.trim(),
       pillText: document.getElementById('aws-session-pill')?.textContent?.trim(),
     })`);
-    assert.equal(signedInInitial.accountLabel, "帳戶");
-    assert.equal(signedInInitial.pillText, "連結 AWS");
+    assert.equal(signedInInitial.accountLabel, "Account");
+    assert.equal(signedInInitial.pillText, "Connect AWS");
 
-    const layoutCheck = await cdp.eval(`(() => {
-      const tablist = document.querySelector('.aws-connect-tablist');
+    // Select aws_free_plan pack -> auto-switches to Role tab -> enter 12-digit Account ID for live preview
+    await cdp.eval(`(() => {
       const source = document.getElementById('grader-source');
       source.value = 'free_pack';
       source.dispatchEvent(new Event('change', { bubbles: true }));
-      const adv = document.querySelector('.aws-advanced-key-details');
-      if (adv) adv.open = true;
-      const iamBox = document.getElementById('aws-iam-key-input');
-      const iamStyle = iamBox ? getComputedStyle(iamBox) : null;
-      return {
-        tablistNoOverflow: tablist.scrollWidth <= tablist.clientWidth + 1,
-        roleTabSelected: document.getElementById('aws-tab-role')?.getAttribute('aria-selected'),
-        quickCreateHref: document.getElementById('aws-quick-create-link')?.href || '',
-        externalId: document.getElementById('aws-external-id')?.textContent?.trim(),
-        iamBgColor: iamStyle?.backgroundColor || '',
-      };
-    })()`);
-    assert.equal(layoutCheck.tablistNoOverflow, true, "Tablist must have zero horizontal overflow in zh-HK");
-    assert.equal(layoutCheck.roleTabSelected, "true", "Selecting aws_free_plan pack must auto-select Role tab");
-    assert.match(layoutCheck.quickCreateHref, /cloudformation\/home/);
-    assert.equal(layoutCheck.externalId, "awswarrior-test-ext-001");
-    assert.notEqual(layoutCheck.iamBgColor, "rgb(255, 255, 255)", "#aws-iam-key-input must have dark theme styling");
-    console.log("✔ Free Plan pack auto-selects Role tab, 0 tab scrollbar in zh-HK, styled AKIA textarea");
-
-    // Enter 12-digit Account ID -> verify live Role ARN preview -> Save -> verify POST { role_arn } & Connected Card
-    await cdp.eval(`(() => {
       const input = document.getElementById('aws-role-input');
       input.value = '1234-5678-9012';
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -525,13 +719,79 @@ async function run() {
     const previewText = await cdp.eval(`document.getElementById('aws-role-preview')?.textContent?.trim()`);
     assert.match(previewText, /arn:aws:iam::123456789012:role\/AwsWarriorGraderRole/);
 
-    await cdp.eval(`document.getElementById('save-key-submit').click()`);
+    await assertLayoutAndCapture(cdp, "02_free_plan_role_en.jpg", {
+      dialogId: "key-dialog",
+      mustBeVisible: [".aws-account-warning", "#aws-tab-academy", "#aws-tab-role", "#aws-quick-create-link", "#aws-role-input", "#aws-role-preview"],
+      noHorizontalOverflow: [".aws-connect-tablist"],
+      docExportName: "part12_screen_02_free_plan_role_setup.jpg",
+    });
+
+    // Now switch live to zh-HK with Advanced AKIA disclosure open to verify CJK tab layout & dark input styling
+    await cdp.eval(`(() => {
+      const sel = document.getElementById('nav-lang-select');
+      sel.value = 'zh-HK';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(`document.getElementById('aws-tab-role')?.textContent?.includes('角色')`);
+    const layoutCheck = await cdp.eval(`(() => {
+      const tablist = document.querySelector('.aws-connect-tablist');
+      const adv = document.querySelector('.aws-advanced-key-details');
+      if (adv) adv.open = true;
+      const iamBox = document.getElementById('aws-iam-key-input');
+      if (iamBox) iamBox.scrollIntoView({ block: 'nearest' });
+      const iamStyle = iamBox ? getComputedStyle(iamBox) : null;
+      return {
+        tablistNoOverflow: tablist.scrollWidth <= tablist.clientWidth + 1,
+        roleTabSelected: document.getElementById('aws-tab-role')?.getAttribute('aria-selected'),
+        quickCreateHref: document.getElementById('aws-quick-create-link')?.href || '',
+        externalId: document.getElementById('aws-external-id')?.textContent?.trim(),
+        iamBgColor: iamStyle?.backgroundColor || '',
+        authStatusText: document.getElementById('auth-account-email')?.textContent?.trim() || '',
+        zhRolePreview: document.getElementById('aws-role-preview')?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(layoutCheck.tablistNoOverflow, true, "Tablist must have zero horizontal overflow in zh-HK");
+    assert.equal(layoutCheck.roleTabSelected, "true", "Selecting aws_free_plan pack must auto-select Role tab");
+    assert.match(layoutCheck.quickCreateHref, /cloudformation\/home/);
+    assert.equal(layoutCheck.externalId, "awswarrior-test-ext-001");
+    assert.notEqual(layoutCheck.iamBgColor, "rgb(255, 255, 255)", "#aws-iam-key-input must have dark theme styling");
+    assert.match(layoutCheck.authStatusText, /student1@example\.org/, "Signed-in status must persist after live zh-HK switch");
+    assert.doesNotMatch(layoutCheck.authStatusText, /尚未登入/, "Signed-in status must NOT revert to '尚未登入'");
+    assert.match(layoutCheck.zhRolePreview, /arn:aws:iam::123456789012:role\/AwsWarriorGraderRole/);
+    assert.doesNotMatch(layoutCheck.zhRolePreview, /^Will assume:/, "Role preview prefix must translate on live zh-HK switch");
+    await assertLayoutAndCapture(cdp, "03_free_plan_role_zhhk.jpg", {
+      dialogId: "key-dialog",
+      mustBeVisible: [".aws-account-warning", "#aws-tab-academy", "#aws-tab-role", "#aws-iam-key-input"],
+      noHorizontalOverflow: [".aws-connect-tablist"],
+      docExportName: "part12_screen_03_free_plan_role_zhhk.jpg",
+    });
+    console.log("✔ Free Plan pack auto-selects Role tab, 0 tab scrollbar in en & zh-HK, styled AKIA textarea");
+
+    // Close Advanced disclosure & Save Role ARN -> verify POST { role_arn } & Connected Card
+    await cdp.eval(`(() => {
+      const adv = document.querySelector('.aws-advanced-key-details');
+      if (adv) adv.open = false;
+      document.getElementById('save-key-submit').click();
+    })()`);
     await cdp.waitFor(`!document.getElementById('key-dialog')?.open && document.getElementById('aws-session-pill')?.textContent?.includes('Role')`);
     assert.equal(state.awsAccountPosts.length, 1);
     assert.deepEqual(state.awsAccountPosts[0], { role_arn: "arn:aws:iam::123456789012:role/AwsWarriorGraderRole" });
 
-    // Reopen Account dialog -> Connected Card shown, editor collapsed
+    // Capture full 3D Trilingual (zh-HK) HUD with unified Account + AWS: Role ✓ badge!
+    await assertLayoutAndCapture(cdp, "04_trilingual_hud_zhhk.jpg", {
+      mustBeVisible: ["#key-button", "#aws-session-pill", "#nav-lang-select", "#map-label", ".quest-card"],
+      docExportName: "part12_screen_01_trilingual_hud_zhhk.jpg",
+    });
+
+    // Switch back to EN and reopen Account dialog -> Connected Card shown, editor collapsed
+    await cdp.eval(`(() => {
+      const sel = document.getElementById('nav-lang-select');
+      sel.value = 'en';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(`document.getElementById('key-button-label')?.textContent?.trim() === 'Account'`);
     await cdp.eval(`document.getElementById('key-button').click()`);
+    await cdp.waitFor(`document.getElementById('key-dialog')?.open && !document.getElementById('aws-connected-card')?.hidden`);
     const connectedUi = await cdp.eval(`({
       cardVisible: !document.getElementById('aws-connected-card')?.hidden,
       editorHidden: Boolean(document.getElementById('aws-connect-editor')?.hidden),
@@ -540,9 +800,27 @@ async function run() {
     assert.equal(connectedUi.cardVisible, true);
     assert.equal(connectedUi.editorHidden, true);
     assert.match(connectedUi.title, /123456789012/);
+    await assertLayoutAndCapture(cdp, "05_connected_summary_card.jpg", {
+      dialogId: "key-dialog",
+      mustBeVisible: ["#aws-connected-card", "#aws-change-conn-btn", "#aws-session-pill"],
+      docExportName: "part12_screen_04_connected_summary_card.jpg",
+    });
     console.log("✔ 12-digit Account ID bound Cross-Account Role (zero keys), pill shows Role ✓, Connected Card collapses editor");
 
-    // 3. Teacher Admin (/admin.html): inspect Student Details -> Unbind AWS Account -> verify permanent history
+    // Close Account dialog, open Settings dialog -> verify BGM controls & no duplicate language picker
+    await cdp.eval(`(() => {
+      document.getElementById('key-dialog').close();
+      document.getElementById('settings-button').click();
+    })()`);
+    await cdp.waitFor(`document.getElementById('settings-dialog')?.open`);
+    await assertLayoutAndCapture(cdp, "06_settings_bgm.jpg", {
+      dialogId: "settings-dialog",
+      mustBeVisible: ["#settings-bgm-toggle", "#bgm-volume"],
+      docExportName: "part12_screen_05_settings_bgm.jpg",
+    });
+    console.log("✔ Settings modal renders per-scene BGM toggle & volume slider with single language picker");
+
+    // 3. Teacher Admin (/admin.html): inspect Student Details -> Unbind AWS Account -> verify permanent history & Lab Packs
     const teacherTokens = JSON.stringify({
       idToken: teacherJwt,
       accessToken: teacherJwt,
@@ -551,7 +829,7 @@ async function run() {
     });
     await cdp.eval(`(() => {
       sessionStorage.setItem('aws_warrior_cognito_tokens_v1', ${JSON.stringify(teacherTokens)});
-      localStorage.setItem('aws-warrior:lang', 'en');
+      localStorage.setItem('aws-warrior:v2:lang', 'en');
     })()`);
     await cdp.call("Page.navigate", { url: `http://127.0.0.1:${port}/admin.html` });
     await cdp.waitFor(`document.getElementById('admin-app-view') && !document.getElementById('admin-app-view').hidden`);
@@ -567,16 +845,24 @@ async function run() {
     assert.match(beforeUnbind, /Cross-Account Role/);
     assert.match(beforeUnbind, /BOUND/);
 
-    // Enter custom reason, click Unbind, confirm UNBIND
     await cdp.eval(`(() => {
       document.getElementById('sd-unbind-reason').value = 'Exhausted AWS Free Plan credits';
-      document.getElementById('sd-unbind-aws-btn').click();
     })()`);
+    await assertLayoutAndCapture(cdp, "07_admin_student_bound.jpg", {
+      dialogId: "student-drilldown-dialog",
+      mustBeVisible: ["#sd-unbind-reason", "#sd-unbind-aws-btn"],
+    });
+
+    // Click Unbind -> capture confirm dialog -> confirm UNBIND
+    await cdp.eval(`document.getElementById('sd-unbind-aws-btn').click()`);
     await cdp.waitFor(`document.getElementById('admin-confirm-dialog')?.open`);
-    await cdp.eval(`(() => {
-      document.getElementById('ac-input').value = 'UNBIND';
-      document.getElementById('ac-submit-btn').click();
-    })()`);
+    await cdp.eval(`document.getElementById('ac-input').value = 'UNBIND'`);
+    await assertLayoutAndCapture(cdp, "08_admin_unbind_confirm.jpg", {
+      dialogId: "admin-confirm-dialog",
+      mustBeVisible: ["#ac-input", "#ac-submit-btn"],
+    });
+
+    await cdp.eval(`document.getElementById('ac-submit-btn').click()`);
     await cdp.waitFor(`!document.getElementById('sd-unbind-aws-btn') && (document.getElementById('sd-body')?.innerText || '').includes('UNBOUND')`);
 
     assert.equal(state.unbindPosts.length, 1);
@@ -585,13 +871,36 @@ async function run() {
     assert.match(afterUnbind, /not bound/i);
     assert.match(afterUnbind, /Account Change History \(2\)/);
     assert.match(afterUnbind, /Exhausted AWS Free Plan credits/);
+
+    await assertLayoutAndCapture(cdp, "09_admin_unbind_history.jpg", {
+      dialogId: "student-drilldown-dialog",
+      mustBeVisible: ["#sd-body table"],
+      docExportName: "part12_screen_06_admin_unbind_history.jpg",
+    });
     console.log("✔ Teacher Admin /admin.html: AWS / Details -> Unbind (UNBIND + CSRF) -> permanent 2-row history verified");
+
+    // Close Student Details modal -> switch to Lab Packs tab -> verify targetEnvironment pills & selects (zero [object HTML*])
+    await cdp.eval(`(() => {
+      document.getElementById('student-drilldown-dialog').close();
+      document.getElementById('tab-packs').click();
+    })()`);
+    await cdp.waitFor(`document.querySelectorAll('#packs-sources-list .admin-card').length >= 3`);
+    const packsText = await cdp.eval(`document.getElementById('packs-sources-list')?.innerText || ''`);
+    assert.match(packsText, /AWS Academy/);
+    assert.match(packsText, /AWS Free Plan/);
+    assert.match(packsText, /Any AWS/);
+    await cdp.eval(`window.scrollTo(0, 260)`);
+    await assertLayoutAndCapture(cdp, "10_admin_lab_packs_env.jpg", {
+      mustBeVisible: ["#packs-sources-list", "#pack-upload-target-env"],
+      docExportName: "part12_screen_07_admin_lab_packs_env.jpg",
+    });
+    console.log("✔ Teacher Admin /admin.html: Lab Packs tab renders targetEnvironment badges & selectors cleanly");
 
     if (cdp.exceptions.length) {
       console.error("Browser exceptions:", cdp.exceptions);
     }
     assert.deepEqual(cdp.exceptions, [], `Unexpected browser runtime exceptions: ${cdp.exceptions.join("; ")}`);
-    console.log("✔ ALL headless Chrome E2E checks passed with 0 runtime exceptions!");
+    console.log(`✔ ALL headless Chrome E2E & layout checks passed (${capturedFiles.length} screenshots captured in ${screenshotsDir})`);
   } finally {
     cdp?.close();
     chrome.kill("SIGKILL");

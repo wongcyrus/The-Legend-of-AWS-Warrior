@@ -432,3 +432,5 @@ admin/email.txt
 admin/private-questions/
 **/*-questions.json
 **/*-trace.json
+web-game/tests/.screenshots/
+web-game/tests/.*-chrome-profile/

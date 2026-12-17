@@ -1,4 +1,4 @@
-import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-24";
+import { authHeaders, getCurrentUser, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-25";
 import { initI18n } from "./i18n.js?v=20261217-i18n-6";
 
 const ADMIN_BASE = "/Admin";
@@ -135,7 +135,19 @@ function el(tag, attrs = {}, text = null) {
     else if (k === "disabled") node.disabled = Boolean(v);
     else node.setAttribute(k, String(v));
   }
-  if (text !== null) node.textContent = String(text);
+  if (text !== null && text !== undefined) {
+    if (Array.isArray(text)) {
+      for (const child of text) {
+        if (child === null || child === undefined) continue;
+        if (typeof Node !== "undefined" && child instanceof Node) node.appendChild(child);
+        else node.appendChild(document.createTextNode(String(child)));
+      }
+    } else if (typeof Node !== "undefined" && text instanceof Node) {
+      node.appendChild(text);
+    } else {
+      node.textContent = String(text);
+    }
+  }
   return node;
 }
 

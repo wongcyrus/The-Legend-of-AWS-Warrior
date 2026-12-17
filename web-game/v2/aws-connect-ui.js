@@ -2,7 +2,7 @@ import {
   formatRemainingTime,
   resolveRoleArnInput,
   safeHttpUrl,
-} from "./account-api.js?v=20261217-cognito-24";
+} from "./account-api.js?v=20261217-cognito-25";
 
 const _copyTimers = new WeakMap();
 let _lastCopyAnnouncement = "";
@@ -387,6 +387,7 @@ export function bindAwsConnectPanel({
     updateRolePreview,
     refreshCopy: () => {
       updateRolePreview();
+      updateMismatchHint();
       if (lastStatusInfo) renderConnectionState(lastStatusInfo, { signedIn: true });
     },
   };

@@ -1,4 +1,4 @@
-const CACHE_NAME = "aws-warrior-assets-v20261217-47";
+const CACHE_NAME = "aws-warrior-assets-v20261217-48";
 const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|css|json|woff2|mp3|ogg|wav)$/i;
 const CODE_ASSET_RE = /\.(?:js|css)$/i;
 
