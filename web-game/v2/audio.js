@@ -151,6 +151,11 @@ export class SoundEffects {
   async unlock() {
     this.unlockSpeech();
     if (!this.available || this.muted || this.volume === 0) return false;
+    try {
+      if (globalThis.navigator?.audioSession && globalThis.navigator.audioSession.type !== "playback") {
+        globalThis.navigator.audioSession.type = "playback";
+      }
+    } catch { /* Non-WebKit browsers ignore audioSession. */ }
     if (!this.context) {
       try {
         this.context = this.createContext();
@@ -163,7 +168,7 @@ export class SoundEffects {
       }
     }
     try {
-      if (this.context.state === "suspended") {
+      if (this.context.state !== "running" && this.context.state !== "closed") {
         if (!this.resuming) {
           this.resuming = this.context.resume().then(() => {
             const pending = this.pending.splice(0);

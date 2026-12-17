@@ -1,4 +1,4 @@
-import { buildDaodunHero, buildChefKnife } from "./daodun-model.js?v=20261217-mp-sync-30";
+import { buildDaodunHero, buildChefKnife } from "./daodun-model.js?v=20261217-mp-sync-31";
 
 export const DEFAULT_HERO = "daodun";
 export const HERO_STORAGE_KEY = "aws_warrior_hero_v2";

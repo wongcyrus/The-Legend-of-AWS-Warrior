@@ -2,11 +2,11 @@ const BrowserAudioContext = globalThis.AudioContext || globalThis.webkitAudioCon
 const PREFIX = "aws-warrior:v2:bgm-";
 
 export const BGM_TRACKS = Object.freeze({
-  village: Object.freeze({ file: "village.mp3", gain: 0.42, label: "Cloudlands Village" }),
-  mountains: Object.freeze({ file: "mountains.mp3", gain: 0.40, label: "Frostpeak Highlands" }),
-  desert: Object.freeze({ file: "desert.mp3", gain: 0.40, label: "Sunspire Desert" }),
-  dungeon: Object.freeze({ file: "dungeon.mp3", gain: 0.44, label: "Forgotten Vault" }),
-  boss: Object.freeze({ file: "boss.mp3", gain: 0.46, label: "Boss Battle" }),
+  village: Object.freeze({ file: "village.mp3", gain: 0.72, label: "Cloudlands Village" }),
+  mountains: Object.freeze({ file: "mountains.mp3", gain: 0.95, label: "Frostpeak Highlands" }),
+  desert: Object.freeze({ file: "desert.mp3", gain: 0.95, label: "Sunspire Desert" }),
+  dungeon: Object.freeze({ file: "dungeon.mp3", gain: 1.35, label: "Forgotten Vault" }),
+  boss: Object.freeze({ file: "boss.mp3", gain: 0.68, label: "Boss Battle" }),
 });
 
 // Procedural Web Audio RPG fallback motifs used only if an MP3 file cannot be loaded or decoded.
@@ -92,8 +92,8 @@ export class BackgroundMusic {
     const savedEnabled = this.read("enabled");
     this.enabled = savedEnabled === null ? true : savedEnabled === "true";
     const savedVolume = this.read("volume");
-    const parsedVol = savedVolume === null ? 0.35 : Number(savedVolume);
-    this.volume = Number.isFinite(parsedVol) ? Math.max(0, Math.min(1, parsedVol)) : 0.35;
+    const parsedVol = savedVolume === null ? 0.55 : Number(savedVolume);
+    this.volume = Number.isFinite(parsedVol) ? Math.max(0, Math.min(1, parsedVol)) : 0.55;
 
     this.paused = false;
     this.masterMuted = false;
@@ -102,11 +102,13 @@ export class BackgroundMusic {
     this.bossActive = false;
 
     this.buffers = new Map();
-    this.failedTracks = new Set();
+    this.failedTracks = new Map(); // trackId -> retryAfterMs
     this.loading = new Map();
     this.current = null; // { trackId, kind: 'buffer'|'synth', gain, source?, timer?, cleanupTimers: [] }
     this.fadingOut = new Set();
     this.transitionEpoch = 0;
+    this._pendingTrackId = null;
+    this._stateChangeHandler = null;
   }
 
   read(key) {
@@ -156,23 +158,38 @@ export class BackgroundMusic {
 
   async unlock() {
     if (!this.available || !this.enabled || this.masterMuted || this.volume <= 0) return false;
+    try {
+      if (globalThis.navigator?.audioSession && globalThis.navigator.audioSession.type !== "playback") {
+        globalThis.navigator.audioSession.type = "playback";
+      }
+    } catch { /* Non-WebKit browsers ignore audioSession. */ }
     if (!this.context) {
       try {
         this.context = this.createContext();
         this.master = this.context.createGain();
         this.master.connect(this.context.destination);
         this.master.gain.value = this.effectiveVolume();
+        if (typeof this.context.addEventListener === "function") {
+          this._stateChangeHandler = () => {
+            if (this.context?.state === "running" && this.isAudible) {
+              this.updateMasterGain(0.08);
+              void this._ensureDesiredTrack();
+            }
+          };
+          this.context.addEventListener("statechange", this._stateChangeHandler);
+        }
       } catch {
         this.available = false;
         return false;
       }
     }
     try {
-      if (this.context.state === "suspended") {
-        if (!this.resuming) {
-          this.resuming = this.context.resume().finally(() => { this.resuming = null; });
+      // Handle both standard "suspended" and iOS/iPadOS Safari "interrupted" AudioContext states.
+      if (this.context.state !== "running" && this.context.state !== "closed") {
+        if (!this.resuming && typeof this.context.resume === "function") {
+          this.resuming = Promise.resolve(this.context.resume()).finally(() => { this.resuming = null; });
         }
-        await this.resuming;
+        if (this.resuming) await this.resuming;
       }
       if (this.context.state === "running") {
         this.updateMasterGain(0.08);
@@ -193,6 +210,7 @@ export class BackgroundMusic {
     this.masterMuted = next;
     if (next) {
       this.transitionEpoch++;
+      this._pendingTrackId = null;
       this._stopAllImmediate(false);
       this.updateMasterGain(0.03);
       return;
@@ -208,6 +226,7 @@ export class BackgroundMusic {
     this.save("enabled", this.enabled);
     if (!this.enabled) {
       this.transitionEpoch++;
+      this._pendingTrackId = null;
       this._stopAllImmediate(false);
       this.updateMasterGain(0.03);
       return;
@@ -234,8 +253,19 @@ export class BackgroundMusic {
     if (this.paused === next) return;
     this.paused = next;
     this.updateMasterGain(next ? 0.05 : 0.25);
-    if (!next && this.isAudible && this.context?.state === "running") {
-      void this._ensureDesiredTrack();
+    if (!next && this.isAudible && this.context) {
+      if (this.context.state === "running") {
+        void this._ensureDesiredTrack();
+      } else if (this.context.state !== "closed" && typeof this.context.resume === "function") {
+        void Promise.resolve(this.context.resume())
+          .then(() => {
+            if (this.isAudible && this.context?.state === "running") {
+              this.updateMasterGain(0.25);
+              void this._ensureDesiredTrack();
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 
@@ -268,11 +298,31 @@ export class BackgroundMusic {
     }
   }
 
+  async _decodeAudioBuffer(raw) {
+    const ctx = this.context;
+    if (!ctx || typeof ctx.decodeAudioData !== "function") return null;
+    const copy = typeof raw?.slice === "function" ? raw.slice(0) : raw;
+    return await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = buf => { if (!settled) { settled = true; resolve(buf); } };
+      const fail = err => { if (!settled) { settled = true; reject(err); } };
+      try {
+        const maybePromise = ctx.decodeAudioData(copy, done, fail);
+        if (maybePromise && typeof maybePromise.then === "function") {
+          maybePromise.then(done, fail);
+        }
+      } catch (err) {
+        fail(err);
+      }
+    });
+  }
+
   async loadTrackBuffer(trackId) {
     const entry = BGM_TRACKS[trackId];
     if (!entry) return null;
     if (this.buffers.has(trackId)) return this.buffers.get(trackId);
-    if (this.failedTracks.has(trackId)) return null;
+    const retryAfter = this.failedTracks.get(trackId) || 0;
+    if (retryAfter > Date.now()) return null;
     if (this.loading.has(trackId)) return this.loading.get(trackId);
     if (typeof this.fetcher !== "function" || typeof this.context?.decodeAudioData !== "function") {
       return null;
@@ -282,18 +332,19 @@ export class BackgroundMusic {
       try {
         const response = await this.fetcher(`${this.bgmBase}${entry.file}`);
         if (!response?.ok) {
-          this.failedTracks.add(trackId);
+          this.failedTracks.set(trackId, Date.now() + 15_000);
           return null;
         }
         const raw = await response.arrayBuffer();
         if (!this.context) return null;
-        const decoded = await this.context.decodeAudioData(raw);
+        const decoded = await this._decodeAudioBuffer(raw);
         if (decoded) {
+          this.failedTracks.delete(trackId);
           this.buffers.set(trackId, decoded);
           return decoded;
         }
       } catch {
-        this.failedTracks.add(trackId);
+        this.failedTracks.set(trackId, Date.now() + 15_000);
       }
       return null;
     })().finally(() => {
@@ -308,9 +359,19 @@ export class BackgroundMusic {
     if (!this.isAudible || !this.context || this.context.state !== "running") return false;
     const trackId = this.activeTrackId;
     if (this.current?.trackId === trackId) return true;
+    // Do not cancel an in-flight load for the exact same track (prevents keydown/click spam races).
+    if (this._pendingTrackId === trackId) return false;
 
     const epoch = ++this.transitionEpoch;
-    const buffer = await this.loadTrackBuffer(trackId);
+    this._pendingTrackId = trackId;
+    let buffer = null;
+    try {
+      buffer = await this.loadTrackBuffer(trackId);
+    } finally {
+      if (this._pendingTrackId === trackId && epoch === this.transitionEpoch) {
+        this._pendingTrackId = null;
+      }
+    }
     if (epoch !== this.transitionEpoch) return false;
     if (!this.isAudible || !this.context || this.context.state !== "running") return false;
     if (this.activeTrackId !== trackId) return false;
@@ -321,7 +382,7 @@ export class BackgroundMusic {
     if (prev) this._fadeOutAndStop(prev);
 
     const entry = BGM_TRACKS[trackId] || BGM_TRACKS.village;
-    const targetGain = entry.gain ?? 0.4;
+    const targetGain = entry.gain ?? 0.72;
     if (buffer && typeof this.context.createBufferSource === "function") {
       this.current = this._startBufferLoop(trackId, buffer, targetGain);
     } else {
@@ -479,6 +540,11 @@ export class BackgroundMusic {
 
   dispose() {
     this.transitionEpoch++;
+    this._pendingTrackId = null;
+    if (this._stateChangeHandler && typeof this.context?.removeEventListener === "function") {
+      this.context.removeEventListener("statechange", this._stateChangeHandler);
+      this._stateChangeHandler = null;
+    }
     this._stopAllImmediate(false);
     this.buffers.clear();
   }

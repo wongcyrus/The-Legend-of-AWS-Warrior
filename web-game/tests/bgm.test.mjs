@@ -164,7 +164,7 @@ test('BackgroundMusic defers AudioContext until unlock, crossfades across scenes
   assert.equal(bgm.effectiveVolume(), 0);
   assert.equal(bgm.master.gain.value, 0);
   bgm.setVoiceDuck(false);
-  assert.equal(bgm.effectiveVolume(), 0.35);
+  assert.equal(bgm.effectiveVolume(), 0.55);
 
   // Master mute (top-bar Sound: On/Off) immediately stops playback and silences master gain
   bgm.setMasterMuted(true);
@@ -208,6 +208,57 @@ test('BackgroundMusic falls back cleanly to procedural Web Audio synth loop if M
 
   bgm.dispose();
   assert.equal(clearedInterval, true);
+});
+
+test('BackgroundMusic handles rapid unlock spam during fetch, iOS interrupted state, and callback-only decodeAudioData', async () => {
+  let resolveFetch;
+  const fakeCtx = makeFakeAudioContext();
+  fakeCtx.state = 'interrupted';
+  // Simulate older Safari callback-only decodeAudioData (returns undefined instead of Promise)
+  fakeCtx.decodeAudioData = (raw, onSuccess) => {
+    onSuccess({ duration: 90, byteLength: raw.byteLength });
+  };
+
+  let fetchCount = 0;
+  const bgm = new BackgroundMusic({
+    storage: makeStorage(),
+    createContext: () => fakeCtx,
+    fetcher: () => {
+      fetchCount++;
+      return new Promise(resolve => {
+        resolveFetch = () => resolve({ ok: true, async arrayBuffer() { return new ArrayBuffer(64); } });
+      });
+    },
+    crossfadeSeconds: 0,
+  });
+
+  // First unlock resumes iOS "interrupted" AudioContext and kicks off village fetch
+  const ok1 = await bgm.unlock();
+  assert.equal(ok1, true);
+  assert.equal(fakeCtx.state, 'running');
+  const epochAfterFirst = bgm.transitionEpoch;
+
+  // Simulate repeated keydown/click unlock calls while fetch is still pending
+  await bgm.unlock();
+  await bgm.unlock();
+  await bgm.unlock();
+  assert.equal(bgm.transitionEpoch, epochAfterFirst, 'Repeated unlocks for same pending track must not bump transitionEpoch');
+  assert.equal(fetchCount, 1, 'Should not duplicate in-flight MP3 fetch');
+
+  resolveFetch();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(bgm.current?.trackId, 'village');
+  assert.equal(bgm.current?.kind, 'buffer');
+  assert.equal(fakeCtx._sources.length, 1);
+
+  // Returning from background when iOS interrupted the AudioContext resumes cleanly
+  bgm.setPaused(true);
+  fakeCtx.state = 'interrupted';
+  bgm.setPaused(false);
+  await new Promise(r => setImmediate(r));
+  assert.equal(fakeCtx.state, 'running');
+
+  bgm.dispose();
 });
 
 test('game-v2.html exposes independent Music toggle and volume slider inside Settings', () => {

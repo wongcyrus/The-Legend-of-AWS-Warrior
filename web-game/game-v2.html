@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-30">
+  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-31">
   <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
@@ -607,9 +607,9 @@
         <div class="settings-field">
           <div class="settings-label-row">
             <label for="bgm-volume" data-i18n="settings.bgmVolume">Music volume</label>
-            <output id="bgm-volume-value" class="settings-value" for="bgm-volume">35%</output>
+            <output id="bgm-volume-value" class="settings-value" for="bgm-volume">55%</output>
           </div>
-          <input id="bgm-volume" class="settings-range" type="range" min="0" max="100" step="5" value="35" aria-label="Background music volume">
+          <input id="bgm-volume" class="settings-range" type="range" min="0" max="100" step="5" value="55" aria-label="Background music volume">
         </div>
         <div class="settings-field">
           <label for="attack-voice" data-i18n="settings.attackVoice">聲線 / Voice</label>
@@ -642,7 +642,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261217-cognito-25" type="module"></script>
+  <script src="./v2/main.js?v=20261217-cognito-26" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
