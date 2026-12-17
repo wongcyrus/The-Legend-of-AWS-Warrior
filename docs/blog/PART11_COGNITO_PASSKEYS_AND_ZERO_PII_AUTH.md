@@ -147,12 +147,15 @@ aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$T
 aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$TEACHER_LOGIN" --group-name students
 ```
 
-Sign in at `https://<your-cloudfront-domain>/admin.html`, set your private password (+ optional Passkey), open **User Accounts**, and bulk-provision your entire class in seconds with zero real student emails stored in AWS.
+Sign in at `https://<your-cloudfront-domain>/admin.html`, set your private password, click **Add Passkey** (wired to Cognito's `/passkeys/add` endpoint) to enroll a device passkey, open **User Accounts**, and bulk-provision your entire class in seconds with zero real student emails stored in AWS.
+
+> **Update (17 December 2026) — Self-Service Passkey Button & Optional Amazon SES Email OTP:** All signed-in portals (`game-v2.html`, `tasks.html`, `marks.html`, `admin.html`) now include an **Add Passkey** button targeting Cognito Managed Login v2's `/passkeys/add` endpoint (`web-game/v2/auth.js` + `auth-callback.html`). Cohorts using real verified student emails can also opt into passwordless **One-Time Email Passcodes (`EMAIL_OTP`)** via Amazon SES by adding `-c emailOtp=true -c sesDomain=example.org -c sesFromEmail=noreply@example.org -c sesFromName="AWS Warrior"` at CDK deploy time (see [Part 12](PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md)).
 
 ---
 
 ### Series Navigation
 
 - **Previous:** [Part 10 — Zero-Secret Teacher Admin Portal, 7-Sheet OOXML Excel Moderation & Deterministic Academic Integrity](PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
-- **Full Series Index:** [The Legend of AWS Warrior V2 — 11-Part Technical Blog Series](README.md)
+- **Next:** [Part 12 — Beyond AWS Academy: Zero-Key Cross-Account IAM Roles, Lab Pack Environment Guardrails, Auditable Teacher Unbinding, Trilingual UI & Per-Scene BGM](PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md)
+- **Full Series Index:** [The Legend of AWS Warrior V2 — 12-Part Technical Blog Series](README.md)
 - **Related Operational Guide:** [Teacher Admin Portal & Academic Integrity Guide](../TEACHER_ADMIN_GUIDE.md)

@@ -14,6 +14,10 @@ Deploy with AWS CDK — no `SecretHash` or `AdminPassword` parameters are requir
 cd cdk
 npm run build -- --voice --multiplayer
 npm run deploy -- -c voice=true -c multiplayer=true -c mpMaxActiveMicrovms=2
+# Optional: enable passwordless Email OTP via a verified same-account Amazon SES domain
+# (only for cohorts using real deliverable student email addresses):
+# npm run deploy -- -c voice=true -c multiplayer=true -c mpMaxActiveMicrovms=2 \
+#   -c emailOtp=true -c sesDomain=example.org -c sesFromEmail=noreply@example.org -c sesFromName="AWS Warrior"
 ```
 
 Because **public self-registration is disabled** (`AllowAdminCreateUserOnly: true`), bootstrap your first instructor account via the AWS CLI (zero passwords in CloudFormation or git):
@@ -44,7 +48,7 @@ aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$T
 | --- | --- | --- |
 | **Cognito `teachers` Group RBAC** | `TeacherAdminApi` attaches `AdminCognitoAuthorizer` (returns `401` if unauthenticated); `teacher_admin/app.py` verifies `teachers` group membership from Cognito JWT claims (`403` for any student token) with zero shared static passwords. | [`src/StatefulGrader/auth/jwt_verify.py`](../src/StatefulGrader/auth/jwt_verify.py), [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py) |
 | **No Public Self-Registration & Zero Outbound Emails** | `WarriorUserPool` sets `AllowAdminCreateUserOnly: true`, `AccountRecoverySetting: admin_only`, `TemporaryPasswordValidityDays: 90`, and `MessageAction="SUPPRESS"`. Supports synthetic `.invalid` logins so zero real emails ever enter AWS. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts) |
-| **OAuth 2.0 PKCE `S256` + Passkeys** | Zero-framework SPA client (`web-game/v2/auth.js`) authenticates via Cognito Managed Login v2 (Essentials tier) with Refresh Token Rotation (`sessionStorage` JWTs) and optional **FIDO2/WebAuthn Passkeys** (`PASSWORD` + `WEB_AUTHN`). | [`web-game/v2/auth.js`](../web-game/v2/auth.js), [`web-game/auth-callback.html`](../web-game/auth-callback.html) |
+| **OAuth 2.0 PKCE `S256` + Passkeys + Optional Email OTP** | Zero-framework SPA client (`web-game/v2/auth.js`) authenticates via Cognito Managed Login v2 (Essentials tier) with Refresh Token Rotation (`sessionStorage` JWTs), self-service **Add Passkey** enrollment (`/passkeys/add`), and optional Amazon SES **Email OTP (`EMAIL_OTP`)** via `-c emailOtp=true -c sesFromEmail=...`. | [`web-game/v2/auth.js`](../web-game/v2/auth.js), [`web-game/auth-callback.html`](../web-game/auth-callback.html) |
 | **CSRF & Origin Protection** | Every mutating request (`POST` / `PUT` / `DELETE`) requires `X-Requested-With: AWSWarriorAdmin` paired with Cognito Bearer JWT authentication. | [`web-game/v2/admin-page.js`](../web-game/v2/admin-page.js), [`src/StatefulGrader/teacher_admin/auth.py`](../src/StatefulGrader/teacher_admin/auth.py) |
 | **Zero Secret / Credential Leaks** | `AwsAccountTable` scans use `ProjectionExpression="#u, #t, AwsAccountNumber, AuthMode, RoleArn"`, omitting `AccessKeyId`, `SecretAccessKey`, and `SessionToken`. `TeacherAdminFunction` has read-only projections plus `dynamodb:DeleteItem` solely for audited account unbinding (never `PutItem`/`UpdateItem`). Generated onboarding/reset passwords are never written to DynamoDB or `AdminAuditTable`. Every `/Admin/*` response sets `Cache-Control: no-store`. | [`src/StatefulGrader/teacher_admin/app.py`](../src/StatefulGrader/teacher_admin/app.py), [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts) |
 | **Cache & Crawler Isolation** | `CloudFront` binds `Admin/*` to `CACHING_DISABLED` + `ALL_VIEWER_EXCEPT_HOST_HEADER`; `web-game/sw.js` bypasses `/Admin/`, `/admin`, `/admin.html`, `/auth-callback.html`, and `/src/auth-config.js`; `admin.html` sets `noindex, nofollow`. | [`cdk/lib/warrior-stack.ts`](../cdk/lib/warrior-stack.ts), [`web-game/sw.js`](../web-game/sw.js) |
@@ -143,5 +147,6 @@ Search and filter the `302`-service Voice Practice bank (`302` approved question
 - **Co-op Architecture & Cost Guide:** [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md)
 - **Automated Verification (`17 December 2026`):**
   - `pytest src/StatefulGrader/tests/ -q` (`91 passed` offline; live `AwsWarriorDev` multiplayer & WS/Admin suites verified)
-  - `cd web-game && node --test tests/*.test.mjs` (`395 passed, 0 failed` including `i18n.test.mjs`, `account-portal.test.mjs`, and `admin-page.test.mjs`)
-  - `cd cdk && npx tsc --noEmit` & `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (`0 errors`)
+  - `cd web-game && node --test tests/*.test.mjs` (`397 passed, 0 failed` including `i18n.test.mjs`, `auth.test.mjs` Passkey flow, `bgm.test.mjs`, `account-portal.test.mjs`, and `admin-page.test.mjs`)
+  - `node web-game/tests/cross-account-i18n-browser-integration.mjs` (`10 / 10` headless Chrome layout & screenshot checkpoints, `0` runtime exceptions)
+  - `cd cdk && npx tsc --noEmit`, `cd cdk && npm test` (`17 passed`), & `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (`0 errors`)

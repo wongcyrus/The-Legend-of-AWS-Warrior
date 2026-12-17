@@ -149,10 +149,30 @@ Instead of requiring AWS CLI intervention, instructors can now handle this clean
 We bundled 5 CC0 1.0 Public Domain MP3 tracks under `web-game/resources/bgm/` (attributed in `LICENSE.txt`):
 
 - **Region-Aware Crossfading**: Distinct themes for *Cloudhaven Village*, *Frostpeak Highlands*, *Sunspire Desert*, *The Forgotten Vault*, and an automatic **Boss / Super-Monster** combat theme when engaging elites or bosses.
-- **Voice Practice Auto-Ducking & Master Mute**: BGM ducks smoothly during microphone recording/speech recognition so it never interferes with speech-to-text, offers an independent **Enable background music** toggle and volume slider inside **Settings**, and respects the top-bar **`Sound: On / Off`** master mute button alongside SFX.
+- **Voice Practice Auto-Ducking, iPad/Safari Reliability & Master Mute**: BGM ducks smoothly during microphone recording/speech recognition, unlocks reliably on iPadOS/iOS Safari (`touchstart`/`touchend`/`click` gestures, `navigator.audioSession.type = "playback"`, `"interrupted"` AudioContext resume, and callback-style `decodeAudioData` fallback), deduplicates in-flight track loads across rapid movement keypresses, normalizes each track's gain against its measured RMS loudness (`55%` default volume), offers an independent **Enable background music** toggle and volume slider inside **Settings**, and respects the top-bar **`Sound: On / Off`** master mute button alongside SFX.
+- **Non-Overlapping HUD Stacking**: Top-center notifications stack dynamically with CSS `:has()` and live `--mission-banner-bottom` measurement (**Mission Banner** → **Cloud Art Name** → **Co-op Toasts**) so background setup/grading popups never cover the spell banner.
 
 ![Game Settings modal showing independent Sound Effects and Background Music controls](../images/part12_screen_05_settings_bgm.jpg)
 *In-game **Settings** modal: independent toggles and volume sliders for **Sound effects** and per-scene **Background music**, with the duplicate language selector removed in favor of the single top-bar picker.*
+
+### 6.3 Self-Service Passkey Enrollment (`/passkeys/add`) & Optional Amazon SES Email OTP (`EMAIL_OTP`)
+
+Two follow-up authentication upgrades make daily classroom logins even smoother:
+
+1. **1-Click "Add Passkey" Enrollment Button**: In Cognito Managed Login v2, Step 2 only offers **"Sign in with a passkey"** after a user has enrolled a WebAuthn credential (which admin-created accounts do not have yet). We added an **Add Passkey** button (`enrollPasskey()` in [`web-game/v2/auth.js`](../../web-game/v2/auth.js)) across `game-v2.html`, `tasks.html`, `marks.html`, and `admin.html` targeting Cognito's built-in `/passkeys/add` endpoint, plus `?result=success` / `?result=invalid_session` handling in [`web-game/auth-callback.html`](../../web-game/auth-callback.html).
+2. **Optional Amazon SES Email One-Time Passcode (`EMAIL_OTP`)**: Deployments using real verified student emails can opt in via CDK context flags without hardcoding any domain in git:
+
+```bash
+cd cdk
+npx cdk deploy --require-approval never \
+  -c voice=true -c multiplayer=true \
+  -c emailOtp=true \
+  -c sesDomain=example.org \
+  -c sesFromEmail=noreply@example.org \
+  -c sesFromName="AWS Warrior"
+```
+
+When configured, [`cdk/lib/warrior-stack.ts`](../../cdk/lib/warrior-stack.ts) sets `AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN', 'EMAIL_OTP']` and wires `EmailConfiguration` (`EmailSendingAccount: 'DEVELOPER'`) to your verified same-account Amazon SES domain identity. On Managed Login v2, Step 1 asks for the user's email and Step 2 defaults to Passkey (if enrolled) or Email OTP, with **Try another way → Password** always available. *(Cohorts using zero-PII synthetic `.invalid` logins should omit `-c emailOtp=true` so Cognito sends zero outbound emails.)*
 
 ---
 
@@ -160,7 +180,7 @@ We bundled 5 CC0 1.0 Public Domain MP3 tracks under `web-game/resources/bgm/` (a
 
 All changes were verified end-to-end across backend, infrastructure, and frontend test suites before deploying to `AwsWarriorDev`:
 
-- **Frontend Unit & Parity Tests (`node --test web-game/tests/*.test.mjs`)**: **395 / 395 passed** (including `i18n.test.mjs` 100% key parity across 3 locales, `account-portal.test.mjs` Account ID → Role ARN + `bindAwsConnectPanel` tests, and `admin-page.test.mjs` Unbind UI + history checks).
-- **Real Headless Chrome E2E & Visual Layout Suite (`node web-game/tests/cross-account-i18n-browser-integration.mjs`)**: **10 critical-step visual & DOM layout checkpoints passed with 0 runtime exceptions** — verifying live 3D WebGL boot, zero horizontal overflow across `en` & `zh-HK`, zero `[object HTML*]` DOM leaks, Account ID → Role ARN binding, Settings BGM modal, Teacher Admin unbind + permanent history, and Lab Packs `targetEnvironment` rendering (capturing all screenshots above directly from the suite).
+- **Frontend Unit & Parity Tests (`node --test web-game/tests/*.test.mjs`)**: **397 / 397 passed** (including `i18n.test.mjs` 100% key parity across 3 locales, `auth.test.mjs` Passkey `/passkeys/add` flow, `bgm.test.mjs` iPad/Safari resume & rapid-unlock deduplication, `account-portal.test.mjs` Account ID → Role ARN + `bindAwsConnectPanel`, and `admin-page.test.mjs` Unbind UI + history).
+- **Real Headless Chrome E2E & Visual Layout Suite (`node web-game/tests/cross-account-i18n-browser-integration.mjs`)**: **10 critical-step visual & DOM layout checkpoints passed with 0 runtime exceptions** — verifying live 3D WebGL boot, zero horizontal overflow across `en` & `zh-HK`, zero `[object HTML*]` DOM leaks, non-overlapping Mission Banner / Magic Title / Co-op Toast stacking, Account ID → Role ARN binding, Settings BGM modal, Teacher Admin unbind + permanent history, and Lab Packs `targetEnvironment` rendering (capturing all screenshots above directly from the suite).
 - **StatefulGrader Python Tests (`pytest src/StatefulGrader/tests/ -q`)**: **91 / 91 passed** (including Cross-Account `sts:AssumeRole`, tokenless `AKIA`, `targetEnvironment` compatibility guard, and full `BOUND → UNBOUND → BOUND` permanent history + cross-student lock safety).
-- **CloudFormation & CDK Checks**: `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (**0 errors / 0 warnings**), `cd cdk && npm test` (**16 / 16 passed**), and `cd cdk && npx tsc --noEmit` (**0 errors**).
+- **CloudFormation & CDK Checks**: `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` (**0 errors / 0 warnings**), `cd cdk && npm test` (**17 / 17 passed**, including `EMAIL_OTP` + Amazon SES `DEVELOPER` configuration), and `cd cdk && npx tsc --noEmit` (**0 errors**).
