@@ -1,6 +1,6 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import { createHarness } from "@strands-agents/harness";
-import { BedrockModel, BeforeInvocationEvent, BeforeModelCallEvent, ExecuteToolStage, Graph, InvokeModelStage, McpClient, TextBlock, tool } from "@strands-agents/sdk";
+import { BedrockModel, BeforeInvocationEvent, BeforeModelCallEvent, CachePointBlock, ExecuteToolStage, Graph, InvokeModelStage, McpClient, TextBlock, tool } from "@strands-agents/sdk";
 import { BeforeMultiAgentInvocationEvent, BeforeNodeCallEvent, NodeResultEvent, Status } from "@strands-agents/sdk/multiagent";
 import { ContextOffloader, InMemoryStorage } from "@strands-agents/sdk/vended-plugins/context-offloader";
 import { z } from "zod";
@@ -8,8 +8,13 @@ import { createAgent as createGraderAgent } from "./agent.mjs";
 import {
   estimateModelInvocationCostUsd,
   estimateToolCostUsd,
+  isErgoModel,
+  loadBedrockPriceTable,
+  modelSupportsTemperature,
   resolveDefaultMaxCostUsd,
   resolveGeneratorModels,
+  resolveModelRatesPerMillion,
+  resolveStaticModelRatesPerMillion,
 } from "./question-generator-config.mjs";
 
 export class CostLimitExceededError extends Error {
@@ -20,8 +25,9 @@ export class CostLimitExceededError extends Error {
   }
 }
 import { loadWebAnswerTools } from "./web-answer.mjs";
-import { bindSourceEvidence, factualReviewPrompt, factualReviewSchema, officialSourceUrl, readAwsSource, sourceClaimSchema, technicalGlossary,
-  validateFactualReview, validateSourceClaims, validateTechnicalTranslations } from "./question-quality.mjs";
+import { bindSourceEvidence, factualReviewPrompt, factualReviewSchema, officialSourceUrl, readAwsSource, sourceClaimSchema,
+  stripReadAloudBoilerplate, technicalGlossary, validateFactualReview, validateOralConciseness,
+  validateReadAloudDistinctness, validateSourceClaims, validateTechnicalTranslations } from "./question-quality.mjs";
 
 const requiredText = max => z.string().min(1).max(max);
 const identifierSchema = requiredText(100).regex(/^[a-zA-Z0-9_-]+$/);
@@ -295,12 +301,12 @@ export function findDuplicateOrOverlappingQuestion(question, avoidQuestions = []
     }
     const existingPromptTokens = tokenizeTopicText(`${existing.title} ${existing.enPrompt}`, question.serviceId);
     const promptSim = jaccardSimilarity(candidatePromptTokens, existingPromptTokens);
-    if (promptSim >= 0.55) {
+    if (promptSim >= 0.32) {
       return { reason: "overlapping_prompt", similarity: promptSim, matchId: existing.id, matchTitle: existing.title };
     }
     const existingConceptTokens = tokenizeTopicText(existing.concepts.join(" "), question.serviceId);
     const conceptSim = jaccardSimilarity(candidateConceptTokens, existingConceptTokens);
-    if (conceptSim >= 0.6) {
+    if (conceptSim >= 0.45) {
       return { reason: "overlapping_concepts", similarity: conceptSim, matchId: existing.id, matchTitle: existing.title };
     }
   }
@@ -313,7 +319,7 @@ export function classifyFailureStage(errorOrMessage) {
   }
   const msg = String(errorOrMessage?.message ?? errorOrMessage ?? "");
   if (
-    /already used|overlaps too closely|duplicate_id|duplicate_title|duplicate_prompt|overlapping_prompt|overlapping_concepts|Question id is required|Question serviceId is required/i.test(msg)
+    /already used|overlaps too closely|Read-Aloud|duplicate_id|duplicate_title|duplicate_prompt|overlapping_prompt|overlapping_concepts|Question id is required|Question serviceId is required/i.test(msg)
   ) {
     return "topic";
   }
@@ -408,6 +414,38 @@ export async function loadAwsKnowledgeMcpTools({
   };
 }
 
+const DEFAULT_ERGO_MAX_TOKENS = 16384;
+const MAX_ACCUMULATED_SOURCE_PASSAGES = 6;
+const INTERVIEW_ARCHETYPES = [
+  "security_or_cost_optimization: diagnose or prevent a security boundary, least-privilege, or cost/scaling flaw",
+  "troubleshooting_or_incident: diagnose an unexpected production failure, bottleneck, or misconfiguration symptom",
+  "architectural_tradeoff: compare two concrete AWS options, tiers, or modes and justify the right trade-off",
+];
+
+function buildNodeSystemPrompt(promptText, modelId, trailingDynamicText = null) {
+  const combined = trailingDynamicText ? `${promptText}\n${trailingDynamicText}` : promptText;
+  if (isErgoModel(modelId)) {
+    return [new TextBlock(combined), new CachePointBlock({ cacheType: "default" })];
+  }
+  return combined;
+}
+
+function summarizeInvocationMetrics(modelInvocations, toolInvocations, grader, priceTable = null) {
+  const usage = modelInvocations.reduce((total, record) => ({
+    inputTokens: total.inputTokens + (record.usage?.inputTokens ?? 0),
+    cacheReadInputTokens: total.cacheReadInputTokens + (record.usage?.cacheReadInputTokens ?? 0),
+    cacheWriteInputTokens: total.cacheWriteInputTokens + (record.usage?.cacheWriteInputTokens ?? 0),
+    outputTokens: total.outputTokens + (record.usage?.outputTokens ?? 0),
+    totalTokens: total.totalTokens + (record.usage?.totalTokens ?? 0),
+  }), { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 });
+  const usageComplete = modelInvocations.every(record => record.status === "success" && record.usage && record.sdkAttempts === 1) && !grader;
+  const estimatedCostUsd = Number((
+    modelInvocations.reduce((sum, rec) => sum + (rec.estimatedCostUsd ?? estimateModelInvocationCostUsd(rec, priceTable)), 0) +
+    toolInvocations.reduce((sum, rec) => sum + estimateToolCostUsd(rec), 0)
+  ).toFixed(6));
+  return { usage, usageComplete, estimatedCostUsd };
+}
+
 async function createStrandsNodeAgent({
   id,
   description,
@@ -415,17 +453,18 @@ async function createStrandsNodeAgent({
   tools = [],
   send,
   modelId,
-  maxTokens = 4096,
+  maxTokens,
   maxTurns = 8,
   traceAttributes,
   invocationState,
   maxToolCalls = 2,
 }) {
   const boundedMaxTurns = Math.min(12, Math.max(1, Math.trunc(Number(maxTurns) || 8)));
+  const resolvedMaxTokens = maxTokens ?? (isErgoModel(modelId) ? DEFAULT_ERGO_MAX_TOKENS : 4096);
   const model = new BedrockModel({
     modelId,
-    maxTokens,
-    temperature: 0,
+    maxTokens: resolvedMaxTokens,
+    ...(modelSupportsTemperature(modelId) ? { temperature: 0 } : {}),
     stream: false,
     clientConfig: { maxAttempts: 3, retryMode: "adaptive" },
   });
@@ -464,9 +503,17 @@ async function createStrandsNodeAgent({
       previewTokens: 1000,
       includeRetrievalTool: false,
     });
+    const originalHandleToolResult = contextOffloader._handleToolResult.bind(contextOffloader);
+    contextOffloader._handleToolResult = async event => {
+      if (event?.toolUse?.name === "strands_structured_output") return;
+      return originalHandleToolResult(event);
+    };
     plugins.unshift(contextOffloader);
   }
 
+  const formattedSystemPrompt = typeof systemPrompt === "string"
+    ? buildNodeSystemPrompt(systemPrompt, modelId)
+    : systemPrompt;
   const agent = await createHarness({
     id,
     name: id,
@@ -474,14 +521,14 @@ async function createStrandsNodeAgent({
     model,
     effort: "auto",
     caching: false,
-    systemPrompt,
+    systemPrompt: formattedSystemPrompt,
     structuredOutputSchema,
     tools,
     plugins,
     builtinTools: [],
     builtinPlugins: [],
     contextManager: {
-      strategies: ["largeToolOffloading", "overflowProtection"],
+      strategies: ["overflowProtection"],
       stash: false,
     },
     session: false,
@@ -496,12 +543,17 @@ async function createStrandsNodeAgent({
   agent.structuredOutputSchema = structuredOutputSchema;
   agent.contextOffloader = contextOffloader;
 
+  const maxFailedToolCalls = 3;
   let turnsInCurrentInvocation = 0;
   let toolCallsInCurrentInvocation = 0;
+  let failedToolCallsInCurrentInvocation = 0;
+  let lastToolError = null;
   agent.addHook(BeforeInvocationEvent, event => {
     if (!event?.resumed) {
       turnsInCurrentInvocation = 0;
       toolCallsInCurrentInvocation = 0;
+      failedToolCallsInCurrentInvocation = 0;
+      lastToolError = null;
     }
   });
   agent.addHook(BeforeModelCallEvent, () => {
@@ -511,14 +563,23 @@ async function createStrandsNodeAgent({
     }
   });
   agent.addMiddleware(InvokeModelStage.Input, context => {
-    const finish = toolCallsInCurrentInvocation >= maxToolCalls ||
-      turnsInCurrentInvocation >= boundedMaxTurns - 1 || tools.length === 0;
+    if (failedToolCallsInCurrentInvocation >= maxFailedToolCalls) {
+      throw new Error(`Agent "${id}" failed ${failedToolCallsInCurrentInvocation} tool calls${lastToolError ? `: ${lastToolError}` : ""}`);
+    }
+    const budgetExhausted = toolCallsInCurrentInvocation >= maxToolCalls ||
+      turnsInCurrentInvocation >= boundedMaxTurns - 1;
+    if (id === "aws_docs_fact_checker" &&
+        invocationState?.targetMeta?.requireSourcePassages &&
+        (invocationState.targetMeta.sourcePassages?.length ?? 0) === 0 &&
+        budgetExhausted) {
+      throw new Error("aws_docs_fact_checker exhausted tool budget without reading any official AWS source passages");
+    }
+    const finish = budgetExhausted || tools.length === 0;
     return finish ? { ...context, toolChoice: { tool: { name: "strands_structured_output" } } } : context;
   });
   agent.addMiddleware(ExecuteToolStage, async function* (context, next) {
     if (context.toolUse.name === "strands_structured_output") return yield* next(context);
     if (toolCallsInCurrentInvocation >= maxToolCalls) throw new Error(`Agent "${id}" exceeded tool call budget (${maxToolCalls})`);
-    toolCallsInCurrentInvocation++;
     const record = {
       nodeId: id, name: context.toolUse.name, input: context.toolUse.input, startedAt: Date.now(),
     };
@@ -527,11 +588,20 @@ async function createStrandsNodeAgent({
       const output = yield* next(context);
       record.status = output.result.status;
       record.result = output.result.toJSON();
-      invocationState.onToolCost?.(estimateToolCostUsd(record));
+      if (record.status === "success") {
+        toolCallsInCurrentInvocation++;
+        invocationState.onToolCost?.(estimateToolCostUsd(record));
+      } else {
+        failedToolCallsInCurrentInvocation++;
+        const firstText = record.result?.content?.find(block => typeof block?.text === "string")?.text;
+        lastToolError = `${record.name}: ${firstText ?? "tool returned error"}`;
+      }
       return output;
     } catch (error) {
       record.status = "error";
       record.error = error.message;
+      failedToolCallsInCurrentInvocation++;
+      lastToolError = `${record.name}: ${error.message}`;
       throw error;
     } finally {
       record.durationMs = Date.now() - record.startedAt;
@@ -545,6 +615,10 @@ export function createQuestionGenerator({
   modelId,
   models,
   modelProfile,
+  priceTable = null,
+  allowStaticPricing = false,
+  pricingLoader = null,
+  pricingRegion = process.env.AWS_REGION ?? "us-east-1",
   webSearchTool,
   docTools = null,
   mcpLoader = loadAwsKnowledgeMcpTools,
@@ -567,6 +641,47 @@ export function createQuestionGenerator({
     throw new Error("validateQuestion and gradeAnswer functions are required");
   }
   const resolvedModels = resolveGeneratorModels({ modelId, models, modelProfile });
+  const activeModelIds = [...new Set(Object.values(resolvedModels))];
+  let activePriceTable = null;
+  if (priceTable) {
+    activePriceTable = {};
+    for (const id of activeModelIds) {
+      activePriceTable[id] = resolveModelRatesPerMillion(id, priceTable);
+    }
+  } else if (allowStaticPricing) {
+    activePriceTable = {};
+    for (const id of activeModelIds) {
+      activePriceTable[id] = resolveStaticModelRatesPerMillion(id);
+    }
+  } else if (typeof send === "function" && !pricingLoader) {
+    // Mocked unit tests validate static pricing for all active models eagerly (still failing fast on unknown models).
+    activePriceTable = {};
+    for (const id of activeModelIds) {
+      activePriceTable[id] = resolveStaticModelRatesPerMillion(id);
+    }
+  }
+  let priceTablePromise = null;
+  const ensurePriceTable = async () => {
+    if (activePriceTable) return activePriceTable;
+    if (!priceTablePromise) {
+      const loader = pricingLoader ?? (ids => loadBedrockPriceTable(ids, {
+        region: pricingRegion,
+        allowStaticPricing: false,
+      }));
+      priceTablePromise = Promise.resolve(loader(activeModelIds)).then(loaded => {
+        const verified = {};
+        for (const id of activeModelIds) {
+          verified[id] = resolveModelRatesPerMillion(id, loaded);
+        }
+        activePriceTable = verified;
+        return activePriceTable;
+      }).catch(error => {
+        priceTablePromise = null;
+        throw error;
+      });
+    }
+    return priceTablePromise;
+  };
   if (!["knowledge", "web-answer"].includes(evidenceSource)) throw new Error("evidenceSource must be knowledge or web-answer");
   const boundedMaxCostUsd = Number(maxCostUsd);
   if (!Number.isFinite(boundedMaxCostUsd) || boundedMaxCostUsd < 0) {
@@ -594,7 +709,7 @@ export function createQuestionGenerator({
       record.status = "success";
       record.usage = response.usage ?? null;
       record.sdkAttempts = response.$metadata?.attempts ?? 1;
-      const callCostUsd = estimateModelInvocationCostUsd(record);
+      const callCostUsd = estimateModelInvocationCostUsd(record, activePriceTable);
       record.estimatedCostUsd = Number(callCostUsd.toFixed(6));
       cumulativeSpentUsd += callCostUsd;
       return response;
@@ -660,6 +775,8 @@ export function createQuestionGenerator({
     if (allTexts.some(item => forbiddenVoiceClaim.test(item))) {
       throw new Error("Question rubric must never mention voice or pronunciation");
     }
+    validateReadAloudDistinctness(question, targetMeta.baselineReadingPassage);
+    validateOralConciseness(question);
     validateTechnicalTranslations(question);
     const claims = original.sourceClaims;
     validateSourceClaims(question, claims, targetMeta.sourcePassages, targetMeta.requireSourcePassages);
@@ -837,7 +954,7 @@ export function createQuestionGenerator({
       : webSearchTool;
     const readSourcesTool = tool({
       name: "read_aws_sources",
-      description: "After your evidence search, read up to three official AWS pages, including canonical documentation URLs. A URL is evidence only after its page is successfully read. Use these passages, not Web Answer summaries, for sourceClaims quotes.",
+      description: "After your evidence search, read up to three official AWS pages, including canonical documentation URLs. A URL is evidence only after its page is successfully read. Already-read URLs from earlier rubric retries are cached and returned immediately without re-fetching.",
       inputSchema: {
         type: "object",
         properties: { urls: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 } },
@@ -847,11 +964,30 @@ export function createQuestionGenerator({
         const urls = z.array(z.string()).min(1).max(3).parse(input.urls);
         const searched = invocationState.toolInvocations.slice(invocationState.docEvidenceStart)
           .some(record => record.nodeId === "aws_docs_fact_checker" && record.status === "success" && record.name !== "read_aws_sources");
-        if (!searched) throw new Error("Search for evidence before reading AWS source pages");
-        const results = await Promise.allSettled([...new Set(urls)].map(async url => sourceReader(officialSourceUrl(url))));
+        if (!searched && invocationState.targetMeta.sourcePassages.length === 0) {
+          throw new Error("Search for evidence before reading AWS source pages");
+        }
+        const sourceCache = invocationState.targetMeta.sourceCache;
+        const results = await Promise.allSettled([...new Set(urls)].map(async rawUrl => {
+          const canonicalUrl = officialSourceUrl(rawUrl);
+          if (sourceCache.has(canonicalUrl)) {
+            return { ...sourceCache.get(canonicalUrl), cached: true };
+          }
+          const passage = await sourceReader(canonicalUrl);
+          sourceCache.set(canonicalUrl, passage);
+          if (passage.resolvedUrl) sourceCache.set(officialSourceUrl(passage.resolvedUrl), passage);
+          return passage;
+        }));
         const passages = results.filter(result => result.status === "fulfilled").map(result => result.value);
         if (!passages.length) throw new Error("No AWS source passages could be read");
-        invocationState.targetMeta.sourcePassages.push(...passages);
+        const existingUrls = new Set(invocationState.targetMeta.sourcePassages.map(item => officialSourceUrl(item.url)));
+        for (const passage of passages) {
+          const key = officialSourceUrl(passage.url);
+          if (!existingUrls.has(key) && invocationState.targetMeta.sourcePassages.length < MAX_ACCUMULATED_SOURCE_PASSAGES) {
+            invocationState.targetMeta.sourcePassages.push(passage);
+            existingUrls.add(key);
+          }
+        }
         return { passages, errors: results.filter(result => result.status === "rejected").map(result => result.reason.message) };
       },
     });
@@ -868,9 +1004,10 @@ export function createQuestionGenerator({
 Your job is to find the most common, practical cloud engineering interview question for the requested AWS service (or audit an existing question if supplied).
 1. Call the nova_web_search tool ONCE (or at most twice) to search for the most frequently asked interview questions and typical candidate answers for the target AWS service, then complete the structured output without further searches.
 2. If avoidQuestions or avoidQuestionIds is non-empty, or if [node: calibration_critic] reported a previousAttemptCritique, you MUST pick a COMPLETELY DIFFERENT interview question topic, architectural scenario, and AWS capability/feature that does NOT overlap in prompt or grading concepts with any entry in avoidQuestions, and choose a unique candidateId not in avoidQuestionIds.
-3. Focus on practical, foundational scenario-based interview questions that a student can answer orally in 20-45 seconds (explaining WHY and HOW, not memorizing obscure quotas).
-4. Identify any parts of the popular interview question or traditional candidate answer that might be outdated due to AWS updates.
-5. Call strands_structured_output LAST with these fields:
+3. Follow the requested interviewArchetype and focus on a concrete, practical scenario, trade-off, or troubleshooting symptom that a candidate can answer orally in 20-45 seconds (1-2 sentences, <=320 chars, NO numbered 1)/2)/3) checklists, explaining WHY and HOW rather than reciting textbook documentation definitions).
+4. Do NOT copy or rephrase serviceSummary or Read-Aloud boilerplate wording, and do NOT default to a game-studio scenario unless it genuinely fits the service.
+5. Identify any parts of the popular interview question or traditional candidate answer that might be outdated due to AWS updates.
+6. Call strands_structured_output LAST with these fields:
 {
   "serviceId": "...",
   "candidateId": "short-kebab-case-id",
@@ -895,10 +1032,10 @@ Your job is to find the most common, practical cloud engineering interview quest
       systemPrompt: `You are Agent 2 (AwsDocsFactCheckerAgent) in a Strands Multi-Agent AWS Question Bank pipeline.
 You receive the mined interview question from [node: interview_miner] (and, if a rubric calibration retry occurred, a targeted previousAttemptCritique from [node: calibration_critic]).
 Your job is to verify BOTH the question premise and the answer against official AWS documentation using your documentation search tools (such as aws___search_documentation).
-1. Use ONE evidence search (aws_web_answer or AWS documentation search), then ONE read_aws_sources call with up to three official AWS URLs to verify the premise AND answer. Prefer canonical English AWS documentation URLs; they can be read even if discovery returned a localized blog. A URL is evidence only after its page has been read successfully. You have at most TWO tool calls. Web Answer summaries are NOT source passages. If source evidence is missing, do not invent facts or quotes.
+1. Use ONE evidence search (aws_web_answer or AWS documentation search), then ONE read_aws_sources call with up to three official AWS URLs to verify the premise AND answer. When calling aws___search_documentation, pass search_phrase as a single plain string (never an array). On a rubric retry, previously read URLs listed in alreadyReadUrls remain available in sourcePassages: do NOT re-read alreadyReadUrls unless needed — fetch ONLY missing documentation pages. Prefer canonical English AWS documentation URLs; they can be read even if discovery returned a localized blog. A URL is evidence only after its page has been read successfully. You have at most TWO successful tool calls. Web Answer summaries are NOT source passages. If source evidence is missing, do not invent facts or quotes.
 2. If [node: calibration_critic] reported a rubric or grading calibration critique, fix the concepts[], weights, misconceptions[], or prompt clarity to resolve that exact critique.
-3. If the mined interview question premise or traditional answer is outdated, rewrite the question and rubric so they are 100% accurate according to current official AWS documentation.
-4. Ensure the id, title, enPrompt, and concepts[] do NOT duplicate or overlap with any existing question listed in avoidQuestions or avoidQuestionIds.
+3. If the mined interview question premise or traditional answer is outdated, rewrite the question and rubric so they are 100% accurate according to current official AWS documentation. Keep enPrompt concise for a 20-45 second spoken answer: 1-2 sentences, <=320 characters, NO numbered 1)/2)/3) checklists, and NO textbook "What is X and its key features" doc recitation.
+4. Ensure the id, title, enPrompt, and concepts[] do NOT duplicate or overlap with any existing question listed in avoidQuestions or avoidQuestionIds, and do NOT copy Read-Aloud boilerplate wording.
 5. Put genuinely FALSE beliefs or mistakes into misconceptions[] (1-3 concise strings). Never label a correct statement or valid alternative architecture as a misconception. Do not make historical "now supported" claims without evidence. Make scenario constraints, RPO/RTO and deployment variants explicit when relevant.
 6. Design 2 or 3 atomic grading concepts in concepts[] whose integer weights MUST sum strictly to 100 (e.g. 60 + 40, or 50 + 50, or 40 + 35 + 25).
 7. Each concept description must describe a clear architectural idea in plain English that a student can express in their own spoken words.
@@ -912,7 +1049,7 @@ Your job is to verify BOTH the question premise and the answer against official 
   "id": "kebab-case-question-id",
   "serviceId": "...",
   "title": "Concise 3-6 word title",
-  "enPrompt": "Practical 1-2 sentence scenario interview question in English...",
+  "enPrompt": "Practical 1-2 sentence scenario interview question in English (<=320 chars, no numbered lists)...",
   "concepts": [
     { "id": "concept-one", "description": "...", "weight": 60 },
     { "id": "concept-two", "description": "...", "weight": 40 }
@@ -940,7 +1077,7 @@ Your job is to produce the complete trilingual question object with prompts in "
 Rules:
 1. If [node: calibration_critic] reported a localization critique (such as Cantonese characters in "zh-CN" or a mismatch in "zh-HK"), fix the localized prompts while keeping the verified rubric intact.
 2. "en-US": Keep the clear, conversational English scenario interview prompt.
-3. "zh-HK": Translate into authentic spoken Hong Kong Cantonese (using natural HK Cantonese phrasing such as 你嘅、點解、點樣、入面、邊啲) while keeping official English AWS service/feature terms (e.g., Amazon S3, IAM role, Security Group) where HK cloud engineers naturally code-switch.
+3. "zh-HK": Translate into authentic spoken Hong Kong Cantonese (using natural HK Cantonese phrasing such as 嘅、喺、唔、點解、點樣、入面、邊個、邊啲、有咩、同埋) while keeping official English AWS service/feature terms (e.g., Amazon S3, IAM role, Security Group) where HK cloud engineers naturally code-switch. Do NOT write formal Mandarin-style prose in Traditional characters (avoid 如何、為何、哪些、什麼、進行、實現、透過、以及).
 4. "zh-CN": Translate into natural Simplified Chinese Mandarin. NEVER use Cantonese characters (嘅, 喺, 唔, 畀, 佢, 哋, 乜, 啲, 揀, 嚟) in "zh-CN".
 5. Preserve id, serviceId, version, status, expectedRevision, title, concepts, misconceptions, acceptableAnswers, and referenceAnswer exactly as required by the schema.
    Apply this technical glossary: ${JSON.stringify(technicalGlossary)}.
@@ -968,16 +1105,7 @@ Rules:
 }`,
     });
 
-    const calibrationCritic = await createStrandsNodeAgent({
-      id: "calibration_critic",
-      description: "Generates synthetic spoken student transcripts (Good English, Good HK Cantonese code-switched, and Outdated/Misconception) and invokes verify_and_calibrate_question to calibrate the rubric.",
-      modelId: resolvedModels.critic,
-      send: nodeSend("critic"),
-      tools: [calibrationTool],
-      invocationState,
-      maxTurns: boundedMaxTurnsPerNode,
-      traceAttributes,
-      systemPrompt: `You are Agent 4 (CalibrationCriticAgent) in a Strands Multi-Agent AWS Question Bank pipeline.
+    const calibrationCriticBasePrompt = `You are Agent 4 (CalibrationCriticAgent) in a Strands Multi-Agent AWS Question Bank pipeline.
 You receive the localized trilingual question from [node: trilingual_localizer].
 An independent, isolated FactualReviewAgent checks source claims, language and grading fairness INSIDE verify_and_calibrate_question BEFORE any grading call.
 You generate calibration transcripts, not proof of factual correctness. Do not treat the proposed English rubric as established truth.
@@ -997,7 +1125,17 @@ Call strands_structured_output LAST with these fields:
     "wrongOutdated": "..."
   },
   "review": { "passed": true, "failureStage": "rubric", "issues": [] }
-}`,
+}`;
+    const calibrationCritic = await createStrandsNodeAgent({
+      id: "calibration_critic",
+      description: "Generates synthetic spoken student transcripts (Good English, Good HK Cantonese code-switched, and Outdated/Misconception) and invokes verify_and_calibrate_question to calibrate the rubric.",
+      modelId: resolvedModels.critic,
+      send: nodeSend("critic"),
+      tools: [calibrationTool],
+      invocationState,
+      maxTurns: boundedMaxTurnsPerNode,
+      traceAttributes,
+      systemPrompt: calibrationCriticBasePrompt,
     });
 
     const evaluateCriticOutcome = async state => {
@@ -1062,6 +1200,9 @@ Call strands_structured_output LAST with these fields:
         targetNode: targetByStage[invocationState.lastFailureStage] ?? "interview_miner",
         cycle: invocationState.cycleCount,
         earlyAborted: repeatedIdenticalFailure,
+        ...(invocationState.lastFailureStage === "rubric"
+          ? { alreadyReadUrls: invocationState.targetMeta.sourcePassages.map(item => item.url) }
+          : {}),
       });
       const lastCriticResult = criticResults[criticResults.length - 1];
       if (lastCriticResult && Array.isArray(lastCriticResult.content)) {
@@ -1148,16 +1289,21 @@ Call strands_structured_output LAST with these fields:
 
     graph.addHook(BeforeNodeCallEvent, event => {
       if (event.nodeId === "aws_docs_fact_checker") {
-        invocationState.docEvidenceStart = invocationState.toolInvocations.length;
-        invocationState.targetMeta.sourcePassages = [];
+        const resetForNewTopic = invocationState.targetMeta.sourcePassages.length === 0 ||
+          invocationState.lastFailureStage === "topic";
+        if (resetForNewTopic) {
+          invocationState.docEvidenceStart = invocationState.toolInvocations.length;
+          invocationState.targetMeta.sourcePassages = [];
+        }
       }
       if (event.nodeId === "calibration_critic") {
         const agent = graph.nodes.get("calibration_critic").agent;
-        agent.systemPrompt = `${agent.systemPrompt.split("\nPRIVATE_RESEARCH_EVIDENCE:")[0]}
-PRIVATE_RESEARCH_EVIDENCE:
-${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRubric,
+        const evidenceText = `PRIVATE_RESEARCH_EVIDENCE:\n${JSON.stringify({
+          originalEnglishRubric: invocationState.targetMeta.verifiedRubric,
           evidence: invocationState.toolInvocations.slice(invocationState.docEvidenceStart)
-            .filter(record => record.nodeId === "aws_docs_fact_checker") })}`;
+            .filter(record => record.nodeId === "aws_docs_fact_checker"),
+        })}`;
+        agent.systemPrompt = buildNodeSystemPrompt(calibrationCriticBasePrompt, resolvedModels.critic, evidenceText);
       }
       if (event.nodeId !== "calibration_critic") {
         const criticResults = event.state.node("calibration_critic")?.results ?? [];
@@ -1188,6 +1334,7 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
     let trace = { serviceId, slotIndex, models: resolvedModels, modelInvocations, toolInvocations, qualityReviews };
 
     try {
+      await ensurePriceTable();
       const activeDocTools = docTools ?? (await (async () => {
         mcpSession = evidenceSource === "web-answer" ? await webAnswerLoader({ url: webAnswerUrl }) : await mcpLoader();
         return mcpSession.tools;
@@ -1210,9 +1357,11 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
         lockedId: existingQuestion?.id ?? null,
         avoidIds: mergedAvoidIds,
         avoidQuestions: normalizedAvoidQuestions,
+        baselineReadingPassage: passage ?? "",
         modelInvocations,
         qualityReviews,
         factualReviewCache: new Map(),
+        sourceCache: new Map(),
         sourcePassages: [],
         requireSourcePassages: activeDocTools.length > 0,
       };
@@ -1239,11 +1388,14 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
       };
 
       const graph = await buildGraph(activeDocTools, invocationState, traceAttributes);
+      const serviceSummary = stripReadAloudBoilerplate(passage);
+      const interviewArchetype = INTERVIEW_ARCHETYPES[Math.abs(Math.trunc(Number(slotIndex) || 1)) % INTERVIEW_ARCHETYPES.length];
       const taskPrompt = JSON.stringify({
         mode,
         serviceId,
         serviceLabel: label,
-        baselineServicePassage: passage,
+        ...(serviceSummary ? { serviceSummary } : {}),
+        interviewArchetype,
         slotIndex,
         avoidQuestionIds: mergedAvoidIds,
         avoidQuestions: normalizedAvoidQuestions,
@@ -1304,15 +1456,19 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
             agentTraces: [],
           };
           inFlightByNode.delete(event.nodeId);
-          const rawUsage = event.result?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-          const prior = prevNodeUsage.get(event.nodeId) ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+          const rawUsage = event.result?.usage ?? { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 };
+          const prior = prevNodeUsage.get(event.nodeId) ?? { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 };
           const stepUsage = {
             inputTokens: Math.max(0, (rawUsage.inputTokens ?? 0) - prior.inputTokens),
+            cacheReadInputTokens: Math.max(0, (rawUsage.cacheReadInputTokens ?? 0) - prior.cacheReadInputTokens),
+            cacheWriteInputTokens: Math.max(0, (rawUsage.cacheWriteInputTokens ?? 0) - prior.cacheWriteInputTokens),
             outputTokens: Math.max(0, (rawUsage.outputTokens ?? 0) - prior.outputTokens),
             totalTokens: Math.max(0, (rawUsage.totalTokens ?? 0) - prior.totalTokens),
           };
           prevNodeUsage.set(event.nodeId, {
             inputTokens: rawUsage.inputTokens ?? prior.inputTokens,
+            cacheReadInputTokens: rawUsage.cacheReadInputTokens ?? prior.cacheReadInputTokens,
+            cacheWriteInputTokens: rawUsage.cacheWriteInputTokens ?? prior.cacheWriteInputTokens,
             outputTokens: rawUsage.outputTokens ?? prior.outputTokens,
             totalTokens: rawUsage.totalTokens ?? prior.totalTokens,
           });
@@ -1339,6 +1495,7 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
 
       const graphResult = next.value;
       const topology = extractGraphTopology(graph, { steps, handoffs });
+      const metrics = summarizeInvocationMetrics(modelInvocations, toolInvocations, grader, activePriceTable);
       trace = {
         ...trace,
         graphId: graph.id,
@@ -1348,16 +1505,9 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
         questionId: invocationState.calibratedResult?.question?.id ?? null,
         status: graphResult.status,
         duration: graphResult.duration,
-        usage: modelInvocations.reduce((total, record) => ({
-          inputTokens: total.inputTokens + (record.usage?.inputTokens ?? 0),
-          outputTokens: total.outputTokens + (record.usage?.outputTokens ?? 0),
-          totalTokens: total.totalTokens + (record.usage?.totalTokens ?? 0),
-        }), { inputTokens: 0, outputTokens: 0, totalTokens: 0 }),
-        usageComplete: modelInvocations.every(record => record.status === "success" && record.usage && record.sdkAttempts === 1) && !grader,
-        estimatedCostUsd: Number((
-          modelInvocations.reduce((sum, rec) => sum + (rec.estimatedCostUsd ?? estimateModelInvocationCostUsd(rec)), 0) +
-          toolInvocations.reduce((sum, rec) => sum + estimateToolCostUsd(rec), 0)
-        ).toFixed(6)),
+        usage: metrics.usage,
+        usageComplete: metrics.usageComplete,
+        estimatedCostUsd: metrics.estimatedCostUsd,
         evidence: toolInvocations.filter(record => record.nodeId === "aws_docs_fact_checker"),
         cycles: (invocationState.cycleCount ?? 0) + 1,
         earlyAborted: Boolean(invocationState.earlyAborted),
@@ -1388,7 +1538,33 @@ ${JSON.stringify({ originalEnglishRubric: invocationState.targetMeta.verifiedRub
         `Failed to generate & calibrate question for ${serviceId} after ${boundedMaxAttempts} attempts: ${invocationState.lastCritique ?? "Unknown calibration error"}`
       );
     } catch (error) {
-      error.trace = { ...trace, status: "FAILED", error: error.message };
+      let metrics = {
+        usage: { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        usageComplete: false,
+        estimatedCostUsd: 0,
+      };
+      if (modelInvocations.length || toolInvocations.length) {
+        try {
+          metrics = summarizeInvocationMetrics(modelInvocations, toolInvocations, grader, activePriceTable);
+        } catch {
+          // If the error itself was missing pricing, keep the original fail-fast pricing error intact.
+          metrics.usage = modelInvocations.reduce((total, record) => ({
+            inputTokens: total.inputTokens + (record.usage?.inputTokens ?? 0),
+            cacheReadInputTokens: total.cacheReadInputTokens + (record.usage?.cacheReadInputTokens ?? 0),
+            cacheWriteInputTokens: total.cacheWriteInputTokens + (record.usage?.cacheWriteInputTokens ?? 0),
+            outputTokens: total.outputTokens + (record.usage?.outputTokens ?? 0),
+            totalTokens: total.totalTokens + (record.usage?.totalTokens ?? 0),
+          }), metrics.usage);
+        }
+      }
+      error.trace = {
+        ...trace,
+        status: "FAILED",
+        error: error.message,
+        usage: metrics.usage,
+        usageComplete: metrics.usageComplete,
+        estimatedCostUsd: metrics.estimatedCostUsd,
+      };
       throw error;
     } finally {
       if (mcpSession) await mcpSession.disconnect().catch(() => {});

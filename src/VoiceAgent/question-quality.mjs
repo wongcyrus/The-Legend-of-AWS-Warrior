@@ -140,10 +140,101 @@ export function validateSourceClaims(question, claims, passages, requirePassages
   if (missing.length) throw failure(`Source claims do not cover rubric fields: ${missing.join(", ")}`);
 }
 
+const readAloudBoilerplateTail = /\s*(?:Consult the official documentation for supported workflows\.?|For (?:a |an )?(?:game(?:'s|[- ]related|\s+(?:backend|project|computing|analytics|development|studio|infrastructure|data|promotional))|game infrastructure)\b[\s\S]*)$/i;
+const forbiddenReadAloudPhrases = /\b(?:sketch how independent components|this offering's supported workflow|exchange events or coordinate jobs|list the input format and desired output)\b/i;
+const readAloudStopWords = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from", "how",
+  "if", "in", "into", "is", "it", "its", "not", "of", "on", "or", "should", "that", "the",
+  "their", "them", "they", "this", "to", "use", "used", "using", "what", "when", "where",
+  "which", "why", "will", "with", "would", "you", "your", "amazon", "aws", "service", "services",
+]);
+
+function extractNgrams(textValue, size = 4) {
+  const words = String(textValue ?? "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  const grams = new Set();
+  for (let i = 0; i <= words.length - size; i++) {
+    grams.add(words.slice(i, i + size).join(" "));
+  }
+  return grams;
+}
+
+function tokenizeNonStop(textValue, serviceId = "") {
+  const serviceParts = new Set(String(serviceId ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  return new Set(
+    String(textValue ?? "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(token => token.length > 2 && !readAloudStopWords.has(token) && !serviceParts.has(token))
+  );
+}
+
+export function stripReadAloudBoilerplate(passage, maxLength = 180) {
+  const cleaned = String(passage ?? "").replace(readAloudBoilerplateTail, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] ?? cleaned;
+  return firstSentence.length <= maxLength ? firstSentence : `${firstSentence.slice(0, maxLength - 3).trimEnd()}...`;
+}
+
+export function validateReadAloudDistinctness(question, baselineReadingPassage) {
+  const enPrompt = String(question?.prompts?.["en-US"] ?? "").trim();
+  if (!enPrompt) return;
+  if (forbiddenReadAloudPhrases.test(enPrompt)) {
+    throw failure("Question prompt copies boilerplate Read-Aloud wording; write a fresh scenario-based interview question", "topic");
+  }
+  if (!baselineReadingPassage || typeof baselineReadingPassage !== "string" || baselineReadingPassage.trim().length < 40) return;
+  const promptGrams = extractNgrams(enPrompt, 4);
+  const passageGrams = extractNgrams(baselineReadingPassage, 4);
+  let sharedGrams = 0;
+  for (const gram of promptGrams) {
+    if (passageGrams.has(gram)) sharedGrams++;
+  }
+  if (sharedGrams >= 2) {
+    throw failure("Question prompt copies phrases from the Read-Aloud passage; write a fresh scenario-based interview question", "topic");
+  }
+  const promptTokens = tokenizeNonStop(enPrompt, question.serviceId);
+  const passageTokens = tokenizeNonStop(baselineReadingPassage, question.serviceId);
+  if (promptTokens.size >= 6 && passageTokens.size >= 6) {
+    let intersection = 0;
+    for (const token of promptTokens) {
+      if (passageTokens.has(token)) intersection++;
+    }
+    const similarity = intersection / (promptTokens.size + passageTokens.size - intersection);
+    if (similarity >= 0.30) {
+      throw failure(`Question prompt overlaps too closely with the Read-Aloud passage (similarity=${similarity.toFixed(2)}); choose a distinct practical scenario`, "topic");
+    }
+  }
+}
+
+export function validateOralConciseness(question) {
+  const enPrompt = String(question?.prompts?.["en-US"] ?? "").trim();
+  if (!enPrompt) return;
+  if (enPrompt.length > 360) {
+    throw failure(`English prompt is too long for a 20-45s oral interview (${enPrompt.length} chars, max 360); keep it concise`, "rubric");
+  }
+  if (/(?:^|\s)[1-3]\)\s|\([1-3]\)\s|(?:^|\n)\s*[1-3]\.\s/.test(enPrompt)) {
+    throw failure("English prompt must not use numbered 1)/2)/3) multi-part checklists; ask a concise 1-2 sentence oral scenario question", "rubric");
+  }
+  const sentences = enPrompt
+    .replace(/\b\d+\.\d+\b/g, "NUM")
+    .split(/[.!?]+(?:\s+|$)/)
+    .map(part => part.trim())
+    .filter(Boolean);
+  if (sentences.length > 3) {
+    throw failure(`English prompt has too many sentences (${sentences.length}, max 3) for a spoken interview question`, "rubric");
+  }
+}
+
 export function validateTechnicalTranslations(question) {
   const hk = question.prompts["zh-HK"];
-  if (!/[嘅喺唔畀佢哋乜啲揀嚟]|點樣|點解|邊個|入面|有咩|係/u.test(hk)) {
+  const cantoneseTokens = hk.match(/[嘅喺唔畀佢哋乜啲揀嚟]|點樣|點解|邊個|邊啲|入面|有咩|點算|定係|係|咗|緊|㗎|啦|咩|邊度|點會|同埋/gu) ?? [];
+  const distinctCantonese = new Set(cantoneseTokens);
+  const formalTokens = hk.match(/如何|為何|哪些|什麼|甚麼|進行|實現|透過|以及|並且|應該如何|是否應該/gu) ?? [];
+  if (cantoneseTokens.length === 0 || (hk.length >= 40 && distinctCantonese.size < 2)) {
     throw failure("Hong Kong prompt must use spoken Cantonese, not only formal written Chinese", "localization");
+  }
+  if (formalTokens.length >= 2 && formalTokens.length >= cantoneseTokens.length) {
+    throw failure("Hong Kong prompt reads like formal written Chinese instead of natural spoken Cantonese", "localization");
   }
   const pitr = technicalGlossary[0];
   if (!pitr.english.test(question.prompts["en-US"])) return;

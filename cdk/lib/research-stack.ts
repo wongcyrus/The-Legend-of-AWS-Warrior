@@ -71,6 +71,10 @@ export class ResearchStack extends Stack {
             this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: 'us.amazon.nova-2-lite-v1:0' }),
             // Nova's US inference profile may route to any supported US destination.
             this.formatArn({ service: 'bedrock', region: 'us-*', account: '', resource: 'foundation-model', resourceName: 'amazon.nova-2-lite-v1:0' }),
+            // Amazon Ergo 1.0 Global (10% cheaper) and US cross-region inference profiles.
+            this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: 'global.amazon.ergo-1.0' }),
+            this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: 'us.amazon.ergo-1.0' }),
+            this.formatArn({ service: 'bedrock', region: '*', account: '', resource: 'foundation-model', resourceName: 'amazon.ergo-1.0' }),
           ],
         }),
       ],

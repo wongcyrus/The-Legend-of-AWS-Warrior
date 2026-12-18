@@ -481,3 +481,40 @@ test("feedback claiming voice or pronunciation assessment is rejected and retrie
   assert.equal(calls, 2);
   assert.equal(readingResult.feedback, "You covered the main S3 bucket storage point.");
 });
+
+test("reasoning models like Amazon Ergo omit temperature and ignore reasoningContent blocks before JSON", async () => {
+  const commands = [];
+  const grade = {
+    concepts: [
+      { id: "storage", verdict: "met", evidence: "S3 stores objects in buckets" },
+      { id: "access", verdict: "missing", evidence: "" },
+      { id: "encryption", verdict: "missing", evidence: "" },
+    ],
+    feedback: "You explained S3 object storage.",
+  };
+  const agent = createAgent({
+    modelId: "global.amazon.ergo-1.0",
+    send: async command => {
+      commands.push(command);
+      return {
+        stopReason: "end_turn",
+        output: {
+          message: {
+            content: [
+              { reasoningContent: { reasoningText: { text: "Let me check each rubric concept carefully." } } },
+              { text: JSON.stringify(grade) },
+            ],
+          },
+        },
+      };
+    },
+  });
+  const result = await agent({
+    operation: "grade_answer",
+    question: answerQuestion,
+    transcript: "S3 stores objects in buckets.",
+  });
+  assert.deepEqual(result, grade);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].input.inferenceConfig.temperature, undefined);
+});

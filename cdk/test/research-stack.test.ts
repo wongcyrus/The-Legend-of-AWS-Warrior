@@ -35,6 +35,9 @@ test('research stack isolates an IAM Gateway, pinned official-domain connector a
   const caller = Object.values(policies)[0].Properties;
   assert.equal(caller.Roles, undefined);
   assert.ok(!JSON.stringify(json).includes('"Resource":"*"'));
+  assert.ok(JSON.stringify(json).includes('inference-profile/global.amazon.ergo-1.0'));
+  assert.ok(JSON.stringify(json).includes('inference-profile/us.amazon.ergo-1.0'));
+  assert.ok(JSON.stringify(json).includes('foundation-model/amazon.ergo-1.0'));
   assert.ok(JSON.stringify(json).includes('tool/web-answer.v1'));
   assert.ok(JSON.stringify(json).includes('aws:SourceAccount'));
   assert.ok(JSON.stringify(json).includes('aws:SourceArn'));

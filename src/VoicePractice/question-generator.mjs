@@ -68,12 +68,11 @@ function saveCheckpointFile(filePath, questions) {
 
 function loadTraceFile(filePath) {
   if (!filePath || !existsSync(filePath)) return [];
-  try {
-    const raw = JSON.parse(readFileSync(filePath, "utf8"));
-    return Array.isArray(raw) ? raw : [];
-  } catch {
-    return [];
+  const raw = JSON.parse(readFileSync(filePath, "utf8"));
+  if (!Array.isArray(raw)) {
+    throw new Error(`Trace file "${filePath}" must contain a JSON array of traces`);
   }
+  return raw;
 }
 
 export async function runQuestionBatchJob({
@@ -110,9 +109,17 @@ export async function runQuestionBatchJob({
   const checkpoint = loadCheckpointFile(checkpointFile);
   const byKey = new Map(checkpoint.map(item => [`${item.serviceId}:${item.id}`, item]));
   const existingTraces = loadTraceFile(traceFile);
-  const tracesByKey = new Map(
-    existingTraces.filter(trace => trace.status !== "FAILED").map(t => [`${t.serviceId}:${t.slotIndex ?? 1}`, t])
-  );
+  const tracesByKey = new Map();
+  const attemptTraces = [];
+  for (const trace of existingTraces) {
+    if (trace.status === "FAILED") {
+      attemptTraces.push(trace);
+      continue;
+    }
+    const key = `${trace.serviceId}:${trace.slotIndex ?? 1}`;
+    if (tracesByKey.has(key)) attemptTraces.push(tracesByKey.get(key));
+    tracesByKey.set(key, trace);
+  }
   const summary = {
     completedServices: [],
     skippedServices: [],
@@ -120,9 +127,32 @@ export async function runQuestionBatchJob({
     publishedCount: 0,
     questions: [],
     traces: [...tracesByKey.values()],
-    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    usage: { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 },
     estimatedCostUsd: 0,
-    attemptTraces: existingTraces.filter(trace => trace.status === "FAILED"),
+    attemptTraces,
+  };
+  const flushTraceFile = () => {
+    if (!traceFile) return;
+    const allTraces = [...summary.traces, ...summary.attemptTraces];
+    if (allTraces.length) {
+      writeFileSync(traceFile, JSON.stringify(allTraces, null, 2) + "\n", { mode: 0o600 });
+    }
+  };
+  const recordCompletedTrace = (serviceId, slotIndex, trace) => {
+    if (!trace) return;
+    const key = `${serviceId}:${slotIndex}`;
+    if (tracesByKey.has(key)) {
+      summary.attemptTraces.push(tracesByKey.get(key));
+    }
+    tracesByKey.set(key, trace);
+    summary.traces = [...tracesByKey.values()];
+    summary.usage.inputTokens += trace.usage?.inputTokens ?? 0;
+    summary.usage.cacheReadInputTokens += trace.usage?.cacheReadInputTokens ?? 0;
+    summary.usage.cacheWriteInputTokens += trace.usage?.cacheWriteInputTokens ?? 0;
+    summary.usage.outputTokens += trace.usage?.outputTokens ?? 0;
+    summary.usage.totalTokens += trace.usage?.totalTokens ?? 0;
+    summary.estimatedCostUsd = Number((summary.estimatedCostUsd + (trace.estimatedCostUsd ?? 0)).toFixed(6));
+    flushTraceFile();
   };
 
   const currentSpentUsd = () => {
@@ -182,14 +212,7 @@ export async function runQuestionBatchJob({
         });
         existingQuestionsById.set(question.id, question);
         generatedForService.push(question);
-        if (trace) {
-          tracesByKey.set(`${serviceId}:${i + 1}`, trace);
-          summary.traces = [...tracesByKey.values()];
-          summary.usage.inputTokens += trace.usage?.inputTokens ?? 0;
-          summary.usage.outputTokens += trace.usage?.outputTokens ?? 0;
-          summary.usage.totalTokens += trace.usage?.totalTokens ?? 0;
-          summary.estimatedCostUsd = Number((summary.estimatedCostUsd + (trace.estimatedCostUsd ?? 0)).toFixed(6));
-        }
+        recordCompletedTrace(serviceId, i + 1, trace);
         byKey.set(`${serviceId}:${question.id}`, question);
       }
     } else {
@@ -209,14 +232,7 @@ export async function runQuestionBatchJob({
         existingIds.add(question.id);
         existingQuestionsById.set(question.id, question);
         generatedForService.push(question);
-        if (trace) {
-          tracesByKey.set(`${serviceId}:${i + 1}`, trace);
-          summary.traces = [...tracesByKey.values()];
-          summary.usage.inputTokens += trace.usage?.inputTokens ?? 0;
-          summary.usage.outputTokens += trace.usage?.outputTokens ?? 0;
-          summary.usage.totalTokens += trace.usage?.totalTokens ?? 0;
-          summary.estimatedCostUsd = Number((summary.estimatedCostUsd + (trace.estimatedCostUsd ?? 0)).toFixed(6));
-        }
+        recordCompletedTrace(serviceId, i + 1, trace);
         byKey.set(`${serviceId}:${question.id}`, question);
       }
     }
@@ -226,9 +242,7 @@ export async function runQuestionBatchJob({
     }
     const allSaved = [...byKey.values()];
     saveCheckpointFile(checkpointFile, allSaved);
-    if (traceFile && summary.traces.length) {
-      writeFileSync(traceFile, JSON.stringify(summary.traces, null, 2) + "\n", { mode: 0o600 });
-    }
+    flushTraceFile();
 
     if (publish && admin) {
       if (status === "approved") {
@@ -258,7 +272,10 @@ export async function runQuestionBatchJob({
       try {
         await processOneService(serviceId);
       } catch (error) {
-        if (error.trace) summary.attemptTraces.push(error.trace);
+        if (error.trace) {
+          summary.attemptTraces.push(error.trace);
+          flushTraceFile();
+        }
         if (error?.code === "COST_LIMIT_EXCEEDED" || error instanceof CostLimitExceededError) {
           saveCheckpointFile(checkpointFile, [...byKey.values()]);
           fatalError ??= error;
@@ -271,7 +288,10 @@ export async function runQuestionBatchJob({
         try {
           await processOneService(serviceId);
         } catch (retryError) {
-          if (retryError.trace) summary.attemptTraces.push(retryError.trace);
+          if (retryError.trace) {
+            summary.attemptTraces.push(retryError.trace);
+            flushTraceFile();
+          }
           summary.failedServices.push({ serviceId, error: retryError.message });
           if (typeof onServiceError === "function") {
             await onServiceError({ serviceId, error: retryError });
@@ -293,9 +313,11 @@ export async function runQuestionBatchJob({
     summary.modelInvocations = generator.getInvocationRecords().slice(recordOffset);
     summary.usage = summary.modelInvocations.reduce((total, record) => ({
       inputTokens: total.inputTokens + (record.usage?.inputTokens ?? 0),
+      cacheReadInputTokens: total.cacheReadInputTokens + (record.usage?.cacheReadInputTokens ?? 0),
+      cacheWriteInputTokens: total.cacheWriteInputTokens + (record.usage?.cacheWriteInputTokens ?? 0),
       outputTokens: total.outputTokens + (record.usage?.outputTokens ?? 0),
       totalTokens: total.totalTokens + (record.usage?.totalTokens ?? 0),
-    }), { inputTokens: 0, outputTokens: 0, totalTokens: 0 });
+    }), { inputTokens: 0, cacheReadInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 });
   }
   if (traceFile) writeFileSync(traceFile, JSON.stringify([...summary.traces, ...summary.attemptTraces], null, 2) + "\n", { mode: 0o600 });
   if (fatalError) {

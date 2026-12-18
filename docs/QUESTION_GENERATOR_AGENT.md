@@ -19,22 +19,18 @@ approve each question with its current revision. Refresh keeps the ID, increases
 version and requires reapproval. Existing student scores, rewards and Nova grading are
 unchanged.
 
-The default Chinese profile (`--model-profile=chinese`) selects:
+The default Ergo profile (`--model-profile=ergo`) routes deep reasoning/verification stages to **Amazon Ergo 1.0 Global** (`global.amazon.ergo-1.0`, 10% cheaper than US profile) while keeping single-shot Cantonese localization on Qwen3 and lightweight/grounding/live-parity stages on Nova 2 Lite:
 
-| Role | Bedrock model |
-| --- | --- |
-| Interview miner | `us.amazon.nova-2-lite-v1:0` |
-| Fact-checker / rubric writer | `zai.glm-5` |
-| Localizer | `qwen.qwen3-next-80b-a3b` |
-| Independent critic | `deepseek.v3.2` |
-| Calibration grader | `us.amazon.nova-2-lite-v1:0` |
-| Nova web grounding | `us.amazon.nova-2-lite-v1:0` |
+| Role | Bedrock model | `maxTokens` |
+| --- | --- | ---: |
+| Interview miner | `us.amazon.nova-2-lite-v1:0` | 4096 |
+| Fact-checker / rubric writer | `global.amazon.ergo-1.0` | 16384 |
+| Localizer | `qwen.qwen3-next-80b-a3b` | 4096 |
+| Independent critic & factual reviewer | `global.amazon.ergo-1.0` | 16384 |
+| Calibration grader | `us.amazon.nova-2-lite-v1:0` | 1800 |
+| Nova web grounding | `us.amazon.nova-2-lite-v1:0` | 1000 |
 
-Use `--model-profile=nova` for Nova-only generation; this profile uses the existing
-`modelId` / `QUESTION_MODEL_ID` / `VOICE_MODEL_ID` fallback. An explicit shared
-`modelId` / `--model` / `QUESTION_MODEL_ID` overrides the default when no profile is
-specified. `VOICE_MODEL_ID` alone does not replace the default Chinese generator
-profile or change live grading. Grounding always has its own Nova configuration.
+Use `--model-profile=chinese` for the legacy GLM-5 / Qwen3 / DeepSeek v3.2 profile, or `--model-profile=nova` for Nova-only generation (`modelId` / `QUESTION_MODEL_ID` / `VOICE_MODEL_ID` fallback). Reasoning models (`amazon.ergo`, `kimi-k3`, `deepseek.r1`) automatically omit `inferenceConfig.temperature` and wrap Ergo `systemPrompt`s with a `CachePointBlock` (`type: "default"`) without placing cache points in `toolConfig` or `messages` (allowing Ergo's implicit multi-turn prefix caching to work alongside cross-call system prompt caching). An explicit shared `modelId` / `--model` / `QUESTION_MODEL_ID` overrides the default when no profile is specified. `VOICE_MODEL_ID` alone does not replace the default generator profile or change live grading. Grounding always has its own Nova configuration.
 Override roles with `--miner-model`,
 `--fact-checker-model`, `--localizer-model`, `--critic-model`, `--grader-model`,
 and `--grounding-model` (all use `=MODEL_ID`). Corresponding environment variables
@@ -167,12 +163,17 @@ estimates, not an AWS invoice or a maximum-token calculation.
 
 ### Pricing assumptions
 
-| Model | Input USD per million tokens | Output USD per million tokens |
-| --- | ---: | ---: |
-| Nova 2 Lite, US profile | $0.33 | $2.75 |
-| GLM 5 | $1.00 | $3.20 |
-| Qwen3 Next 80B A3B | $0.15 | $1.20 |
-| DeepSeek v3.2 | $0.62 | $1.85 |
+Live CLI runs resolve on-demand token rates at startup from the **AWS Price List API** (`AmazonBedrock`, `pricing:GetProducts`, cached per process) for every active model role and exact routing tier (`global.` vs regional `us.`). Missing credentials/rates, unknown model IDs, tier mismatches, or unexpected cache tokens without explicit cache rates **fail fast before spending Bedrock tokens** (no silent fallback to Nova rates or `$0`). Pass `--allow-static-pricing` explicitly only for offline runs.
+
+| Model | Input USD / 1M | Cache Read USD / 1M | Cache Write (30m) USD / 1M | Output USD / 1M |
+| --- | ---: | ---: | ---: | ---: |
+| Amazon Ergo 1.0, Global profile (`global.amazon.ergo-1.0`) | $1.00 | $0.03 | $1.25 | $3.00 |
+| Amazon Ergo 1.0, US profile (`us.amazon.ergo-1.0`) | $1.10 | $0.033 | $1.375 | $3.30 |
+| Nova 2 Lite, US profile | $0.33 | $0.0825 | $0.33 | $2.75 |
+| GLM 5 | $1.20 | — | — | $3.20 |
+| Qwen3 Next 80B A3B | $0.14 | — | — | $1.20 |
+| DeepSeek v3.2 | $0.62 | — | — | $1.85 |
+| Kimi K3 | $3.30 | $0.33 | $4.125 | $16.50 |
 
 Nova web grounding adds **$0.03 per request**. AgentCore Web Answer adds
 **$10 per 1,000 tool calls**; Gateway API invocations such as ListTools, InvokeTool
@@ -263,6 +264,23 @@ Private measurement inputs were `nova-structured-trial-5-traces.json` and its
 `nova-structured-trial-5-run.json` accounting note, plus the latest
 `quality-five-traces.json` and IAM/RDS retry traces. Keep these files private;
 the aggregate figures above do not require publishing questions, rubrics or research.
+
+### Live Amazon Ergo 1.0 Benchmark (`18 December 2026`, `$5` Cap, Strict Live Pricing API)
+
+A 12-service live validation batch (`lambda`, `s3`, `amazon-simple-queue-service`, `dynamodb`, `iam`, `cloudfront`, `rds`, `amazon-simple-notification-service`, `kms`, `ecs`, `aws-step-functions`, `amazon-eventbridge`) running `--model-profile=ergo` (`global.amazon.ergo-1.0` + `qwen.qwen3-next-80b-a3b` + `us.amazon.nova-2-lite-v1:0`) with strict live AWS Price List API pricing (no `--allow-static-pricing`) achieved:
+
+| Metric | Prior `chinese` Profile | Current `ergo` Profile (`global.amazon.ergo-1.0`) |
+| --- | ---: | ---: |
+| Completion rate | Mixed retries (`ec2`/`s3` ping-pong failures) | **12/12 (`100%`)** |
+| All-in cost per completed question | `$0.352–$0.423/Q` | **`$0.3032/Q`** (`$3.6386` incl. 3 preserved failed attempts) |
+| Ergo prompt cache hit rate | `0%` | **`42.7%`** (`938,113` cache read vs. `1,257,817` cache write) |
+| Duplicate URL re-reads (`read_aws_sources`) | `34/281` traces with `>=2` doc reads | **`0`** across `18` `read_aws_sources` calls |
+| Read-Aloud clones / prompt conciseness | `9.5%` 4-gram clones, `21.2%` `>300` chars | **`0`** clones, all 12 prompts **`182–266` chars** |
+
+Hardening fixes verified across **`160/160`** offline tests (`src/VoiceAgent` `25/25`, `tests/voice-practice` `133/133`, `cdk` `tsc --noEmit` + `research-stack.test.ts` `2/2`):
+- **Fail-fast live SigV4 AWS Price List API (`question-generator-config.mjs`)**: Validates every active role and exact tier (`global.` vs. regional) before the first Bedrock call; throws on unknown models, cross-tier mismatches, missing cache rates when cache tokens `> 0`, or corrupt trace files (`--allow-static-pricing` is explicit offline opt-in only).
+- **Anti-doc-recitation & URL memoization (`question-quality.mjs`, `question-generator.mjs`)**: `stripReadAloudBoilerplate()`, `slotIndex % 3` `interviewArchetype` rotation, `validateReadAloudDistinctness()`, `validateOralConciseness()`, stricter HK Cantonese gate, `0.32`/`0.45` dedup thresholds, per-question `sourceCache`, and `sourcePassages` retention across `rubric` retries.
+- **SDK & loop bug fixes**: Exempted `strands_structured_output` from `ContextOffloader`, removed `largeToolOffloading`, raised Ergo `maxTokens` to `16384`, separated successful vs. failed tool-call budgets (`maxToolCalls=2`, `maxFailedToolCalls=3`), and failed fast immediately if `aws_docs_fact_checker` exhausts budget with `0` source passages.
 
 ### All-service planning, not an executed replacement
 

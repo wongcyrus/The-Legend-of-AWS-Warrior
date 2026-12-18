@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";
 import { createHarness } from "@strands-agents/harness";
 import { BedrockModel } from "@strands-agents/sdk";
+import { modelSupportsTemperature } from "./question-generator-config.mjs";
 
 const client = new BedrockRuntimeClient({ maxAttempts: 3, retryMode: "adaptive" });
 const text = (value, limit) => typeof value === "string" && value.trim().length > 0 && value.length <= limit;
@@ -113,7 +114,7 @@ export function createAgent({ send, modelId = process.env.VOICE_MODEL_ID } = {})
     const model = new BedrockModel({
       modelId,
       maxTokens,
-      temperature: 0,
+      ...(modelSupportsTemperature(modelId) ? { temperature: 0 } : {}),
       stream: false,
       clientConfig: { maxAttempts: 3, retryMode: "adaptive" },
     });
@@ -148,7 +149,10 @@ export function createAgent({ send, modelId = process.env.VOICE_MODEL_ID } = {})
     });
     const result = await strandsAgent.invoke(JSON.stringify(input), { limits: { turns: 1 } });
     if (!["end_turn", "endTurn"].includes(result.stopReason)) throw new Error("Incomplete model response");
-    const raw = result.toString();
+    const textBlocks = (result.lastMessage?.content ?? [])
+      .filter(block => block?.type === "textBlock" && typeof block.text === "string")
+      .map(block => block.text);
+    const raw = textBlocks.length ? textBlocks.join("\n") : result.toString();
     if (raw.length > 30000) throw new Error("Model response too large");
     const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw.trim());
     return JSON.parse(fenced ? fenced[1] : raw);

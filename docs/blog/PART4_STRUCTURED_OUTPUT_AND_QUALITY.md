@@ -5,7 +5,9 @@
 
 > **Draft for review.** Implementation and trial observations as of 8 November 2026.
 >
-> Series: [Part 1 - The Game](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART1_THE_GAME.md), [Part 2 - The AWS Design](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART2_AWS_DESIGN.md), [Part 3 - The Original Question Generator](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART3_GEN_QUESTION.md), and Part 4 - Structured Output and Question Quality.
+> **Update (18 December 2026):** See [Part 13 — Amazon Ergo 1.0 Migration, Fail-Fast Live AWS Pricing & Voice Q&A Anti-Doc-Recitation Guardrails](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART13_AMAZON_ERGO_MIGRATION_FAILFAST_COST_AND_QUALITY.md) for the updated default `--model-profile=ergo` (`global.amazon.ergo-1.0` on fact-checker/critic/factual-reviewer, `qwen.qwen3-next-80b-a3b` on localizer, `us.amazon.nova-2-lite-v1:0` on miner/grounding/grader), which improved the five-question `$0.423/Q` `chinese` baseline to **`12/12` completed services at `$0.303/Q`** (`42.7%` Ergo cache hit rate) with **0 Read-Aloud passage clones**, **0 duplicate URL re-reads**, strict fail-fast live AWS Price List API pricing, and fixes for `ContextOffloader` structured-output offloading and failed-tool budget loops.
+>
+> Series: [Part 1 - The Game](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART1_THE_GAME.md), [Part 2 - The AWS Design](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART2_AWS_DESIGN.md), [Part 3 - The Original Question Generator](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART3_GEN_QUESTION.md), Part 4 - Structured Output and Question Quality, and [Part 13 - Amazon Ergo 1.0 Migration & Quality Guardrails](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART13_AMAZON_ERGO_MIGRATION_FAILFAST_COST_AND_QUALITY.md).
 
 ---
 

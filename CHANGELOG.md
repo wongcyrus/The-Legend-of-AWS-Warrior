@@ -2,6 +2,21 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-18] — Amazon Ergo 1.0 (`global.amazon.ergo-1.0`) Migration, Fail-Fast Live AWS Pricing API & Voice Q&A Anti-Doc-Recitation Guardrails
+
+### Added & Hardened
+- **Amazon Ergo 1.0 Default Generator Profile (`src/VoiceAgent/question-generator-config.mjs`, `question-generator.mjs`, `agent.mjs`, `cdk/lib/research-stack.ts`)**:
+  - Added `--model-profile=ergo` (now default; retains `--model-profile=chinese` and `--model-profile=nova`) routing `factChecker`, `critic`, and `factualReviewer` to **`global.amazon.ergo-1.0`** (`maxTokens=16384`, 10% cheaper than `us.amazon.ergo-1.0`), keeping `localizer` on `qwen.qwen3-next-80b-a3b` (validated by live `zh-HK` probe), and keeping `miner`, `grounding`, and offline/live `grader` (`warrior-stack.ts`) on `us.amazon.nova-2-lite-v1:0`.
+  - Automatically strips `temperature` for reasoning models (`amazon.ergo`, `kimi-k3`, `deepseek.r1`), wraps Ergo `systemPrompt`s with system-only `CachePointBlock({ cacheType: "default" })` (avoiding Bedrock `ValidationException` traps on `toolConfig`/`messages`/`ttl`), defensively extracts `textBlock`-only text before `JSON.parse()` in `agent.mjs`, and adds `inference-profile/global.amazon.ergo-1.0`, `inference-profile/us.amazon.ergo-1.0`, and `foundation-model/amazon.ergo-1.0` to `ResearchStack` `GeneratorCallerPolicy`.
+- **Fail-Fast Live AWS Price List API & Complete Cost Persistence (`question-generator-config.mjs`, `question-generator.mjs`, `src/VoicePractice/question-generator.mjs`, `question-bank.mjs`)**:
+  - Removed the silent Nova pricing fallback and added SigV4 live `AWSPriceListService.GetProducts` resolution (`api.pricing.us-east-1.amazonaws.com`, zero new npm packages) validating all active models and exact `global.` vs. regional tiers before spending any Bedrock tokens (`--allow-static-pricing` explicit offline opt-in only).
+  - Billed `cacheReadInputTokens` and `cacheWriteInputTokens` (failing fast if cache tokens `> 0` lack explicit rates), persisted exact usage/cost on both succeeded and thrown/failed attempts, flushed `[...summary.traces, ...summary.attemptTraces]` on every attempt without overwriting prior slot history, and made `loadTraceFile()` fail fast on corrupt JSON instead of silently wiping history.
+- **Voice Q&A Anti-Doc-Recitation Guardrails, URL Memoization & Live Validation Fixes (`question-quality.mjs`, `question-generator.mjs`)**:
+  - Added `stripReadAloudBoilerplate()` (`serviceSummary`), `slotIndex % 3` `interviewArchetype` rotation, `validateReadAloudDistinctness()` (`>=2` 4-grams / `>=0.30` Jaccard / boilerplate phrases), `validateOralConciseness()` (`<=360` chars, `<=3` sentences, no `1)/2)/3)` checklists), stronger HK Cantonese naturalness checks, tighter `0.32`/`0.45` same-service dedup, per-question `sourceCache` URL memoization, and `sourcePassages` retention + `alreadyReadUrls` handoff on `rubric` retries.
+  - Fixed two real bugs caught during live `$5` validation: exempted `strands_structured_output` from `ContextOffloader` + removed `largeToolOffloading` (preventing `>2500`-token `JsonBlock` corruption), and separated successful (`maxToolCalls=2`) vs. failed (`maxFailedToolCalls=3`) tool budgets with immediate fail-fast on 0-passage budget exhaustion.
+- **Documentation & Blog Part 13**:
+  - Authored [**Part 13 — Amazon Ergo 1.0 Migration, Fail-Fast Live AWS Pricing & Voice Q&A Anti-Doc-Recitation Guardrails**](docs/blog/PART13_AMAZON_ERGO_MIGRATION_FAILFAST_COST_AND_QUALITY.md) with Before-vs-After comparisons across both generators (`12/12` Voice Q&A at `$0.303/Q` with `0` clones & `0` duplicate URL reads; `5/5` live Account B Rule Builder tasks at `$0.272/task` `-81.8%` with `75%` zero-shot passes), updated `docs/blog/README.md`, `README.md`, `PART4`, `PART8`, and `docs/QUESTION_GENERATOR_AGENT.md` (`160/160` Project 1 offline tests passing).
+
 ## [2026-12-17] — Cross-Account IAM Roles, Lab Pack `targetEnvironment`, Teacher Unbind + Permanent History, Trilingual UI & Per-Scene BGM
 
 ### Added & Improved

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1019,11 +1019,13 @@ test("Strands structured output retries text replies and invalid schema fields w
   assert.equal(result.trace.steps.length, 4, "Schema retries stay within the localizer node");
 });
 
-test("default Chinese models include grounding and production-like calibration grading in usage", async () => {
+test("default Ergo profile omits temperature, uses 16384 maxTokens + system cachePoint, and tracks cached token costs alongside grounding and grading", async () => {
   const q = sampleGeneratedQuestion();
+  const seenCommands = [];
   const generator = createQuestionGenerator({
     docTools: [],
     send: async command => {
+      seenCommands.push(command.input);
       const sys = command.input.system?.[0]?.text ?? "";
       if (command.input.toolConfig?.tools?.[0]?.systemTool) {
         return { stopReason: "end_turn", output: { message: { content: [{ text: "Research topic" }] } },
@@ -1052,18 +1054,40 @@ test("default Chinese models include grounding and production-like calibration g
       const response = sys.includes("CalibrationCriticAgent")
         ? structuredResponse(command, { question: q, syntheticTranscripts: sampleSyntheticTranscripts })
         : questionNodeResponse(command, q);
-      return { ...response, usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } };
+      const isErgo = command.input.modelId === "global.amazon.ergo-1.0";
+      return {
+        ...response,
+        usage: isErgo
+          ? { inputTokens: 10, cacheReadInputTokens: 1000, cacheWriteInputTokens: 500, outputTokens: 2, totalTokens: 12 }
+          : { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
+      };
     },
   });
   const { trace, question } = await generator.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" });
   assert.equal(question.status, "draft");
   assert.equal(trace.modelInvocations.filter(record => record.role === "grader").length, 3);
   assert.equal(trace.modelInvocations.filter(record => record.role === "grounding").length, 1);
-  assert.equal(trace.modelInvocations.find(record => record.role === "factChecker").modelId, "zai.glm-5");
+  assert.equal(trace.modelInvocations.find(record => record.role === "factChecker").modelId, "global.amazon.ergo-1.0");
   assert.equal(trace.modelInvocations.find(record => record.role === "localizer").modelId, "qwen.qwen3-next-80b-a3b");
-  assert.equal(trace.modelInvocations.find(record => record.role === "critic").modelId, "deepseek.v3.2");
+  assert.equal(trace.modelInvocations.find(record => record.role === "critic").modelId, "global.amazon.ergo-1.0");
+  assert.equal(trace.modelInvocations.find(record => record.role === "factualReviewer").modelId, "global.amazon.ergo-1.0");
   assert.equal(trace.usage.totalTokens, trace.modelInvocations.length * 12);
+  assert.ok(trace.usage.cacheReadInputTokens > 0);
+  assert.ok(trace.usage.cacheWriteInputTokens > 0);
   assert.equal(trace.usageComplete, true);
+
+  const ergoCommands = seenCommands.filter(cmd => cmd.modelId === "global.amazon.ergo-1.0");
+  assert.ok(ergoCommands.length >= 3);
+  for (const cmd of ergoCommands) {
+    assert.equal(cmd.inferenceConfig.temperature, undefined, "Ergo must omit temperature");
+    assert.equal(cmd.inferenceConfig.maxTokens, 16384, "Ergo nodes must default to 16384 maxTokens");
+    assert.ok(cmd.system.some(block => block.cachePoint?.type === "default"), "Ergo system prompt must include default cachePoint");
+    assert.equal((cmd.toolConfig?.tools ?? []).some(t => "cachePoint" in t), false, "Ergo must never place cachePoint in toolConfig");
+  }
+  const nonErgoCommands = seenCommands.filter(cmd => cmd.modelId !== "global.amazon.ergo-1.0");
+  for (const cmd of nonErgoCommands) {
+    assert.equal(cmd.inferenceConfig.temperature, 0, "Non-reasoning roles keep temperature: 0");
+  }
 });
 
 test("persistent research budget forces structured output after two calls even across tool history", async () => {
@@ -1279,7 +1303,7 @@ test("missing source passages fail before factual review or grading", async () =
   const unseen = groundedQualityGenerator(sampleGeneratedQuestion(), {
     readUrl: "https://example.com/untrusted-doc",
   });
-  await assert.rejects(unseen.generator.generateOrRefreshQuestion({ serviceId: "rds" }), /exceeded maximum inner loop turns/);
+  await assert.rejects(unseen.generator.generateOrRefreshQuestion({ serviceId: "rds" }), /without reading any official AWS source passages|exceeded maximum inner loop turns/);
   assert.ok(unseen.stats.feedback.some(feedback => feedback.includes("No AWS source passages")));
   assert.equal(unseen.stats.sourceReads, 0, "Non-AWS source URLs must never be fetched");
 });
@@ -1464,6 +1488,7 @@ test("Web Answer cannot silently fall back on an empty or failed Gateway session
   let disconnected = false;
   const generator = createQuestionGenerator({
     evidenceSource: "web-answer", webAnswerUrl: "https://unused",
+    allowStaticPricing: true,
     webAnswerLoader: async () => ({ tools: [], disconnect: async () => { disconnected = true; } }),
   });
   await assert.rejects(generator.generateOrRefreshQuestion({ serviceId: "rds" }), /evidence tool is required/);
@@ -1484,6 +1509,7 @@ test("generation CLI rejects implicit publication before any AWS work or checkpo
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
 
 test("fatal parallel batch waits for in-flight work and preserves failed traces across resume", async () => {
   const directory = mkdtempSync(join(tmpdir(), "voice-failed-traces-"));
@@ -1516,6 +1542,7 @@ test("fatal parallel batch waits for in-flight work and preserves failed traces 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
 
 test("Strands JS step usage computes per-step delta on looped nodes and early-aborts identical repeated failures", async () => {
   const qGood = sampleGeneratedQuestion("rds", "multi-az-failover", 1, null);
@@ -1691,6 +1718,7 @@ test("Strands JS generator and batch job enforce US$50 default maxCostUsd cap an
   }
 });
 
+
 test("aws___read_documentation is excluded from fact_checker alongside read_aws_sources and invalid citation errors list valid URLs", async () => {
   const q = sampleGeneratedQuestion("s3", "bucket-policy", 1, null);
   const mockSearchDoc = tool({
@@ -1792,4 +1820,522 @@ test("aws___read_documentation is excluded from fact_checker alongside read_aws_
     feedbackSeen.some(msg => msg.includes("Valid URLs from this visit:") && msg.includes(sourceUrl)),
     `Expected Valid URLs hint in feedback, saw: ${JSON.stringify(feedbackSeen)}`
   );
+});
+
+test("anti-doc-recitation, oral conciseness, Cantonese naturalness, and tighter dedup gates reject low-quality drafts", async () => {
+  const {
+    stripReadAloudBoilerplate,
+    validateOralConciseness,
+    validateReadAloudDistinctness,
+    validateTechnicalTranslations,
+  } = await import("../../src/VoiceAgent/question-quality.mjs");
+
+  const boilerplatePassage = "Amazon EventBridge: Serverless event bus for SaaS apps & AWS services. For a game backend, sketch how independent components exchange events or coordinate jobs. Compare this offering's supported workflow with the delivery, ordering, and retry behavior your application needs.";
+  assert.equal(
+    stripReadAloudBoilerplate(boilerplatePassage),
+    "Amazon EventBridge: Serverless event bus for SaaS apps & AWS services."
+  );
+
+  const q = sampleGeneratedQuestion("amazon-eventbridge", "eventbridge-copy", 1, null);
+  assert.throws(
+    () => validateReadAloudDistinctness({
+      ...q,
+      prompts: {
+        ...q.prompts,
+        "en-US": "For a multiplayer mobile game backend, sketch how independent components exchange events or coordinate jobs using Amazon EventBridge. Compare this offering's supported workflow with the delivery, ordering, and retry behavior your application needs.",
+      },
+    }, boilerplatePassage),
+    err => err.failureStage === "topic" && /Read-Aloud/i.test(err.message)
+  );
+
+  assert.throws(
+    () => validateOralConciseness({
+      ...q,
+      prompts: {
+        ...q.prompts,
+        "en-US": "Design an analytics pipeline with three outputs: 1) popularity rankings, 2) spike detection, and 3) average session duration.",
+      },
+    }),
+    err => err.failureStage === "rubric" && /numbered/i.test(err.message)
+  );
+  assert.throws(
+    () => validateOralConciseness({
+      ...q,
+      prompts: { ...q.prompts, "en-US": "A".repeat(361) },
+    }),
+    err => err.failureStage === "rubric" && /too long/i.test(err.message)
+  );
+
+  assert.throws(
+    () => validateTechnicalTranslations({
+      ...q,
+      prompts: {
+        ...q.prompts,
+        "zh-HK": "你需要設計一套方案，自動化使用 AWS Certificate Manager 的應用程式證書更新與部署。你會使用哪些 AWS 服務及模式？以及如何處理公開及私密證書？",
+      },
+    }),
+    err => err.failureStage === "localization"
+  );
+
+  const ddbA = {
+    ...sampleGeneratedQuestion("dynamodb", "dynamodb-single-table-orders", 1, null),
+    title: "Single-table orders query",
+    prompts: {
+      ...q.prompts,
+      "en-US": "How would you design a DynamoDB single-table schema to efficiently retrieve all orders for a specific customer along with product details in one query? Describe your primary key structure.",
+    },
+  };
+  const ddbB = {
+    ...sampleGeneratedQuestion("dynamodb", "user-items-time-window-query", 1, null),
+    title: "Single-table user items query",
+    prompts: {
+      ...q.prompts,
+      "en-US": "How would you design a DynamoDB single-table schema to efficiently retrieve all items created by a specific user within 24 hours? Describe your primary key structure and sort key choice.",
+    },
+  };
+  assert.equal(findDuplicateOrOverlappingQuestion(ddbB, [ddbA], [])?.reason, "overlapping_prompt");
+});
+
+test("rubric retries preserve previously read sourcePassages and memoize repeated read_aws_sources URLs without re-fetching", async () => {
+  const q = sampleGeneratedQuestion("rds", "multi-az-memo", 1, null);
+  const urlA = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html";
+  const urlB = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ReadRepl.html";
+  const textA = "Amazon RDS Multi-AZ deployments provide high availability with a synchronous standby replica and automatic failover.";
+  const textB = "Amazon RDS Read Replicas use asynchronous replication to scale read-heavy workloads independently of the primary.";
+  const readCounts = new Map();
+  const mockSearch = tool({
+    name: "aws___search_documentation",
+    description: "Search AWS docs",
+    inputSchema: { type: "object", properties: { search_phrase: { type: "string" } }, required: ["search_phrase"] },
+    callback: async () => ({ results: [{ url: urlA }, { url: urlB }] }),
+  });
+
+  let factCheckerVisits = 0;
+  let reviewCalls = 0;
+  let sawAlreadyReadUrls = false;
+  const generator = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [mockSearch],
+    sourceReader: async url => {
+      readCounts.set(url, (readCounts.get(url) ?? 0) + 1);
+      return { url, text: url === urlA ? textA : textB, truncated: false };
+    },
+    grader: async ({ transcript }) => ({
+      concepts: q.concepts.map(c => ({
+        id: c.id,
+        verdict: transcript === sampleSyntheticTranscripts.wrongOutdated ? "missing" : "met",
+        evidence: transcript === sampleSyntheticTranscripts.wrongOutdated ? "" : (c.id === "standby-failover" ? "synchronous standby" : "Read Replicas"),
+      })),
+      feedback: "Checked.",
+    }),
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      const msgs = command.input.messages ?? [];
+      if (sys.includes("AwsDocsFactCheckerAgent")) {
+        const lastText = msgs.map(m => (m.content ?? []).map(b => b.text ?? "").join(" ")).join(" ");
+        if (lastText.includes("alreadyReadUrls") && lastText.includes(urlA)) sawAlreadyReadUrls = true;
+        const alreadyCalledReadThisTurn = msgs.at(-1)?.content?.some(b => b.toolResult?.toolUseId?.startsWith("read-"));
+        const alreadyCalledSearchThisTurn = msgs.at(-1)?.content?.some(b => b.toolResult?.toolUseId?.startsWith("search-"));
+        if (!alreadyCalledSearchThisTurn && !alreadyCalledReadThisTurn) {
+          factCheckerVisits++;
+          if (factCheckerVisits === 1) {
+            return {
+              stopReason: "tool_use",
+              output: { message: { role: "assistant", content: [{
+                toolUse: { toolUseId: "search-1", name: "aws___search_documentation", input: { search_phrase: "RDS Multi-AZ" } },
+              }] } },
+            };
+          }
+          // Visit 2 (rubric retry): directly read urlA (cached!) + urlB (new!) WITHOUT needing a redundant search!
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "read-2", name: "read_aws_sources", input: { urls: [urlA, urlB] } },
+            }] } },
+          };
+        }
+        if (alreadyCalledSearchThisTurn) {
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "read-1", name: "read_aws_sources", input: { urls: [urlA] } },
+            }] } },
+          };
+        }
+        return structuredResponse(command, {
+          id: q.id,
+          serviceId: q.serviceId,
+          title: q.title,
+          enPrompt: q.prompts["en-US"],
+          concepts: q.concepts,
+          misconceptions: q.misconceptions,
+          acceptableAnswers: q.acceptableAnswers,
+          referenceAnswer: q.referenceAnswer,
+          awsDocCitations: factCheckerVisits === 1 ? [urlA] : [urlA, urlB],
+          sourceClaims: [
+            { field: "enPrompt", claim: "Multi-AZ vs Read Replicas", sourceUrl: urlA },
+            { field: "concepts.standby-failover", claim: "synchronous standby failover", sourceUrl: urlA },
+            { field: "concepts.vs-read-replica", claim: "asynchronous read scaling", sourceUrl: factCheckerVisits === 1 ? urlA : urlB },
+            { field: "misconceptions.0", claim: "Multi-AZ is not for read scaling", sourceUrl: urlA },
+            { field: "acceptableAnswers.0", claim: "Multi-AZ failover and Read Replicas", sourceUrl: urlA },
+            { field: "referenceAnswer", claim: "synchronous standby and asynchronous read replicas", sourceUrl: factCheckerVisits === 1 ? urlA : urlB },
+          ],
+        });
+      }
+      if (sys.startsWith("You are FactualReviewAgent")) {
+        reviewCalls++;
+        if (reviewCalls === 1) {
+          return structuredResponse(command, {
+            passed: false,
+            failureStage: "rubric",
+            issues: ["Missing Read Replica documentation passage for concepts.vs-read-replica."],
+            claimReviews: [
+              { field: "enPrompt", verdict: "supported", reason: "ok" },
+              { field: "concepts.standby-failover", verdict: "supported", reason: "ok" },
+              { field: "concepts.vs-read-replica", verdict: "insufficient", reason: "needs Read Replica page" },
+              { field: "misconceptions.0", verdict: "supported", reason: "ok" },
+              { field: "acceptableAnswers.0", verdict: "supported", reason: "ok" },
+              { field: "referenceAnswer", verdict: "insufficient", reason: "needs Read Replica page" },
+            ],
+            alternativesRequired: false,
+            alternativeReason: "Fixed feature comparison.",
+            alternativeAnswers: [],
+          });
+        }
+        return structuredResponse(command, {
+          passed: true,
+          failureStage: "rubric",
+          issues: [],
+          claimReviews: [
+            { field: "enPrompt", verdict: "supported", reason: "ok" },
+            { field: "concepts.standby-failover", verdict: "supported", reason: "ok" },
+            { field: "concepts.vs-read-replica", verdict: "supported", reason: "ok" },
+            { field: "misconceptions.0", verdict: "supported", reason: "ok" },
+            { field: "acceptableAnswers.0", verdict: "supported", reason: "ok" },
+            { field: "referenceAnswer", verdict: "supported", reason: "ok" },
+          ],
+          alternativesRequired: false,
+          alternativeReason: "Fixed feature comparison.",
+          alternativeAnswers: [],
+        });
+      }
+      if (sys.includes("CalibrationCriticAgent")) {
+        const lastToolBlock = msgs.at(-1)?.content?.find(b => b.toolResult && b.toolResult.toolUseId?.startsWith("cal-"));
+        if (!lastToolBlock) {
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: `cal-${reviewCalls + 1}`, name: "verify_and_calibrate_question", input: { question: q, syntheticTranscripts: sampleSyntheticTranscripts } },
+            }] } },
+          };
+        }
+        const firstContent = lastToolBlock.toolResult.content?.[0];
+        const parsed = firstContent?.json ?? JSON.parse(firstContent?.text ?? "{}");
+        return structuredResponse(command, {
+          question: q,
+          syntheticTranscripts: sampleSyntheticTranscripts,
+          review: { passed: Boolean(parsed.passed), failureStage: parsed.failureStage ?? "rubric", issues: parsed.passed ? [] : [String(parsed.critique ?? "Failed")] },
+        });
+      }
+      return questionNodeResponse(command, q);
+    },
+  });
+
+  const result = await generator.generateOrRefreshQuestion({ serviceId: "rds", label: "Amazon RDS", passage: "Amazon RDS manages databases." });
+  assert.equal(result.question.id, q.id);
+  assert.equal(factCheckerVisits, 2);
+  assert.equal(readCounts.get(urlA), 1, "urlA must be fetched ONCE and served from sourceCache on Visit 2");
+  assert.equal(readCounts.get(urlB), 1, "urlB is fetched once on Visit 2 while keeping urlA in sourcePassages");
+  assert.equal(sawAlreadyReadUrls, true, "Critique handoff must include alreadyReadUrls on rubric retries");
+});
+
+test("failed attempts persist exact cached token usage and estimatedCostUsd in error.trace", async () => {
+  const generator = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [],
+    maxAttempts: 1,
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("AwsDocsFactCheckerAgent")) {
+        return {
+          stopReason: "max_tokens",
+          output: { message: { role: "assistant", content: [{ text: "truncated" }] } },
+          usage: { inputTokens: 1000, cacheReadInputTokens: 100_000, cacheWriteInputTokens: 20_000, outputTokens: 10_000, totalTokens: 11_000 },
+        };
+      }
+      return {
+        ...questionNodeResponse(command, sampleGeneratedQuestion()),
+        usage: { inputTokens: 1000, cacheReadInputTokens: 100_000, cacheWriteInputTokens: 20_000, outputTokens: 1000, totalTokens: 2000 },
+      };
+    },
+  });
+  let caught = null;
+  try {
+    await generator.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught);
+  assert.ok(caught.trace.usage.inputTokens >= 1000);
+  assert.ok(caught.trace.usage.cacheReadInputTokens >= 100_000);
+  assert.ok(caught.trace.usage.cacheWriteInputTokens >= 20_000);
+  assert.ok(caught.trace.estimatedCostUsd > 0, "Failed error.trace must record exact estimatedCostUsd");
+});
+
+test("ContextOffloader never offloads >2500-token strands_structured_output JsonBlock on tool-using nodes", async () => {
+  const base = sampleGeneratedQuestion("rds", "large-structured-output-test", 1, null);
+  // Build a >2500-token (~11,500 chars) valid calibration_critic structured output payload
+  const largeQuestion = {
+    ...base,
+    acceptableAnswers: Array.from({ length: 10 }, (_, i) =>
+      (`Valid detailed spoken answer variant ${i + 1}: ` + "synchronous standby automatic failover and asynchronous read replica scaling ".repeat(6)).slice(0, 520)
+    ),
+    misconceptions: Array.from({ length: 6 }, (_, i) =>
+      (`Common misconception ${i + 1}: ` + "assuming Multi-AZ standby serves production read queries instead of read replicas ".repeat(5)).slice(0, 520)
+    ),
+    referenceAnswer: ("Amazon RDS Multi-AZ provides a synchronous standby for automatic failover while Read Replicas scale reads asynchronously. " +
+      "Keep primary writes separate from read replica workloads and monitor replication lag. ".repeat(5)).slice(0, 520),
+  };
+  const largeTranscripts = {
+    goodEn: ("Amazon RDS Multi-AZ creates a synchronous standby for automatic failover, whereas Read Replicas use asynchronous replication for read scaling. " +
+      "In production, Multi-AZ handles AZ outages without manual DNS changes while Read Replicas offload analytics queries. ".repeat(10)).slice(0, 1800),
+    goodZhHk: ("Amazon RDS Multi-AZ 會用 synchronous standby 做自動 failover，而 Read Replicas 係用非同步複製幫手分擔讀取流量。" +
+      "兩者用途唔同，一個係為咗高可用性，另一個係為咗擴展讀取效能。".repeat(12)).slice(0, 1800),
+    wrongOutdated: ("Multi-AZ is mainly used to serve read queries directly from the standby instance to scale read traffic. " +
+      "You should connect read clients straight to the hidden standby endpoint instead of creating Read Replicas. ".repeat(10)).slice(0, 1800),
+  };
+  const payloadSize = JSON.stringify({ question: largeQuestion, syntheticTranscripts: largeTranscripts }).length;
+  assert.ok(payloadSize > 10_500, `Expected >2500-token payload (>10500 chars), got ${payloadSize}`);
+
+  let criticModelCalls = 0;
+  const generator = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [],
+    grader: async ({ transcript }) => ({
+      concepts: largeQuestion.concepts.map(c => ({
+        id: c.id,
+        verdict: transcript.includes("hidden standby endpoint") ? "missing" : "met",
+        evidence: transcript.includes("hidden standby endpoint") ? "" : (c.id === "standby-failover" ? "synchronous standby" : "Read Replicas"),
+      })),
+      feedback: "Checked.",
+    }),
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("CalibrationCriticAgent")) {
+        criticModelCalls++;
+        return structuredResponse(command, {
+          question: largeQuestion,
+          syntheticTranscripts: largeTranscripts,
+          review: { passed: true, failureStage: "rubric", issues: [] },
+        });
+      }
+      return questionNodeResponse(command, largeQuestion);
+    },
+  });
+
+  const result = await generator.generateOrRefreshQuestion({
+    serviceId: "rds",
+    label: "Amazon RDS",
+    passage: "Amazon RDS manages relational databases.",
+  });
+  assert.equal(result.question.id, largeQuestion.id);
+  assert.equal(criticModelCalls, 1, "calibration_critic must succeed on turn 1 without ContextOffloader corrupting strands_structured_output");
+});
+
+test("generator fails fast before first Bedrock call when pricing is missing, tier-mismatched, or Pricing API fails, and rejects corrupt trace files", async () => {
+  // 1. Unknown model fails fast at generator construction
+  assert.throws(() => createQuestionGenerator({
+    models: { factChecker: "vendor.unpriced-model-v9" },
+    docTools: [],
+    webSearchTool: null,
+    send: async () => { throw new Error("should never be called"); },
+  }), /No regional static pricing/);
+
+  // 2. Missing model in injected priceTable fails fast at construction
+  assert.throws(() => createQuestionGenerator({
+    priceTable: { "global.amazon.ergo-1.0": { input: 1.0, output: 3.0 } },
+    docTools: [],
+    webSearchTool: null,
+    send: async () => { throw new Error("should never be called"); },
+  }), /No pricing entry found in priceTable/);
+
+  // 3. Failing live pricingLoader aborts BEFORE first Bedrock call (0 Bedrock calls)
+  let bedrockCalls = 0;
+  const failingPricingGen = createQuestionGenerator({
+    docTools: [],
+    webSearchTool: null,
+    pricingLoader: async () => { throw new Error("Pricing API unavailable"); },
+    send: async () => {
+      bedrockCalls++;
+      return questionNodeResponse({}, sampleGeneratedQuestion());
+    },
+  });
+  await assert.rejects(
+    () => failingPricingGen.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" }),
+    /Pricing API unavailable/
+  );
+  assert.equal(bedrockCalls, 0, "Must fail fast before spending any Bedrock tokens");
+
+  // 4. Missing cache rate when cache tokens > 0 fails fast during invocation
+  const missingCacheGen = createQuestionGenerator({
+    docTools: [],
+    webSearchTool: null,
+    priceTable: {
+      "us.amazon.nova-2-lite-v1:0": { input: 0.33, output: 2.75 },
+      "global.amazon.ergo-1.0": { input: 1.0, output: 3.0 }, // intentionally missing cachedInput
+      "qwen.qwen3-next-80b-a3b": { input: 0.14, output: 1.2 },
+    },
+    send: async command => ({
+      ...questionNodeResponse(command, sampleGeneratedQuestion()),
+      usage: { inputTokens: 100, cacheReadInputTokens: 5000, outputTokens: 50, totalTokens: 150 },
+    }),
+  });
+  await assert.rejects(
+    () => missingCacheGen.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" }),
+    /Missing cacheReadInputTokens pricing rate/
+  );
+
+  // 5. Corrupt existing traceFile fails fast instead of silently wiping cost history
+  const directory = mkdtempSync(join(tmpdir(), "voice-corrupt-trace-"));
+  try {
+    const corruptTrace = join(directory, "traces.json");
+    writeFileSync(corruptTrace, "{corrupt json", "utf8");
+    await assert.rejects(
+      () => runQuestionBatchJob({
+        services: ["rds"],
+        countPerService: 1,
+        traceFile: corruptTrace,
+        generator: { generateOrRefreshQuestion: async () => { throw new Error("should not run"); } },
+      }),
+      SyntaxError
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("failed tool calls do not burn successful tool budget and impossible 0-passage fact_checker states fail fast without looping", async () => {
+  const q = sampleGeneratedQuestion("rds", "tool-error-recovery", 1, null);
+  let searchCalls = 0;
+  const mockSearch = tool({
+    name: "aws___search_documentation",
+    description: "Search AWS docs",
+    inputSchema: { type: "object", properties: { search_phrase: { type: "string" } }, required: ["search_phrase"] },
+    callback: async input => {
+      searchCalls++;
+      if (typeof input?.search_phrase !== "string") {
+        throw new Error("search_phrase must be a single string, not an array");
+      }
+      return { results: [{ url: sourceUrl }] };
+    },
+  });
+
+  // 1. A failed tool call (malformed array search_phrase) does NOT consume the 2 successful tool calls;
+  //    agent self-corrects, completes search + read_aws_sources, and succeeds!
+  let factTurn = 0;
+  const recoveringGen = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [mockSearch],
+    sourceReader: async url => ({ url, text: sourceText, truncated: false }),
+    grader: async ({ transcript }) => ({
+      concepts: q.concepts.map(c => ({
+        id: c.id,
+        verdict: transcript === sampleSyntheticTranscripts.wrongOutdated ? "missing" : "met",
+        evidence: transcript === sampleSyntheticTranscripts.wrongOutdated ? "" : (c.id === "standby-failover" ? "synchronous standby" : "Read Replicas"),
+      })),
+      feedback: "Checked.",
+    }),
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("AwsDocsFactCheckerAgent")) {
+        factTurn++;
+        if (factTurn === 1) {
+          // Malformed array search_phrase -> tool returns status: "error"
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "bad-search", name: "aws___search_documentation", input: { search_phrase: ["RDS", "Multi-AZ"] } },
+            }] } },
+          };
+        }
+        if (factTurn === 2) {
+          // Self-corrected string search_phrase -> succeeds (successful call #1)
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "good-search", name: "aws___search_documentation", input: { search_phrase: "RDS Multi-AZ" } },
+            }] } },
+          };
+        }
+        if (factTurn === 3) {
+          // Still has budget for read_aws_sources (successful call #2)
+          return {
+            stopReason: "tool_use",
+            output: { message: { role: "assistant", content: [{
+              toolUse: { toolUseId: "good-read", name: "read_aws_sources", input: { urls: [sourceUrl] } },
+            }] } },
+          };
+        }
+      }
+      if (sys.includes("CalibrationCriticAgent")) {
+        return structuredResponse(command, { question: q, syntheticTranscripts: sampleSyntheticTranscripts });
+      }
+      return questionNodeResponse(command, q);
+    },
+  });
+  const recovered = await recoveringGen.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" });
+  assert.equal(recovered.question.id, q.id);
+  assert.ok(searchCalls >= 1);
+
+  // 2. Exhausting 2 successful tool calls with 0 sourcePassages fails fast immediately (never loops 6 turns on structured_output)
+  let zeroPassageFactTurns = 0;
+  const zeroPassageGen = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [mockSearch],
+    sourceReader: async () => { throw new Error("should not be called"); },
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("AwsDocsFactCheckerAgent")) {
+        zeroPassageFactTurns++;
+        return {
+          stopReason: "tool_use",
+          output: { message: { role: "assistant", content: [{
+            toolUse: { toolUseId: `search-${zeroPassageFactTurns}`, name: "aws___search_documentation", input: { search_phrase: `RDS query ${zeroPassageFactTurns}` } },
+          }] } },
+        };
+      }
+      return questionNodeResponse(command, q);
+    },
+  });
+  await assert.rejects(
+    () => zeroPassageGen.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" }),
+    /exhausted tool budget without reading any official AWS source passages/
+  );
+  assert.equal(zeroPassageFactTurns, 2, "Must fail fast right after 2nd search with 0 sourcePassages, without looping on strands_structured_output");
+
+  // 3. Repeated tool failures (3x) fail fast immediately without wasting turns
+  let repeatedErrorTurns = 0;
+  const repeatedErrorGen = createQuestionGenerator({
+    webSearchTool: null,
+    docTools: [mockSearch],
+    sourceReader: async () => { throw new Error("should not be called"); },
+    send: async command => {
+      const sys = command.input.system?.[0]?.text ?? "";
+      if (sys.includes("AwsDocsFactCheckerAgent")) {
+        repeatedErrorTurns++;
+        return {
+          stopReason: "tool_use",
+          output: { message: { role: "assistant", content: [{
+            toolUse: { toolUseId: `err-${repeatedErrorTurns}`, name: "aws___search_documentation", input: { search_phrase: ["bad", "array"] } },
+          }] } },
+        };
+      }
+      return questionNodeResponse(command, q);
+    },
+  });
+  await assert.rejects(
+    () => repeatedErrorGen.generateOrRefreshQuestion({ serviceId: "rds", label: "RDS", passage: "RDS" }),
+    /failed 3 tool calls/
+  );
+  assert.equal(repeatedErrorTurns, 3, "Must fail fast right after 3rd failed tool call");
 });
