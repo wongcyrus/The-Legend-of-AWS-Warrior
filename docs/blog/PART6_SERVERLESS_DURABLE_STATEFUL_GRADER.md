@@ -1,4 +1,4 @@
-> **Series:** Part 6 of 10 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 5 (Playing Real AWS Labs Inside a 3D Action RPG)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART5_AWS_MISSIONS_IN_THE_3D_RPG.md).
+> **Series:** Part 6 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 5 (Playing Real AWS Labs Inside a 3D Action RPG)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART5_AWS_MISSIONS_IN_THE_3D_RPG.md).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -134,9 +134,7 @@ Dumping temporary Learner Lab keys and Cross-Account Role ARNs into one textarea
 
 Because an AWS Academy pack relies on pre-built `LabRole` while a Free Plan pack may create custom IAM roles or KMS keys, every lab pack ZIP can declare an optional `pack.json` (defaulting to `aws_academy` for full backward compatibility), or instructors can set `--target-env` at upload time or inside Teacher Admin `/admin.html`:
 
-<SimpleTabs>
-
-<SimpleTab name="pack.json (Inside Lab Pack ZIP)">
+#### Option 1: Declare `pack.json` Inside the Lab Pack ZIP
 
 ```json
 {
@@ -144,9 +142,7 @@ Because an AWS Academy pack relies on pre-built `LabRole` while a Free Plan pack
 }
 ```
 
-</SimpleTab>
-
-<SimpleTab name="CLI Upload Override">
+#### Option 2: Override via CLI at Upload Time
 
 ```bash
 python3 src/StatefulGrader/scripts/upload_game_source.py \
@@ -154,10 +150,6 @@ python3 src/StatefulGrader/scripts/upload_game_source.py \
   --zip ./free_plan_iam.zip \
   --target-env aws_free_plan
 ```
-
-</SimpleTab>
-
-</SimpleTabs>
 
 Supported `VALID_TARGET_ENVIRONMENTS` values ([`common/database/repositories.py`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/StatefulGrader/common/database/repositories.py)): **`aws_academy`** *(default)*, **`aws_free_plan`** *(blocks AWS Academy `voclabs` callers with a clear actionable error before running `setup`)*, and **`any`** *(compatible with both)*. The game UI reads `targetEnvironment` from `/Prod/grader-options`, tags packs in the selector (`[AWS Academy]` / `[AWS Free Plan]`), and **automatically switches the connection tab** to match the selected pack.
 
@@ -233,4 +225,4 @@ AWS Free Tier expires or is shared across AWS Organizations accounts. The table 
 | **Autonomous Mission Builder Pipeline (Covered in Part 9)** | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) |
 | **Next: Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs** | [`PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md) |
 | **Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md) |
-| **Full 10-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |
+| **Full 11-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |

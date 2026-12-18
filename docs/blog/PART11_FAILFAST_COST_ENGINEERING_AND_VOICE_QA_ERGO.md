@@ -1,11 +1,11 @@
-> **Series:** Part 10 of 10 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 9 (Autonomous AWS Mission Builder with Strands Python, AgentSkills & Amazon Ergo 1.0)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AUTONOMOUS_MISSION_BUILDER_AND_ERGO.md), and upgrading the Strands JS oral question pipeline introduced in live [Part 3 (Gen Question)](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing) and [Part 4 (Question Quality)](https://builder.aws.com/content/3LSRqBuiRFZaivQuYlBBIAloBUc/the-legend-of-aws-warrior-part-4-question-quality-from-valid-json-to-better-drafts-with-strands-structured-output-and-source-backed-review).
+> **Series:** Part 11 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 9 (How to Generate Hands-On AWS Missions with Strands Python)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AWS_GAME_RULE_GENERATION.md) and [Part 10 (4-Loop Engineering & Amazon Ergo 1.0 Rule Builder Economics)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART10_LOOP_ENGINEERING_AND_ERGO_ECONOMICS.md), and upgrading the Strands JS oral question pipeline introduced in live [Part 3 (Gen Question)](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing) and [Part 4 (Question Quality)](https://builder.aws.com/content/3LSRqBuiRFZaivQuYlBBIAloBUc/the-legend-of-aws-warrior-part-4-question-quality-from-valid-json-to-better-drafts-with-strands-structured-output-and-source-backed-review).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Summary:** In this series finale, we open our real AWS billing ledger across both multi-agent generators (`The-Legend-of-AWS-Warrior` in Strands JS and `aws-game-rule-builder` in Strands Python). You will see how a **60-day forensic AWS Cost Explorer audit (`$135.39` across 4 Bedrock services)** reconciled AWS Credits (`$0.00` Net Invoice) and exposed an earlier `4.67×–13.89×` `accumulated_usage` overcount (`$46.99 -> $6.83`), why we replaced every silent pricing fallback with **strict fail-fast live AWS Price List API resolution**, how **Amazon Ergo 1.0's 97% prompt-cache discount** interacts with **3 verified Bedrock Converse `ValidationException` traps** and a live **`zh-HK` Cantonese probe**, and how migrating the Strands JS Voice Q&A generator onto our hybrid `ergo` profile + anti-doc-recitation & URL-memoization guardrails delivered **`12/12` live services at `$0.303/question`** with **`0` Read-Aloud clones**, **`0` duplicate URL re-reads**, and **`343/343` combined offline tests passing**.
+> **Summary:** In this series finale, we open our real AWS billing ledger across both multi-agent generators (`The-Legend-of-AWS-Warrior` in Strands JS and `aws-game-rule-builder` in Strands Python). You will see how a **60-day forensic AWS Cost Explorer audit (`$135.39` across 4 Bedrock services)** reconciled AWS Credits (`$0.00` Net Invoice) and exposed an earlier `4.67×–13.89×` `accumulated_usage` overcount (`$46.99 → $6.83`), why we replaced every silent pricing fallback with **strict fail-fast live AWS Price List API resolution**, how **Amazon Ergo 1.0's 97% prompt-cache discount** interacts with **3 verified Bedrock Converse `ValidationException` traps** and a live **`zh-HK` Cantonese probe**, and a complete hands-on walkthrough of **how to generate, review, trace, and publish trilingual Voice Q&A questions** on our hybrid `ergo` profile — achieving **`12/12` live services at `$0.303/question`** with **`0` Read-Aloud clones**, **`0` duplicate URL re-reads**, and **`343/343` combined offline tests passing**.
 
-![Fail-Fast Cost Engineering, Amazon Ergo 1.0 Caching Traps and Voice Q&A Quality Guardrails — Part 10 Cover](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_blog_part10_cover.jpg)
+![Fail-Fast Cost Engineering, Amazon Ergo 1.0 Caching Traps and Voice Q&A Generation — Part 11 Cover](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_blog_part11_cover.jpg)
 
 ---
 
@@ -60,9 +60,9 @@ Multi-turn tool-using agents re-send the growing conversation prefix on every cy
 
 ### Three Verified Bedrock Converse `ValidationException` Traps on `global.amazon.ergo-1.0`
 
-Live Bedrock Converse probes against `global.amazon.ergo-1.0` uncovered **three strict API traps** that will crash generic Strands configurations if left unhandled:
+Live Bedrock Converse probes against `global.amazon.ergo-1.0` uncovered **three strict API traps** that crash generic Strands configurations if left unhandled:
 
-1. **Trap 1 — `temperature` is rejected:** Passing `temperature: 0` or `0.2` fails with `ValidationException: This model doesn't support the temperature field`. Both repos now guard `temperature` via `modelSupportsTemperature()` / `_model_supports_temperature()` matching `/amazon\.ergo|kimi-k3|deepseek\.r1/i`.
+1. **Trap 1 — `temperature` is rejected:** Passing `temperature: 0` or `0.2` fails with `ValidationException: This model doesn't support the temperature field`. Both repos guard `temperature` via `modelSupportsTemperature()` / `_model_supports_temperature()` matching `/amazon\.ergo|kimi-k3|deepseek\.r1/i`.
 2. **Trap 2 — Tool & Anthropic auto-message `cachePoint` crashes tool loops:** Passing `cache_tools="default"` throws `This model doesn't support the cachePoint field`, and `CacheConfig(strategy="anthropic")` (in either Python or JS Strands) injects a `cachePoint` directly after `toolResult`, crashing with `Cache point cannot be inserted after the preceding content block for this model`.
 3. **Trap 3 — Explicit `ttl` (`"5m"` / `"1h"`) is rejected:** Ergo uses a fixed 30-minute cache TTL; sending any explicit `ttl` throws `Extended TTL prompt caching is only supported for Anthropic models`.
 
@@ -80,7 +80,7 @@ Live probes also confirmed two major wins across both `strands-agents==1.69.0` a
 
 ### Don't Assume One Model Wins Every Role: Our Live `zh-HK` Cantonese Probe
 
-Because Amazon Ergo 1.0 has **always-on reasoning** (no off-switch, spending hidden reasoning tokens even on short single-shot prompts) and **English-technical post-training focus**, we ran a live side-by-side Hong Kong Cantonese (`zh-HK`) localization probe before choosing Project 1's role map:
+Because Amazon Ergo 1.0 has **always-on reasoning** (spending hidden reasoning tokens even on short single-shot prompts) and **English-technical post-training focus**, we ran a live side-by-side Hong Kong Cantonese (`zh-HK`) localization probe before choosing Project 1's role map:
 
 - **`global.amazon.ergo-1.0`** spent **`946` output tokens** (`8.4×` Qwen's output, `≈20×` localization cost) and left ordinary non-AWS English nouns untranslated (`traffic spikes`, `order`, `duplicates`, `double-charging`, `throughput`).
 - **`qwen.qwen3-next-80b-a3b`** produced crisp spoken Hong Kong Cantonese (`高峰期`, `重複收費`, `正常吞吐量`) while preserving official AWS service names cleanly in **`112` output tokens** with zero reasoning overhead.
@@ -136,44 +136,78 @@ Running our live `$5` 12-service validation batch exposed two deep SDK/agent bug
 
 ---
 
-## 5. CLI Workflows, Zero-AWS-Free-Tier Economics & `343/343` Verification Summary
+## 5. How to Generate, Review, Trace & Publish Voice Q&A Questions
 
-<SimpleTabs>
+Everything runs from a single CLI entrypoint — [`src/VoicePractice/question-bank.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoicePractice/question-bank.mjs) — with **draft-only safety by default**, fail-fast live AWS Price List checks, hard `--max-cost-usd` budget stops, and optimistic-concurrency `expectedRevision` guards on every DynamoDB write.
 
-<SimpleTab name="Project 1: Strands JS Voice Q&A CLI">
-
-```bash
-# Strict fail-fast live AWS Price List API (default --model-profile=ergo -> global.amazon.ergo-1.0)
-AWS_REGION=us-east-1 env -u VOICE_TABLE \
-node src/VoicePractice/question-bank.mjs generate \
-  /tmp/ergo-drafts.json s3,sqs,lambda,dynamodb \
-  --count=1 --no-publish --max-cost-usd=5 \
-  --trace-json=/tmp/ergo-traces.json
-
-# Explicit offline/air-gapped opt-in (required to bypass live AWS Price List startup check)
-node src/VoicePractice/question-bank.mjs generate \
-  /tmp/ergo-drafts.json s3 --count=1 --no-publish --allow-static-pricing
-```
-
-</SimpleTab>
-
-<SimpleTab name="Multi-Service Cost Explorer & Jaeger v2">
+#### Step 1: Start Local Jaeger v2 for Live OpenTelemetry Tracing (Optional)
 
 ```bash
-# Auto-discover all *bedrock* services + show Pre-Credit Usage, Credits & Net Invoice
-.venv/bin/python scripts/bedrock_cost_report.py --days 14 --include-credits
-
-# Local Jaeger v2 (v2.23.0) for live OTLP HTTP tracing on port 4318 & UI on port 16686
+# Run Jaeger v2 locally (OTLP HTTP ingest on :4318, Trace UI at http://localhost:16686)
 docker run -d --name jaeger-v2 \
   -p 16686:16686 -p 4318:4318 \
   jaegertracing/jaeger:latest
 ```
 
-</SimpleTab>
+#### Step 2: Generate or Refresh Trilingual Drafts on `--model-profile=ergo`
 
-</SimpleTabs>
+```bash
+# Generate 1 draft per service into a local JSON file (unset VOICE_TABLE or pass --no-publish
+# so nothing touches DynamoDB until you review it). Fail-fast live AWS Price List API runs first.
+AWS_REGION=us-east-1 env -u VOICE_TABLE \
+node src/VoicePractice/question-bank.mjs generate \
+  /tmp/ergo-drafts.json s3,sqs,lambda,dynamodb \
+  --model-profile=ergo \
+  --count=1 \
+  --no-publish \
+  --max-cost-usd=5 \
+  --trace-json=/tmp/ergo-traces.json \
+  --otel
 
-### Unified Zero-AWS-Free-Tier Cost Summary (`us-east-1`, Both Offline Generators)
+# Refresh existing bank services with higher version numbers (--force regenerates fresh slots)
+AWS_REGION=us-east-1 VOICE_TABLE="<VoicePracticeTable>" \
+node src/VoicePractice/question-bank.mjs refresh \
+  /tmp/ergo-refresh.json amazon-eventbridge,lambda \
+  --model-profile=ergo --count=1 --no-publish --max-cost-usd=5
+
+# Explicit air-gapped / offline opt-in (required to bypass live AWS Price List API startup check)
+node src/VoicePractice/question-bank.mjs generate \
+  /tmp/ergo-drafts.json s3 --count=1 --no-publish --allow-static-pricing
+```
+
+#### Step 3: Validate Offline, Inspect Traces & Import Drafts for Review
+
+```bash
+# 1. Run strict offline schema + uniqueness + expectedRevision checks (writes nothing to AWS)
+node src/VoicePractice/question-bank.mjs validate /tmp/ergo-drafts.json
+
+# 2. Import as 'draft' rows into DynamoDB (invisible to students until explicitly approved)
+AWS_REGION=us-east-1 VOICE_TABLE="<VoicePracticeTable>" \
+node src/VoicePractice/question-bank.mjs import /tmp/ergo-drafts.json
+
+# 3. Approve a reviewed draft by exact revision (or promote directly in /admin.html Tab 6!)
+AWS_REGION=us-east-1 VOICE_TABLE="<VoicePracticeTable>" \
+node src/VoicePractice/question-bank.mjs approve lambda "<question-id>" 0
+```
+
+#### Step 4: Bulk Publish, Private Export & Multi-Service Cost Reconciliation
+
+```bash
+# Bulk-publish pre-reviewed 'approved' questions atomically (existing student MP rewards unchanged)
+AWS_REGION=us-east-1 VOICE_TABLE="<VoicePracticeTable>" \
+node src/VoicePractice/question-bank.mjs publish /tmp/approved-questions.json
+
+# Export live bank to a mode-0600 local backup (contains private rubrics — never commit publicly)
+AWS_REGION=us-east-1 VOICE_TABLE="<VoicePracticeTable>" \
+node src/VoicePractice/question-bank.mjs export /tmp/voice-bank-backup.json
+
+# Reconcile all *bedrock* billing services + Pre-Credit Usage, Credits & Net Invoice in Account A
+.venv/bin/python scripts/bedrock_cost_report.py --days 14 --include-credits
+```
+
+---
+
+## 6. Unified Zero-AWS-Free-Tier Economics & `343/343` Verification Summary
 
 Because both generators are **offline developer-triggered batch workflows** (live classroom student voice grading remains on fast `us.amazon.nova-2-lite-v1:0` in `warrior-stack.ts`, and CDK's isolated [`cdk/lib/research-stack.ts`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/cdk/lib/research-stack.ts) scopes `GeneratorCallerPolicy` specifically to `inference-profile/global.amazon.ergo-1.0`, `inference-profile/us.amazon.ergo-1.0`, and `foundation-model/amazon.ergo-1.0` with zero wildcard resources), idle fixed cost is **`$0.00/month`** assuming **zero AWS Free Tier**:
 
@@ -198,7 +232,7 @@ Because both generators are **offline developer-triggered batch workflows** (liv
 
 ### Series Navigation
 
-- **Previous:** [Part 9 — Autonomous AWS Mission Builder with Strands Python, Portable Hybrid AgentSkills & Amazon Ergo 1.0](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AUTONOMOUS_MISSION_BUILDER_AND_ERGO.md)
+- **Previous:** [Part 10 — 4-Loop Engineering, Portable Hybrid AgentSkills & Amazon Ergo 1.0 Rule Builder Economics](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART10_LOOP_ENGINEERING_AND_ERGO_ECONOMICS.md)
 - **Earlier Voice Generation Arc (Live on AWS Builder Center):** [Part 3 — Gen Question](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing) | [Part 4 — Question Quality](https://builder.aws.com/content/3LSRqBuiRFZaivQuYlBBIAloBUc/the-legend-of-aws-warrior-part-4-question-quality-from-valid-json-to-better-drafts-with-strands-structured-output-and-source-backed-review)
-- **Full Series Index:** [The Legend of AWS Warrior V2 — 10-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Full Series Index:** [The Legend of AWS Warrior V2 — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Repositories:** [`wongcyrus/The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) | [`wongcyrus/aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | [`wongcyrus/aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample)

@@ -1,4 +1,4 @@
-> **Series:** Part 5 of 10 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 3 (Autonomous Question Generation with Loop Engineering & Strands)](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing) and [Part 4 (Question Quality with Strands Structured Output & Source-Backed Review)](https://builder.aws.com/content/3LSRqBuiRFZaivQuYlBBIAloBUc/the-legend-of-aws-warrior-part-4-question-quality-from-valid-json-to-better-drafts-with-strands-structured-output-and-source-backed-review).
+> **Series:** Part 5 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 3 (Autonomous Question Generation with Loop Engineering & Strands)](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing) and [Part 4 (Question Quality with Strands Structured Output & Source-Backed Review)](https://builder.aws.com/content/3LSRqBuiRFZaivQuYlBBIAloBUc/the-legend-of-aws-warrior-part-4-question-quality-from-valid-json-to-better-drafts-with-strands-structured-output-and-source-backed-review).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -21,7 +21,7 @@ Now imagine flipping that loop upside down:
 - Then you return to the 3D world, draw a Claymore or weave a multi-art **Anime × AWS Cloud Art**, and **defeat any monster to submit your work for live Python (`pytest`) grading**.
 - Pass the check, and you earn more than a checkmark in DynamoDB: you immediately receive server-authoritative **`+20 MP`** (fueling bigger Cloud Arts), **`+20 Max HP`**, **`+5 Power`**, **`+100 XP`**, a full heal, a newly repaired village building, and progress toward glowing emerald, gold, and crystal weapon finishes.
 
-<Youtube id="WotO9UelefM" />
+[![THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://img.youtube.com/vi/WotO9UelefM/maxresdefault.jpg)](https://youtu.be/WotO9UelefM)
 
 *(Prefer opening in YouTube? [Watch the Hands-On AWS Lab & Auto-Grading Demo](https://youtu.be/WotO9UelefM) — then let's walk step-by-step through one complete AWS mission from first load to Lab Pack Mastery!)*
 
@@ -153,9 +153,7 @@ Audio and localization turn a browser lab tool into a game students actually wan
 ![Game Settings modal showing independent Sound Effects and 55% default Background Music controls](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_05_settings_bgm.jpg)
 *In-game **Settings** modal: independent toggles and volume sliders for **Sound effects** (`45%`) and RMS-balanced per-scene **Background music** (`55%` default), leaving a single language picker in the top navigation bar.*
 
-<SimpleTabs>
-
-<SimpleTab name="Add a New Language (e.g., ja or ko)">
+#### Add a New Language (for Example, `ja` or `ko`)
 
 ```javascript
 // 1. Register the locale in web-game/v2/i18n.js
@@ -170,9 +168,7 @@ export const SUPPORTED_LANGUAGES = [
 //    and translate values while keeping every {placeholder} intact.
 ```
 
-</SimpleTab>
-
-<SimpleTab name="Run i18n, BGM & Frontend Regression Tests">
+#### Run i18n, BGM & Frontend Regression Tests
 
 ```bash
 # Verify 100% key parity across locales + HTML data-i18n bindings + iPad Safari BGM resume
@@ -181,10 +177,6 @@ node --test web-game/tests/i18n.test.mjs web-game/tests/bgm.test.mjs
 # Run the full frontend unit test suite (397+ tests)
 node --test web-game/tests/*.test.mjs
 ```
-
-</SimpleTab>
-
-</SimpleTabs>
 
 ---
 
@@ -236,4 +228,4 @@ After running AWS Warrior V2 with real higher-diploma cloud engineering cohorts,
 | **Next: Part 6 — Serverless Durable Stateful Grader & Cross-Account IAM Roles** | [`PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md) |
 | **Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs** | [`PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md) |
 | **Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md) |
-| **Full 10-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |
+| **Full 11-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |

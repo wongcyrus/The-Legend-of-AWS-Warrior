@@ -1,4 +1,4 @@
-> **Series:** Part 8 of 10 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 7 (Real-Time Co-op Multiplayer with AWS Lambda MicroVMs)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md).
+> **Series:** Part 8 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 7 (Real-Time Co-op Multiplayer with AWS Lambda MicroVMs)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -61,9 +61,7 @@ Because admin-created accounts lack a WebAuthn credential initially, the inline 
 
 Some cohorts prefer passwordless **One-Time Email Passcodes (`EMAIL_OTP`)** for day-one onboarding instead of distributing printed or LMS temporary passwords. Rather than hardcoding any school domain in git, [`cdk/lib/warrior-stack.ts`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/cdk/lib/warrior-stack.ts) makes `EMAIL_OTP` an explicit deploy-time opt-in via [Amazon Cognito custom Amazon SES email configuration](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html):
 
-<SimpleTabs>
-
-<SimpleTab name="Zero-PII Synthetic Classrooms (Default)">
+#### Zero-PII Synthetic Classrooms (Default)
 
 ```bash
 cd cdk
@@ -72,9 +70,7 @@ npm run deploy -- --require-approval never \
   -c voice=true -c multiplayer=true -c mpMaxActiveMicrovms=2
 ```
 
-</SimpleTab>
-
-<SimpleTab name="Verified Emails + Amazon SES EMAIL_OTP">
+#### Verified Emails + Amazon SES `EMAIL_OTP`
 
 ```bash
 cd cdk
@@ -86,10 +82,6 @@ npm run deploy -- --require-approval never \
   -c sesFromEmail=noreply@example.org \
   -c sesFromName="AWS Warrior"
 ```
-
-</SimpleTab>
-
-</SimpleTabs>
 
 When `-c emailOtp=true` is enabled, CDK sets `AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN', 'EMAIL_OTP']` and wires `EmailConfiguration` (`EmailSendingAccount: 'DEVELOPER'`) to your verified same-account Amazon SES domain identity. On Managed Login v2, Step 1 asks for the user's login address and Step 2 defaults to Passkey (if enrolled) or Email OTP, with **Try another way → Password** always available. *(Cohorts using `.invalid` logins omit `-c emailOtp=true` so Cognito sends zero emails.)*
 
@@ -255,6 +247,6 @@ Sign in at `https://<your-cloudfront-domain>/admin.html`, set your private passw
 ### Series Navigation
 
 - **Previous:** [Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs, Option C Guardrails & FinOps Economics](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md)
-- **Next:** [Part 9 — Autonomous AWS Mission Builder with Strands Python, Portable Hybrid AgentSkills & Amazon Ergo 1.0](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AUTONOMOUS_MISSION_BUILDER_AND_ERGO.md)
-- **Full Series Index:** [The Legend of AWS Warrior V2 — 10-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Next:** [Part 9 — How to Generate Hands-On AWS Missions with Strands Python, AgentSkills & 3-Mode Verification](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AWS_GAME_RULE_GENERATION.md)
+- **Full Series Index:** [The Legend of AWS Warrior V2 — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Instructor Runbook:** [Teacher Admin Portal & Academic Integrity Guide](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/TEACHER_ADMIN_GUIDE.md)

@@ -36,7 +36,7 @@
 
 ## Tech Blog
 
-- **V2 10-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
+- **V2 11-Part Technical Blog Series ([`docs/blog/README.md`](docs/blog/README.md))**:
   1. [**Part 1 — The Game**](docs/blog/PART1_THE_GAME.md) *(Published)*: *Gamifying Cloud Architecture, Oral Interview Prep & 19 Anime × AWS Cloud Arts in a 3D Action RPG*
   2. [**Part 2 — The AWS Design**](docs/blog/PART2_AWS_DESIGN.md) *(Published)*: *Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime & Single-Table DynamoDB Architecture*
   3. [**Part 3 — Gen Question**](docs/blog/PART3_GEN_QUESTION.md) *(Published on [AWS Builder Center](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing))*: *Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins & Live OpenTelemetry Tracing*
@@ -45,8 +45,9 @@
   6. [**Part 6 — Serverless Durable Stateful Grader & Cross-Account IAM Roles**](docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md): *Python 3.14 Lambda Durable Execution (`$0` Idle Wait), Zero-Key `sts:AssumeRole` + 1-Click CloudFormation, Lab-Pack `targetEnvironment` Guardrails & `≈$0.29/mo` Zero-Free-Tier Pilot Economics*
   7. [**Part 7 — Real-Time 150-Player Co-op Multiplayer on AWS Lambda MicroVMs**](docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md): *Direct TLS WebSockets (`HTTP_INGRESS`), Cognito JWKS Auth, Spatial AOI & Fill-First Room Overflow, Bedrock Guardrail Name Moderation & Monthly FinOps (`≈$0.60–$1.11/mo`)*
   8. [**Part 8 — Zero-PII Cognito Auth, Passkeys, SES Alias OTP & Teacher Admin Portal**](docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md): *Vanilla-JS PKCE `S256` on Managed Login v2, 1-Click `/passkeys/add`, Optional Zero-PII SES `EMAIL_OTP`, 6-Tab `/admin.html`, Auditable AWS Account Unbinding, 7-Sheet OOXML `.xlsx` & 7 Anti-Cheating Detectors*
-  9. [**Part 9 — Autonomous AWS Mission Builder on Amazon Ergo 1.0**](docs/blog/PART9_AUTONOMOUS_MISSION_BUILDER_AND_ERGO.md): *13-File Stateful CFN Labs, Strands `AgentSkills`, 3-Mode Live Account B Verification & Cutting Cost 81.8% (`$1.49` → `$0.272/task`, `90.7%` Cache Hit, `75%` Zero-Shot, `183/183` Tests)*
-  10. [**Part 10 — Fail-Fast Live AWS Pricing, Forensic Cost Audit & Voice Q&A on Ergo 1.0**](docs/blog/PART10_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md): *60-Day Cost Explorer Reconciliation, Strict Live AWS Price List API (Zero Silent Fallbacks), 97% Prompt-Cache Math, Hybrid `Ergo + Qwen3` `zh-HK`, Anti-Doc-Recitation & URL Memoization (`12/12` at `$0.303/Q`, `0` Clones, `343/343` Tests)*
+  9. [**Part 9 — Autonomous AWS Mission Generation: Prompts, 13-File CFN Format & 3-Mode Verification**](docs/blog/PART9_AWS_GAME_RULE_GENERATION.md): *Real Idea & Generator Prompts (`global.amazon.ergo-1.0` + `AgentSkills`), Complete 13-File Mission Dissection (`challenge.md` vs. `instruction.md`, `setup`/`answer`/`wrong_answer.cfn.yaml`, `test_02..06.py`), Dual-Account 3-Mode Verification & CLI Packaging Playbook*
+  10. [**Part 10 — 4-Loop Engineering & Amazon Ergo 1.0 FinOps**](docs/blog/PART10_LOOP_ENGINEERING_AND_ERGO_ECONOMICS.md): *Zero-Vector-DB Titan V2 Dedup, `TaskFairnessReview`, `TaskLessonsMemory`, Cutting Cost 81.8% (`$1.49` → `$0.272/task`, `90.7%` Cache Hit, `75%` Zero-Shot), 4 Live Ergo Hardening Fixes & `183/183` Unit Tests*
+  11. [**Part 11 — Fail-Fast Live AWS Pricing, Forensic Cost Audit & Voice Q&A on Ergo 1.0**](docs/blog/PART11_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md): *60-Day Cost Explorer Reconciliation, Strict Live AWS Price List API (Zero Silent Fallbacks), 97% Prompt-Cache Math, Hybrid `Ergo + Qwen3` `zh-HK`, Anti-Doc-Recitation, URL Memoization & Step-by-Step Voice Q&A Playbook (`12/12` at `$0.303/Q`, `0` Clones, `343/343` Tests)*
 - **V1 Background Articles**:
   - [AWS Public Sector Blog — *Gamifying Lab Tutorials: Automated Marking System “The Legend of AWS Warrior”*](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)
   - [AWS Community — *The Legend of AWS Warrior: A Free Opensource 3D RPG Adventure Game with Generative AI for learning AWS*](https://community.aws/content/2ftYEIAT0IlnPwAhvKhlD4PL52h/behind-the-scene-of-the-legend-of-aws-warrior)
@@ -228,7 +229,7 @@ OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
   --count=1 --no-publish --force --max-cost-usd=50 --otel --trace-console --trace-json=/tmp/s3-single-trace.json
 ```
 
-For the full multi-agent Loop Engineering architecture, `@strands-agents/harness` (`createHarness`, `GoalLoop`, `ContextOffloader`) plugins, multi-layer turn limits, US`$50` cost guardrail, and live Jaeger v2 OpenTelemetry tracing guide, see [**`docs/QUESTION_GENERATOR_AGENT.md`**](docs/QUESTION_GENERATOR_AGENT.md) and [**Part 10 — Fail-Fast Cost Engineering & Voice Q&A on Amazon Ergo 1.0**](docs/blog/PART10_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md).
+For the full multi-agent Loop Engineering architecture, `@strands-agents/harness` (`createHarness`, `GoalLoop`, `ContextOffloader`) plugins, multi-layer turn limits, US`$50` cost guardrail, and live Jaeger v2 OpenTelemetry tracing guide, see [**`docs/QUESTION_GENERATOR_AGENT.md`**](docs/QUESTION_GENERATOR_AGENT.md) and [**Part 11 — Fail-Fast Cost Engineering & Voice Q&A on Amazon Ergo 1.0**](docs/blog/PART11_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md).
 
 For **new questions**, use a unique ID, `status:"approved"`, `version:1` and
 `expectedRevision:null`. For **existing questions**, keep the exported ID and

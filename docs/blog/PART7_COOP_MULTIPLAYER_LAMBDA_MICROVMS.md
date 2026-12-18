@@ -1,4 +1,4 @@
-> **Series:** Part 7 of 10 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 6 (Inside the Serverless Durable Stateful Grader & Cross-Account IAM Roles)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md).
+> **Series:** Part 7 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 6 (Inside the Serverless Durable Stateful Grader & Cross-Account IAM Roles)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -194,9 +194,7 @@ To let an entire **100–150 student lecture cohort** share **one single `1024 M
 
 ## 7. Deployment Recipes, Live Admin CLI & End-to-End Verification
 
-<SimpleTabs>
-
-<SimpleTab name="Solo / Exam Default (Zero MicroVMs)">
+#### Solo / Exam Default (Zero MicroVMs)
 
 ```bash
 cd cdk
@@ -206,9 +204,7 @@ npm run build -- --voice
 npx cdk deploy --require-approval never -c voice=true
 ```
 
-</SimpleTab>
-
-<SimpleTab name="Co-op Multiplayer + Bedrock Guardrail">
+#### Co-op Multiplayer + Bedrock Guardrail
 
 ```bash
 cd cdk
@@ -227,9 +223,7 @@ npx cdk deploy --require-approval never \
   -c 'mpShutdownCron=cron(0 15 * * ? *)'
 ```
 
-</SimpleTab>
-
-<SimpleTab name="Live Instructor CLI (~2s, Zero Redeploy)">
+#### Live Instructor CLI (`≈2s`, Zero Redeploy)
 
 ```bash
 # Inspect active rooms, player counts & guardrail status
@@ -247,10 +241,6 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py reset-name --stack AwsW
 python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarrior \
   --notice "Co-op paused for quiz."
 ```
-
-</SimpleTab>
-
-</SimpleTabs>
 
 ### Verified End-to-End Test Coverage
 
@@ -272,6 +262,7 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 | **Main Repository (3D RPG, MicroVM Server & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
 | **Detailed Multiplayer Architecture & Cost Derivations** | [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md) |
 | **Next: Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md) |
-| **Part 9 — Autonomous Mission Builder & Amazon Ergo 1.0** | [`PART9_AUTONOMOUS_MISSION_BUILDER_AND_ERGO.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AUTONOMOUS_MISSION_BUILDER_AND_ERGO.md) |
-| **Part 10 — Fail-Fast Cost Engineering & Voice Q&A on Amazon Ergo 1.0** | [`PART10_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART10_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md) |
-| **Full 10-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |
+| **Part 9 — How to Generate Hands-On AWS Missions with Strands Python** | [`PART9_AWS_GAME_RULE_GENERATION.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AWS_GAME_RULE_GENERATION.md) |
+| **Part 10 — 4-Loop Engineering & Amazon Ergo 1.0 Rule Builder Economics** | [`PART10_LOOP_ENGINEERING_AND_ERGO_ECONOMICS.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART10_LOOP_ENGINEERING_AND_ERGO_ECONOMICS.md) |
+| **Part 11 — Fail-Fast Cost Engineering & Voice Q&A Generation on Amazon Ergo 1.0** | [`PART11_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART11_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md) |
+| **Full 11-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |
