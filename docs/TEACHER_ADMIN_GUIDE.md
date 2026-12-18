@@ -141,9 +141,9 @@ Search and filter the `302`-service Voice Practice bank (`302` approved question
 
 ## 4. Verification & Related Documentation
 
-- **Cross-Account Roles, Unbinding, Trilingual UI & BGM Deep Dive:** [`docs/blog/PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md`](blog/PART12_CROSS_ACCOUNT_ROLES_I18N_AND_BGM.md)
-- **Cognito Auth, Passkeys & Zero-PII Deep Dive:** [`docs/blog/PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md`](blog/PART11_COGNITO_PASSKEYS_AND_ZERO_PII_AUTH.md)
-- **Teacher Admin & Academic Integrity Deep Dive:** [`docs/blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md`](blog/PART10_TEACHER_ADMIN_AND_ACADEMIC_INTEGRITY.md)
+- **Cross-Account Roles & Lab Pack `targetEnvironment` Deep Dive:** [`docs/blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md`](blog/PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md)
+- **Zero-PII Cognito Auth, Passkeys, SES Alias OTP, Teacher Admin & Academic Integrity Deep Dive:** [`docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md)
+- **Trilingual UI & Per-Scene BGM Deep Dive:** [`docs/blog/PART5_AWS_MISSIONS_IN_THE_3D_RPG.md`](blog/PART5_AWS_MISSIONS_IN_THE_3D_RPG.md)
 - **Co-op Architecture & Cost Guide:** [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md)
 - **Automated Verification (`17 December 2026`):**
   - `pytest src/StatefulGrader/tests/ -q` (`91 passed` offline; live `AwsWarriorDev` multiplayer & WS/Admin suites verified)
