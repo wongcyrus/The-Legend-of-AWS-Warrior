@@ -1,4 +1,4 @@
-> **Series:** Part 10 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 9 (Autonomous AWS Mission Generation: Prompts, 13-File Format & 3-Mode Verification)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AWS_GAME_RULE_GENERATION.md).
+> **Series:** Part 10 of 11 in **[The Legend of AWS Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** ([Read live on AWS Builder Center](https://builder.aws.com/content/3Ndl9xhE3jAFdcufGYeG3l4n21D/the-legend-of-aws-warrior-part-10-loop-engineering-4-loop-architecture-and-amazon-ergo-10-818percent-cost)) — following [Part 9 (Autonomous AWS Mission Generation: Prompts, 13-File Format & 3-Mode Verification)](https://builder.aws.com/content/3NdZievHY5FQjCcmxFgti4oJNhE/the-legend-of-aws-warrior-part-9-gen-missions-autonomous-aws-mission-generation-and-3-mode-verification).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -238,7 +238,7 @@ docker run -d --name jaeger-v2 \
 
 ### Series Navigation
 
-- **Previous:** [Part 9 — Autonomous AWS Mission Generation: Prompts, 13-File Format & 3-Mode Verification](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART9_AWS_GAME_RULE_GENERATION.md)
-- **Next:** [Part 11 — Fail-Fast Live AWS Pricing, Amazon Ergo 1.0 Caching Traps & Voice Q&A Generation](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART11_FAILFAST_COST_ENGINEERING_AND_VOICE_QA_ERGO.md)
-- **Full Series Index:** [The Legend of AWS Warrior V2 — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Previous:** [Part 9 — Autonomous AWS Mission Generation: Prompts, 13-File Format & 3-Mode Verification](https://builder.aws.com/content/3NdZievHY5FQjCcmxFgti4oJNhE/the-legend-of-aws-warrior-part-9-gen-missions-autonomous-aws-mission-generation-and-3-mode-verification)
+- **Next:** [Part 11 — Fail-Fast Live AWS Pricing, Amazon Ergo 1.0 Caching Traps & Voice Q&A Generation](https://builder.aws.com/content/3NdlaF0faoCY36ReyHF8Kyptb6e/the-legend-of-aws-warrior-part-11-cost-and-voice-qa-fail-fast-aws-pricing-and-ergo-10-voice-qanda)
+- **Full Series Index:** [The Legend of AWS Warrior — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Mission Builder Repo:** [`wongcyrus/aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | **Architecture ADR:** [`ADR_STRANDS_HARNESS_VS_SDK.md`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/docs/ADR_STRANDS_HARNESS_VS_SDK.md)

@@ -1,4 +1,4 @@
-> **Series:** Part 6 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 5 (Playing Real AWS Labs Inside a 3D Action RPG)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART5_AWS_MISSIONS_IN_THE_3D_RPG.md).
+> **Series:** Part 6 of 11 in **[The Legend of AWS Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** ([Read live on AWS Builder Center](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles)) — following [Part 5 (Playing Real AWS Labs Inside a 3D Action RPG)](https://builder.aws.com/content/3NdXRpqU2d0OrNodoCtW80Rb1rj/the-legend-of-aws-warrior-part-5-3d-rpg-labs-playing-real-aws-labs-trilingual-ui-and-cc0-bgm).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -182,7 +182,7 @@ Running live CloudFormation stacks inside hundreds of student accounts surfaces 
 
 ### 6.1 Live Lab Pack Toggles & Intentional Failure Testing
 
-Every lab pack (`PYTHON_SOURCE#sample`, `PYTHON_SOURCE#game01`) and UTC exam window (`startsAt` / `endsAt`, `allowedEmails`, `targetEnvironment`) lives in DynamoDB `GraderConfigTable`, managed live through the **Cognito `teachers`-group Teacher Admin Portal (`/admin.html`)** (detailed in [Part 8](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md)) or `manage_grader_config.py` with zero redeploy.
+Every lab pack (`PYTHON_SOURCE#sample`, `PYTHON_SOURCE#game01`) and UTC exam window (`startsAt` / `endsAt`, `allowedEmails`, `targetEnvironment`) lives in DynamoDB `GraderConfigTable`, managed live through the **Cognito `teachers`-group Teacher Admin Portal (`/admin.html`)** (detailed in [Part 8](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal)) or `manage_grader_config.py` with zero redeploy.
 
 To prove our exception handling works on real AWS without shipping production backdoors, we test against two complementary harnesses:
 
@@ -223,6 +223,6 @@ AWS Free Tier expires or is shared across AWS Organizations accounts. The table 
 | **Main Repository (3D RPG, Python 3.14 Grader & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
 | **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
 | **Autonomous Mission Builder Pipeline (Covered in Part 9)** | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) |
-| **Next: Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs** | [`PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md) |
-| **Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md) |
+| **Next: Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs** | [`PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms) |
+| **Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal) |
 | **Full 11-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |

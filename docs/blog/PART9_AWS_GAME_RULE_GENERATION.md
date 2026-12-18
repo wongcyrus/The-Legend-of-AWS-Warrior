@@ -1,4 +1,4 @@
-> **Series:** Part 9 of 11 in **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** — following [Part 8 (Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin Portal)](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md).
+> **Series:** Part 9 of 11 in **[The Legend of AWS Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** ([Read live on AWS Builder Center](https://builder.aws.com/content/3NdZievHY5FQjCcmxFgti4oJNhE/the-legend-of-aws-warrior-part-9-gen-missions-autonomous-aws-mission-generation-and-3-mode-verification)) — following [Part 8 (Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin Portal)](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -454,7 +454,7 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py \
 
 ### Series Navigation
 
-- **Previous:** [Part 8 — Zero-PII Amazon Cognito Auth, Passkeys, Optional SES Email OTP & Teacher Admin Portal](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md)
-- **Next:** [Part 10 — 4-Loop Engineering, Amazon Ergo 1.0 Rule Builder Economics & Production Battle Scars](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART10_LOOP_ENGINEERING_AND_ERGO_ECONOMICS.md)
-- **Full Series Index:** [The Legend of AWS Warrior V2 — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Previous:** [Part 8 — Zero-PII Amazon Cognito Auth, Passkeys, Optional SES Email OTP & Teacher Admin Portal](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal)
+- **Next:** [Part 10 — 4-Loop Engineering, Amazon Ergo 1.0 Rule Builder Economics & Production Battle Scars](https://builder.aws.com/content/3Ndl9xhE3jAFdcufGYeG3l4n21D/the-legend-of-aws-warrior-part-10-loop-engineering-4-loop-architecture-and-amazon-ergo-10-818percent-cost)
+- **Full Series Index:** [The Legend of AWS Warrior — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Repositories:** [`wongcyrus/aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | [`wongcyrus/aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | [`wongcyrus/The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)
