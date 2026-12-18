@@ -26,7 +26,7 @@ Welcome to **The Legend of AWS Warrior V2**, an interactive 3D RPG adventure whe
    - Need step-by-step guidance? Click **`Unlock Detailed Guide (-50% Marks)`** and confirm in `#confirm-dialog` to unlock the **`Challenge | Detailed Guide`** tabs immediately (`10 / 20`, `20 / 40`, or `30 / 60` marks on pass; full `+20 MP` / `+100 XP` RPG combat rewards still apply!). The Detailed Guide walks step-by-step through the **AWS Management Console** (without copy-paste AWS CLI cheat sheets), though you remain free to solve using Console, CLI, SDK, or IaC. The `-50%` mark cap (`HINT_USED#`) is **permanent** and persists across single-task **Reset task**, **Skip**, **and Reset All Marks** (only an instructor can clear it). Reopen the mission anytime from **Mission details** on the quest card.
    - If you ever fall in combat outside the plaza, the warrior automatically revives back in Cloudhaven Village with full HP after a short recovery pause (or press `Space` / click **Revive in village** immediately) with your active mission safely intact.
 3. **Build in AWS & Defeat a Monster to Grade**:
-   - Complete the required AWS setup, modification, or debugging task in your AWS Academy Learner Lab account.
+   - Complete the required AWS setup, modification, or debugging task in your connected AWS Academy Learner Lab or AWS Free Plan / sandbox account.
    - Return to the game and **defeat any monster** (using melee weapons or Cloud Arts) to trigger automated Python (`pytest`) grading in AWS Lambda. Background grading shows a live **`GRADING...`** elapsed timer in the top-center banner (just like **`SETTING UP...`** and **`CLEANING UP...`** during setup, reset, or skip) and can optionally send a desktop notification when finished.
    - **Passed validation**: Awards **`+20 MP`** (server-backed, up to 100 MP cap), **`+20 Max HP`** (up to 300), **`+5 Power`** (up to 150), **`+100 XP`**, full HP restore, repairs one village building, saves your marks along with a clickable **View Report** S3 HTML test report in **My Marks**, automatically clears any earlier failed-check banner for that task, and unlocks cosmetic weapon finishes.
    - **Lab Pack Mastery Celebration**: Passing the final mission in your active Lab Pack immediately triggers a full **Lab Pack Complete** celebration (`PACK COMPLETE 🏆` top banner, 3D golden particle burst, floating trophy text, victory chime, and an **`ALL MISSIONS COMPLETE 🏆`** summary modal with **View My Marks** — no extra NPC visit required).
@@ -52,10 +52,9 @@ You can use keyboard/mouse shortcuts or click the interactive action chips in th
 | **`R`** *(Hold)* | Block & **Perfect Parry** | Hold to block frontal attacks (within 60°). Press within **0.25s** before impact for a **Timed Perfect Parry** |
 | **`Q`** *(or click `Q Dodge`)* | Dodge Roll | Dash backward (or toward held movement key) with brief invulnerability |
 | **`3` `4` `5` `6` `7`** | Toggle Cloud Arts *(Manual)* | Toggles individual Base Cloud Arts manually (`Base` tab / advanced combos) |
-| **`Z` / `Shift + Z`** *(or `[` / `]`)* | Cycle Available Cloud Arts | Steps smoothly through all Cloud Arts your current MP can cast (all 18 in Free Mode) |
+| **`Z` / `Shift + Z`** *(or `[` / `]`)* | Cycle Available Cloud Arts | Steps smoothly through all Cloud Arts your current MP can cast |
 | **`X`** *(or click `Cast` / `X Magic`)* | Cast Cloud Arts | Unleashes the armed Cloud Art or selected combination |
 | **`G`** *(or click `G Get task` / `#explore-hint`)* | Talk to Guide / Open Nearby AWS Sign | Within `12` units of a guide (or standing in front of an AWS sign within `7.5` units): starts a mission on a golden guide, opens the RPG chat bar on a cooldown/completed guide, or opens **Voice Practice** on an AWS sign whenever the sign is closer than a nearby guide; use **Mission details** on the Quest Card to reopen active instructions from anywhere |
-| **`Ctrl + Alt + M`** | Toggle Infinitive Magic Mode | Enables practice **Infinitive Magic Mode** (`∞ / 100` gold/cyan MP bar + floating cue) for zero-MP spell testing |
 | **`Esc`** | Close Dialogue Bar | Closes the non-blocking bottom RPG dialogue bar |
 | **`F`** *(or click `F Open chest`)* | Open Hidden Cache | Opens a nearby glowing treasure chest in Cloudlands Village |
 | **Walk into Gate** *(or press `T`)* | Region Travel | Teleports between Cloudlands Village and the three outer realms |
@@ -112,7 +111,6 @@ Earn **MP** (up to 100 MP) by passing **AWS Missions** (`+20 MP` once per missio
 
 To make combat effortless without memorizing 25 key combinations, the left HUD provides an **MP-driven Cloud Arts picker** (`Ready` · `Base` · `Combos` · `Ult`) plus **`Z` / `[` `]` quick-cycling**:
 - **`Ready` Tab *(Default)***: Automatically shows only the **Base Arts (`12–25 MP`), Awakening Combos (`27–72 MP`), and Ultimate (`87 MP`)** your current MP wallet can actually afford right now—mapping each multi-art combo to its cheapest valid recipe automatically. Press **`Z`** (or **`[` / `]`**) to cycle through available arts mid-fight; click any card once to arm it, and click it again or press **`X`** to cast.
-- **Infinitive Magic Mode (`Ctrl + Alt + M`)**: Displays Gold/Cyan `∞ / 100 MP` and unlocks all **18 unique Cloud Arts** inside **`Ready (18)`** with **`FREE`** badges for instant practice.
 - **Manual Rune Toggles (`Base` Tab or keys `3`–`7`)**: Switch to **`Base`** (or press **`3`–`7`** directly) anytime to inspect cooldowns or manually toggle combinations, then press **`X`** to cast.
 
 | Key | Cloud Art | AWS Theme | Cost / Cooldown | Effect |
@@ -150,10 +148,10 @@ Select any Awakening Combo directly from **`Ready`** / **`Combos`** (or toggle *
 | **`3 + 4 + 5 + 6`** (**`62 MP`**) *(or `+7`)* | **`Aurora Excalibur`**<br>**誓約勝利・極光聖劍** | Amazon Aurora Global DB | *Fate/Stay Night (Excalibur `約束された勝利の剣`)* — First points a **92-unit towering light beam to the sky** gathering photon rings, then **cuts down from the sky with a colossal holy sword** into a **110-unit blinding golden-cyan Excalibur beam** (`4` devastating ticks of `4.8×` Power each). |
 | **`3 + 5 + 6 + 7`** (**`72 MP`**) *(or `4+5+6+7`)* | **`SageMaker Infinite Void`**<br>**無量空處・全知星圖** | Amazon SageMaker | *Jujutsu Kaisen (Unlimited Void `無量空處`)* — Encloses a **44-unit** radius in a **deep-space cosmic black dome** with an event-horizon accretion disk and 24 orbiting stars, heavily slowing enemies for `6s` across **6 neural-overload bursts** (`3.2×` Power + `6.0×` finale). |
 
-### Ultimate: 全域部署 / Global Deployment & 地鳴・超大規模踏境 / Hyperscale Rumbling (50/50 Chance)
-Select **all 5 Cloud Arts (`3`–`7`)** to transform the cast button into **全域部署 (`87 MP`, `60s` cooldown)** with a **50% / 50% chance** between two cataclysmic 5-Art forms:
-- **50% Chance — 全域部署 / `Global Deployment`**: Summons **four giant Cloud Avatars** (6× player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone (representing AWS Global Multi-Region Infrastructure).
-- **50% Chance — 地鳴・超大規模踏境 / `Hyperscale Rumbling`** *(Attack on Titan — The Rumbling `地鳴` × AWS Hyperscale Infrastructure)*: Erects the **Founding Titan's colossal white skeletal ribcage and spine** at the caster's position and unleashes a **ring of 7.5× crimson Colossal Titans marching outward** across the 128-unit radius in clouds of scalding steam and molten footsteps (representing AWS planet-scale hyperscale compute power).
+### Ultimate: 全域部署 / Global Deployment & 地鳴・超大規模踏境 / Hyperscale Rumbling (Alternating)
+Select **all 5 Cloud Arts (`3`–`7`)** to transform the cast button into **全域部署** or **地鳴・踏境 (`87 MP`, `60s` cooldown)**, **strictly alternating** between the two cataclysmic 5-Art forms on each cast (the cast button always previews which form is queued next):
+- **Cast 1, 3, 5… — 全域部署 / `Global Deployment`**: Summons **four giant Cloud Avatars** (6× player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone (representing AWS Global Multi-Region Infrastructure).
+- **Cast 2, 4, 6… — 地鳴・超大規模踏境 / `Hyperscale Rumbling`** *(Attack on Titan — The Rumbling `地鳴` × AWS Hyperscale Infrastructure)*: Erects the **Founding Titan's colossal white skeletal ribcage and spine** at the caster's position and unleashes a **ring of 7.5× crimson Colossal Titans marching outward** across the 128-unit radius in clouds of scalding steam and molten footsteps (representing AWS planet-scale hyperscale compute power).
 - Both forms release three expanding execution waves across a **128-unit radius** that defeat ordinary monsters and bosses on contact (blocked only by solid walls and buildings).
 
 ---

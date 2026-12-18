@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Summary:** Discover how **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)** expanded beyond 4-hour AWS Academy Learner Labs with zero-key Cross-Account IAM Roles (`sts:AssumeRole` + per-student HMAC `ExternalId` + 1-click CloudFormation), pack-level `targetEnvironment` guardrails, auditable Teacher Admin account unbinding with permanent bind/unbind history, self-service Cognito Passkeys (`/passkeys/add`) + optional Amazon SES `EMAIL_OTP`, extensible trilingual UI (`en` / `zh-HK` / `zh-CN`), and CC0 per-scene & Boss background music — all verified with a headless Chrome visual layout suite and adding `≈$0.07/month` in incremental AWS pilot costs (assuming zero AWS Free Tier).
+> **Summary:** Discover how **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)** expanded beyond 4-hour AWS Academy Learner Labs with zero-key Cross-Account IAM Roles (`sts:AssumeRole` + per-student HMAC `ExternalId` + 1-click CloudFormation), pack-level `targetEnvironment` guardrails, auditable Teacher Admin account unbinding with permanent bind/unbind history, self-service Cognito Passkeys (`/passkeys/add`) + optional Amazon SES `EMAIL_OTP` designed to pair seamlessly with our [Closed-Loop Zero-PII Alias Inbox](https://builder.aws.com/content/3NbdRyXs427ycP4y83VCy8gIHRn/part-1-building-a-closed-loop-zero-pii-alias-inbox-on-amazon-ses-and-aws-serverless), extensible trilingual UI (`en` / `zh-HK` / `zh-CN`), and CC0 per-scene & Boss background music — all verified with a headless Chrome visual layout suite and adding `≈$0.07/month` in incremental AWS pilot costs (assuming zero AWS Free Tier).
 
 ![Beyond AWS Academy: Zero-Key Cross-Account IAM Roles, Auditable Unbinding, Passkeys, Trilingual UI and BGM — Part 12 Cover](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_blog_part12_cover.jpg)
 
@@ -119,17 +119,17 @@ Early live testing exposed three subtle UX friction points that we fixed immedia
 1. **Eliminating "Role vs. Key" Confusion**: Dumping AWS Academy keys and Cross-Account Role ARNs into a single textarea starting with `aws_access_key_id=...` made players wonder whether a Role still needed keys. We built a shared accessible 2-tab component ([`web-game/v2/aws-connect-ui.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/aws-connect-ui.js)) across `game-v2.html`, `tasks.html`, and `marks.html`:
    - **Tab 1 — `AWS Academy (4h)`**: Clean `[default]` paste box with a 1-line Learner Lab instruction.
    - **Tab 2 — `AWS Free Plan (Role)`**: Step 1 launches the 1-click CloudFormation stack (with collapsible manual `GraderAccountId` / `ExternalId` Copy buttons); Step 2 accepts **just the student's 12-digit AWS Account ID** (for example, `1111-1111-1111`) *or* a full Role ARN, rendering a live preview (`Will assume: arn:aws:iam::111111111111:role/AwsWarriorGraderRole`) via `resolveRoleArnInput()`; static `AKIA...` keys are tucked neatly under an **Advanced** disclosure.
-2. **Connected Account Summary Card & Unified Top-Bar Button**: Returning players already connected to AWS now see a compact **`Connected · Account <id>`** card (with a **Change Connection** toggle) instead of an empty credential box. In the top navigation bar, we merged the old separate **Account** and **Connect AWS** buttons into **one unified button** displaying the live status badge right inside it (`Connect AWS`, `AWS: ≈3h 20m`, `AWS: Role ✓`, or `Reconnect AWS`), and hid the AWS connection form until the user is signed in.
+2. **Connected Account Summary Card, Passkey Enrollment & Unified Top-Bar Button**: Returning players already connected to AWS now see a compact **`Connected · Account <id>`** card (with a **Change Connection** toggle) instead of an empty credential box, plus an inline **Add Passkey** button next to **Sign Out** (detailed in Section 6.3). In the top navigation bar, we merged the old separate **Account** and **Connect AWS** buttons into **one unified button** displaying the live status badge right inside it (`Connect AWS`, `AWS: ≈3h 20m`, `AWS: Role ✓`, or `Reconnect AWS`), and hid the AWS connection form until the user is signed in.
 3. **Single Language Picker**: Removed the redundant language dropdown inside `#settings-dialog`, keeping one clean top-bar selector across every page.
 
-![Account and AWS Credentials modal showing AWS Free Plan Role tab with 12-digit Account ID live ARN preview](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_02_free_plan_role_setup.jpg)
-*Redesigned 2-tab Account & AWS Connection modal (English): selecting a `[AWS Free Plan]` Lab Pack auto-activates the **AWS Free Plan (Role)** tab, displays the prominent credit-card safety banner, offers a 1-click CloudFormation launch button, and converts a student's 12-digit Account ID into a live-previewed `AwsWarriorGraderRole` ARN.*
+![Account and AWS Credentials modal showing Add Passkey button and AWS Free Plan Role tab with 12-digit Account ID live ARN preview](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_02_free_plan_role_setup.jpg)
+*Redesigned 2-tab Account & AWS Connection modal (English): shows the inline **Add Passkey** button beside **Sign Out**, auto-activates the **AWS Free Plan (Role)** tab when a `[AWS Free Plan]` Lab Pack is selected, displays the prominent credit-card safety banner, offers a 1-click CloudFormation launch button, and converts a student's 12-digit Account ID into a live-previewed `AwsWarriorGraderRole` ARN.*
 
-![Account and AWS Credentials modal in Traditional Chinese with zero tab overflow and styled advanced AKIA fallback](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_03_free_plan_role_zhhk.jpg)
-*Same 2-tab connection panel live-switched to Traditional Chinese (`zh-HK`): balanced 2-column tabs with zero horizontal scrollbar, localized credit-card warning and Role ARN preview, and the dark-themed optional static `AKIA...` key fallback tucked under Advanced.*
+![Account and AWS Credentials modal in Traditional Chinese with localized Add Passkey button, zero tab overflow, and styled advanced AKIA fallback](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_03_free_plan_role_zhhk.jpg)
+*Same 2-tab connection panel live-switched to Traditional Chinese (`zh-HK`): localized **`設定通行密鑰 (Passkey)`** button, balanced 2-column tabs with zero horizontal scrollbar, localized credit-card warning and Role ARN preview, and the dark-themed optional static `AKIA...` key fallback tucked under Advanced.*
 
-![Connected Account Summary Card collapsing the editor with AWS Role badge in the unified top-bar button](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_04_connected_summary_card.jpg)
-*After binding the Cross-Account Role, the unified top-bar **Account** button shows `AWS: Role ✓` and reopening the modal shows the compact **Connected** card with a **Change Connection** toggle.*
+![Connected Account Summary Card with Add Passkey button and AWS Role badge in the unified top-bar button](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_04_connected_summary_card.jpg)
+*After binding the Cross-Account Role, the unified top-bar **Account** button shows `AWS: Role ✓` and reopening the modal shows **Add Passkey** alongside the compact **Connected** card with a **Change Connection** toggle.*
 
 ---
 
@@ -147,8 +147,8 @@ Instead of requiring AWS CLI intervention, instructors can now handle this clean
   - Unbinds also write a standard `UNBIND_AWS_ACCOUNT` entry into the global 1-year `AUDIT` log.
   - Inside **Student Details** (reachable from both **Gradebook** and the **AWS / Details** button in **Users**), instructors see the student's current bound account, an inline reason input + **Unbind AWS Account** button, and the complete chronological **`Account Change History`** table (`Time`, `Event`, `AWS Account`, `Mode`, `By`, `Reason`).
 
-![Teacher Admin Student Drilldown showing unbound status and permanent 2-row Account Change History](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_06_admin_unbind_history.jpg)
-*Teacher Admin `/admin.html` Student Details modal (with PII email masking active): after typing `UNBIND` with a reason (`"Exhausted AWS Free Plan credits"`), the status refreshes to `not bound` while preserving the permanent chronological `BOUND` → `UNBOUND` audit trail.*
+![Teacher Admin Student Drilldown showing unbound status, permanent 2-row Account Change History, and Add Passkey header action](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_06_admin_unbind_history.jpg)
+*Teacher Admin `/admin.html` Student Details modal (with PII email masking active and **Add Passkey** in the top bar): after typing `UNBIND` with a reason (`"Exhausted AWS Free Plan credits"`), the status refreshes to `not bound` while preserving the permanent chronological `BOUND` → `UNBOUND` audit trail.*
 
 ---
 
@@ -173,8 +173,8 @@ We bundled 5 CC0 1.0 Public Domain MP3 tracks under `web-game/resources/bgm/` (a
 - **Voice Practice Auto-Ducking, iPad/Safari Reliability & Master Mute**: BGM ducks smoothly during microphone recording/speech recognition, unlocks reliably on iPadOS/iOS Safari (`touchstart`/`touchend`/`click` gestures, `navigator.audioSession.type = "playback"`, `"interrupted"` AudioContext resume, and callback-style `decodeAudioData` fallback), deduplicates in-flight track loads across rapid movement keypresses, normalizes each track's gain against its measured RMS loudness (`55%` default volume), offers an independent **Enable background music** toggle and volume slider inside **Settings**, and respects the top-bar **`Sound: On / Off`** master mute button alongside SFX.
 - **Non-Overlapping HUD Stacking**: Top-center notifications stack dynamically with CSS `:has()` and live `--mission-banner-bottom` measurement (**Mission Banner** → **Cloud Art Name** → **Co-op Toasts**) so background setup/grading popups never cover the spell banner.
 
-![Game Settings modal showing independent Sound Effects and Background Music controls](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_05_settings_bgm.jpg)
-*In-game **Settings** modal: independent toggles and volume sliders for **Sound effects** and per-scene **Background music**, with the duplicate language selector removed in favor of the single top-bar picker.*
+![Game Settings modal showing independent Sound Effects and 55% default Background Music controls](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_05_settings_bgm.jpg)
+*In-game **Settings** modal: independent toggles and volume sliders for **Sound effects** (`45%`) and RMS-balanced per-scene **Background music** (`55%` default), with the duplicate language selector removed in favor of the single top-bar picker.*
 
 ### 6.3 Self-Service Passkey Enrollment (`/passkeys/add`) & Optional Amazon SES Email OTP (`EMAIL_OTP`)
 
@@ -211,7 +211,27 @@ npx cdk deploy --require-approval never \
 
 </SimpleTabs>
 
-When `emailOtp=true` is configured, [`cdk/lib/warrior-stack.ts`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/cdk/lib/warrior-stack.ts) sets `AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN', 'EMAIL_OTP']` and wires `EmailConfiguration` (`EmailSendingAccount: 'DEVELOPER'`) to your verified same-account Amazon SES domain identity. On Managed Login v2, Step 1 asks for the user's email and Step 2 defaults to Passkey (if enrolled) or Email OTP, with **Try another way → Password** always available. *(Cohorts using zero-PII synthetic `.invalid` logins should omit `-c emailOtp=true` so Cognito sends zero outbound emails.)*
+When `emailOtp=true` is configured, [`cdk/lib/warrior-stack.ts`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/cdk/lib/warrior-stack.ts) sets `AllowedFirstAuthFactors: ['PASSWORD', 'WEB_AUTHN', 'EMAIL_OTP']` and wires `EmailConfiguration` (`EmailSendingAccount: 'DEVELOPER'`) to your verified same-account Amazon SES domain identity. On Managed Login v2, Step 1 asks for the user's email and Step 2 defaults to Passkey (if enrolled) or Email OTP, with **Try another way → Password** always available. *(Cohorts using non-routable `.invalid` logins should omit `-c emailOtp=true` so Cognito sends zero outbound emails.)*
+
+#### Connecting Zero-PII Email OTP via the Closed-Loop Alias Inbox
+
+Enabling `EMAIL_OTP` normally forces a privacy trade-off: to send one-time passcodes, you have to store students' real institutional or personal email addresses inside Amazon Cognito, DynamoDB, and S3 reports. To keep **100% Zero-PII inside AWS Warrior V2** while still giving students passwordless Email OTP onboarding, we connect AWS Warrior V2 with our companion open-source project [**AWS Zero-PII Alias Inbox**](https://github.com/wongcyrus/aws-zero-pii-alias-inbox) — detailed in [**Part 1: Building a Closed-Loop Zero-PII Alias Inbox on Amazon SES and AWS Serverless**](https://builder.aws.com/content/3NbdRyXs427ycP4y83VCy8gIHRn/part-1-building-a-closed-loop-zero-pii-alias-inbox-on-amazon-ses-and-aws-serverless) and [**Part 2: Hands-On with Amazon Ergo 1.0 — Building a Zero-PII AI Email Concierge on Amazon SES and Strands Agents**](https://builder.aws.com/content/3NbeMiR217mH5T3xqGS5NgfcIDL/part-2-hands-on-with-amazon-ergo-10-building-a-zero-pii-ai-email-concierge-on-amazon-ses-and-strands-agents):
+
+```mermaid
+flowchart LR
+    Roster["Instructor Roster Export<br/>(5-word aliases only)"] -->|Bulk Provision| Cognito["AWS Warrior Cognito<br/>EMAIL_OTP + WEB_AUTHN<br/>(Zero Real Emails Stored)"]
+    Cognito -->|Amazon SES OTP<br/>noreply@example.org| Admission["Zero-PII Alias Inbox<br/>SES + MailAdmission Lambda<br/>(TLS / DMARC / Exact Sender Lock)"]
+    Admission -->|Plain-Text Extract<br/>Raw S3 Deleted Immediately| ShortDB["DynamoDB ShortLivedMessages<br/>15-Minute Auto-Expiry"]
+    ShortDB -->|1-Click Copy Code| Student["Student Portal or<br/>AI Email Concierge (Part 2)"]
+    Student -->|Sign In + Click Add Passkey| Cognito
+```
+
+Because the Alias Inbox operates purely at the standard email layer, **zero code changes are needed inside Cognito or AWS Warrior V2**:
+
+1. **Five-Word Opaque Aliases**: Staff enroll a class under a dedicated system ID (for example `--system aws-warrior`) in the Alias Inbox, assigning each student an uncorrelated random five-word alias (such as `aurora-velvet-cedar-beacon-drift@example.org`) while real student emails are hashed in RAM via **AWS KMS `HMAC_256`** and never stored in plaintext.
+2. **Zero-PII Bulk Provisioning**: Instructors export only the system's five-word aliases (`POST /staff/allowlist-export/aws-warrior`) and paste them straight into AWS Warrior's `/admin.html` **User Accounts** provisioner. Every Cognito user, DynamoDB gradebook row, and S3 test report remains completely free of real student emails.
+3. **Closed-Loop Sender Locking & 15-Minute Expiry**: `MailAdmission` enforces TLS, DMARC, spam/virus scanning, and exact `fromAddress` locking (`noreply@example.org`) before S3 staging (silently dropping mismatched or cross-system mail via `STOP_RULE`). `MailProcessor` extracts plain text, immediately deletes the raw S3 object, and expires the OTP after **15 minutes** — accessible via the student web portal's 1-click **Copy code** button or the zero-login **Part 2 AI Email Concierge** (`Amazon Ergo 1.0` + Strands Agents + Bedrock Guardrails).
+4. **One-Time Bootstrap Into Passkeys**: Students use their first Email OTP (or temporary password) to sign in once, click **Add Passkey** inside AWS Warrior, and switch to instant FIDO2/WebAuthn biometric sign-in for the rest of the semester.
 
 ---
 
