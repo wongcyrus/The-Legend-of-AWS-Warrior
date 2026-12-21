@@ -30,6 +30,10 @@ const emailOtp = app.node.tryGetContext('emailOtp') ?? 'false';
 if (emailOtp !== 'true' && emailOtp !== 'false') {
   throw new Error('emailOtp must be true or false');
 }
+const enableApplicationInsights = app.node.tryGetContext('enableApplicationInsights') ?? 'false';
+if (enableApplicationInsights !== 'true' && enableApplicationInsights !== 'false') {
+  throw new Error('enableApplicationInsights must be true or false');
+}
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
@@ -74,6 +78,7 @@ new WarriorStack(app, stackName, {
   mpNameMaxChangesPerDay: intCtx('mpNameMaxChangesPerDay'),
   cognitoDomainPrefix: strCtx('cognitoDomainPrefix'),
   emailOtp: emailOtp === 'true',
+  enableApplicationInsights: enableApplicationInsights === 'true',
   sesDomain: strCtx('sesDomain'),
   sesFromEmail: strCtx('sesFromEmail'),
   sesFromName: strCtx('sesFromName'),

@@ -61,6 +61,7 @@ export interface WarriorStackProps extends StackProps {
   readonly mpNameMaxChangesPerDay?: number;
   readonly cognitoDomainPrefix?: string;
   readonly emailOtp?: boolean;
+  readonly enableApplicationInsights?: boolean;
   readonly sesDomain?: string;
   readonly sesFromEmail?: string;
   readonly sesFromName?: string;
@@ -756,15 +757,19 @@ export class WarriorStack extends Stack {
       functions.AwsAccountFunction.addEnvironment('ADMIN_AUDIT_TABLE', auditTable.tableName);
       auditTable.grantWriteData(functions.AwsAccountFunction);
     }
-    for (const name of ['ApplicationResourceGroup', 'ApplicationInsightsMonitoring']) {
-      const definition = template.Resources[name];
-      const resource = new CfnResource(this, name, {
-        type: definition.Type,
-        properties: name === 'ApplicationInsightsMonitoring'
-          ? { ...definition.Properties, AutoConfigurationEnabled: true }
-          : definition.Properties,
-      });
-      resource.overrideLogicalId(name);
+    // Opt-in only: Application Insights auto-creates dozens of CloudWatch alarms per stack
+    // (CW:AlarmMonitorUsage ~$20-40/mo across stacks). Default OFF to avoid unexpected cost.
+    if (props.enableApplicationInsights) {
+      for (const name of ['ApplicationResourceGroup', 'ApplicationInsightsMonitoring']) {
+        const definition = template.Resources[name];
+        const resource = new CfnResource(this, name, {
+          type: definition.Type,
+          properties: name === 'ApplicationInsightsMonitoring'
+            ? { ...definition.Properties, AutoConfigurationEnabled: true }
+            : definition.Properties,
+        });
+        resource.overrideLogicalId(name);
+      }
     }
     this.templateOptions.description = 'AWS Warrior V2: native CDK stack powered by Cognito User Pools and Python 3.14 Durable Stateful Grader.';
     const authConfigJs = [
