@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sanitizeDisplayName } from "./auth.mjs";
 import {
   BOSS,
@@ -12,6 +15,14 @@ import {
   monsterFor,
   superMonsterProfile,
 } from "./game-data.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dataRoot = existsSync(join(here, "game-data", "layout.js"))
+  ? join(here, "game-data")
+  : join(here, "..", "..", "web-game", "v2");
+const { BUILDINGS, LAKE, RUIN_WALLS, WORLD_LIMIT, onBridge } = await import(
+  pathToFileURL(join(dataRoot, "layout.js")).href
+);
 
 export const MAP_IDS = Object.freeze(["village", "mountains", "desert", "dungeon", "citadel", "foundry", "archipelago"]);
 export const ALLOWED_HEROES = new Set(["daodun", "shiba", "husky", "fox", "robot", "knight"]);
@@ -42,6 +53,10 @@ export const ULTIMATE_COOLDOWN_MS = 50_000;
 export const ULTIMATE_WAVE_WINDOW_MS = 6_000;
 const HIT_COOLDOWN_MS = 80;
 const GEAR_NAME_RE = /^[A-Za-z0-9 _-]{1,28}$/;
+const BUILDING_ID_RE = /^b:(\d+)$/;
+const RUIN_ID_RE = /^r:(\d+)$/;
+const OBSTACLE_ID_RE = /^o:(\d+)$/;
+const MAX_DESTROY_IDS_PER_CALL = 32;
 const PLAYER_SPAWN_RINGS = Object.freeze([
   { r: 5.5, slots: 8 },
   { r: 9.5, slots: 12 },
@@ -88,6 +103,7 @@ export class CoopWorldSim {
     this.maxPlayers = Math.max(1, Number(maxPlayers) || MAX_PLAYERS_PER_ROOM);
     this.players = new Map();
     this.maps = new Map();
+    this.destroyed = new Map();
     const scenery = createScenery(71829);
     this._villageTrees = Array.isArray(scenery?.trees) ? scenery.trees : [];
     for (const mapId of MAP_IDS) {
@@ -170,14 +186,109 @@ export class CoopWorldSim {
     };
   }
 
+  _isValidStructureId(mapId, id) {
+    if (typeof id !== "string" || !id || !MAP_IDS.includes(mapId)) return false;
+    if (mapId === "village") {
+      if (id === "fountain") return true;
+      const bMatch = BUILDING_ID_RE.exec(id);
+      if (bMatch) {
+        const idx = Number(bMatch[1]);
+        return String(idx) === bMatch[1] && idx >= 0 && idx < BUILDINGS.length;
+      }
+      const rMatch = RUIN_ID_RE.exec(id);
+      if (rMatch) {
+        const idx = Number(rMatch[1]);
+        return String(idx) === rMatch[1] && idx >= 0 && idx < RUIN_WALLS.length;
+      }
+      return false;
+    }
+    const oMatch = OBSTACLE_ID_RE.exec(id);
+    if (!oMatch) return false;
+    const idx = Number(oMatch[1]);
+    const map = MAPS[mapId];
+    if (String(idx) !== oMatch[1] || !map || idx < 0 || idx >= map.obstacles.length) return false;
+    if (mapId === "dungeon") {
+      const obs = map.obstacles[idx];
+      if (Math.abs(obs.x) >= 145 || Math.abs(obs.z) >= 145) return false;
+    }
+    return true;
+  }
+
+  markDestroyed(mapId, ids) {
+    if (!MAP_IDS.includes(mapId) || !Array.isArray(ids) || !ids.length) return [];
+    let set = this.destroyed.get(mapId);
+    if (!set) {
+      set = new Set();
+      this.destroyed.set(mapId, set);
+    }
+    const newly = [];
+    const limit = Math.min(ids.length, MAX_DESTROY_IDS_PER_CALL);
+    for (let i = 0; i < limit; i += 1) {
+      const id = ids[i];
+      if (!this._isValidStructureId(mapId, id) || set.has(id)) continue;
+      set.add(id);
+      newly.push(id);
+    }
+    return newly;
+  }
+
+  getDestroyedIds(mapId) {
+    const set = this.destroyed.get(mapId);
+    return set ? [...set] : [];
+  }
+
   canWalk(mapId, x, z) {
     const map = MAPS[mapId];
     if (!map || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+    const destroyedSet = this.destroyed.get(mapId);
+    const margin = 1.5;
     if (mapId === "village") {
-      return isWalkable(x, z, 1.5, this._villageTrees) &&
-        !CHESTS.some(chest => Math.hypot(x - chest.x, z - chest.z) < 2);
+      if (CHESTS.some(chest => Math.hypot(x - chest.x, z - chest.z) < 2)) return false;
+      if (!destroyedSet || destroyedSet.size === 0) {
+        return isWalkable(x, z, margin, this._villageTrees);
+      }
+      if (Math.abs(x) > WORLD_LIMIT - margin || Math.abs(z) > WORLD_LIMIT - margin) {
+        return false;
+      }
+      for (let i = 0; i < BUILDINGS.length; i += 1) {
+        const b = BUILDINGS[i];
+        if (!b.destroyed && !destroyedSet.has(`b:${i}`) &&
+            Math.abs(x - b.x) < 8 + margin && Math.abs(z - b.z) < 8 + margin) {
+          return false;
+        }
+      }
+      if (!destroyedSet.has("fountain") && Math.hypot(x, z + 7) < 4.5 + margin) return false;
+      const inLake = ((x - LAKE.x) / (LAKE.rx + margin)) ** 2 +
+        ((z - LAKE.z) / (LAKE.rz + margin)) ** 2 < 1;
+      if (inLake && !onBridge(x, z, margin)) return false;
+      if (this._villageTrees.some(tree => !tree.destroyed && Math.hypot(x - tree.x, z - tree.z) < margin + tree.scale)) {
+        return false;
+      }
+      for (let i = 0; i < RUIN_WALLS.length; i += 1) {
+        const wall = RUIN_WALLS[i];
+        if (wall.destroyed || destroyedSet.has(`r:${i}`)) continue;
+        const dx = Math.abs(x - wall.x);
+        const dz = Math.abs(z - wall.z);
+        const blocked = wall.rotation === 0
+          ? dx < 5 + margin && dz < 0.8 + margin
+          : dx < 0.8 + margin && dz < 5 + margin;
+        if (blocked) return false;
+      }
+      return true;
     }
-    return isMapWalkable(map, x, z, 1.5);
+    if (!destroyedSet || destroyedSet.size === 0) {
+      return isMapWalkable(map, x, z, margin);
+    }
+    if (Math.abs(x) > map.limit - margin || Math.abs(z) > map.limit - margin) return false;
+    for (let i = 0; i < map.obstacles.length; i += 1) {
+      const b = map.obstacles[i];
+      if (!b.destroyed && !destroyedSet.has(`o:${i}`) &&
+          Math.abs(x - b.x) < b.width / 2 + margin &&
+          Math.abs(z - b.z) < b.depth / 2 + margin) {
+        return false;
+      }
+    }
+    return true;
   }
 
   isSafe(mapId, x, z) {

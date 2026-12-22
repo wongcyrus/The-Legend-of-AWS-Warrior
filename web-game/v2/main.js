@@ -23,7 +23,7 @@ import {
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261217-cognito-29";
+} from "./multiplayer-client.js?v=20261223-63";
 import { RemotePlayerManager } from "./remote-players.js?v=20261222-58";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261222-62";
+import { World } from "./world.js?v=20261223-63";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261222-62";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -3816,10 +3816,11 @@ class Game {
           (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
         onImpact: impact => {
           if (!this.world || !impact) return;
+          const opts = { ...impact, emitSync: false };
           if (impact.shape === "corridor") {
-            this.world.destroyInCorridor?.(impact.origin, impact.forward, impact.range, impact.halfWidth, impact);
+            this.world.destroyInCorridor?.(impact.origin, impact.forward, impact.range, impact.halfWidth, opts);
           } else {
-            this.world.destroyInRadius?.(impact.x, impact.z, impact.radius, impact);
+            this.world.destroyInRadius?.(impact.x, impact.z, impact.radius, opts);
           }
         },
       });
@@ -3836,6 +3837,7 @@ class Game {
     this.scene.add(this.worldRoot);
     this.world = new World(this.worldRoot, this.models, this.map, this.readServices, this.serviceVoiceSummary, {
       low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
+      onStructureDestroyed: ids => this.multiplayer?.sendDestroy?.(ids),
     });
     this.refreshVoiceAvailability?.();
     this.cameraBoxes = BUILDINGS.map(b => new THREE.Box3(
@@ -4075,6 +4077,7 @@ class Game {
     try {
       world = new World(root, this.models, map, this.readServices, this.serviceVoiceSummary, {
         low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
+        onStructureDestroyed: ids => this.multiplayer?.sendDestroy?.(ids),
       });
     } catch (error) {
       disposeMap(root, this.shared);
@@ -7254,13 +7257,24 @@ class Game {
             if (msg?.spawnPosition && msg.mapId === this.map?.id) {
               this.applyCoopSpawnPosition(msg.spawnPosition, msg.mapId);
             }
+            if (msg?.destroyed?.length && (!msg.mapId || msg.mapId === this.map?.id)) {
+              this.world?.applyDestroyedIds?.(msg.destroyed);
+            }
             this.applyCoopSnapshot(msg);
           }),
           onMapSync: msg => this.guardMultiplayer("mapSync", () => {
             if (msg?.spawnPosition && msg.mapId === this.map?.id) {
               this.applyCoopSpawnPosition(msg.spawnPosition, msg.mapId);
             }
+            if (msg?.destroyed?.length && (!msg.mapId || msg.mapId === this.map?.id)) {
+              this.world?.applyDestroyedIds?.(msg.destroyed);
+            }
             this.applyCoopSnapshot(msg);
+          }),
+          onPropDestroyed: (ids, mapId) => this.guardMultiplayer("propDestroyed", () => {
+            if (!mapId || mapId === this.map?.id) {
+              this.world?.applyDestroyedIds?.(ids);
+            }
           }),
           onSnapshot: msg => this.guardMultiplayer("snapshot", () => this.applyCoopSnapshot(msg)),
           onPlayerJoin: player => this.guardMultiplayer("playerJoin", () => {

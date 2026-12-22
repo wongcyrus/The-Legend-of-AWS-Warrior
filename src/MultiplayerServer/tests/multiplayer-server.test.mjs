@@ -584,3 +584,89 @@ test("MultiplayerServer Option B: compact snapshots, player_meta, and nearest-K 
     await srv.close();
   }
 });
+
+test("MultiplayerServer syncs structural destruction across players, updates canWalk, rejects invalid IDs, and hydrates late joiners", async () => {
+  const { BUILDINGS } = await import("../../../web-game/v2/layout.js");
+  const { MAPS } = await import("../../../web-game/v2/maps.js");
+
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    devSecret: "destroy-secret",
+    devRoomId: "cloudlands",
+    tickMs: 50,
+    keepaliveMs: 1000,
+    afkTimeoutMs: 0,
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const makeTicket = (id, name) => signJoinTicket({ playerId: id, displayName: name, roomId: "cloudlands", exp }, "destroy-secret");
+
+  let wsA;
+  let wsB;
+  let wsC;
+  try {
+    // Initially building 0 and fountain are blocked in village
+    assert.equal(srv.sim.canWalk("village", BUILDINGS[0].x, BUILDINGS[0].z), false);
+    assert.equal(srv.sim.canWalk("village", 0, -7), false);
+
+    wsA = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    wsB = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const wAP = nextMessage(wsA, m => m.type === "welcome");
+    const wBP = nextMessage(wsB, m => m.type === "welcome");
+    wsA.send(JSON.stringify({ type: "hello", joinTicket: makeTicket("da", "Alice"), mapId: "village", x: 0, z: 20 }));
+    wsB.send(JSON.stringify({ type: "hello", joinTicket: makeTicket("db", "Bob"), mapId: "village", x: 10, z: 20 }));
+    const [wA, wB] = await Promise.all([wAP, wBP]);
+    assert.deepEqual(wA.destroyed, []);
+    assert.deepEqual(wB.destroyed, []);
+
+    // Player A destroys building 0 and fountain, mixed with invalid IDs
+    const propB = nextMessage(wsB, m => m.type === "prop_destroyed");
+    wsA.send(JSON.stringify({
+      type: "destroy",
+      mapId: "village",
+      ids: ["b:0", "../evil", "b:999", "b:00", "o:0", "fountain", "b:0"],
+    }));
+    const evt = await propB;
+    assert.deepEqual(evt, { type: "prop_destroyed", mapId: "village", ids: ["b:0", "fountain"] });
+
+    // Walkability updated on server without mutating shared module arrays
+    assert.equal(srv.sim.canWalk("village", BUILDINGS[0].x, BUILDINGS[0].z), true);
+    assert.equal(srv.sim.canWalk("village", 0, -7), true);
+    assert.equal(Boolean(BUILDINGS[0].destroyed), false);
+    assert.equal(srv.sim.canWalk("village", BUILDINGS[1].x, BUILDINGS[1].z), false);
+
+    // Late-joining Player C receives destroyed IDs in welcome
+    wsC = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const wCP = nextMessage(wsC, m => m.type === "welcome");
+    wsC.send(JSON.stringify({ type: "hello", joinTicket: makeTicket("dc", "Charlie"), mapId: "village", x: -10, z: 20 }));
+    const wC = await wCP;
+    assert.deepEqual([...wC.destroyed].sort(), ["b:0", "fountain"]);
+
+    // Dungeon outer perimeter walls (|x| >= 145 || |z| >= 145) must be rejected; interior wall accepted
+    const dungeonPerimeterIdx = MAPS.dungeon.obstacles.findIndex(o => Math.abs(o.x) >= 145 || Math.abs(o.z) >= 145);
+    const dungeonInteriorIdx = MAPS.dungeon.obstacles.findIndex(o => Math.abs(o.x) < 145 && Math.abs(o.z) < 145);
+    assert.ok(dungeonPerimeterIdx >= 0 && dungeonInteriorIdx >= 0);
+    const dSyncP = nextMessage(wsC, m => m.type === "map_sync" && m.mapId === "dungeon");
+    wsC.send(JSON.stringify({ type: "map_change", mapId: "dungeon", x: 0, z: 125 }));
+    const dSync = await dSyncP;
+    assert.deepEqual(dSync.destroyed, []);
+
+    assert.deepEqual(srv.sim.markDestroyed("dungeon", [`o:${dungeonPerimeterIdx}`]), []);
+    assert.deepEqual(srv.sim.markDestroyed("dungeon", [`o:${dungeonInteriorIdx}`]), [`o:${dungeonInteriorIdx}`]);
+    const intWall = MAPS.dungeon.obstacles[dungeonInteriorIdx];
+    assert.equal(srv.sim.canWalk("dungeon", intWall.x, intWall.z), true);
+
+    // Verify map_change back to village sends destroyed IDs inside map_sync
+    const vSyncP = nextMessage(wsC, m => m.type === "map_sync" && m.mapId === "village");
+    wsC.send(JSON.stringify({ type: "map_change", mapId: "village", x: 0, z: 20 }));
+    const vSync = await vSyncP;
+    assert.deepEqual([...vSync.destroyed].sort(), ["b:0", "fountain"]);
+  } finally {
+    try { wsA?.close(); } catch {}
+    try { wsB?.close(); } catch {}
+    try { wsC?.close(); } catch {}
+    await srv.close();
+  }
+});

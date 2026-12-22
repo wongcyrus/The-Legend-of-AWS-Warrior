@@ -192,6 +192,7 @@ export class MultiplayerClient {
     this._playerMeta = new Map();
     this.mapPlayerCount = 0;
     this.roomPlayerCount = 0;
+    this.lastMapId = "village";
     this.distantMinimapPeers = [];
 
     this._manualClose = false;
@@ -584,6 +585,7 @@ export class MultiplayerClient {
       this.connecting = false;
       this._backoffIndex = 0;
       const latest = this.callbacks.getLocalState?.() || initialState || {};
+      this.lastMapId = latest.mapId || "village";
       const helloPayload = {
         type: "hello",
         joinTicket: joinData.joinTicket,
@@ -749,11 +751,16 @@ export class MultiplayerClient {
           ? msg.minimap.map((pt, i) => ({ id: `aoi-${i}`, x: Number(pt[0]) || 0, z: Number(pt[1]) || 0 }))
           : [];
         const hydratedMsg = { ...msg, players };
+        if (msg.mapId) this.lastMapId = msg.mapId;
+        if (Array.isArray(msg.destroyed) && msg.destroyed.length) {
+          this.callbacks.onPropDestroyed?.(msg.destroyed, msg.mapId || this.lastMapId);
+        }
         this.callbacks.onConnectionChange?.(true, hydratedMsg);
         this.callbacks.onWelcome?.(hydratedMsg);
         break;
       }
       case "map_sync": {
+        if (msg.mapId) this.lastMapId = msg.mapId;
         this.onlinePlayers.clear();
         this._playerMeta.clear();
         const players = [];
@@ -769,6 +776,9 @@ export class MultiplayerClient {
         this.distantMinimapPeers = Array.isArray(msg.minimap)
           ? msg.minimap.map((pt, i) => ({ id: `aoi-${i}`, x: Number(pt[0]) || 0, z: Number(pt[1]) || 0 }))
           : [];
+        if (Array.isArray(msg.destroyed) && msg.destroyed.length) {
+          this.callbacks.onPropDestroyed?.(msg.destroyed, msg.mapId || this.lastMapId);
+        }
         this.callbacks.onMapSync?.({ ...msg, players });
         break;
       }
@@ -852,6 +862,11 @@ export class MultiplayerClient {
       case "monster_respawn":
         this.callbacks.onMonsterRespawn?.(msg);
         break;
+      case "prop_destroyed":
+        if (Array.isArray(msg.ids) && msg.ids.length) {
+          this.callbacks.onPropDestroyed?.(msg.ids, msg.mapId || this.lastMapId);
+        }
+        break;
       default:
         break;
     }
@@ -869,6 +884,7 @@ export class MultiplayerClient {
 
   sendState(state, nowMs = Date.now()) {
     if (!this.isCoopActive()) return false;
+    if (state.mapId) this.lastMapId = state.mapId;
     const discreteKey = `${state.mapId}|${state.hero}|${state.weapon}|${state.shield}|${state.finish}|${state.state}`;
     if (discreteKey === this._lastDiscreteKey && nowMs - this._lastStateSentAt < STATE_INTERVAL_MS) {
       return false;
@@ -913,8 +929,14 @@ export class MultiplayerClient {
 
   sendMapChange(mapId, x, z) {
     if (!this.isCoopActive()) return false;
+    if (mapId) this.lastMapId = mapId;
     this._lastDiscreteKey = "";
     return this._send({ type: "map_change", mapId, x, z });
+  }
+
+  sendDestroy(ids, mapId = this.lastMapId) {
+    if (!this.isCoopActive() || !Array.isArray(ids) || !ids.length) return false;
+    return this._send({ type: "destroy", mapId: mapId || this.lastMapId || "village", ids });
   }
 
   sendMonsterHit({ mapId, monsterId, damage, kind = "melee", slow = 0, push = 0, fromX = 0, fromZ = 0 } = {}) {
@@ -987,6 +1009,7 @@ export class MultiplayerClient {
     this._playerMeta.clear();
     this.mapPlayerCount = 0;
     this.roomPlayerCount = 0;
+    this.lastMapId = "village";
     this.distantMinimapPeers = [];
     this.callbacks.onConnectionChange?.(false, { manual: true });
   }

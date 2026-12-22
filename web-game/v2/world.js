@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable } from "./maps.js?v=20261222-62";
-import { buildExpedition, buildGates } from "./map-world.js?v=20261222-62";
+import { buildExpedition, buildGates } from "./map-world.js?v=20261223-63";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261222-58";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 
@@ -16,13 +16,14 @@ const SCORCH_CAPACITY = 40;
 const DEBRIS_GRAVITY = 24;
 
 export class World {
-  constructor(scene, models, map = MAPS.village, readServices = new Set(), serviceVoiceSummary = null, { low = () => false } = {}) {
+  constructor(scene, models, map = MAPS.village, readServices = new Set(), serviceVoiceSummary = null, { low = () => false, onStructureDestroyed = null } = {}) {
     this.scene = scene;
     this.models = models;
     this.map = map;
     this.readServices = readServices;
     this.serviceVoiceSummary = serviceVoiceSummary;
     this._low = typeof low === "function" ? low : () => Boolean(low);
+    this._onStructureDestroyed = typeof onStructureDestroyed === "function" ? onStructureDestroyed : null;
     this.destructibles = [];
     this.fountainDestroyed = false;
     BUILDINGS.forEach(b => { b.destroyed = false; });
@@ -159,10 +160,10 @@ export class World {
         0.2, 1.18, 1.09, house);
       plaque.userData.frame = frame;
       this.restorations.push({ boards, restored, plaque, frame });
-      this.registerDestructibleObject("building", house, { x: building.x, z: building.z, radius: 9, source: building });
+      this.registerDestructibleObject("building", house, { x: building.x, z: building.z, radius: 9, source: building, syncId: `b:${index}` });
     }
     const fountain = this.model("fountain-round-detail", 0, 0, -7, 4.2);
-    this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5 });
+    this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5, syncId: "fountain" });
     const stallRed = this.model("stall-red", -15, 0, 10, 5, Math.PI / 2);
     this.registerDestructibleObject("stall", stallRed, { x: -15, z: 10, radius: 3.5 });
     const stallGreen = this.model("stall-green", 17, 0, 13, 5, -Math.PI / 2);
@@ -260,12 +261,12 @@ export class World {
     const platform = this.mesh(new THREE.CircleGeometry(27, 9),
       this.material(0x929484), 94, 0.015, -85);
     platform.rotation.x = -Math.PI / 2;
-    for (const wall of RUIN_WALLS) {
+    for (const [index, wall] of RUIN_WALLS.entries()) {
       const model = normalized(this.models["wall-broken"], 10);
       model.position.set(wall.x, 0, wall.z);
       model.rotation.y = wall.rotation + Math.PI / 2;
       this.scene.add(model);
-      this.registerDestructibleObject("wall", model, { x: wall.x, z: wall.z, radius: 5, source: wall });
+      this.registerDestructibleObject("wall", model, { x: wall.x, z: wall.z, radius: 5, source: wall, syncId: `r:${index}` });
     }
     const arch = this.model("wall-arch", 79, 0, -85, 12, Math.PI / 2);
     this.registerDestructibleObject("arch", arch, { x: 79, z: -85, radius: 5 });
@@ -401,6 +402,10 @@ export class World {
     this._low = typeof low === "function" ? low : () => Boolean(low);
   }
 
+  setOnStructureDestroyed(fn) {
+    this._onStructureDestroyed = typeof fn === "function" ? fn : null;
+  }
+
   registerDestructibles(kind, placements, meshes, { collidable = false, radius = null } = {}) {
     if (!placements?.length || !meshes?.length) return 0;
     let count = 0;
@@ -423,7 +428,7 @@ export class World {
     return count;
   }
 
-  registerDestructibleObject(kind, object, { x, z, y = 0, radius = 4, source = null, collidable = false } = {}) {
+  registerDestructibleObject(kind, object, { x, z, y = 0, radius = 4, source = null, collidable = false, syncId = null } = {}) {
     if (!object) return 0;
     this.destructibles.push({
       x,
@@ -434,6 +439,7 @@ export class World {
       collidable,
       destroyed: false,
       source,
+      syncId: syncId || null,
       object,
     });
     return 1;
@@ -487,10 +493,11 @@ export class World {
     this.scorchPool.instanceMatrix.needsUpdate = true;
   }
 
-  _destroyMatching(predicate, { scorch = true, scorchX = 0, scorchZ = 0, scorchRadius = 4 } = {}) {
+  _destroyMatching(predicate, { scorch = true, scorchX = 0, scorchZ = 0, scorchRadius = 4, emitSync = true } = {}) {
     if (!this.destructibles.length) return 0;
     const isLow = Boolean(this._low());
     const dirtyMeshes = new Set();
+    const syncIds = new Set();
     let count = 0;
     let debrisBudget = isLow ? 24 : 48;
     let foliageDebrisBudget = isLow ? 4 : 8;
@@ -503,6 +510,7 @@ export class World {
       entry.destroyed = true;
       if (entry.source) entry.source.destroyed = true;
       if (entry.kind === "fountain") this.fountainDestroyed = true;
+      if (entry.syncId) syncIds.add(entry.syncId);
       if (entry.object) {
         entry.object.visible = false;
       } else if (entry.meshRefs) {
@@ -531,7 +539,20 @@ export class World {
     if (count > 0 && scorch && !isLow) {
       this._spawnScorch(scorchX, scorchZ, scorchRadius);
     }
+    if (emitSync && syncIds.size && this._onStructureDestroyed) {
+      this._onStructureDestroyed([...syncIds]);
+    }
     return count;
+  }
+
+  applyDestroyedIds(ids) {
+    if (!Array.isArray(ids) || !ids.length || !this.destructibles.length) return 0;
+    const targets = new Set(ids.filter(id => typeof id === "string" && id.length > 0));
+    if (!targets.size) return 0;
+    return this._destroyMatching(
+      entry => Boolean(entry.syncId && targets.has(entry.syncId)),
+      { scorch: false, emitSync: false },
+    );
   }
 
   destroyInRadius(x, z, radius, opts = {}) {

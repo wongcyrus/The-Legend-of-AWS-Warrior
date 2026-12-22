@@ -258,7 +258,8 @@ if (multiplayer) {
   run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], mpSrc);
   run(pythonBin, [
     '-c',
-    `import os, pathlib, sys, zipfile
+    `import os, pathlib, stat, sys, zipfile
+FIXED_TIME = (2025, 1, 1, 0, 0, 0)
 src = pathlib.Path(sys.argv[1]).resolve()
 out = pathlib.Path(sys.argv[2]).resolve()
 with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
@@ -269,7 +270,11 @@ with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
             fpath = pathlib.Path(root_dir) / fname
             if fpath.is_symlink():
                 continue
-            zf.write(fpath, arcname=fpath.relative_to(src).as_posix())
+            st = fpath.stat()
+            info = zipfile.ZipInfo(fpath.relative_to(src).as_posix(), date_time=FIXED_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (stat.S_IMODE(st.st_mode) | stat.S_IFREG) << 16
+            zf.writestr(info, fpath.read_bytes())
 print(f'Packaged MicroVM room server -> {out}')
 `,
     mpSrc,

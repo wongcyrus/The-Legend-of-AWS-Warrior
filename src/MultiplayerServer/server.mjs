@@ -482,6 +482,7 @@ export function createMultiplayerServer({
           roomPlayerCount: sim.players.size,
           players: welcomeNearest.map(p => sim.serializePlayer(p)),
           monsters: sim.getMapMonsters(serialized.mapId),
+          destroyed: sim.getDestroyedIds(serialized.mapId),
         };
         if (welcomeRest.length) {
           welcomePayload.minimap = welcomeRest.map(p => [Math.round(p.x), Math.round(p.z)]);
@@ -645,6 +646,7 @@ export function createMultiplayerServer({
             roomPlayerCount: sim.players.size,
             players: syncNearest.map(p => sim.serializePlayer(p)),
             monsters: sim.getMapMonsters(changed.nextMap),
+            destroyed: sim.getDestroyedIds(changed.nextMap),
           };
           if (syncRest.length) {
             mapSyncPayload.minimap = syncRest.map(p => [Math.round(p.x), Math.round(p.z)]);
@@ -668,6 +670,21 @@ export function createMultiplayerServer({
           broadcastToMap(player.mapId, result.damagedEvent);
           if (result.killedEvent) {
             broadcastToMap(player.mapId, result.killedEvent);
+          }
+          break;
+        }
+        case "destroy": {
+          ws._lastActivityAt = now;
+          const mapId = typeof msg.mapId === "string" ? msg.mapId : player.mapId;
+          if (mapId !== player.mapId) break;
+          if (!Array.isArray(msg.ids) || !msg.ids.length) break;
+          const newlyDestroyed = sim.markDestroyed(mapId, msg.ids);
+          if (newlyDestroyed.length > 0) {
+            broadcastToMap(mapId, {
+              type: "prop_destroyed",
+              mapId,
+              ids: newlyDestroyed,
+            });
           }
           break;
         }

@@ -384,3 +384,46 @@ test('destroying buildings, ruin walls, fountain, and map.obstacles clears colli
     wall.destroyed = false;
   }
 });
+
+test('syncId emits onStructureDestroyed once and applyDestroyedIds clears without re-emitting', () => {
+  const THREE = makeThreeMock();
+  const house = BUILDINGS[0];
+  const wall = RUIN_WALLS[0];
+  const emitted = [];
+
+  try {
+    const world = makeFakeWorld(THREE, { map: MAPS.village });
+    world.fountainDestroyed = false;
+    world.setOnStructureDestroyed(ids => emitted.push([...ids]));
+    const houseObj = { visible: true };
+    const wallObj = { visible: true };
+    const fountainObj = { visible: true };
+    world.registerDestructibleObject('building', houseObj, { x: house.x, z: house.z, radius: 9, source: house, syncId: 'b:0' });
+    world.registerDestructibleObject('wall', wallObj, { x: wall.x, z: wall.z, radius: 5, source: wall, syncId: 'r:0' });
+    world.registerDestructibleObject('fountain', fountainObj, { x: 0, z: -7, radius: 4.5, syncId: 'fountain' });
+
+    // Local destruction emits syncId once
+    assert.equal(world.destroyInRadius(house.x, house.z, 10), 1);
+    assert.deepEqual(emitted, [['b:0']]);
+    assert.equal(world.destroyInRadius(house.x, house.z, 10), 0);
+    assert.equal(emitted.length, 1);
+
+    // Remote applyDestroyedIds clears visuals + collision WITHOUT re-emitting
+    assert.equal(world.applyDestroyedIds(['r:0', 'fountain', 'unknown:99']), 2);
+    assert.equal(wallObj.visible, false);
+    assert.equal(fountainObj.visible, false);
+    assert.equal(world.fountainDestroyed, true);
+    assert.equal(world.canWalk(wall.x, wall.z), true);
+    assert.equal(world.canWalk(0, -7), true);
+    assert.equal(emitted.length, 1);
+
+    // Idempotent & safe on empty/non-array inputs
+    assert.equal(world.applyDestroyedIds(['r:0', 'fountain']), 0);
+    assert.equal(world.applyDestroyedIds([]), 0);
+    assert.equal(world.applyDestroyedIds(null), 0);
+    assert.equal(emitted.length, 1);
+  } finally {
+    house.destroyed = false;
+    wall.destroyed = false;
+  }
+});

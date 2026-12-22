@@ -38,13 +38,13 @@ export function buildExpedition(world) {
     }
     instances(world.scene, floor, tiles, false);
     const stone = world.material(0x4c5363);
-    for (const b of map.obstacles) {
+    for (const [idx, b] of map.obstacles.entries()) {
       const wall = world.mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), stone,
         b.x, b.height / 2, b.z);
       wall.castShadow = true;
       // Keep outer perimeter walls indestructible; make interior dividers destructible visually.
       if (Math.abs(b.x) < 145 && Math.abs(b.z) < 145) {
-        world.registerDestructibleObject?.("wall", wall, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.5, source: b });
+        world.registerDestructibleObject?.("wall", wall, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.5, source: b, syncId: `o:${idx}` });
       }
     }
     for (const x of [-96, 0, 96]) {
@@ -81,7 +81,7 @@ export function buildExpedition(world) {
     path.material, 0, 0.02, -70);
   cross.rotation.x = -Math.PI / 2;
   const obstacleMaterial = world.material(map.id === "desert" ? 0xb7894e : 0x657680);
-  for (const b of map.obstacles) {
+  for (const [idx, b] of map.obstacles.entries()) {
     const geometry = new THREE.ConeGeometry(1, b.height, map.id === "desert" ? 4 : 7);
     if (map.id === "desert") geometry.rotateY(Math.PI / 4);
     geometry.computeBoundingBox();
@@ -92,12 +92,12 @@ export function buildExpedition(world) {
       obstacleMaterial, b.x, b.height / 2, b.z);
     obstacle.scale.set(b.width / width, 1, b.depth / depth);
     obstacle.castShadow = true;
-    world.registerDestructibleObject?.("obstacle", obstacle, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.5, source: b });
+    world.registerDestructibleObject?.("obstacle", obstacle, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.5, source: b, syncId: `o:${idx}` });
     if (map.id === "mountains") {
       const snow = world.mesh(new THREE.ConeGeometry(1, b.height * 0.35, 7),
         world.material(0xe4edf0), b.x, b.height * 0.825, b.z);
       snow.scale.set(b.width * 0.2, 1, b.depth * 0.2);
-      world.registerDestructibleObject?.("obstacle", snow, { x: b.x, z: b.z, y: b.height * 0.7, radius: Math.max(b.width, b.depth) * 0.5, source: b });
+      world.registerDestructibleObject?.("obstacle", snow, { x: b.x, z: b.z, y: b.height * 0.7, radius: Math.max(b.width, b.depth) * 0.5, source: b, syncId: `o:${idx}` });
     }
   }
   const scenery = mapScenery(map).filter(point =>
@@ -136,7 +136,7 @@ function buildCitadel(world) {
   plaza.rotation.x = -Math.PI / 2;
 
   // Castle keeps & towers on every obstacle footprint
-  for (const b of map.obstacles) {
+  for (const [idx, b] of map.obstacles.entries()) {
     const base = normalized(world.models["castle:tower-square-base"], b.height * 0.65);
     base.position.set(b.x, 0, b.z);
     const baseSize = new THREE.Box3().setFromObject(base).getSize(new THREE.Vector3());
@@ -149,8 +149,8 @@ function buildCitadel(world) {
     roof.scale.x *= (b.width * 1.05) / Math.max(roofSize.x, 0.01);
     roof.scale.z *= (b.depth * 1.05) / Math.max(roofSize.z, 0.01);
     world.scene.add(roof);
-    world.registerDestructibleObject?.("tower", base, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b });
-    world.registerDestructibleObject?.("tower", roof, { x: b.x, z: b.z, y: b.height * 0.6, radius: Math.max(b.width, b.depth) * 0.55, source: b });
+    world.registerDestructibleObject?.("tower", base, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
+    world.registerDestructibleObject?.("tower", roof, { x: b.x, z: b.z, y: b.height * 0.6, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
   }
   // Outer curtain walls & corner towers (instanced)
   const wallSegs = [];
@@ -210,14 +210,14 @@ function buildFoundry(world) {
   world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, radius: 6 });
 
   // Modular AI server bays on obstacles
-  for (const b of map.obstacles) {
+  for (const [idx, b] of map.obstacles.entries()) {
     const bay = normalized(world.models["station:structure"], b.height * 0.7);
     bay.position.set(b.x, 0, b.z);
     const baySize = new THREE.Box3().setFromObject(bay).getSize(new THREE.Vector3());
     bay.scale.x *= b.width / Math.max(baySize.x, 0.01);
     bay.scale.z *= b.depth / Math.max(baySize.z, 0.01);
     world.scene.add(bay);
-    world.registerDestructibleObject?.("building", bay, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b });
+    world.registerDestructibleObject?.("building", bay, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
     const screen = normalized(world.models["station:display-wall-wide"], 10);
     screen.position.set(b.x, 2, b.z + b.depth / 2 + 0.8);
     world.scene.add(screen);
@@ -275,7 +275,7 @@ function buildArchipelago(world) {
     const tower = normalized(world.models[idx % 2 === 0 ? "pirate:tower-complete-large" : "pirate:tower-watch"], b.height * 1.15);
     tower.position.set(b.x, 0, b.z);
     world.scene.add(tower);
-    world.registerDestructibleObject?.("tower", tower, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b });
+    world.registerDestructibleObject?.("tower", tower, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
     const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], b.height * 0.45);
     rock.position.set(b.x + 8, 0, b.z + 8);
     world.scene.add(rock);
