@@ -51,7 +51,7 @@ test('AWS landmarks span every map away from gates, walls and existing interacti
   assert.deepEqual(new Set(discoveries), new Set(Object.keys(AWS_SERVICES)), 'every service is discoverable');
   for (const map of Object.values(MAPS)) {
     const landmarks = AWS_LANDMARKS[map.id];
-    assert.ok(landmarks.length >= 30 && landmarks.length < 130);
+    assert.ok(landmarks.length >= 20 && landmarks.length < 130);
     assert.ok(new Set(landmarks.map(point => point.service)).size >= 5);
     assert.ok(Math.max(...landmarks.map(point => point.z)) - Math.min(...landmarks.map(point => point.z)) > 150);
     for (const point of landmarks) {

@@ -277,7 +277,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "The fastest and easiest way to build enterprise-grade applications",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/appstudio/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-deep-learning-amis": {
     "label": "AWS Deep Learning AMIs",
@@ -286,7 +286,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Deep learning on Amazon EC2. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/machine-learning/amis/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-deep-learning-containers": {
     "label": "AWS Deep Learning Containers",
@@ -295,7 +295,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Docker images for deep learning. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/machine-learning/containers/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-deepracer": {
     "label": "AWS DeepRacer",
@@ -304,7 +304,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Autonomous 1/18th scale race car, driven by ML",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/deepracer/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-elemental-inference": {
     "label": "AWS Elemental Inference",
@@ -313,7 +313,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "An AWS Elemental offering for AI-assisted media processing; consult its current product documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Elemental%20Inference",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-healthimaging": {
     "label": "AWS HealthImaging",
@@ -322,7 +322,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Store and access medical imaging data through purpose-built imaging APIs.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20HealthImaging",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-healthlake": {
     "label": "AWS HealthLake",
@@ -331,7 +331,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Store and work with healthcare data using a managed service designed around the FHIR data standard.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20HealthLake",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-healthomics": {
     "label": "AWS HealthOmics",
@@ -340,7 +340,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Transform omics data into insights. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/omics/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-healthscribe": {
     "label": "AWS HealthScribe",
@@ -349,7 +349,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Transform clinical notes into insights using generative AI",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/healthscribe/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-neuron": {
     "label": "AWS Neuron",
@@ -358,7 +358,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "A software development kit and tools for machine learning workloads on AWS purpose-built accelerators.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Neuron",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-panorama": {
     "label": "AWS Panorama",
@@ -367,7 +367,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Improve your operations with computer vision at the edge",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/panorama/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-augmented-ai-a2i": {
     "label": "Amazon Augmented AI A2I",
@@ -376,7 +376,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Add human review workflows to supported machine learning prediction processes.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=Amazon%20Augmented%20AI%20A2I",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-bedrock-agentcore": {
     "label": "Amazon Bedrock AgentCore",
@@ -385,7 +385,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Provide infrastructure and services for deploying and operating AI agents.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=Amazon%20Bedrock%20AgentCore",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-bedrock": {
     "label": "Amazon Bedrock",
@@ -394,7 +394,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build with foundation models. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/bedrock/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-codeguru": {
     "label": "Amazon CodeGuru",
@@ -403,7 +403,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Find your most expensive lines of code. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/codeguru/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-codewhisperer": {
     "label": "Amazon CodeWhisperer",
@@ -412,7 +412,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build apps faster with ML-powered coding companion",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/codewhisperer/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-comprehend-medical": {
     "label": "Amazon Comprehend Medical",
@@ -421,7 +421,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Extract medical information from unstructured clinical text using natural language processing.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=Amazon%20Comprehend%20Medical",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-comprehend": {
     "label": "Amazon Comprehend",
@@ -430,7 +430,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Discover insights and relationships in text",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/comprehend/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-devops-guru": {
     "label": "Amazon DevOps Guru",
@@ -439,7 +439,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "ML-powered cloud operations service to improve application availability",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/devops-guru/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-elastic-inference": {
     "label": "Amazon Elastic Inference",
@@ -448,7 +448,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Deep learning inference acceleration. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/machine-learning/elastic-inference/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-forecast": {
     "label": "Amazon Forecast",
@@ -457,7 +457,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Increase forecast accuracy using machine learning",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/forecast/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-fraud-detector": {
     "label": "Amazon Fraud Detector",
@@ -466,7 +466,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Detect more online fraud faster. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/fraud-detector/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-kendra": {
     "label": "Amazon Kendra",
@@ -475,7 +475,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Reinvent enterprise search with ML. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/kendra/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-lex": {
     "label": "Amazon Lex",
@@ -484,7 +484,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build voice and text chatbots. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/lex/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-lookout-for-equipment": {
     "label": "Amazon Lookout for Equipment",
@@ -493,7 +493,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Detect abnormal equipment behavior by analyzing sensor data",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/lookout-for-equipment/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-lookout-for-vision": {
     "label": "Amazon Lookout for Vision",
@@ -502,7 +502,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Spot product defects using computer vision to automate quality inspection",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/lookout-for-vision/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-monitron": {
     "label": "Amazon Monitron",
@@ -511,7 +511,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Reduce unplanned equipment downtime with predictive maintenance and machine learning",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/monitron/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-nova": {
     "label": "Amazon Nova",
@@ -520,7 +520,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Price performant multimodal and content generation models with frontier intelligence",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/nova/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-personalize": {
     "label": "Amazon Personalize",
@@ -529,7 +529,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build real-time recommendations into your applications",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/personalize/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-polly": {
     "label": "Amazon Polly",
@@ -538,7 +538,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Turn text into life-like speech. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/polly/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-q": {
     "label": "Amazon Q",
@@ -547,7 +547,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Generative AI-powered assistant, with security and privacy to meet the most stringent enterprise needs",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/q/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-rekognition": {
     "label": "Amazon Rekognition",
@@ -556,7 +556,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Analyze image and video. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/rekognition/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-sagemaker-ai": {
     "label": "Amazon SageMaker AI",
@@ -565,7 +565,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build, train, and deploy machine learning models at scale",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/sagemaker/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-sagemaker-ground-truth": {
     "label": "Amazon SageMaker Ground Truth",
@@ -574,7 +574,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build accurate ML training datasets. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/sagemaker/groundtruth/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-sagemaker-studio-lab": {
     "label": "Amazon SageMaker Studio Lab",
@@ -583,7 +583,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Learn and experiment with ML using free, no-configuration Jupyter Notebooks in the cloud",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/sagemaker/studio-lab/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-textract": {
     "label": "Amazon Textract",
@@ -592,7 +592,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Extract text and data from documents. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/textract/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-transcribe": {
     "label": "Amazon Transcribe",
@@ -601,7 +601,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Automatic speech recognition. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/transcribe/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-translate": {
     "label": "Amazon Translate",
@@ -610,7 +610,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Natural and fluent language translation. Consult the official documentation for supported workflows.",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/translate/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "apache-mxnet-on-aws": {
     "label": "Apache MXNet on AWS",
@@ -619,7 +619,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Scalable, open-source deep learning framework",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/mxnet/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "pytorch-on-aws": {
     "label": "PyTorch on AWS",
@@ -628,7 +628,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Flexible open-source machine learning framework",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/pytorch/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "tensorflow-on-aws": {
     "label": "TensorFlow on AWS",
@@ -637,7 +637,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Open-source machine intelligence library",
     "example": "For a game-related AI experiment, first identify the supported data type and task. Use test data without private player information and evaluate the results before connecting the experiment to players.",
     "url": "https://aws.amazon.com/tensorflow/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "amazon-managed-blockchain": {
     "label": "Amazon Managed Blockchain",
@@ -1357,7 +1357,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build, deploy, host, and manage scalable web and mobile apps",
     "example": "For a game project, identify the problem this offering is meant to address. Review its official documentation and current availability, then compare it with the team's technical and operational requirements.",
     "url": "https://aws.amazon.com/amplify/",
-    "map": "village"
+    "map": "archipelago"
   },
   "aws-device-farm": {
     "label": "AWS Device Farm",
@@ -1366,7 +1366,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Test Android, iOS, and web apps on real devices in the AWS cloud",
     "example": "For a game project, identify the problem this offering is meant to address. Review its official documentation and current availability, then compare it with the team's technical and operational requirements.",
     "url": "https://aws.amazon.com/device-farm/",
-    "map": "village"
+    "map": "archipelago"
   },
   "amazon-location-service": {
     "label": "Amazon Location Service",
@@ -1375,7 +1375,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Securely and easily add location data to applications",
     "example": "For a game project, identify the problem this offering is meant to address. Review its official documentation and current availability, then compare it with the team's technical and operational requirements.",
     "url": "https://aws.amazon.com/location/",
-    "map": "village"
+    "map": "archipelago"
   },
   "amazon-gamelift-servers": {
     "label": "Amazon GameLift Servers",
@@ -1789,7 +1789,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Cloud Render Management. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/deadline-cloud/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-appliances-software": {
     "label": "AWS Elemental Appliances & Software",
@@ -1798,7 +1798,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "On-premises media solutions. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/elemental-appliances-software/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-conductor": {
     "label": "AWS Elemental Conductor",
@@ -1807,7 +1807,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Coordinate supported AWS Elemental media processing systems.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Elemental%20Conductor",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-delta": {
     "label": "AWS Elemental Delta",
@@ -1816,7 +1816,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "An AWS Elemental media packaging and delivery product represented in the icon archive; verify current product status.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Elemental%20Delta",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-link": {
     "label": "AWS Elemental Link",
@@ -1825,7 +1825,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Send live video from supported on-premises video sources to AWS media services.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Elemental%20Link",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-live": {
     "label": "AWS Elemental Live",
@@ -1834,7 +1834,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Encode live video for broadcast and streaming workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Elemental%20Live",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-mediaconnect": {
     "label": "AWS Elemental MediaConnect",
@@ -1843,7 +1843,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Reliable and secure live video transport",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/mediaconnect/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-mediaconvert": {
     "label": "AWS Elemental MediaConvert",
@@ -1852,7 +1852,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Convert file-based video content. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/mediaconvert/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-medialive": {
     "label": "AWS Elemental MediaLive",
@@ -1861,7 +1861,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Convert live video content. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/medialive/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-mediapackage": {
     "label": "AWS Elemental MediaPackage",
@@ -1870,7 +1870,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Video origination and packaging. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/mediapackage/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-mediastore": {
     "label": "AWS Elemental MediaStore",
@@ -1879,7 +1879,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Media storage and simple http origin. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/mediastore/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-mediatailor": {
     "label": "AWS Elemental MediaTailor",
@@ -1888,7 +1888,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Video personalization and monetization. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/mediatailor/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-elemental-server": {
     "label": "AWS Elemental Server",
@@ -1897,7 +1897,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Process file-based video for media production and distribution workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Elemental%20Server",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-thinkbox-deadline": {
     "label": "AWS Thinkbox Deadline",
@@ -1906,7 +1906,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Manage rendering workloads across compute resources using a render management system.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Thinkbox%20Deadline",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-thinkbox-frost": {
     "label": "AWS Thinkbox Frost",
@@ -1915,7 +1915,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "A particle meshing tool represented in the AWS Thinkbox icon archive; check current product availability.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Thinkbox%20Frost",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-thinkbox-krakatoa": {
     "label": "AWS Thinkbox Krakatoa",
@@ -1924,7 +1924,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "A particle rendering toolkit represented in the AWS Thinkbox icon archive; check current product availability.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Thinkbox%20Krakatoa",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-thinkbox-stoke": {
     "label": "AWS Thinkbox Stoke",
@@ -1933,7 +1933,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "A particle simulation tool represented in the AWS Thinkbox icon archive; check current product availability.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Thinkbox%20Stoke",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-thinkbox-xmesh": {
     "label": "AWS Thinkbox XMesh",
@@ -1942,7 +1942,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "A geometry caching toolkit represented in the AWS Thinkbox icon archive; check current product availability.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Thinkbox%20XMesh",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "amazon-interactive-video-service": {
     "label": "Amazon Interactive Video Service",
@@ -1951,7 +1951,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Build engaging live stream experiences. Consult the official documentation for supported workflows.",
     "example": "For a game's promotional video or live event, list the input format and desired output. Check this offering's supported stage of the media workflow rather than assuming it handles every encoding and delivery step.",
     "url": "https://aws.amazon.com/ivs/",
-    "map": "dungeon"
+    "map": "archipelago"
   },
   "aws-application-discovery-service": {
     "label": "AWS Application Discovery Service",
@@ -2032,7 +2032,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Monitor and control microservices. Consult the official documentation for supported workflows.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/app-mesh/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-client-vpn": {
     "label": "AWS Client VPN",
@@ -2041,7 +2041,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Provide managed remote-access VPN connectivity for authorized client devices.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Client%20VPN",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-cloud-map": {
     "label": "AWS Cloud Map",
@@ -2050,7 +2050,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Service discovery for cloud resources. Consult the official documentation for supported workflows.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/cloud-map/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-cloud-wan": {
     "label": "AWS Cloud WAN",
@@ -2059,7 +2059,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Easily build, manage, and monitor global wide area networks",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/cloud-wan/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-interconnect": {
     "label": "AWS Interconnect",
@@ -2068,7 +2068,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "An AWS networking offering represented in the icon package; consult its current documentation for supported connectivity options.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Interconnect",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-privatelink": {
     "label": "AWS PrivateLink",
@@ -2077,7 +2077,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Securely access services hosted on AWS. Consult the official documentation for supported workflows.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/privatelink/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-rtb-fabric": {
     "label": "AWS RTB Fabric",
@@ -2086,7 +2086,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "An AWS offering for real-time bidding connectivity and workloads; consult its current documentation for supported integrations.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20RTB%20Fabric",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-site-to-site-vpn": {
     "label": "AWS Site to Site VPN",
@@ -2095,7 +2095,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Connect remote networks to AWS using IPsec VPN tunnels.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Site%20to%20Site%20VPN",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-transit-gateway": {
     "label": "AWS Transit Gateway",
@@ -2104,7 +2104,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Easily scale VPC and account connections",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/transit-gateway/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-verified-access": {
     "label": "AWS Verified Access ",
@@ -2113,7 +2113,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Provide secure access to corporate applications without a VPN",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/verified-access/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "amazon-application-recovery-controller": {
     "label": "Amazon Application Recovery Controller",
@@ -2122,7 +2122,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Help coordinate application recovery and availability operations using supported recovery controls.",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=Amazon%20Application%20Recovery%20Controller",
-    "map": "desert"
+    "map": "archipelago"
   },
   "amazon-vpc-lattice": {
     "label": "Amazon VPC Lattice",
@@ -2131,7 +2131,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Simplify service-to-service connectivity, security, and monitoring",
     "example": "For players connecting to a game, draw the intended traffic path and endpoints. Compare this offering's routing or delivery model with the protocol, resilience, and access controls the application requires.",
     "url": "https://aws.amazon.com/vpc/lattice/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "amazon-braket": {
     "label": "Amazon Braket",
@@ -2140,7 +2140,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Accelerate quantum computing research. Consult the official documentation for supported workflows.",
     "example": "For a game project, identify the problem this offering is meant to address. Review its official documentation and current availability, then compare it with the team's technical and operational requirements.",
     "url": "https://aws.amazon.com/braket/",
-    "map": "mountains"
+    "map": "foundry"
   },
   "aws-ground-station": {
     "label": "AWS Ground Station",
@@ -2149,7 +2149,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Fully managed ground station as a service",
     "example": "For a game project, identify the problem this offering is meant to address. Review its official documentation and current availability, then compare it with the team's technical and operational requirements.",
     "url": "https://aws.amazon.com/ground-station/",
-    "map": "desert"
+    "map": "archipelago"
   },
   "aws-artifact": {
     "label": "AWS Artifact",
@@ -2158,7 +2158,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "On-demand access to AWS\u2019 compliance reports",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/artifact/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-audit-manager": {
     "label": "AWS Audit Manager",
@@ -2167,7 +2167,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Continuously audit your AWS usage to simplify how you assess risk and compliance",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/audit-manager/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-certificate-manager": {
     "label": "AWS Certificate Manager",
@@ -2176,7 +2176,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Manager Provision, manage, and deploy SSL/TLS certificates",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/certificate-manager/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-cloudhsm": {
     "label": "AWS CloudHSM",
@@ -2185,7 +2185,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Hardware-based key storage for regulatory compliance",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/cloudhsm/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-directory-service": {
     "label": "AWS Directory Service",
@@ -2194,7 +2194,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Host and manage active directory. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/directoryservice/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-firewall-manager": {
     "label": "AWS Firewall Manager",
@@ -2203,7 +2203,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Central management of firewall rules. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/firewall-manager/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-iam-identity-center": {
     "label": "AWS IAM Identity Center",
@@ -2212,7 +2212,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Manage single sign-on access to AWS accounts and apps",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/iam/identity-center/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-network-firewall": {
     "label": "AWS Network Firewall",
@@ -2221,7 +2221,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Deploy network security across your Amazon VPCs with just a few clicks",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/network-firewall/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-payment-cryptography": {
     "label": "AWS Payment Cryptography",
@@ -2230,7 +2230,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Manage cryptographic operations and keys for supported payment processing workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Payment%20Cryptography",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-private-certificate-authority": {
     "label": "AWS Private Certificate Authority",
@@ -2239,7 +2239,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Create and operate private certificate authorities for issuing internal certificates.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Private%20Certificate%20Authority",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-resource-access-manager": {
     "label": "AWS Resource Access Manager",
@@ -2248,7 +2248,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Simple, secure service to share AWS resources",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/ram/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-security-agent": {
     "label": "AWS Security Agent",
@@ -2257,7 +2257,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "An AWS agent offering for security workflows; consult current documentation for supported assessments and integrations.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Security%20Agent",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-security-hub": {
     "label": "AWS Security Hub",
@@ -2266,7 +2266,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Unified security and compliance center. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/security-hub/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-security-incident-response": {
     "label": "AWS Security Incident Response",
@@ -2275,7 +2275,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Explore how to prepare for, respond to, and recover from security events",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/security-incident-response/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-shield": {
     "label": "AWS Shield",
@@ -2284,7 +2284,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "DDoS protection. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/shield/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-signer": {
     "label": "AWS Signer",
@@ -2293,7 +2293,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Sign supported code artifacts and manage signing profiles.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=AWS%20Signer",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-waf": {
     "label": "AWS WAF",
@@ -2302,7 +2302,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Filter malicious web traffic. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/waf/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-cloud-directory": {
     "label": "Amazon Cloud Directory",
@@ -2311,7 +2311,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Model hierarchical application data using a managed directory service.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://docs.aws.amazon.com/search/doc-search.html?searchQuery=Amazon%20Cloud%20Directory",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-cognito": {
     "label": "Amazon Cognito",
@@ -2320,7 +2320,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Identity management for your apps. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/cognito/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-detective": {
     "label": "Amazon Detective",
@@ -2329,7 +2329,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Investigate potential security issues. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/detective/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-guardduty": {
     "label": "Amazon GuardDuty",
@@ -2338,7 +2338,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Managed threat detection service. Consult the official documentation for supported workflows.",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/guardduty/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-inspector": {
     "label": "Amazon Inspector",
@@ -2347,7 +2347,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Automated and continual vulnerability management for Amazon EC2 and Amazon ECR",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/inspector/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-macie": {
     "label": "Amazon Macie",
@@ -2356,7 +2356,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Discover and protect your sensitive data at scale",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/macie/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-security-lake": {
     "label": "Amazon Security Lake",
@@ -2365,7 +2365,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Automatically centralize your security data with a few clicks",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/security-lake/",
-    "map": "desert"
+    "map": "citadel"
   },
   "amazon-verified-permissions": {
     "label": "Amazon Verified Permissions",
@@ -2374,7 +2374,7 @@ export const ADDITIONAL_SERVICES = {
     "description": "Fine-grained permissions and authorization for your applications",
     "example": "For game infrastructure, identify the exact identity, encryption, or security task first. Check this offering's supported controls and grant only the permissions required for the intended application workflow.",
     "url": "https://aws.amazon.com/verified-permissions/",
-    "map": "desert"
+    "map": "citadel"
   },
   "aws-elastic-disaster-recovery": {
     "label": "AWS Elastic Disaster Recovery",

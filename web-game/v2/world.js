@@ -76,6 +76,8 @@ export class World {
     path(0, 0, 142, 10);
     path(-68, -51, 9, 172, Math.atan2(1, 0.75));
     path(65, -55, 9, 170, -Math.atan2(1, 0.85));
+    path(-68, 51, 9, 172, -Math.atan2(1, 0.75));
+    path(65, 51, 9, 170, Math.atan2(1, 0.785));
     const [a, b] = SECRET_PATH;
     const secret = this.mesh(new THREE.PlaneGeometry(Math.hypot(b.x - a.x, b.z - a.z), 3),
       this.material(0x9b9767), (a.x + b.x) / 2, 0.02, (a.z + b.z) / 2);
@@ -313,8 +315,16 @@ export class World {
 
   update(time, player, camera) {
     if (camera && player) {
+      const cullSq = Math.pow(Math.min(this.map.fogFar || 220, 140), 2);
       for (const plaque of this.servicePlaques) {
         plaque.getWorldPosition(this.plaquePoint);
+        const dx = this.plaquePoint.x - player.x;
+        const dz = this.plaquePoint.z - player.z;
+        if (dx * dx + dz * dz > cullSq) {
+          plaque.visible = false;
+          if (plaque.userData.frame) plaque.userData.frame.visible = false;
+          continue;
+        }
         if (plaque.userData.awsLandmark || plaque.parent === this.scene) {
           plaque.rotation.y = Math.atan2(camera.position.x - this.plaquePoint.x,
             camera.position.z - this.plaquePoint.z);

@@ -13,7 +13,7 @@ test('all village gates and destinations are valid and preserve the original vil
   assert.equal(MAPS.village.enemies.length, 24);
   assert.equal(MAPS.village.guides.length, 4);
   assert.deepEqual(MAPS.village.spawn, [0, 20]);
-  assert.equal(MAPS.village.gates.length, 3);
+  assert.equal(MAPS.village.gates.length, 6);
   for (const map of Object.values(MAPS)) {
     for (const gate of map.gates) {
       assert.ok(MAPS[gate.to]);

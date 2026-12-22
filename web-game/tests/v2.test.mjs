@@ -1673,7 +1673,7 @@ test('all four world maps place at least 3 distinct walkable NPC guides', () => 
       );
     }
   }
-  assert.equal(allMapGuides(MAPS).length, 13);
+  assert.equal(allMapGuides(MAPS).length, 22);
 });
 
 test('GuideRotation prevents camping the same NPC, encourages exploring other regions, and wraps after all 13 guides', async () => {
@@ -2884,7 +2884,7 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261217-52/);
+  assert.match(sw, /aws-warrior-assets-v20261222-54/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {

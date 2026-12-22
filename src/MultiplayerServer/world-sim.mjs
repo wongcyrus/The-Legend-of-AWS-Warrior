@@ -13,7 +13,7 @@ import {
   superMonsterProfile,
 } from "./game-data.mjs";
 
-export const MAP_IDS = Object.freeze(["village", "mountains", "desert", "dungeon"]);
+export const MAP_IDS = Object.freeze(["village", "mountains", "desert", "dungeon", "citadel", "foundry", "archipelago"]);
 export const ALLOWED_HEROES = new Set(["daodun", "shiba", "husky", "fox", "robot", "knight"]);
 export const ALLOWED_FINISHES = new Set([
   "plain",

@@ -126,6 +126,9 @@ export const CLOUD_REGIONS = {
   mountains: { service: "ec2", subtitle: "Compute Highlands" },
   desert: { service: "vpc", subtitle: "Networking Frontier" },
   dungeon: { service: "s3", subtitle: "Storage Vault" },
+  citadel: { service: "iam", subtitle: "Security & Identity" },
+  foundry: { service: "amazon-bedrock", subtitle: "GenAI & ML Foundry" },
+  archipelago: { service: "cloudfront", subtitle: "Edge & Delivery Isles" },
 };
 
 export const AWS_LANDMARKS = {
@@ -164,6 +167,9 @@ export const AWS_LANDMARKS = {
     { service: "kms", x: 22, z: -116, label: "Key vault" },
     { service: "cloudwatch", x: 118, z: -116, label: "Watchtower" },
   ],
+  citadel: [],
+  foundry: [],
+  archipelago: [],
 };
 
 for (const map of Object.values(MAPS)) {

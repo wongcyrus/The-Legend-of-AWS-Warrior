@@ -6,6 +6,9 @@ export const BGM_TRACKS = Object.freeze({
   mountains: Object.freeze({ file: "mountains.mp3", gain: 0.95, label: "Frostpeak Highlands" }),
   desert: Object.freeze({ file: "desert.mp3", gain: 0.95, label: "Sunspire Desert" }),
   dungeon: Object.freeze({ file: "dungeon.mp3", gain: 1.35, label: "Forgotten Vault" }),
+  citadel: Object.freeze({ file: "dungeon.mp3", gain: 1.25, label: "IAM Citadel" }),
+  foundry: Object.freeze({ file: "mountains.mp3", gain: 0.92, label: "Bedrock Foundry" }),
+  archipelago: Object.freeze({ file: "village.mp3", gain: 0.72, label: "Edge Archipelago" }),
   boss: Object.freeze({ file: "boss.mp3", gain: 0.68, label: "Boss Battle" }),
 });
 

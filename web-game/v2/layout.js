@@ -75,7 +75,9 @@ export function isPath(x, z, width = 6) {
   return Math.abs(x) < width ||
     (Math.abs(z) < width && Math.abs(x) < 72) ||
     (Math.abs(z - x * 0.75) < width && x < 0) ||
-    (Math.abs(z + x * 0.85) < width && x > 0);
+    (Math.abs(z + x * 0.75) < width && x < 0) ||
+    (Math.abs(z + x * 0.85) < width && x > 0) ||
+    (Math.abs(z - x * 0.785) < width && x > 0);
 }
 
 export function isSecretPath(x, z, width = 3) {
@@ -88,7 +90,11 @@ export function isSecretPath(x, z, width = 3) {
 export function createScenery(seed = 71829) {
   const random = seededRandom(seed);
   const groups = { trees: [], rocks: [], grass: [], flowers: [], bushes: [] };
-  const occupied = [...GUIDES, ...CHESTS, BOSS, ...ENEMY_SPAWNS.map(([x, z]) => ({ x, z }))];
+  const occupied = [
+    ...GUIDES, ...CHESTS, BOSS,
+    ...ENEMY_SPAWNS.map(([x, z]) => ({ x, z })),
+    { x: -22, z: 114 }, { x: 128, z: -28 },
+  ];
   for (let i = 0; i < 3400; i++) {
     const x = (random() * 2 - 1) * 153;
     const z = (random() * 2 - 1) * 153;

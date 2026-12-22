@@ -3623,6 +3623,7 @@ class Game {
   async start() {
     await this.syncProgress();
     const assets = new Assets();
+    this.assets = assets;
     THREE.Cache.enabled = true;
     THREE.DefaultLoadingManager.onProgress = (_, loaded, total) => {
       document.getElementById("loading-progress").value = loaded / total * 100;
@@ -3895,15 +3896,22 @@ class Game {
       return false;
     }
     const kinds = map.enemies.map((_, index) => monsterFor(id, index));
-    if (!this.monsterModels.ready(kinds)) {
+    const needsBiomeKit = this.assets && !this.assets.hasBiomeKit(id);
+    if (!this.monsterModels.ready(kinds) || needsBiomeKit) {
       this.traveling = true;
-      this.travelStatus(`Loading ${map.name} monsters for the first visit...`);
-      this.monsterModels.prepare(kinds).then(() => {
+      this.travelStatus(`Loading ${map.name} assets for the first visit...`);
+      Promise.all([
+        this.monsterModels.ready(kinds) ? Promise.resolve() : this.monsterModels.prepare(kinds),
+        needsBiomeKit ? this.assets.prepareBiomeKit(id).then(async () => {
+          this.models = await this.assets.templates();
+          this.shared = sharedResources(this.models);
+        }) : Promise.resolve(),
+      ]).then(() => {
         this.traveling = false;
         this.switchMap(id, returning);
       }).catch(error => {
         this.traveling = false;
-        this.travelStatus("Monsters could not load. You are still on this map; try the gate again.");
+        this.travelStatus("Map assets could not load. You are still on this map; try the gate again.");
         console.error(error);
       });
       return false;
@@ -3935,7 +3943,7 @@ class Game {
     this.scene.fog.color.setHex(map.sky);
     this.scene.fog.near = map.fogNear;
     this.scene.fog.far = map.fogFar;
-    this.sun.intensity = map.id === "dungeon" ? 0.6 : 1.1;
+    this.sun.intensity = map.id === "dungeon" ? 0.6 : map.id === "foundry" ? 0.85 : 1.1;
     this.grid = new spatial_hash_grid.SpatialHashGrid(
       [[-map.limit - 20, -map.limit - 20], [map.limit + 20, map.limit + 20]], [80, 80]);
     this.respawns.pending.clear();
@@ -3972,7 +3980,7 @@ class Game {
     if (id === "village" || returning) {
       this.recoverHealth(false);
     }
-    const modelOffset = { village: 0, mountains: 1, desert: 2, dungeon: 3 }[id] || 0;
+    const modelOffset = { village: 0, mountains: 1, desert: 2, dungeon: 3, citadel: 1, foundry: 2, archipelago: 3 }[id] || 0;
     this.guideActors.forEach((actor, index) => {
       const slot = (index - modelOffset + this.guideActors.length) % this.guideActors.length;
       const guide = map.guides[slot] || null;
@@ -6619,7 +6627,7 @@ class Game {
     this._warmedOfflineAssets = true;
     setTimeout(async () => {
       const names = new Set();
-      for (const mapId of ["mountains", "desert", "dungeon"]) {
+      for (const mapId of ["mountains", "desert", "dungeon", "citadel", "foundry", "archipelago"]) {
         const enemies = MAPS[mapId]?.enemies || [];
         for (let i = 0; i < enemies.length; i++) {
           names.add(monsterFor(mapId, i));
@@ -6760,6 +6768,9 @@ class Game {
       mountains: "location.computeHighlands",
       desert: "location.networkingFrontier",
       dungeon: "location.storageVault",
+      citadel: "location.securityCitadel",
+      foundry: "location.aiFoundry",
+      archipelago: "location.edgeArchipelago",
     };
     document.getElementById("region").textContent = regionKeyMap[rawRegion]
       ? Game.tr(regionKeyMap[rawRegion], null, rawRegion)

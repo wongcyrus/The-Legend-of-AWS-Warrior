@@ -25,7 +25,7 @@ function memoryStorage(initial = {}) {
 
 test('all 13 map guides have distinct NPC personas, contextual greetings, and curated small talk', () => {
   const guides = allMapGuides(MAPS);
-  assert.equal(guides.length, 13);
+  assert.equal(guides.length, 22);
   for (const g of guides) {
     assert.ok(Object.hasOwn(NPC_PERSONAS, g.key), `Missing NPC persona for ${g.key}`);
     const persona = getNpcPersona(g.mapId, g.name);

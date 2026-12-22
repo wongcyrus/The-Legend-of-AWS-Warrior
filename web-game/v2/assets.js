@@ -10,6 +10,39 @@ export const TOWN_MODELS = [
   "tree", "tree-high", "tree-crooked", "tree-high-round", "rock-large", "rock-small",
 ];
 
+// Lazy-loaded per-biome CC0-1.0 Kenney kits (0 KB on initial page boot!).
+export const BIOME_KITS = Object.freeze({
+  citadel: {
+    dir: "./v2/assets/kenney-castle",
+    prefix: "castle:",
+    models: [
+      "gate", "wall", "wall-corner", "tower-square-base",
+      "tower-square-top-roof-high", "tower-hexagon-base", "tower-hexagon-roof",
+      "flag-banner-long", "rocks-large", "rocks-small", "tree-large",
+      "bridge-straight",
+    ],
+  },
+  foundry: {
+    dir: "./v2/assets/kenney-space-station",
+    prefix: "station:",
+    models: [
+      "structure", "structure-panel", "computer-wide", "computer-system",
+      "display-wall-wide", "container-tall", "container-wide",
+      "table-display-planet", "wall-pillar", "pipe", "rocks", "floor-panel",
+    ],
+  },
+  archipelago: {
+    dir: "./v2/assets/kenney-pirate",
+    prefix: "pirate:",
+    models: [
+      "ship-large", "ship-pirate-medium", "boat-row-small",
+      "tower-complete-large", "tower-watch", "structure-platform-dock",
+      "palm-detailed-straight", "palm-detailed-bend",
+      "rocks-sand-a", "rocks-sand-b", "crate", "barrel", "flag-high-pennant",
+    ],
+  },
+});
+
 export class Assets {
   constructor() {
     this.models = new Map();
@@ -57,6 +90,19 @@ export class Assets {
     return Object.fromEntries(await Promise.all(
       [...this.models].map(async ([name, promise]) => [name, await promise])
     ));
+  }
+
+  hasBiomeKit(mapId) {
+    const kit = BIOME_KITS[mapId];
+    if (!kit) return true;
+    return kit.models.every(name => this.models.has(kit.prefix + name));
+  }
+
+  async prepareBiomeKit(mapId) {
+    const kit = BIOME_KITS[mapId];
+    if (!kit) return;
+    await Promise.all(kit.models.map(name =>
+      this.load(kit.prefix + name, `${kit.dir}/${name}.glb`)));
   }
 }
 

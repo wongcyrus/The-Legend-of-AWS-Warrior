@@ -36,6 +36,9 @@ export const SUPER_MONSTERS = {
   mountains: { label: "Frostpeak Titan", health: 540, damage: 30, color: 0x7ddaff },
   desert: { label: "Sunspire Overlord", health: 360, damage: 22, color: 0xff9b54 },
   dungeon: { label: "Vault Nightlord", health: 270, damage: 18, color: 0xc98bff },
+  citadel: { label: "Citadel Warden", health: 420, damage: 25, color: 0xf4a261 },
+  foundry: { label: "Foundry Colossus", health: 480, damage: 27, color: 0x72efdd },
+  archipelago: { label: "Archipelago Kraken", health: 390, damage: 23, color: 0x56cfe1 },
 };
 
 export function superMonsterProfile(name, map) {
@@ -59,6 +62,12 @@ const rosters = {
     "Cactus", "Demon", "Skull", "YellowDragon", "GreenDemon", "Bee", "Crab", "Cactus"],
   dungeon: ["Bat", "Bat", "Alien", "Bat", "Alien_Tall", "Bat", "Demon",
     "Bat", "Alien", "Alien_Tall", "Demon", "Ghost", "Skull", "GreenDemon", "Bat"],
+  citadel: ["Demon", "Cyclops", "Alien_Tall", "Skull", "Demon", "Ghost",
+    "Cyclops", "Alien_Tall", "Skull", "Demon", "Ghost", "Demon"],
+  foundry: ["Alien", "Alien_Tall", "Alien", "Demon", "YellowDragon", "Alien_Tall",
+    "Alien", "Cyclops", "Demon", "YellowDragon", "Alien", "Alien_Tall"],
+  archipelago: ["Crab", "Crab", "Bee", "YellowDragon", "Crab", "Ghost",
+    "Bee", "Crab", "YellowDragon", "Ghost", "Crab", "YellowDragon"],
 };
 
 export function monsterFor(map, index) {

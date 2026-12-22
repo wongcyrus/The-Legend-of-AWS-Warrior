@@ -26,6 +26,9 @@ export const MAPS = {
       { x: -136, z: -102, to: "mountains", label: "FROSTPEAK HIGHLANDS", color: 0x88d9ff },
       { x: 130, z: -110.5, to: "desert", label: "SUNSPIRE DESERT", color: 0xffc475 },
       { x: 0, z: 150, to: "dungeon", label: "FORGOTTEN VAULT", color: 0xc3a0ff },
+      { x: -136, z: 102, to: "citadel", label: "IAM CITADEL", color: 0xf4a261 },
+      { x: 130, z: 102, to: "foundry", label: "BEDROCK FOUNDRY", color: 0x72efdd },
+      { x: 0, z: -148, to: "archipelago", label: "EDGE ARCHIPELAGO", color: 0x56cfe1 },
     ],
   },
   mountains: {
@@ -73,6 +76,59 @@ export const MAPS = {
     obstacles: [...dungeonWalls, wall(0, -110, 12, 12, 3)],
     enemies: [[-95, 100], [95, 100], [-95, 0], [95, 0], [-95, -95], [95, -95], [-20, -100],
       [-83, 100], [107, 100], [-83, 0], [107, 0], [-83, -95], [107, -95], [-8, -100], [20, -100]],
+  },
+  citadel: {
+    id: "citadel", name: "IAM Citadel", limit: 195, spawn: [0, 155],
+    sky: 0x3b4860, ground: 0x58626e, fogNear: 75, fogFar: 260,
+    guides: [
+      { x: 12, z: 145, name: "Citadel warden" },
+      { x: -24, z: 30, name: "Policy scribe" },
+      { x: 18, z: -115, name: "Vault sentinel" },
+    ],
+    gates: [{ x: 0, z: 178, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
+    obstacles: [
+      wall(-85, 85, 36, 36, 22), wall(85, 85, 36, 36, 22),
+      wall(-95, -45, 40, 40, 26), wall(95, -45, 40, 40, 26),
+      wall(0, -135, 44, 34, 28),
+    ],
+    enemies: [[-45, 110], [45, 110], [-120, 40], [120, 40], [-40, -10], [40, -10],
+      [-125, -100], [125, -100], [-48, -95], [48, -95], [-55, 55], [55, -145],
+      [-33, 110], [57, 110], [-108, 40]],
+  },
+  foundry: {
+    id: "foundry", name: "Bedrock Foundry", limit: 210, spawn: [0, 170],
+    sky: 0x1d233a, ground: 0x32394e, fogNear: 80, fogFar: 270,
+    guides: [
+      { x: 12, z: 160, name: "Model architect" },
+      { x: -22, z: 40, name: "Agent smith" },
+      { x: 36, z: -110, name: "Inference keeper" },
+    ],
+    gates: [{ x: 0, z: 192, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
+    obstacles: [
+      wall(-90, 95, 40, 32, 20), wall(90, 95, 40, 32, 20),
+      wall(-105, -25, 42, 34, 24), wall(105, -25, 42, 34, 24),
+      wall(0, -140, 52, 36, 28),
+    ],
+    enemies: [[-48, 120], [48, 120], [-135, 45], [135, 45], [-45, -10], [45, -10],
+      [-130, -105], [130, -105], [-55, -90], [55, -90], [-75, 150], [75, -155],
+      [-36, 120], [60, 120], [-123, 45]],
+  },
+  archipelago: {
+    id: "archipelago", name: "Edge Archipelago", limit: 215, spawn: [0, 175],
+    sky: 0x8cc8e0, ground: 0xdcc494, fogNear: 95, fogFar: 300,
+    guides: [
+      { x: 12, z: 165, name: "Harbor captain" },
+      { x: -20, z: 45, name: "Edge navigator" },
+      { x: 18, z: -125, name: "Stream courier" },
+    ],
+    gates: [{ x: 0, z: 196, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
+    obstacles: [
+      wall(-95, 85, 38, 38, 20), wall(100, 75, 36, 36, 18),
+      wall(-105, -80, 42, 42, 22), wall(100, -85, 40, 40, 22),
+    ],
+    enemies: [[-48, 130], [48, 130], [-135, 25], [135, 25], [-38, -25], [38, -25],
+      [-135, -135], [135, -135], [-55, -110], [55, -110], [-75, 145], [85, -155],
+      [-36, 130], [60, 130], [-123, 25]],
   },
 };
 

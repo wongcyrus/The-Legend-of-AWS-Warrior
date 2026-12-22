@@ -6,6 +6,16 @@
   "source": "https://kenney.nl/assets/fantasy-town-kit",
   "download": "https://kenney.nl/media/pages/assets/fantasy-town-kit/efe948d309-1754222374/kenney_fantasy-town-kit_2.0.zip",
   "contents": "26 selected GLB models and their shared colormap; original License.txt included.",
+  "biomeKits": {
+    "author": "Kenney",
+    "license": "CC0-1.0",
+    "note": "Lazy-loaded per biome portal (0 KB added to initial page boot).",
+    "packs": [
+      { "map": "citadel", "dir": "kenney-castle", "pack": "Kenney Castle Kit", "source": "https://kenney.nl/assets/castle-kit", "models": 12 },
+      { "map": "foundry", "dir": "kenney-space-station", "pack": "Kenney Space Station Kit", "source": "https://kenney.nl/assets/space-station-kit", "models": 12 },
+      { "map": "archipelago", "dir": "kenney-pirate", "pack": "Kenney Pirate Kit", "source": "https://kenney.nl/assets/pirate-kit", "models": 13 }
+    ]
+  },
   "existingAssets": "Nature, weapons and all 16 animated monsters reuse the repository's Quaternius CC0 packs. The default player hero ('daodun', 我的刀盾) uses an original zero-license procedural Three.js model paired with a selectable roster of Quaternius CC0 heroes (ShibaInu.glb, Husky.glb, Fox.glb, RobotExpressive.glb, and KnightCharacter.glb; see quaternius/LICENSE.txt) plus the classic guard FBX.",
   "quaterniusCharacters": {
     "author": "Tomás Laulhé (Quaternius)",
