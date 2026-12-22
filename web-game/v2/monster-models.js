@@ -1,7 +1,36 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { FBXLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/FBXLoader.js";
+import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/GLTFLoader.js";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { monsterAnimations } from "./monsters.js?v=20261028-magic-1";
+import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261222-58";
+
+function isGltfProfile(name, profile) {
+  const format = profile?.format?.toLowerCase();
+  if (format === "gltf") return true;
+  if (format === "fbx") return false;
+  return /\.(glb|gltf)(\?.*)?$/i.test(profile?.modelPath || name || "");
+}
+
+export function applyMonsterTint(root, profile) {
+  if (!root || !profile) return root;
+  const hasTint = profile.tint != null;
+  const hasEmissive = profile.emissive != null;
+  if (!hasTint && !hasEmissive) return root;
+  const intensity = profile.emissiveIntensity ?? 0.3;
+  root.traverse(child => {
+    for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+      if (!material) continue;
+      if (hasTint && typeof material.color?.setHex === "function") {
+        material.color.setHex(profile.tint);
+      }
+      if (hasEmissive && typeof material.emissive?.setHex === "function") {
+        material.emissive.setHex(profile.emissive);
+        if ("emissiveIntensity" in material) material.emissiveIntensity = intensity;
+      }
+    }
+  });
+  return root;
+}
 
 export class MonsterModels {
   constructor() {
@@ -14,25 +43,12 @@ export class MonsterModels {
 
   prepare(names) { return Promise.all([...new Set(names)].map(name => this.load(name))); }
 
-  load(name) {
+  load(name, profile = MONSTERS?.[name]) {
     if (!this.pending.has(name)) {
-      const pending = Promise.all([
-        new Promise((resolve, reject) => new FBXLoader(this.manager).load(
-          `./resources/monsters/FBX/${name}.fbx`, resolve, undefined, reject)),
-        new Promise((resolve, reject) => new THREE.TextureLoader(this.manager).load(
-          `./resources/monsters/Textures/${name}_Texture.png`, resolve, undefined, reject)),
-      ]).then(([model, texture]) => {
-        monsterAnimations(model.animations);
-        texture.encoding = THREE.sRGBEncoding;
-        texture.flipY = true;
-        model.traverse(child => {
-          child.castShadow = child.receiveShadow = true;
-          for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
-            if (!material) continue;
-            material.map = texture;
-            material.side = THREE.DoubleSide;
-          }
-        });
+      const pending = (isGltfProfile(name, profile)
+        ? this._loadGltf(name, profile)
+        : this._loadFbx(name, profile)
+      ).then(model => {
         this.templates.set(name, model);
         return model;
       }).catch(error => {
@@ -44,7 +60,64 @@ export class MonsterModels {
     return this.pending.get(name);
   }
 
-  create(name) {
+  _loadFbx(name, profile) {
+    const modelPath = profile?.modelPath || `./resources/monsters/FBX/${name}.fbx`;
+    const texturePath = profile?.texturePath || `./resources/monsters/Textures/${name}_Texture.png`;
+    return Promise.all([
+      new Promise((resolve, reject) => new FBXLoader(this.manager).load(
+        modelPath, resolve, undefined, reject)),
+      new Promise((resolve, reject) => new THREE.TextureLoader(this.manager).load(
+        texturePath, resolve, undefined, reject)),
+    ]).then(([model, texture]) => {
+      monsterAnimations(model.animations);
+      texture.encoding = THREE.sRGBEncoding;
+      texture.flipY = true;
+      model.traverse(child => {
+        child.castShadow = child.receiveShadow = true;
+        for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+          if (!material) continue;
+          material.map = texture;
+          material.side = THREE.DoubleSide;
+        }
+      });
+      return model;
+    });
+  }
+
+  _loadGltf(name, profile) {
+    const modelPath = profile?.modelPath || (/\.(glb|gltf)(\?.*)?$/i.test(name)
+      ? `./resources/monsters/GLTF/${name}`
+      : `./resources/monsters/GLTF/${name}.glb`);
+    const loadTexture = profile?.texturePath
+      ? new Promise((resolve, reject) => new THREE.TextureLoader(this.manager).load(
+        profile.texturePath, resolve, undefined, reject))
+      : Promise.resolve(null);
+    return Promise.all([
+      new Promise((resolve, reject) => new GLTFLoader(this.manager).load(
+        modelPath, resolve, undefined, reject)),
+      loadTexture,
+    ]).then(([gltf, texture]) => {
+      const model = gltf.scene || gltf.scenes?.[0];
+      const animations = gltf.animations || [];
+      monsterAnimations(animations);
+      model.animations = animations;
+      if (texture) {
+        texture.encoding = THREE.sRGBEncoding;
+        texture.flipY = true;
+      }
+      model.traverse(child => {
+        child.castShadow = child.receiveShadow = true;
+        for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+          if (!material) continue;
+          if (texture) material.map = texture;
+          material.side = THREE.DoubleSide;
+        }
+      });
+      return model;
+    });
+  }
+
+  create(name, profile = MONSTERS?.[name]) {
     const template = this.templates.get(name);
     const model = SkeletonUtils.clone(template);
     const materials = new Map();
@@ -56,6 +129,7 @@ export class MonsterModels {
       if (child.material) child.material = Array.isArray(child.material)
         ? child.material.map(clone) : clone(child.material);
     });
+    applyMonsterTint(model, profile);
     return { model, animations: monsterAnimations(template.animations) };
   }
 

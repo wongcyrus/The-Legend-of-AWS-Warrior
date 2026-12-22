@@ -13,7 +13,7 @@ import {
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261217-mp-sync-32";
+} from "./magic.js?v=20261222-58";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
@@ -132,6 +132,7 @@ export class RemotePlayerManager {
       fbxLoaderFactory = null,
       maxVisiblePeers = null,
       cullDistance = 95,
+      onImpact = null,
     } = {},
   ) {
     this.scene = scene;
@@ -141,6 +142,7 @@ export class RemotePlayerManager {
     this._pendingWaves = [];
     this._fbxLoaderFactory = fbxLoaderFactory;
     this._low = typeof low === "function" ? low : () => Boolean(low);
+    this._onImpact = typeof onImpact === "function" ? onImpact : null;
     this._maxVisiblePeers = Number.isFinite(Number(maxVisiblePeers)) && Number(maxVisiblePeers) > 0
       ? Number(maxVisiblePeers)
       : null;
@@ -907,6 +909,7 @@ export class RemotePlayerManager {
         x: ox,
         z: oz,
         heading: facingYaw,
+        ownerId,
         fired: 0,
         activeWaves: [],
       });
@@ -935,6 +938,28 @@ export class RemotePlayerManager {
         },
         safeLevel,
       );
+      if (this._onImpact) {
+        if (spec.shape === "corridor") {
+          this._onImpact({
+            shape: "corridor",
+            origin: center,
+            forward,
+            range: spec.range,
+            halfWidth: spec.halfWidth,
+            spell: comboId,
+            ownerId,
+          });
+        } else {
+          this._onImpact({
+            shape: "circle",
+            x: center.x,
+            z: center.z,
+            radius: spec.range,
+            spell: comboId,
+            ownerId,
+          });
+        }
+      }
       return;
     }
 
@@ -955,6 +980,14 @@ export class RemotePlayerManager {
         },
         safeLevel,
       );
+      this._onImpact?.({
+        shape: "circle",
+        x: ox + forward.x * spell.range,
+        z: oz + forward.z * spell.range,
+        radius: 4,
+        spell: "lightning",
+        ownerId,
+      });
     } else if (spellId === "fireball") {
       for (const side of [-3, 3]) {
         const cloneOrigin = {
@@ -971,6 +1004,14 @@ export class RemotePlayerManager {
         { range: Math.min(18, spell.range), color: spell.color, ownerId },
         safeLevel,
       );
+      this._onImpact?.({
+        shape: "circle",
+        x: ox + forward.x * 6,
+        z: oz + forward.z * 6,
+        radius: Math.min(18, spell.range),
+        spell: "fireball",
+        ownerId,
+      });
     } else if (spellId === "frost") {
       this.magicEffects.spawn(
         "domain",
@@ -978,6 +1019,14 @@ export class RemotePlayerManager {
         { range: spell.range, duration: 6, color: spell.color, ownerId },
         1,
       );
+      this._onImpact?.({
+        shape: "circle",
+        x: ox,
+        z: oz,
+        radius: spell.range,
+        spell: "frost",
+        ownerId,
+      });
     } else if (spellId === "storm") {
       this.magicEffects.spawn(
         "ward",
@@ -1129,6 +1178,14 @@ export class RemotePlayerManager {
         const wave = { x: seq.x, z: seq.z, age: 0, radius: 0 };
         seq.activeWaves.push(wave);
         seq.fired += 1;
+        this._onImpact?.({
+          shape: "circle",
+          x: wave.x,
+          z: wave.z,
+          radius: FULL_RELEASE_RANGE,
+          spell: "release-wave",
+          ownerId: seq.ownerId,
+        });
         for (let q = 0; q < 4; q += 1) {
           this.magicEffects.spawn(
             "release-wave",

@@ -47,22 +47,23 @@ export function onBridge(x, z, margin = 0) {
     Math.abs(z - LAKE.z) < LAKE.rz + 5;
 }
 
-export function isWalkable(x, z, margin = 1.5, trees = []) {
+export function isWalkable(x, z, margin = 1.5, trees = [], opts = {}) {
   if (Math.abs(x) > WORLD_LIMIT - margin || Math.abs(z) > WORLD_LIMIT - margin) {
     return false;
   }
-  if (BUILDINGS.some(b => Math.abs(x - b.x) < 8 + margin &&
+  if (BUILDINGS.some(b => !b.destroyed && Math.abs(x - b.x) < 8 + margin &&
       Math.abs(z - b.z) < 8 + margin)) {
     return false;
   }
-  if (Math.hypot(x, z + 7) < 4.5 + margin) return false;
+  if (!opts?.skipFountain && Math.hypot(x, z + 7) < 4.5 + margin) return false;
   const inLake = ((x - LAKE.x) / (LAKE.rx + margin)) ** 2 +
     ((z - LAKE.z) / (LAKE.rz + margin)) ** 2 < 1;
   if (inLake && !onBridge(x, z, margin)) return false;
-  if (trees.some(tree => Math.hypot(x - tree.x, z - tree.z) < margin + tree.scale)) {
+  if (trees.some(tree => !tree.destroyed && Math.hypot(x - tree.x, z - tree.z) < margin + tree.scale)) {
     return false;
   }
   return !RUIN_WALLS.some(wall => {
+    if (wall.destroyed) return false;
     const dx = Math.abs(x - wall.x);
     const dz = Math.abs(z - wall.z);
     return wall.rotation === 0

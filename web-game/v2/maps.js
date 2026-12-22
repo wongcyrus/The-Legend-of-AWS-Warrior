@@ -1,4 +1,4 @@
-import { BUILDINGS, GUIDES, ENEMY_SPAWNS, PLAYER_SPAWN, RUIN_WALLS, seededRandom } from "./layout.js";
+import { BUILDINGS, GUIDES, ENEMY_SPAWNS, PLAYER_SPAWN, RUIN_WALLS, seededRandom } from "./layout.js?v=20261222-62";
 
 const wall = (x, z, width, depth, height = 13) => ({ x, z, width, depth, height });
 const dungeonWalls = [
@@ -135,7 +135,7 @@ export const MAPS = {
 export function isMapWalkable(map, x, z, margin = 1.5) {
   return Number.isFinite(x) && Number.isFinite(z) &&
     Math.abs(x) <= map.limit - margin && Math.abs(z) <= map.limit - margin &&
-    !map.obstacles.some(b => Math.abs(x - b.x) < b.width / 2 + margin &&
+    !map.obstacles.some(b => !b.destroyed && Math.abs(x - b.x) < b.width / 2 + margin &&
       Math.abs(z - b.z) < b.depth / 2 + margin);
 }
 

@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { instances, normalized } from "./assets.js?v=20261027-maps-1";
-import { mapScenery } from "./maps.js?v=20261027-maps-1";
-import { servicePlaque } from "./aws-world.js?v=20261031-voice-counts-2";
-import { CLOUD_REGIONS, AWS_LANDMARKS } from "./aws-theme.js?v=20261028-voice-1";
+import { instances, normalized } from "./assets.js?v=20261222-58";
+import { mapScenery } from "./maps.js?v=20261222-62";
+import { servicePlaque } from "./aws-world.js?v=20261222-58";
+import { CLOUD_REGIONS, AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 
 export function buildGates(world) {
   for (const gate of world.map.gates) {
@@ -18,7 +18,7 @@ export function buildGates(world) {
       new THREE.MeshBasicMaterial({ color: gate.color, transparent: true, opacity: 0.55,
         side: THREE.DoubleSide, depthWrite: false }), gate.x, 0.08, gate.z);
     circle.rotation.x = -Math.PI / 2;
-    world.sign(gate.x - 7, gate.z - 4, gate.label);
+    world.sign(gate.x - 7, gate.z - 4, gate.label, false);
     const theme = CLOUD_REGIONS[gate.to];
     servicePlaque(world, world.scene, theme.service,
       { x: gate.x, y: 12.2, z: gate.z, width: 9, subtitle: theme.subtitle });
@@ -39,17 +39,24 @@ export function buildExpedition(world) {
     instances(world.scene, floor, tiles, false);
     const stone = world.material(0x4c5363);
     for (const b of map.obstacles) {
-      world.mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), stone,
-        b.x, b.height / 2, b.z).castShadow = true;
+      const wall = world.mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), stone,
+        b.x, b.height / 2, b.z);
+      wall.castShadow = true;
+      // Keep outer perimeter walls indestructible; make interior dividers destructible visually.
+      if (Math.abs(b.x) < 145 && Math.abs(b.z) < 145) {
+        world.registerDestructibleObject?.("wall", wall, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.5, source: b });
+      }
     }
     for (const x of [-96, 0, 96]) {
       for (const z of [-96, 0, 96]) {
         const crystal = world.mesh(new THREE.OctahedronGeometry(1.2),
           world.material(0x8b9bff, { emissive: 0x4959ac, emissiveIntensity: 0.8 }), x + 24, 5, z - 24);
         world.animated.push({ object: crystal, type: "crystal", offset: x + z });
+        world.registerDestructibleObject?.("crystal", crystal, { x: x + 24, z: z - 24, y: 3, radius: 2 });
         const lamp = world.mesh(new THREE.SphereGeometry(0.5, 8, 6),
           new THREE.MeshBasicMaterial({ color: 0x9bddff }), x - 24, 6, z - 24);
         world.animated.push({ object: lamp, type: "glow" });
+        world.registerDestructibleObject?.("lantern", lamp, { x: x - 24, z: z - 24, y: 4, radius: 1.5 });
       }
     }
     world.sign(-12, 102, "NINE CHAMBERS / AWS TASKS CONTINUE");
@@ -85,20 +92,26 @@ export function buildExpedition(world) {
       obstacleMaterial, b.x, b.height / 2, b.z);
     obstacle.scale.set(b.width / width, 1, b.depth / depth);
     obstacle.castShadow = true;
+    world.registerDestructibleObject?.("obstacle", obstacle, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.5, source: b });
     if (map.id === "mountains") {
       const snow = world.mesh(new THREE.ConeGeometry(1, b.height * 0.35, 7),
         world.material(0xe4edf0), b.x, b.height * 0.825, b.z);
       snow.scale.set(b.width * 0.2, 1, b.depth * 0.2);
+      world.registerDestructibleObject?.("obstacle", snow, { x: b.x, z: b.z, y: b.height * 0.7, radius: Math.max(b.width, b.depth) * 0.5, source: b });
     }
   }
   const scenery = mapScenery(map).filter(point =>
     !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9));
   world.scenery.trees = map.id === "mountains" ? scenery.filter((_, i) => i % 3 === 0) : [];
-  instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.2 : 2), scenery);
+  const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.2 : 2), scenery);
+  world.registerDestructibles?.("rock", scenery, rockMeshes, { radius: map.id === "desert" ? 1.4 : 1.5 });
   if (map.id === "mountains") {
-    instances(world.scene, normalized(world.models["tree-high"], 12), world.scenery.trees);
+    const treeMeshes = instances(world.scene, normalized(world.models["tree-high"], 12), world.scenery.trees);
+    world.registerDestructibles?.("tree", world.scenery.trees, treeMeshes, { collidable: true, radius: 2.0 });
   } else {
-    instances(world.detail, normalized(world.models.Bush_1, 1), scenery.filter((_, i) => i % 4 === 0), false);
+    const bushes = scenery.filter((_, i) => i % 4 === 0);
+    const bushMeshes = instances(world.detail, normalized(world.models.Bush_1, 1), bushes, false);
+    world.registerDestructibles?.("bush", bushes, bushMeshes, { radius: 1.1 });
   }
   const peaks = [];
   for (let i = 0; i < 28; i++) {
@@ -106,7 +119,8 @@ export function buildExpedition(world) {
     peaks.push({ x: Math.sin(angle) * (map.limit + 50), z: Math.cos(angle) * (map.limit + 50),
       scale: 1 + i % 3 * 0.3, rotation: angle });
   }
-  instances(world.scene, new THREE.Mesh(new THREE.ConeGeometry(30, 80, 5), obstacleMaterial), peaks, false);
+  const peakMeshes = instances(world.scene, new THREE.Mesh(new THREE.ConeGeometry(30, 80, 5), obstacleMaterial), peaks, false);
+  world.registerDestructibles?.("obstacle", peaks, peakMeshes, { radius: 18 });
   world.sign(-12, map.spawn[1] - 25, map.id === "mountains" ? "FOLLOW THE FROSTPEAK TRAIL" : "EXPLORE THE SUNSPIRE TOMBS");
 }
 
@@ -135,6 +149,8 @@ function buildCitadel(world) {
     roof.scale.x *= (b.width * 1.05) / Math.max(roofSize.x, 0.01);
     roof.scale.z *= (b.depth * 1.05) / Math.max(roofSize.z, 0.01);
     world.scene.add(roof);
+    world.registerDestructibleObject?.("tower", base, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b });
+    world.registerDestructibleObject?.("tower", roof, { x: b.x, z: b.z, y: b.height * 0.6, radius: Math.max(b.width, b.depth) * 0.55, source: b });
   }
   // Outer curtain walls & corner towers (instanced)
   const wallSegs = [];
@@ -145,23 +161,30 @@ function buildCitadel(world) {
     wallSegs.push({ x: -edge, z: p, scale: 1, rotation: Math.PI / 2 });
     wallSegs.push({ x: edge, z: p, scale: 1, rotation: Math.PI / 2 });
   }
-  instances(world.scene, normalized(world.models["castle:wall"], 16), wallSegs, false);
+  const wallMeshes = instances(world.scene, normalized(world.models["castle:wall"], 16), wallSegs, false);
+  world.registerDestructibles?.("wall", wallSegs, wallMeshes, { radius: 8 });
   const corners = [
     { x: -edge, z: -edge, scale: 1 }, { x: edge, z: -edge, scale: 1 },
     { x: -edge, z: edge, scale: 1 }, { x: edge, z: edge, scale: 1 },
   ];
-  instances(world.scene, normalized(world.models["castle:tower-hexagon-base"], 30), corners, false);
-  instances(world.scene, normalized(world.models["castle:tower-hexagon-roof"], 16),
+  const cornerBaseMeshes = instances(world.scene, normalized(world.models["castle:tower-hexagon-base"], 30), corners, false);
+  world.registerDestructibles?.("tower", corners, cornerBaseMeshes, { radius: 10 });
+  const cornerRoofMeshes = instances(world.scene, normalized(world.models["castle:tower-hexagon-roof"], 16),
     corners.map(c => ({ ...c, y: 28 })), false);
+  world.registerDestructibles?.("tower", corners, cornerRoofMeshes, { radius: 10 });
 
   // Scenery (trees, rocks, banners) — single instanced pass each
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9));
   world.scenery.trees = scenery.filter((_, i) => i % 4 === 0);
-  instances(world.scene, normalized(world.models["castle:tree-large"], 12), world.scenery.trees);
-  instances(world.scene, normalized(world.models["castle:rocks-small"], 2.4), scenery.filter((_, i) => i % 4 === 1));
-  instances(world.scene, normalized(world.models["castle:flag-banner-long"], 9),
-    [[-14, 155], [14, 155], [-26, 45], [26, 45], [-24, -100], [24, -100]].map(([x, z]) => ({ x, z, scale: 1 })), false);
+  const treeMeshes = instances(world.scene, normalized(world.models["castle:tree-large"], 12), world.scenery.trees);
+  world.registerDestructibles?.("tree", world.scenery.trees, treeMeshes, { collidable: true, radius: 2.0 });
+  const rocks = scenery.filter((_, i) => i % 4 === 1);
+  const rockMeshes = instances(world.scene, normalized(world.models["castle:rocks-small"], 2.4), rocks);
+  world.registerDestructibles?.("rock", rocks, rockMeshes, { radius: 1.5 });
+  const banners = [[-14, 155], [14, 155], [-26, 45], [26, 45], [-24, -100], [24, -100]].map(([x, z]) => ({ x, z, scale: 1 }));
+  const bannerMeshes = instances(world.scene, normalized(world.models["castle:flag-banner-long"], 9), banners, false);
+  world.registerDestructibles?.("banner", banners, bannerMeshes, { radius: 2 });
   world.sign(-12, map.spawn[1] - 25, "GUARD THE IAM CITADEL");
 }
 
@@ -184,6 +207,7 @@ function buildFoundry(world) {
   holo.position.set(0, 0, -45);
   world.scene.add(holo);
   world.animated.push({ object: holo, type: "glow" });
+  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, radius: 6 });
 
   // Modular AI server bays on obstacles
   for (const b of map.obstacles) {
@@ -193,9 +217,11 @@ function buildFoundry(world) {
     bay.scale.x *= b.width / Math.max(baySize.x, 0.01);
     bay.scale.z *= b.depth / Math.max(baySize.z, 0.01);
     world.scene.add(bay);
+    world.registerDestructibleObject?.("building", bay, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b });
     const screen = normalized(world.models["station:display-wall-wide"], 10);
     screen.position.set(b.x, 2, b.z + b.depth / 2 + 0.8);
     world.scene.add(screen);
+    world.registerDestructibleObject?.("computer", screen, { x: b.x, z: b.z + b.depth / 2 + 0.8, radius: 5 });
   }
 
   // Horizon pylons & floating data crystals
@@ -209,18 +235,24 @@ function buildFoundry(world) {
       rotation: angle,
     });
   }
-  instances(world.scene, normalized(world.models["station:container-tall"], 32), pylons, false);
+  const pylonMeshes = instances(world.scene, normalized(world.models["station:container-tall"], 32), pylons, false);
+  world.registerDestructibles?.("pylon", pylons, pylonMeshes, { radius: 8 });
   for (const [x, z] of [[-52, 60], [52, 60], [-60, -85], [60, -85]]) {
     const crystal = world.mesh(new THREE.OctahedronGeometry(2.2, 0),
       world.material(0x72efdd, { emissive: 0x168aad, emissiveIntensity: 0.9 }), x, 6, z);
     world.animated.push({ object: crystal, type: "crystal", offset: x + z });
+    world.registerDestructibleObject?.("crystal", crystal, { x, z, y: 4, radius: 2.5 });
   }
 
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9));
   world.scenery.trees = [];
-  instances(world.scene, normalized(world.models["station:container-wide"], 5.5), scenery.filter((_, i) => i % 5 === 0));
-  instances(world.scene, normalized(world.models["station:computer-system"], 4.5), scenery.filter((_, i) => i % 5 === 1));
+  const containers = scenery.filter((_, i) => i % 5 === 0);
+  const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 5.5), containers);
+  world.registerDestructibles?.("container", containers, containerMeshes, { radius: 2.2 });
+  const computers = scenery.filter((_, i) => i % 5 === 1);
+  const computerMeshes = instances(world.scene, normalized(world.models["station:computer-system"], 4.5), computers);
+  world.registerDestructibles?.("computer", computers, computerMeshes, { radius: 1.8 });
   instances(world.scene, normalized(world.models["station:rocks"], 3), scenery.filter((_, i) => i % 5 === 2), false);
   world.sign(-12, map.spawn[1] - 25, "ENTER THE BEDROCK FOUNDRY");
 }
@@ -243,9 +275,11 @@ function buildArchipelago(world) {
     const tower = normalized(world.models[idx % 2 === 0 ? "pirate:tower-complete-large" : "pirate:tower-watch"], b.height * 1.15);
     tower.position.set(b.x, 0, b.z);
     world.scene.add(tower);
+    world.registerDestructibleObject?.("tower", tower, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b });
     const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], b.height * 0.45);
     rock.position.set(b.x + 8, 0, b.z + 8);
     world.scene.add(rock);
+    world.registerDestructibleObject?.("rock", rock, { x: b.x + 8, z: b.z + 8, radius: 4 });
   }
 
   // Harbor ships moored just offshore (zero collision cost, huge visual drama!)
@@ -260,17 +294,27 @@ function buildArchipelago(world) {
     model.position.set(s.x, -0.25, s.z);
     model.rotation.y = s.rot;
     world.scene.add(model);
+    world.registerDestructibleObject?.("ship", model, { x: s.x, z: s.z, radius: s.h * 0.45 });
   }
 
   // Instanced palm trees, coastal rocks, docks & supply crates
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9));
   world.scenery.trees = scenery.filter((_, i) => i % 3 === 0);
-  instances(world.scene, normalized(world.models["pirate:palm-detailed-straight"], 13), world.scenery.trees.filter((_, i) => i % 2 === 0));
-  instances(world.scene, normalized(world.models["pirate:palm-detailed-bend"], 12), world.scenery.trees.filter((_, i) => i % 2 === 1));
-  instances(world.scene, normalized(world.models["pirate:rocks-sand-a"], 3.5), scenery.filter((_, i) => i % 3 === 1), false);
-  instances(world.scene, normalized(world.models["pirate:crate"], 2.4), scenery.filter((_, i) => i % 9 === 2), false);
-  instances(world.scene, normalized(world.models["pirate:flag-high-pennant"], 11),
-    [[-12, 175], [12, 175], [-30, -35], [30, -35]].map(([x, z]) => ({ x, z, scale: 1 })), false);
+  const palmsStraight = world.scenery.trees.filter((_, i) => i % 2 === 0);
+  const palmsStraightMeshes = instances(world.scene, normalized(world.models["pirate:palm-detailed-straight"], 13), palmsStraight);
+  world.registerDestructibles?.("palm", palmsStraight, palmsStraightMeshes, { collidable: true, radius: 1.8 });
+  const palmsBend = world.scenery.trees.filter((_, i) => i % 2 === 1);
+  const palmsBendMeshes = instances(world.scene, normalized(world.models["pirate:palm-detailed-bend"], 12), palmsBend);
+  world.registerDestructibles?.("palm", palmsBend, palmsBendMeshes, { collidable: true, radius: 1.8 });
+  const sandRocks = scenery.filter((_, i) => i % 3 === 1);
+  const sandRockMeshes = instances(world.scene, normalized(world.models["pirate:rocks-sand-a"], 3.5), sandRocks, false);
+  world.registerDestructibles?.("rock", sandRocks, sandRockMeshes, { radius: 1.8 });
+  const crates = scenery.filter((_, i) => i % 9 === 2);
+  const crateMeshes = instances(world.scene, normalized(world.models["pirate:crate"], 2.4), crates, false);
+  world.registerDestructibles?.("crate", crates, crateMeshes, { radius: 1.4 });
+  const pennants = [[-12, 175], [12, 175], [-30, -35], [30, -35]].map(([x, z]) => ({ x, z, scale: 1 }));
+  const pennantMeshes = instances(world.scene, normalized(world.models["pirate:flag-high-pennant"], 11), pennants, false);
+  world.registerDestructibles?.("banner", pennants, pennantMeshes, { radius: 2 });
   world.sign(-12, map.spawn[1] - 25, "SAIL THE EDGE ARCHIPELAGO");
 }

@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { MONSTERS, monsterFor, monsterAnimations, clearShot, SpikeShots } from '../v2/monsters.js';
 import { GUIDE_ARCHETYPES, guideArchetype } from '../v2/guides.js';
 
-function modelClass(context) {
+function modelExports(context) {
   const source = readFileSync(new URL('../v2/monster-models.js', import.meta.url), 'utf8');
-  return runInNewContext(source.slice(source.indexOf('export class')).replace('export class', 'class') +
-    '\nMonsterModels;', { monsterAnimations, ...context });
+  const executable = source
+    .replace(/^import .*$/gm, '')
+    .replace(/export function /g, 'function ')
+    .replace(/export class /g, 'class ');
+  return runInNewContext(executable + '\n({ MonsterModels, applyMonsterTint });',
+    { MONSTERS, monsterAnimations, ...context });
+}
+
+function modelClass(context) {
+  return modelExports(context).MonsterModels;
 }
 
 test('each map has a distinct roster without increasing its enemy count', () => {
@@ -341,4 +349,133 @@ test('all 16 monster species and 4 guide character archetypes have valid local 3
   assert.match(playerGuide, /Timed Perfect Parry/);
   assert.match(playerGuide, /Cold-Start Surge/);
   assert.match(playerGuide, /16-Monster Bestiary/);
+});
+
+test('monster archetypes define valid behaviors, elements, front armor and visual tints', () => {
+  const validBehaviors = new Set(['melee', 'ranged', 'charger', 'bomber', 'shielded', 'summoner']);
+  const validElements = new Set(['frost', 'fire', 'void']);
+  for (const [name, profile] of Object.entries(MONSTERS)) {
+    assert.ok(validBehaviors.has(profile.behavior), `${name} behavior ${profile.behavior}`);
+    if (profile.element !== undefined) {
+      assert.ok(validElements.has(profile.element), `${name} element ${profile.element}`);
+    }
+    if (profile.frontArmor !== undefined) {
+      assert.ok(profile.frontArmor > 0 && profile.frontArmor < 1, `${name} frontArmor`);
+    }
+    if (profile.tint !== undefined) assert.equal(typeof profile.tint, 'number', `${name} tint`);
+    if (profile.emissive !== undefined) assert.equal(typeof profile.emissive, 'number', `${name} emissive`);
+  }
+  assert.equal(MONSTERS.Deer.behavior, 'charger');
+  assert.equal(MONSTERS.YellowDragon.behavior, 'charger');
+  assert.equal(MONSTERS.YellowDragon.element, 'fire');
+  assert.equal(MONSTERS.Tree.behavior, 'bomber');
+  assert.equal(MONSTERS.Alien_Tall.behavior, 'bomber');
+  assert.equal(MONSTERS.Yeti.behavior, 'shielded');
+  assert.equal(MONSTERS.Yeti.frontArmor, 0.5);
+  assert.equal(MONSTERS.Yeti.element, 'frost');
+  assert.equal(MONSTERS.Panda.behavior, 'shielded');
+  assert.equal(MONSTERS.Panda.frontArmor, 0.5);
+  assert.equal(MONSTERS.Ghost.behavior, 'summoner');
+  assert.equal(MONSTERS.Ghost.element, 'frost');
+  assert.equal(MONSTERS.Alien.behavior, 'melee');
+  assert.equal(MONSTERS.Alien.element, 'void');
+  assert.equal(MONSTERS.Cactus.behavior, 'ranged');
+  assert.equal(MONSTERS.Cactus.ranged, true);
+});
+
+test('monsterAnimations maps optional hit clip from HitRecieve or hit/hurt/flinch without throwing', () => {
+  const clips = ['MonsterArmature|Idle', 'MonsterArmature|Walk', 'MonsterArmature|HitRecieve', 'MonsterArmature|Death']
+    .map(name => ({ name }));
+  assert.equal(monsterAnimations(clips).hit.name, 'MonsterArmature|HitRecieve');
+  assert.equal(monsterAnimations([{ name: 'Idle' }, { name: 'Hurt' }]).hit.name, 'Hurt');
+  assert.equal(monsterAnimations([{ name: 'Idle' }, { name: 'Flinch' }]).hit.name, 'Flinch');
+  assert.equal(monsterAnimations([{ name: 'Idle' }, { name: 'Hit_Light' }]).hit.name, 'Hit_Light');
+  assert.equal(monsterAnimations([{ name: 'Idle' }]).hit, null);
+});
+
+test('all 7 map rosters reference valid MONSTERS entries and include varied behaviors', () => {
+  const maps = ['village', 'mountains', 'desert', 'dungeon', 'citadel', 'foundry', 'archipelago'];
+  for (const map of maps) {
+    const entries = Array.from({ length: 24 }, (_, i) => monsterFor(map, i));
+    assert.ok(entries.every(name => Object.hasOwn(MONSTERS, name)), `${map} has unknown monster`);
+    const behaviors = new Set(entries.map(name => MONSTERS[name].behavior));
+    assert.ok(behaviors.size >= 3, `${map} should mix at least 3 behaviors, got ${[...behaviors]}`);
+  }
+});
+
+test('MonsterModels supports GLTFLoader by format or extension and applies tint/emissive', async () => {
+  const gltfUrls = [];
+  let fbxCalls = 0;
+  const mat = {
+    side: null,
+    color: { value: null, setHex(v) { this.value = v; } },
+    emissive: { value: null, setHex(v) { this.value = v; } },
+    emissiveIntensity: 0,
+    clone() {
+      return {
+        side: this.side,
+        color: { value: this.color.value, setHex(v) { this.value = v; } },
+        emissive: { value: this.emissive.value, setHex(v) { this.value = v; } },
+        emissiveIntensity: this.emissiveIntensity,
+        dispose() {},
+      };
+    },
+  };
+  const gltfScene = {
+    traverse(fn) { fn({ material: mat, castShadow: false, receiveShadow: false }); },
+  };
+  const { MonsterModels, applyMonsterTint } = modelExports({
+    FBXLoader: class { load() { fbxCalls++; } },
+    GLTFLoader: class {
+      constructor(manager) { assert.ok(manager); }
+      load(url, resolve) {
+        gltfUrls.push(url);
+        resolve({ scene: gltfScene, animations: [{ name: 'Idle' }, { name: 'Hit' }] });
+      }
+    },
+    THREE: {
+      LoadingManager: class {},
+      DoubleSide: 2,
+      sRGBEncoding: 3001,
+      TextureLoader: class { load() { throw new Error('glTF should not require external texture by default'); } },
+    },
+    SkeletonUtils: {
+      clone: () => {
+        const child = { material: mat };
+        return { traverse(fn) { fn(child); } };
+      },
+    },
+  });
+
+  const models = new MonsterModels();
+  const slimeProfile = { format: 'gltf', modelPath: './resources/monsters/GLTF/GreenBlob.glb', tint: 0xaaffaa, emissive: 0x114411 };
+  await models.load('GreenBlob', slimeProfile);
+  await models.load('MushroomKing.glb', {});
+  assert.equal(fbxCalls, 0);
+  assert.deepEqual(gltfUrls, [
+    './resources/monsters/GLTF/GreenBlob.glb',
+    './resources/monsters/GLTF/MushroomKing.glb',
+  ]);
+  const created = models.create('GreenBlob', slimeProfile);
+  assert.equal(created.animations.hit.name, 'Hit');
+  const clonedMaterials = [];
+  created.model.traverse(c => clonedMaterials.push(c.material));
+  assert.equal(clonedMaterials[0].color.value, 0xaaffaa);
+  assert.equal(clonedMaterials[0].emissive.value, 0x114411);
+  assert.equal(clonedMaterials[0].emissiveIntensity, 0.3);
+  assert.equal(mat.color.value, null, 'template material must remain unmodified');
+  assert.equal(applyMonsterTint(null, slimeProfile), null);
+});
+
+test('all v2 ES modules import three@0.118.1 via /build/three.module.js (matches importmap)', () => {
+  const dir = new URL('../v2/', import.meta.url);
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith('.js')) continue;
+    const src = readFileSync(new URL(file, dir), 'utf8');
+    assert.doesNotMatch(
+      src,
+      /three@0\.118\.1\/three\.module\.js/,
+      `${file} imports three@0.118.1/three.module.js without /build/`,
+    );
+  }
 });

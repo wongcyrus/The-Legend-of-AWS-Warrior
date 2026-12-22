@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
 import { consumePasskeyResult, enrollPasskey, getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
-import { Assets } from "./assets.js?v=20261027-maps-1";
+import { Assets } from "./assets.js?v=20261222-58";
 import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-29";
 import {
   MultiplayerClient,
@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261217-cognito-29";
-import { RemotePlayerManager } from "./remote-players.js?v=20261217-mp-sync-32";
+import { RemotePlayerManager } from "./remote-players.js?v=20261222-58";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -48,12 +48,12 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261031-controls-1";
-import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261211-ux-rewards-1";
+import { World } from "./world.js?v=20261222-62";
+import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261222-62";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
-import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
+import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261222-58";
 import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
 import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
@@ -61,20 +61,20 @@ import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-e
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-32";
 import { SoundEffects } from "./audio.js?v=20261217-mp-sync-32";
-import { BackgroundMusic } from "./bgm.js?v=20261217-bgm-3";
+import { BackgroundMusic } from "./bgm.js?v=20261222-58";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
-import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js";
-import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261029-monsters-1";
-import { MonsterModels } from "./monster-models.js?v=20261028-magic-1";
+import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js?v=20261222-62";
+import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261222-58";
+import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261222-59";
 import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
-import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261028-voice-1";
-import { loadServiceImages } from "./aws-world.js?v=20261031-voice-counts-2";
+import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
+import { loadServiceImages } from "./aws-world.js?v=20261222-58";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-29";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261217-cognito-29";
+import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261222-58";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 
@@ -335,6 +335,18 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     this._animations.attack?.action.setEffectiveTimeScale(
       WEAPONS[game.weapon].speed * (game.worldEvents?.attackSpeedMultiplier || 1));
     if (this.frostSlow > 0) this.frostSlow = Math.max(0, this.frostSlow - dt);
+    if (this.burnRemaining > 0) {
+      this.burnRemaining = Math.max(0, this.burnRemaining - dt);
+      this.burnTick = (this.burnTick ?? 0.9) - dt;
+      if (this.burnTick <= 0) {
+        this.burnTick = 0.9;
+        const hp = this.GetComponent("HealthComponent");
+        if (hp?.IsAlive?.() && hp._health > 1) {
+          const tick = Math.min(hp._health - 1, Math.max(2, Math.round(this.burnDamage || 4)));
+          this._parent.Broadcast({ topic: "health.damage", value: tick, isBurnTick: true });
+        }
+      }
+    }
     if (game.dodge.active || game.progressChanging || game.traveling) {
       this._velocity.set(0, 0, 0);
       this._mixer?.update(dt);
@@ -706,6 +718,7 @@ class NPCController extends npc_entity.NPCController {
     this._target = model;
     this._target.scale.setScalar(this.profile.scale);
     this.labelHeight = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y + 3;
+    applyMonsterTint(model, this.profile);
     if (elite) model.traverse(object => {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (material?.emissive) {
@@ -717,7 +730,9 @@ class NPCController extends npc_entity.NPCController {
     this._target.position.copy(this._parent._position);
     this._params.scene.add(model);
     this._mixer = new THREE.AnimationMixer(model);
+    delete this._animations.hit;
     for (const [state, source] of Object.entries(animations)) {
+      if (!source) continue;
       const clip = source.clone();
       clip.name = state;
       this._animations[state] = { clip, action: this._mixer.clipAction(clip) };
@@ -873,6 +888,9 @@ class EnemyAttackController extends entity.Component {
     this.remaining = null; this.cooldown = 1; this.ring.visible = false;
     this.aimLine.visible = false;
     this.aim = null;
+    this.bombPos = null;
+    this.chargeTarget = null;
+    this.voidCooldown = 0;
   }
 
   updateSuperLabel(controller, health) {
@@ -938,27 +956,53 @@ class EnemyAttackController extends entity.Component {
     if (this.game.traveling || !controller._stateMachine._currentState || !health.IsAlive() ||
         !player.GetComponent("HealthComponent").IsAlive()) { this.reset(); return; }
     const profile = controller.profile;
+    const behavior = profile.behavior || (profile.ranged ? "ranged" : "melee");
     this.cooldown = Math.max(0, this.cooldown - dt);
+    this.summonCooldown = Math.max(0, (this.summonCooldown || 0) - dt);
+    this.voidCooldown = Math.max(0, (this.voidCooldown || 0) - dt);
     const distance = this._parent._position.distanceTo(player._position);
     const safe = isSafePosition(this.game.map, player._position.x, player._position.z);
     if (safe) { this.reset(); return; }
+    if (behavior === "summoner" && this.summonCooldown <= 0 && distance <= 32) {
+      const allies = (this.game.enemies || []).filter(actor => {
+        if (actor === this._parent || actor._active === false) return false;
+        const hp = actor.GetComponent?.("HealthComponent");
+        return hp?.IsAlive?.() && hp._health < hp._maxHealth &&
+          actor._position.distanceTo(this._parent._position) <= 22;
+      });
+      if (allies.length) {
+        this.summonCooldown = 5.5;
+        this.game.magicEffects?.spawn("ward", this._parent._position,
+          { range: 12, duration: 0.7, color: profile.emissive || 0x3a9ec9 }, 1);
+        for (const ally of allies) {
+          const hp = ally.GetComponent("HealthComponent");
+          const heal = Math.max(5, Math.round(hp._maxHealth * 0.12));
+          hp._health = Math.min(hp._maxHealth, hp._health + heal);
+          this.game.feedback?.show(ally._position.clone().add(new THREE.Vector3(0, 7, 0)), `+${heal}`, "#7dffd0");
+        }
+      }
+    }
     const clear = () => clearShot(this._parent._position, player._position,
       (x, z) => this.game.world.canWalk(x, z));
     if (this.remaining === null) {
       if (this.cooldown > 0 || !clear()) return;
       if (distance > profile.range) {
-        if (controller.elite && this.game.map?.id === "dungeon" && distance <= 22) {
+        const canBlink = (controller.elite && this.game.map?.id === "dungeon" && distance <= 22) ||
+          (profile.element === "void" && distance <= 20 && (this.voidCooldown || 0) <= 0);
+        if (canBlink) {
           const dx = this._parent._position.x - player._position.x;
           const dz = this._parent._position.z - player._position.z;
           const stepX = player._position.x + dx / distance * 4.5;
           const stepZ = player._position.z + dz / distance * 4.5;
           if (this.game.world.canWalk(stepX, stepZ) &&
               (!this.game.grid || findMovementBlockers(this.game.grid, this._parent, { x: stepX, z: stepZ }).length === 0)) {
-            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: profile.color }, 1);
+            const blinkColor = profile.emissive || profile.color || 0x6b2fd9;
+            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: blinkColor }, 1);
             controller._position?.set?.(stepX, 0, stepZ);
             controller._target?.position?.set?.(stepX, controller.profile.hover || 0, stepZ);
             this._parent.SetPosition?.(controller._position || { x: stepX, y: 0, z: stepZ });
-            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: profile.color }, 1);
+            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: blinkColor }, 1);
+            if (profile.element === "void") this.voidCooldown = 5.0;
           } else return;
         } else return;
       }
@@ -966,35 +1010,93 @@ class EnemyAttackController extends entity.Component {
       const cue = { Yeti: "yeti", Cactus: "cactus", Bat: "bat" }[controller.kind];
       if (cue) this.game.sound.play(cue, distance);
       this.aim = { x: player._position.x, z: player._position.z };
+      this.bombPos = behavior === "bomber" ? { x: player._position.x, z: player._position.z } : null;
+      this.chargeTarget = null;
       controller._velocity.set(0, 0, 0);
       controller._stateMachine.SetState("attack");
-      this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
-      this.ring.scale.setScalar(profile.ranged ? 0.7 : profile.reach / 5.5);
+      if (behavior === "bomber") {
+        this.ring.position.set(this.bombPos.x, 0.12, this.bombPos.z);
+        this.ring.scale.setScalar(Math.max(1.0, (profile.reach || 5.5) / 5.5));
+      } else {
+        this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
+        this.ring.scale.setScalar(profile.ranged ? 0.7 : profile.reach / 5.5);
+      }
       this.ring.visible = true;
-      if (profile.ranged) {
+      if (profile.ranged || behavior === "charger") {
+        let tx = this.aim.x, tz = this.aim.z;
+        if (behavior === "charger") {
+          const dx = this.aim.x - this._parent._position.x;
+          const dz = this.aim.z - this._parent._position.z;
+          const len = Math.hypot(dx, dz) || 1;
+          const dashLen = Math.min(12, Math.max(6, profile.range + 2));
+          tx = this._parent._position.x + (dx / len) * dashLen;
+          tz = this._parent._position.z + (dz / len) * dashLen;
+          this.chargeTarget = { x: tx, z: tz, dx: dx / len, dz: dz / len, dashLen };
+        }
         const points = this.aimLine.geometry.attributes.position;
         points.setXYZ(0, this._parent._position.x, 0.2, this._parent._position.z);
-        points.setXYZ(1, this.aim.x, 0.2, this.aim.z);
+        points.setXYZ(1, tx, 0.2, tz);
         points.needsUpdate = true;
         this.aimLine.geometry.computeBoundingSphere();
         this.aimLine.visible = true;
       }
     } else {
       this.remaining -= dt;
-      this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
+      if (behavior === "bomber" && this.bombPos) {
+        this.ring.position.set(this.bombPos.x, 0.12, this.bombPos.z);
+      } else {
+        this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
+      }
       this.ring.material.color.setHex(this.remaining < 0.3 ? 0xff4c4c : 0xffb95e);
       if (this.remaining <= 0) {
+        const chill = Boolean((controller.elite && this.game.map?.id === "mountains") || profile.element === "frost");
+        const burn = profile.element === "fire";
         if (profile.ranged) {
           const fired = controller.elite && this.game.spikes.fireFan
             ? this.game.spikes.fireFan(this._parent._position, this.aim, health._params.strength, this._parent)
             : this.game.spikes.fire(this._parent._position, this.aim, health._params.strength, this._parent);
           if (fired) this.game.sound.play("spike", distance);
+        } else if (behavior === "charger" && this.chargeTarget) {
+          const start = this._parent._position.clone();
+          const pos = start.clone();
+          const steps = Math.ceil(this.chargeTarget.dashLen / 0.5);
+          for (let i = 0; i < steps; i++) {
+            const nx = pos.x + this.chargeTarget.dx * 0.5;
+            const nz = pos.z + this.chargeTarget.dz * 0.5;
+            if (!this.game.world.canWalk(nx, nz) ||
+                (this.game.grid && findMovementBlockers(this.game.grid, this._parent, { x: nx, z: nz }, pos).length)) break;
+            pos.set(nx, 0, nz);
+          }
+          controller._position?.set?.(pos.x, 0, pos.z);
+          controller._target?.position?.set?.(pos.x, controller.profile.hover || 0, pos.z);
+          this._parent.SetPosition?.(pos);
+          if (burn) this.game.magicEffects?.spawn("ward", pos,
+            { range: profile.reach || 5.5, duration: 0.55, color: profile.emissive || 0xd95f18 }, 1);
+          const segX = pos.x - start.x, segZ = pos.z - start.z;
+          const segLenSq = segX * segX + segZ * segZ || 1;
+          const t = Math.max(0, Math.min(1, ((player._position.x - start.x) * segX + (player._position.z - start.z) * segZ) / segLenSq));
+          const hitDist = Math.hypot(player._position.x - (start.x + segX * t), player._position.z - (start.z + segZ * t));
+          if (hitDist <= Math.max(3.5, profile.reach || 4.5)) {
+            player.Broadcast({
+              topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn,
+            });
+          }
+        } else if (behavior === "bomber" && this.bombPos) {
+          const blastPos = new THREE.Vector3(this.bombPos.x, 0, this.bombPos.z);
+          const blastRadius = Math.max(5.5, profile.reach || 5.5);
+          this.game.magicEffects?.spawn("ward", blastPos,
+            { range: blastRadius, duration: 0.6, color: profile.emissive || 0xff7733 }, 1);
+          const dBlast = Math.hypot(player._position.x - this.bombPos.x, player._position.z - this.bombPos.z);
+          if (dBlast <= blastRadius) {
+            player.Broadcast({
+              topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn,
+            });
+          }
         } else if (distance <= profile.reach && clear()) {
-          const chill = Boolean(controller.elite && this.game.map?.id === "mountains");
-          if (chill) this.game.magicEffects?.spawn("ward", this._parent._position,
-            { range: profile.reach, duration: 0.6, color: profile.color }, 1);
+          if (chill || burn) this.game.magicEffects?.spawn("ward", this._parent._position,
+            { range: profile.reach, duration: 0.6, color: profile.emissive || profile.color || (burn ? 0xd95f18 : 0x2b86c5) }, 1);
           player.Broadcast({
-            topic: "health.damage", value: health._params.strength, attacker: this._parent, chill,
+            topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn,
           });
         }
         if (controller.kind === "Yeti") this.game.sound.play("slam", distance);
@@ -1002,6 +1104,8 @@ class EnemyAttackController extends entity.Component {
         this.cooldown = profile.cooldown;
         this.ring.visible = false;
         this.aimLine.visible = false;
+        this.bombPos = null;
+        this.chargeTarget = null;
       }
     }
   }
@@ -1062,8 +1166,22 @@ class HealthComponent extends health_component.HealthComponent {
         message = { ...message, value: result.damage };
       }
     }
-    if (!this._params.updateUI && this.GetComponent("NPCController")?.parried > 0) {
-      message = { ...message, value: Math.round(message.value * 1.25) };
+    if (!this._params.updateUI) {
+      const npc = this.GetComponent("NPCController");
+      if (npc?.parried > 0) {
+        message = { ...message, value: Math.round(message.value * 1.25) };
+      }
+      if (npc?.profile?.frontArmor > 0 && message.attacker?._position) {
+        const toAttackerX = message.attacker._position.x - this._parent._position.x;
+        const toAttackerZ = message.attacker._position.z - this._parent._position.z;
+        const len = Math.hypot(toAttackerX, toAttackerZ) || 1;
+        const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this._parent._rotation);
+        const dot = (forward.x * toAttackerX + forward.z * toAttackerZ) / len;
+        if (dot > 0.35) {
+          message = { ...message, value: Math.max(1, Math.round(message.value * (1 - npc.profile.frontArmor))) };
+          game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "ARMORED", "#c6d7eb");
+        }
+      }
     }
     if (this._params.updateUI && game.magic) {
       message = { ...message, value: game.magic.incomingDamage(
@@ -1105,6 +1223,22 @@ class HealthComponent extends health_component.HealthComponent {
       if (this._params.updateUI && message.chill) {
         this.GetComponent("BasicCharacterController").frostSlow = 1.8;
         game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "CHILLED", "#7ddaff");
+      }
+      if (this._params.updateUI && message.burn) {
+        const playerCtrl = this.GetComponent("BasicCharacterController");
+        playerCtrl.burnRemaining = 2.0;
+        playerCtrl.burnTick = 0.9;
+        playerCtrl.burnDamage = Math.max(2, Math.round(message.value * 0.25));
+        game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "BURNING", "#ff9e52");
+      }
+      if (!this._params.updateUI && this.IsAlive()) {
+        const npc = this.GetComponent("NPCController");
+        const hitAction = npc?._animations?.hit?.action;
+        const curState = npc?._stateMachine?._currentState?.Name;
+        if (hitAction && curState !== "death" && curState !== "attack") {
+          hitAction.setLoop?.(THREE.LoopOnce, 1);
+          hitAction.reset?.().play?.();
+        }
       }
     }
     if (this._params.updateUI) {
@@ -2155,6 +2289,11 @@ class Game {
         target.actor.SetPosition(position);
       },
       effect: (...args) => this.magicEffects.spawn(...args),
+      destroy: {
+        circle: (x, z, r, meta) => this.world?.destroyInRadius?.(x, z, r, meta),
+        corridor: (origin, forward, range, halfWidth, meta) =>
+          this.world?.destroyInCorridor?.(origin, forward, range, halfWidth, meta),
+      },
       recover: (anchor, healthValue) => {
         if (findMovementBlockers(this.grid, this.player, anchor, { x: Infinity, z: Infinity }).length) return false;
         const controller = this.player.GetComponent("BasicCharacterController");
@@ -3625,9 +3764,13 @@ class Game {
     const assets = new Assets();
     this.assets = assets;
     THREE.Cache.enabled = true;
+    let maxLoaded = 0, maxTotal = 0;
     THREE.DefaultLoadingManager.onProgress = (_, loaded, total) => {
-      document.getElementById("loading-progress").value = loaded / total * 100;
-      document.getElementById("loading-message").textContent = `Preparing the world: ${loaded} / ${total} resources`;
+      if (this.failed || this.ready || !total) return;
+      maxLoaded = Math.max(maxLoaded, loaded);
+      maxTotal = Math.max(maxTotal, total);
+      document.getElementById("loading-progress").value = Math.min(100, (maxLoaded / maxTotal) * 100);
+      document.getElementById("loading-message").textContent = `Preparing the world: ${Math.min(maxLoaded, maxTotal)} / ${maxTotal} resources`;
     };
     THREE.DefaultLoadingManager.onError = () => {
       this.failed = true;
@@ -3668,9 +3811,17 @@ class Game {
     this.scene.add(this.sun, this.sun.target);
     if (typeof RemotePlayerManager === "function" && this.multiplayer && !this.standaloneForced) {
       this.remotePlayers = new RemotePlayerManager(this.scene, {
-        low: () => this.quality === "low" || matchMedia("(prefers-reduced-motion: reduce)").matches,
+        low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
         cpuSkinning: () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
           (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+        onImpact: impact => {
+          if (!this.world || !impact) return;
+          if (impact.shape === "corridor") {
+            this.world.destroyInCorridor?.(impact.origin, impact.forward, impact.range, impact.halfWidth, impact);
+          } else {
+            this.world.destroyInRadius?.(impact.x, impact.z, impact.radius, impact);
+          }
+        },
       });
     } else {
       this.remotePlayers = null;
@@ -3683,7 +3834,9 @@ class Game {
     this.shared = sharedResources(this.models);
     this.worldRoot = new THREE.Group();
     this.scene.add(this.worldRoot);
-    this.world = new World(this.worldRoot, this.models, this.map, this.readServices, this.serviceVoiceSummary);
+    this.world = new World(this.worldRoot, this.models, this.map, this.readServices, this.serviceVoiceSummary, {
+      low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
+    });
     this.refreshVoiceAvailability?.();
     this.cameraBoxes = BUILDINGS.map(b => new THREE.Box3(
       new THREE.Vector3(b.x - 8.5, 0, b.z - 8.5),
@@ -3920,7 +4073,9 @@ class Game {
     const root = new THREE.Group();
     let world;
     try {
-      world = new World(root, this.models, map, this.readServices, this.serviceVoiceSummary);
+      world = new World(root, this.models, map, this.readServices, this.serviceVoiceSummary, {
+        low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
+      });
     } catch (error) {
       disposeMap(root, this.shared);
       this.traveling = false;
@@ -6722,7 +6877,7 @@ class Game {
         direction: { x: -shot.vx, z: -shot.vz } }),
     });
     this.spikes.active.forEach(shot => shot.mesh.position.set(shot.x, 3, shot.z));
-    this.world.update(time, this.player._position, this.camera);
+    this.world.update(time, this.player._position, this.camera, dt);
     if (this.quality === "low") this.world.detail.visible = false;
     const nowMs = Date.now();
     if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {
@@ -6878,6 +7033,7 @@ class Game {
   }
 
   fail(error) {
+    this.failed = true;
     clearTimeout(this.loadTimeout);
     document.getElementById("loading").hidden = false;
     document.getElementById("loading-message").textContent = error.message;
