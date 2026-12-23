@@ -13,7 +13,7 @@
 
 Adding multiplayer to an educational cloud lab game sounds simple until you measure the traffic and failure modes of a real university lecture hall:
 
-1. **Continuous Stateful Simulation (`10 Hz`)**: Classic API Gateway WebSockets plus stateless Lambda functions cannot keep 50–150 players, 68 monsters and bosses across four realms, 30-second damage-contributor windows, and 100 ms position interpolation in RAM — and pushing `10 Hz` state frames from 50 students through API Gateway WebSocket costs **`$1.00 / 1M` messages** plus DynamoDB RCU/WCU churn (**`$7.23+` for one 2-hour class**, **`≈$35+/month`**).
+1. **Continuous Stateful Simulation (`10 Hz`)**: Classic API Gateway WebSockets plus stateless Lambda functions cannot keep 50–150 players, monsters and bosses across seven realms, 30-second damage-contributor windows, server-synced destructible world props, 4-player Teams, and 100 ms position interpolation in RAM — and pushing `10 Hz` state frames from 50 students through API Gateway WebSocket costs **`$1.00 / 1M` messages** plus DynamoDB RCU/WCU churn (**`$7.23+` for one 2-hour class**, **`≈$35+/month`**).
 2. **ECS Fargate + ALB or Self-Managed EC2**: Keeping an Application Load Balancer plus an always-on container or EC2 instance running imposes a **`$12–$32/month` fixed floor** even during semester breaks when zero students are logged in — plus VPC subnets, health checks, and custom scale-to-zero scripts.
 3. **Rule #1 in Education**: **Co-op bugs must NEVER block an AWS assignment or lab test.** If an instructor cannot disable multiplayer class-wide in seconds — or if a single JavaScript error breaks solo combat and grading — students lose lab marks.
 
@@ -252,6 +252,17 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 | **AWS CDK Infrastructure** | `cd cdk && npx tsc --noEmit && npm test` | `tsc --noEmit` clean, **17 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`, Cognito Authorizer) |
 | **2-Browser Headless Chrome E2E** | `node web-game/tests/multiplayer-browser-integration.mjs` | **11 / 11 scenarios passed** (non-overlapping spawns, live 3D weapons/shields/Cloud Arts, `CO-OP KILL!`, map isolation, `?solo=1`, Safe Solo breaker, session takeover, inline XSS/blocklist rejection) |
 | **3-Level Load Test Suite (150 Players)** | `load-test.mjs` (`--mode=local` & `--mode=hybrid`) + `load_test_multiplayer.py --bots 150` | **Passed** (`150/150` live AWS single-room `3.29 MB/s` crowded / `2.54 MB/s` split, `234.1 ms` p99 RTT, `151st` → `4429`, `0` drops; `150` players in Chrome `2,525` draw calls / `541` flat geometries) |
+
+---
+
+> **Update (December 2026) — 7 Realms, 4-Player Teams, Private Team Chat, Synced Destructible Props & `heroColor` Presets**
+>
+> Building on the same ARM64 Lambda MicroVM room server (`src/MultiplayerServer/world-sim.mjs`, zero added fixed cost), Co-op Multiplayer now includes four classroom-ready upgrades:
+>
+> - **4-Player Teams & Private Cross-Map Team Chat (`MAX_TEAM_SIZE = 4`)**: Students can create or join a 4-player squad using a generated **4-character invite code** (`generateTeamCode()`), chat privately across all **7 realms** (`team_chat`), and automatically promote a new leader or clean up empty squads on disconnect. Every chat message passes through server-side `sanitizeChatText()` (strips control/zero-width/BiDi characters, masks URLs to `[link removed]`, filters profanity, enforces a 160-char cap, 700 ms rate limit, and 3× duplicate-spam block).
+> - **Server-Synced Co-op Destructible Environment**: Casting any of the **28 Cloud Arts** clears destructible props across the room via per-room in-memory `destroyed` IDs (`destroy` → `prop_destroyed`, synced on join via `welcome.destroyed` and on realm travel via `map_sync.destroyed`), verified by a 3-player WebSocket integration test.
+> - **Synced Character Color Tints (`heroColor`)**: All 8 color tint presets picked on the **Choose Your Warrior** start screen are validated by the MicroVM server and broadcast to teammates in real time.
+> - **Deterministic MicroVM Packaging**: `room-server.zip` now uses deterministic archive timestamps (`2025-01-01 00:00:00`) so unchanged backend deployments skip redundant MicroVM image rebuilds.
 
 ---
 
