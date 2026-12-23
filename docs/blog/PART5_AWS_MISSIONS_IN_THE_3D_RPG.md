@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Summary:** Traditional cloud labs ask students to read a static PDF, juggle five browser tabs, and stare at a plain-text pass/fail log. This post walks through what it actually feels like to play real hands-on AWS missions inside **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)** — from choosing among **6 playable heroes** inside an offline-ready, trilingual (`en` / `zh-HK` / `zh-CN`) 3D Action RPG with per-scene CC0 background music, to taking quests from 13 roaming NPC guides, tackling **Challenge Mode (100% marks)** vs. an optional **Console-only Detailed Guide (-50% marks)** in your own AWS account, and slaying a monster to trigger automated Python `pytest` grading.
+> **Summary:** Traditional cloud labs ask students to read a static PDF, juggle five browser tabs, and stare at a plain-text pass/fail log. This post walks through what it actually feels like to play real hands-on AWS missions inside **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)** — from customizing your hero & color tint inside an offline-ready, trilingual (`en` / `zh-HK` / `zh-CN`) **7-realm 3D Action RPG** with per-scene CC0 background music, to taking quests from **22 roaming NPC guides** (with optional on-device **Gemma 4 WebAI** chat), tackling **Challenge Mode (100% marks)** vs. an optional **Console-only Detailed Guide (-50% marks)** in your own AWS account, and unleashing **28 AWS × Anime Cloud Arts** (including hands-free **Voice Cast**) to slay a monster and trigger automated Python `pytest` grading.
 
 ![The Legend of AWS Warrior V2 — Playing Hands-On AWS Missions in a 3D Action RPG](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_blog_part5_cover.jpg)
 
@@ -15,8 +15,8 @@ Every cloud educator knows the classroom pattern: you hand out a 6-page lab work
 
 Now imagine flipping that loop upside down:
 
-- You drop directly into a **4-region 3D Action RPG** right at the root URL `/` — no launcher, no install, and no external CDN hiccups on crowded classroom Wi-Fi.
-- You sprint up to a glowing **golden NPC guide** in Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press **`G`**. Behind the scenes, AWS CloudFormation spins up a live, randomized challenge inside *your own* AWS account while an elapsed-vs-expected timer streams progress across the top of your screen.
+- You drop directly into a **7-realm 3D Action RPG** right at the root URL `/` — no launcher, no install, and no external CDN hiccups on crowded classroom Wi-Fi (`≈14 MB` total downloadable assets, `≈5.2 MB` for all 3D models combined).
+- You customize your name, hero, and synced color tint on the **Choose Your Warrior** start screen, then sprint up to a glowing **golden NPC guide** in **Cloudlands Village**, **Frostpeak Highlands**, **Sunspire Desert**, **Forgotten Vault**, **IAM Citadel**, **Bedrock Foundry**, or **Edge Archipelago** and press **`G`**. Behind the scenes, AWS CloudFormation spins up a live, randomized challenge inside *your own* AWS account while an elapsed-vs-expected timer streams progress across the top of your screen.
 - You jump into your real AWS account — using the **AWS Management Console, AWS CLI, SDK (`boto3`), AWS CDK, Terraform, or CloudFormation**, whichever tool you prefer — to build, reconfigure, or debug real AWS infrastructure.
 - Then you return to the 3D world, draw a Claymore or weave a multi-art **Anime × AWS Cloud Art**, and **defeat any monster to submit your work for live Python (`pytest`) grading**.
 - Pass the check, and you earn more than a checkmark in DynamoDB: you immediately receive server-authoritative **`+20 MP`** (fueling bigger Cloud Arts), **`+20 Max HP`**, **`+5 Power`**, **`+100 XP`**, a full heal, a newly repaired village building, and progress toward glowing emerald, gold, and crystal weapon finishes.
@@ -33,7 +33,7 @@ Everything in AWS Warrior V2 is engineered around a **Zero-New-Tab Quest Loop**:
 
 ```mermaid
 flowchart LR
-    Enter["1. Sign In & Connect AWS<br/>(Cognito + Learner Lab or Role)"] --> Guide["2. Approach Golden NPC<br/>(Press G across 4 Realms)"]
+    Enter["1. Choose Warrior & Connect AWS<br/>(Cognito + Learner Lab or Role)"] --> Guide["2. Approach Golden NPC<br/>(Press G across 7 Realms)"]
     Guide --> Setup["3. Async CFN Setup<br/>(Live Timer & Busy Lockout)"]
     Setup --> Build["4. Build / Modify / Debug<br/>(Real AWS Account B)"]
     Build --> Fight["5. Slay Any 3D Monster<br/>(Triggers Live pytest)"]
@@ -61,31 +61,34 @@ Conference Wi-Fi and university lecture halls routinely drop external CDNs when 
   - **`Reconnect AWS`**: Immediate visual cue when temporary credentials expire or an instructor unbinds an exhausted sandbox account.
 - **Extensible Trilingual UI (`en` / `zh-HK` / `zh-CN`)**: A single top-bar language picker switches the entire 3D HUD, minimap, Quest Card, Task briefs, My Marks, Combat Guide, and Account modals instantaneously between **English**, **Traditional Chinese (`zh-HK`)**, and **Simplified Chinese (`zh-CN`)**.
 
-![AWS Warrior V2 3D Cloudhaven Village HUD live-switched to Traditional Chinese with unified Account Role pill and single language selector](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_01_trilingual_hud_zhhk.jpg)
-*Live 3D Cloudhaven Village HUD in Traditional Chinese (`zh-HK`): unified top-bar `帳戶 [AWS : Role ✓]` button, single `繁中` language picker, translated minimap (`雲境大陸 · 北 ↑`), Cloud Arts wallet (`60 / 100 MP`), quest card, and bottom action chips.*
+![AWS Warrior V2 3D Cloudhaven Village HUD live-switched to Traditional Chinese with 6-portal 7-realm minimap, 28 Cloud Arts, Voice Cast, and Astral Gate](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part5_v89_village_7realms_zhhk.jpg)
+*Live 3D Cloudlands Village HUD in Traditional Chinese (`繁中`): updated **7-realm minimap** showing all 6 glowing Astral Gate portals, **`可用 (28)`** unified Cloud Arts picker, **`Voice Cast`** button, swirling northern Astral Gate, and roaming guide callout.*
 
 ---
 
-### Stage 2: 13 Walkable NPC Guides Across Four Realms (Anti-Camping Meets RPG Lore)
+### Stage 2: 22 Walkable NPC Guides Across Seven Realms (Anti-Camping Meets Lazy Biome Kits & Gemma 4 WebAI)
 
 In early prototypes, students parked in front of a single village NPC for the entire semester, clicking the same character ten times in a row without ever crossing a travel gate into the wider world.
 
-Now the Cloudlands host **13 roaming NPC guides** across **four distinct realms**, each with its own environmental buff, super boss, and interactive AWS service plaques (302 total across the world):
+Now the Cloudlands host **22 roaming NPC guides** across **seven distinct realms** connected by **6 glowing Astral Gate portals** around Cloudlands Village (with the three newest biomes — **IAM Citadel**, **Bedrock Foundry**, and **Edge Archipelago** — lazy-loading their Kenney CC0 3D architecture kits on first visit so initial boot stays fast) and **302 interactive AWS service plaques**:
 
-| Realm | Roaming NPC Guides | Regional Environmental Buff | Regional Super Boss |
+| Realm | Roaming NPC Guides | Biome Architecture & Theme | Portal from Village |
 | - | - | - | - |
-| **Cloudlands Village** | **4 Village Guides** (`peasant_girl`, `Knight`, `Castle Guard`, `Robot`) | Safe central village hub + 3 hidden cosmetic treasure caches | **Crystal Warden** *(Crystal Ruins)* |
-| **Frostpeak Highlands** *(NW Gate)* | **3 Highland Rangers** | **Highland Tailwind**: `+20%` movement speed in northern highlands | **Frostpeak Titan** *(Glacial Shockwave + Frost Slow)* |
-| **Sunspire Desert** *(NE Gate)* | **3 Desert Wayfinders** | **Sunspire Oasis**: `+4 HP/s` continuous healing near the oasis | **Sunspire Overlord** *(3-Way Fan Spike Volley)* |
-| **Forgotten Vault** *(South Gate)* | **3 Vault Scholars** | **Compute Overclock**: `+20%` melee attack speed in central chamber | **Vault Nightlord** *(Shadow Step ambush)* |
+| **Cloudlands Village** | **4 Village Guides** (`peasant_girl`, `Knight`, `Castle Guard`, `Robot`) | Safe central village hub, 3 hidden cosmetic caches, **Crystal Warden** boss & 6 Astral Gates | Central Hub |
+| **Frostpeak Highlands** | **3 Highland Rangers** (`Mountain ranger`, `Glacier architect`, `Frostpeak sage`) | **Highland Tailwind** (`+20%` speed in north), **Frostpeak Titan** boss | NW Gate |
+| **Sunspire Desert** | **3 Desert Wayfinders** (`Desert wayfinder`, `Oasis cartographer`, `Sunspire oracle`) | **Sunspire Oasis** (`+4 HP/s` healing), **Sunspire Overlord** boss | NE Gate |
+| **Forgotten Vault** | **3 Vault Scholars** (`Vault scholar`, `Archive sentinel`, `Sanctum keeper`) | **Compute Overclock** (`+20%` melee attack speed), **Vault Nightlord** boss | South Gate |
+| **IAM Citadel** *(New)* | **3 Security Guides** (`Citadel warden`, `Policy scribe`, `Vault sentinel`) | Lazy-loaded Kenney CC0 fortress & banner kit, AWS security/IAM hub | SW Gate |
+| **Bedrock Foundry** *(New)* | **3 GenAI Guides** (`Model architect`, `Agent smith`, `Inference keeper`) | Lazy-loaded industrial foundry kit, serverless AI & Bedrock plaques | SE Gate |
+| **Edge Archipelago** *(New)* | **3 Edge Guides** (`Harbor captain`, `Edge navigator`, `Stream courier`) | Lazy-loaded sunlit harbor/island kit, CloudFront & edge networking plaques | North Gate |
 
 Every guide follows two crisp visual and interaction rules:
 
 1. **Golden Marker = Mission-First (`G`)**: Approach any guide glowing with a **golden beacon** (also marked as golden dots on your minimap) and press **`G`** (or click the guide / click **`G Get task`**). The game immediately starts and opens your AWS mission — no slow cutscene blocks you when you are ready to build.
-2. **Emerald Marker = Cooldown + Non-Blocking RPG Dialogue (`#rpg-dialogue`)**: Once you complete or skip a guide's mission, that exact `<mapId>:<guideName>` guide turns **emerald green** and enters a **DynamoDB-backed 30-minute cooldown** (which also automatically unlocks early once you complete all **13 guides** across the four realms — a 13-guide wrap-around synced across reloads and devices). Talking to an emerald guide — or any guide after mastering the pack — opens a non-blocking **bottom-center RPG dialogue bar (`#rpg-dialogue`)** packed with `$0` offline-ready AWS architecture and exam tips plus clues to hidden chests and Super Bosses (press `G` within `12` units or click to cycle tips; press `Esc` or walk `>16` units away to dismiss). While jogging past guides, **ambient 3D speech bubbles (`#npc-bubbles`)** also call out regional hints overhead.
+2. **Emerald Marker = Cooldown + Non-Blocking RPG Dialogue (`#rpg-dialogue`) & Optional Gemma 4 WebAI Chat**: Once you complete or skip a guide's mission, that exact `<mapId>:<guideName>` guide turns **emerald green** and enters a **DynamoDB-backed 30-minute cooldown** (auto-unlocking early once guides wrap around across realms). Talking to an emerald guide — or talking as a guest — opens the non-blocking **bottom-center RPG dialogue bar (`#rpg-dialogue`)** packed with AWS architecture tips. On WebGPU-capable browsers, the optional on-device **Gemma 4 E2B WebAI** model (`@litert-lm/core`, OPFS cache-first) unlocks real two-way typing + `🎤` voice conversations with persona, realm, and chat-history context (while cleanly hiding the chat input when Gemma 4 is unavailable).
 
-![3D exploration in Cloudlands Village with golden NPC guide, floating ambient speech bubble, nearby AWS service plaques, full combat HUD, and minimap](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part5_screen_02_npc_exploration.jpg)
-*Exploring Cloudlands Village in the real-time Three.js world: a roaming Village guide calls out a mission prompt overhead beside AWS service plaques, the weapon/Cloud Arts HUD, and the regional minimap.*
+![Real 3D captures of the three newest realms: IAM Citadel, Bedrock Foundry, and Edge Archipelago](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part5_v89_3_new_biomes.jpg)
+*The three newest lazy-loaded realms in action: **IAM Citadel** (with its MIT-ported swirling Astral Gate portal), **Bedrock Foundry** (`"Serverless AI via Bedrock!"`), and **Edge Archipelago** (`"Cache at the edge with CloudFront!"`).*
 
 ---
 
@@ -130,9 +133,12 @@ Once your AWS resources are ready, you do not click a gray "Submit Assignment" b
 - **Procedural 3D VFX Attribution (`00GameDevs-VFX-Library`, MIT License)**: Three core effects (*Astral Gate* portals, *Prism Parry* shield bursts, and *Thunder Strike* lightning) plus our **10 newest AWS × 動漫 Cloud Arts** (*Shield Advanced*, *S3 Glacier*, *Kinesis*, *CloudTrail*, *SQS*, *KMS*, *CodePipeline*, *GuardDuty*, *Transit Gateway*, and *Direct Connect*) were adapted to **Three.js `r118.1`** (zero textures, zero GLBs) with gratitude and endorsement for [`00vchannel/00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library).
 - **Zero-Stress Auto-Revive & Background `GRADING...`**: Defeated by the Frostpeak Titan right before grading? Your warrior automatically revives in Cloudhaven Village with full HP after a brief recovery pause (or immediately via `Space`), keeping your active AWS mission intact. The moment a monster falls, the top-center **`GRADING...`** banner starts ticking while Python `pytest` checks your Account B resources — with optional desktop notifications if you switch tabs.
 
-#### 6 Playable Heroes ("我的刀盾" Default + 5 CC0/Classic Heroes) & Hero-Aware Super Magic
+#### Choose Your Warrior Start Screen, 6 Playable Heroes & Synced Color Tints
 
-Players can switch live in the HUD **`HERO`** bar (persisted locally via `aws_warrior_hero_v2`, zero server schema change) across **6 distinct warriors**, and every hero-dependent spell (`MagicEffects` in [`web-game/v2/magic-effects.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/magic-effects.js)) dynamically clones, animates, and proportionally wraps your active hero using `Box3` bounds and separate `skinning: false` weapon/shield materials:
+Instead of cluttering the HUD with a permanent hero switcher, players pick their display name (`2–20` chars), one of **6 distinct warriors**, and **8 synced `heroColor` tint presets** with a live rotating 3D preview on the **Choose Your Warrior** start screen (`web-game/v2/character-setup.js`, editable or resettable anytime in **Settings → Edit Character / Reset Character & Settings**). Every hero-dependent spell (`MagicEffects` in [`web-game/v2/magic-effects.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/magic-effects.js)) dynamically clones, animates, and proportionally wraps your active hero using `Box3` bounds and separate `skinning: false` weapon/shield materials:
+
+![Choose Your Warrior start screen with live 3D rotating preview, 6 heroes, and 8 color tint presets](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part5_v89_character_setup.jpg)
+*The **Choose Your Warrior** start screen (`character-setup.js`): live rotating 3D preview of `🔪 我的刀盾`, 2–20 char display name, 6 playable heroes, and 8 color tint presets synced to teammates in Co-op.*
 
 | Hero Selector | Character & License | Gear Mounts & Hero-Aware VFX |
 | - | - | - |
@@ -151,8 +157,8 @@ Audio and localization turn a browser lab tool into a game students actually wan
 - **40 Bundled CC0 Kenney.nl Sound Effects ([`web-game/v2/audio.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/audio.js))**: Sword swings, axe cleaves, perfect parry clangs, ultimate casts, `gradingStart` hums, and `missionPass` fanfares play locally with hybrid Web Audio fallback, sharing the top-bar **`Sound: On / Off`** master mute alongside independent SFX (`45%`) and BGM (`55%`) sliders inside **Settings**.
 - **One-JSON-File Localization ([`web-game/v2/i18n.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/i18n.js))**: Declarative `data-i18n*` HTML bindings and `Game.tr(key, params, fallback)` load flat locale JSON bundles (`en.json`, `zh-HK.json`, `zh-CN.json`), enforced by [`web-game/tests/i18n.test.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/tests/i18n.test.mjs) for **100% key parity** and `{placeholder}` consistency across all portals.
 
-![Game Settings modal showing independent Sound Effects and 55% default Background Music controls](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part12_screen_05_settings_bgm.jpg)
-*In-game **Settings** modal: independent toggles and volume sliders for **Sound effects** (`45%`) and RMS-balanced per-scene **Background music** (`55%` default), leaving a single language picker in the top navigation bar.*
+![Updated Settings modal showing SFX and BGM sliders, Voice selector, Edit Character, Reset Character and Settings, and Gemma 4 WebAI status](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part5_v89_settings_gemma4.jpg)
+*Updated in-game **Settings** modal: independent toggles and volume sliders for **Sound effects** (`45%`) and per-scene **Background music** (`55%`), Cantonese/English voice picker, **Edit Character** / **Reset Character & Settings**, and the live **Gemma 4 WebAI** status indicator.*
 
 #### Add a New Language (for Example, `ja` or `ko`)
 
@@ -212,7 +218,7 @@ When the WebSocket grading response arrives, the payoff is immediate:
 After running AWS Warrior V2 with real higher-diploma cloud engineering cohorts, four design lessons stand out above visual flair:
 
 1. **Tight Feedback Loops Beat Long Worksheets**: Seeing **`SETTING UP...` → Copy Chip → Fix in AWS → Slay Monster → `GRADING...` → In-Game `View Report` or `+20 MP` + Village Repaired** keeps students in flow and turns debugging into an engaging cycle.
-2. **Engineer for Classroom Friction**: Offline Service Worker caching + vendored Three.js defeats congested lecture-hall Wi-Fi; live AWS status pills eliminate mystery credential expirations; strict NPC busy lockout and separated `#confirm-dialog` guards prevent double-clicks and accidental resets; and 30-minute DB-backed NPC cooldowns encourage exploring all four realms instead of camping in one spot.
+2. **Engineer for Classroom Friction**: Offline Service Worker caching + vendored Three.js defeats congested lecture-hall Wi-Fi; lazy-loaded Kenney biome kits keep the **7-realm** world lightweight (`≈14 MB` total); live AWS status pills eliminate mystery credential expirations; strict NPC busy lockout and separated `#confirm-dialog` guards prevent double-clicks and accidental resets; and 30-minute DB-backed NPC cooldowns encourage exploring all seven realms instead of camping in one spot.
 3. **Real Cloud Engineering First, RPG Cosmetics Second**: Hero models, village repairs, BGM, and Cloud Arts sustain engagement — **but marks only ever come from verified live AWS resources in the student's own account**, using whichever tool (Console, CLI, SDK, or IaC) they choose.
 4. **Seamless Co-op & Security Upgrade Path**: Enabling `-c multiplayer=true` lets up to 150 classmates battle together in real time while every audio/graphics/camera control (`E` / `Shift+E` viewports) stays tidy inside **Settings** — backed by the 5-layer Safe Solo circuit breaker in [Part 7](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms).
 
