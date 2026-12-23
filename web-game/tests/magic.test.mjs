@@ -61,7 +61,7 @@ test('MP loads only from the server with the masked key header, never reading ac
   assert.equal(requests[0].request.cache, 'no-store');
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const source = readFileSync(new URL('../v2/magic.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(main + source, /MagicBadges|MAGIC_SPENT_KEY|magicTesting|magicTest|unlimited|Free test cast/);
+  assert.doesNotMatch(main + source, /MagicBadges|MAGIC_SPENT_KEY|magicTesting|magicTest|Free test cast/);
   assert.doesNotMatch(source, /localStorage|readServices|storage\.setItem/);
   assert.match(main, /refreshVoiceWallet\(\)/);
 });
@@ -665,7 +665,7 @@ test('game announces the fused move without claiming component recovery healing'
     magicStatus: text => notices.push(text), updateMagicUI() {},
   };
   assert.equal(await Game.prototype.castMagic.call(game), true);
-  assert.deepEqual(combat.effects.map(([kind]) => kind), ['susanoo-mecha']);
+  assert.deepEqual(combat.effects.map(([kind]) => kind), ['codepipeline-blade-rain']);
   assert.deepEqual(spoken, [comboArtFor(game.selectedSpells).label]);
   assert.doesNotMatch(notices.at(-1), /HP recovered/);
   game.selectedSpells = ['shockwave'];
@@ -1213,19 +1213,21 @@ test('Ctrl+Alt+M gives visible HUD feedback, avoids top-bar focus traps, and all
   assert.match(nodes['status'].textContent, /Infinitive Magic Mode disabled/);
 });
 
-test('buildCloudArtCatalog exposes 18 unique arts with cheapest recipes, gated by available MP or Free Mode', async () => {
+test('buildCloudArtCatalog exposes 28 unique arts with cheapest recipes, gated by available MP or Free Mode', async () => {
   const catalog = buildCloudArtCatalog();
-  assert.equal(catalog.length, 18);
-  assert.equal(CLOUD_ART_CATALOG.length, 18);
-  assert.equal(new Set(catalog.map(a => a.id)).size, 18);
+  assert.equal(catalog.length, 28);
+  assert.equal(CLOUD_ART_CATALOG.length, 28);
+  assert.equal(new Set(catalog.map(a => a.id)).size, 28);
   assert.equal(catalog.filter(a => a.tier === 'base').length, 5);
-  assert.equal(catalog.filter(a => a.tier === 'combo').length, 12);
+  assert.equal(catalog.filter(a => a.tier === 'combo').length, 22);
   assert.equal(catalog.filter(a => a.tier === 'ultimate').length, 1);
 
   const byId = Object.fromEntries(catalog.map(a => [a.id, a]));
   assert.equal(byId['blade-barrage'].cost, 27);
-  assert.equal(byId['almighty-push'].cost, 27);
-  assert.equal(byId['susanoo-mecha'].cost, 42);
+  assert.equal(byId['almighty-push'].cost, 30);
+  assert.equal(byId['shield-rho-aegis'].cost, 27);
+  assert.equal(byId['susanoo-mecha'].cost, 47);
+  assert.equal(byId['sqs-unlimited-queue'].cost, 42);
   assert.equal(byId['aurora-excalibur'].cost, 62);
   assert.equal(byId['infinite-void'].cost, 72);
   assert.equal(byId['global-deployment'].cost, 87);
@@ -1239,9 +1241,9 @@ test('buildCloudArtCatalog exposes 18 unique arts with cheapest recipes, gated b
   assert.equal(availableCloudArts(0, false).length, 0);
   assert.equal(availableCloudArts(12, false).length, 1);
   assert.equal(availableCloudArts(27, false).length, 7);
-  assert.equal(availableCloudArts(72, false).length, 17);
-  assert.equal(availableCloudArts(87, false).length, 18);
-  assert.equal(availableCloudArts(0, true).length, 18);
+  assert.equal(availableCloudArts(72, false).length, 27);
+  assert.equal(availableCloudArts(87, false).length, 28);
+  assert.equal(availableCloudArts(0, true).length, 28);
 
   // Exercise Game.prototype.selectCloudArt, cycleCloudArt, setMagicTab, and castIfSelected
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
@@ -1292,12 +1294,12 @@ test('buildCloudArtCatalog exposes 18 unique arts with cheapest recipes, gated b
     castMagic() { castCalls++; return true; },
   });
 
-  // At 35 MP: lightning(12), fireball(15), storm(15), frost(20), shockwave(25), blade-barrage(27), almighty-push(27), singularity(32), omniscience(35) => 9 arts
-  assert.equal(availableCloudArts(35, false).length, 9);
+  // At 35 MP: 5 base + blade-barrage(27), shield-rho-aegis(27), almighty-push(30), singularity(32), omniscience(35), glacier-deep-archive(35) => 11 arts
+  assert.equal(availableCloudArts(35, false).length, 11);
   game.setMagicTab('combo');
   assert.equal(game.magicTab, 'combo');
   assert.equal(tabButtons[2].attrs['aria-selected'], 'true');
-  assert.equal(tabButtons[0].textContent, 'Ready (9)');
+  assert.equal(tabButtons[0].textContent, 'Ready (11)');
 
   // Selecting an already-selected art with castIfSelected casts immediately
   assert.equal(game.selectCloudArt(byId['blade-barrage'], { castIfSelected: true }), true);
@@ -1308,13 +1310,13 @@ test('buildCloudArtCatalog exposes 18 unique arts with cheapest recipes, gated b
 
   // Cycling at 35 MP stays within affordable pool
   assert.equal(game.cycleCloudArt(1), true);
-  assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(byId['almighty-push'].spells));
+  assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(byId['shield-rho-aegis'].spells));
 
-  // Infinitive Magic Mode unlocks all 18 arts even at 0 MP
+  // Infinitive Magic Mode unlocks all 28 arts even at 0 MP
   game.voiceWallet.wallet.balance = 0;
   game.infinitiveMagic = true;
   game.updateMagicUI();
-  assert.equal(tabButtons[0].textContent, 'Ready (18)');
+  assert.equal(tabButtons[0].textContent, 'Ready (28)');
   game.selectCloudArt(byId['global-deployment']);
   assert.equal(game.cycleCloudArt(1), true);
   assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(catalog[0].spells));
@@ -1404,7 +1406,7 @@ test('all 18 Cloud Arts strictly damage enemy targets and never harm the player'
     heal: () => { healCalls++; playerHp = Math.min(100, playerHp + 35); return true; },
   });
 
-  assert.equal(CLOUD_ART_CATALOG.length, 18);
+  assert.equal(CLOUD_ART_CATALOG.length, 28);
   let damagingArts = 0;
   for (const art of CLOUD_ART_CATALOG) {
     combat.cooldown = 0;
@@ -1424,7 +1426,7 @@ test('all 18 Cloud Arts strictly damage enemy targets and never harm the player'
     }
     assert.equal(playerHp, 100, `${art.id} must never reduce player HP`);
   }
-  assert.equal(damagingArts, 17);
+  assert.equal(damagingArts, 27);
   assert.ok(hitLog.every(id => id.startsWith('enemy-')));
 });
 

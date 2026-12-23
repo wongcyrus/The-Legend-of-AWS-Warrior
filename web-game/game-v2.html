@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261223-77">
+  <link rel="stylesheet" href="./v2/style.css?v=20261223-89">
   <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
@@ -538,7 +538,21 @@
       <h3 data-i18n="manual.howToPlay">How to play &amp; quest loop</h3>
       <p data-i18n="manual.howToPlayBody">1. Sign in with your approved account and save your AWS Academy credentials using Account in the top bar (or explore freely without signing in). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
       <h3 data-i18n="manual.controlsHeroes">Controls &amp; Playable Heroes</h3>
-      <p data-i18n="manual.controlsHeroesBody">WASD: move and turn. Shift: run. Space: melee attack (Shiba Inu, Husky, and Fox leap forward with a horizontal blade slash). X or Cast: unleash your selected Cloud Art. Z / [ ] (or Shift + Z): cycle through currently available Cloud Arts based on your MP. Cloud Arts tabs (Ready / Base / Combos / Ult): use Ready to see every art your current MP can cast with 1 click (click once to arm, click again or press X to cast — no combo memorization required), or open Base / press 3-7 to toggle individual runes manually. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. E / Shift + E: switch camera views (Default, Close, Wide, Overhead, Front) or reset custom drag/zoom; double-click also resets to Default. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Use the Hero bar in the left HUD to switch anytime between 6 playable heroes: 我的刀盾 (default, auto-wields Chef&apos;s Knife for Sword), Shiba Inu, Husky, Fox, Robot Mecha, and Cloud Knight. G near a guide: get a task. Walk into a glowing gate at a road end to travel automatically.</p>
+      <p data-i18n="manual.controlsHeroesBody">WASD: move and turn. Shift: run. Space: melee attack (Shiba Inu, Husky, and Fox leap forward with a horizontal blade slash). X or Cast: unleash your selected Cloud Art. Z / [ ] (or Shift + Z): cycle through currently available Cloud Arts based on your MP. Cloud Arts tabs (Ready / Base / Combos / Ult): use Ready to see every art your current MP can cast with 1 click (click once to arm, click again or press X to cast — no combo memorization required), or open Base / press 3-7 to toggle individual runes manually. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. E / Shift + E: switch camera views (Default, Close, Wide, Overhead, Front) or reset custom drag/zoom; double-click also resets to Default. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Choose your name, hero (我的刀盾, Shiba Inu, Husky, Fox, Robot Mecha, or Cloud Knight), and color tint on the start screen — or update/reset them anytime in Settings. G near a guide: talk or get a task. Walk into a glowing gate at a road end to travel automatically.</p>
+      <h3>Hands-Free Voice Cast (🎤)</h3>
+      <div class="manual-table"><table>
+        <thead><tr><th>How to use</th><th>Example commands (EN / 粵語 / 中文)</th></tr></thead>
+        <tbody>
+          <tr><td>Click <strong>🎤 Voice Cast</strong> once on the right HUD to enable continuous listening (click again to stop). Uses normal MP &amp; cooldowns.</td><td><strong>Base spells:</strong> &ldquo;Lambda&rdquo; / &ldquo;雷切&rdquo;, &ldquo;EC2&rdquo; / &ldquo;影分身&rdquo;, &ldquo;S3&rdquo; / &ldquo;凍住&rdquo;, &ldquo;VPC&rdquo; / &ldquo;結界&rdquo;, &ldquo;Recovery&rdquo; / &ldquo;補血&rdquo;<br><strong>Combos &amp; Ult:</strong> &ldquo;Aurora Excalibur&rdquo; / &ldquo;極光聖劍&rdquo;, &ldquo;Global Deployment&rdquo; / &ldquo;地鳴&rdquo;, &ldquo;Fargate&rdquo;, &ldquo;Dynamo&rdquo;, &ldquo;Bedrock&rdquo;, &ldquo;CloudFront&rdquo;, &ldquo;CloudWatch&rdquo;, &ldquo;ALB&rdquo;<br><strong>Weapons &amp; moves:</strong> &ldquo;Sword&rdquo; / &ldquo;刀&rdquo;, &ldquo;Axe&rdquo; / &ldquo;斧&rdquo;, &ldquo;Block&rdquo; / &ldquo;格擋&rdquo;, &ldquo;Dodge&rdquo; / &ldquo;閃避&rdquo;<br><strong>Natural phrases (Gemma 4 ready):</strong> &ldquo;Freeze them with S3 and zap with Lambda!&rdquo;</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Gemma 4 WebAI NPC Chat, Character &amp; Teams</h3>
+      <ul>
+        <li><strong>Character Setup &amp; Color Tint:</strong> Pick your display name, hero, and color swatch in <em>Choose Your Warrior</em> on first load (synced live to Co-op teammates). Change or reset anytime via <strong>Settings → Edit Character</strong> or <strong>Reset Character &amp; Settings</strong> (your AWS sign-in and marks are kept safe).</li>
+        <li><strong>NPC AI Chat (Gemma 4):</strong> Press <strong>G</strong> near any guide (works signed in or as a guest). Check status in <strong>Settings → Gemma 4 WebAI</strong> (downloads ~1.9 GB once on WebGPU browsers and caches in OPFS). When <strong>Ready</strong>, guides greet you in character using your name, hero, location, lore, and chat history — and unlock typing + mic <strong>🎤</strong> replies. Click <strong>Accept Mission</strong> anytime to start an AWS lab. When unavailable, the chat box hides automatically and scripted lines play normally.</li>
+        <li><strong>Teams &amp; Private Team Chat (Co-op):</strong> After joining a Co-op room, click the <strong>Team</strong> pill to create a <strong>4-player team</strong> or join with a <strong>4-char code</strong>. Chat works across maps strictly inside your team with control/URL/profanity filtering, rate limiting, duplicate spam blocking, per-sender <strong>Mute</strong>, and optional local Gemma 4 safety flagging.</li>
+        <li><strong>Destructible Environment (Co-op Synced):</strong> All 18 Cloud Arts can destroy props, trees, crates, and village structures — clearing collision live for everyone in the room. Portal gates, AWS landmark signs, and outer map walls are indestructible.</li>
+      </ul>
       <h3 data-i18n="manual.allWeapons">All weapons</h3>
       <p id="manual-strength"></p>
       <p data-i18n="manual.unarmedNote">Unarmed uses your full Power because no weapon is equipped; weapon multipliers apply only to equipped items.</p>
@@ -579,6 +593,7 @@
       <p data-i18n="manual.worldBody">Explore four interconnected regions: Cloudlands Village, Frostpeak Highlands (Tailwind: +20% movement speed in northern highlands), Sunspire Desert (Sunspire Oasis: +4 HP/s regeneration), and the nine-room Forgotten Vault (Compute Overclock: +20% melee attack speed in the central chamber). Across the four maps you will encounter 16 distinct creature types including Whispering Treants, Mirrorwater Crabs, Cloud Hornets, Crimson Demons, Sunspire Wyverns, Void Stalkers, Vault Sentinels, Highland Stags, and Bamboo Guardians.</p>
       <h3 data-i18n="manual.superMonsters">Super monsters</h3>
       <p data-i18n="manual.superMonstersBody">Look for the orange SUPER MONSTER nameplate: Frostpeak Titan (Glacial Shockwave &amp; chill), Sunspire Overlord (3-way Spike Volley), or Vault Nightlord (Shadow Step ambush). They are larger, tougher and hit harder. They respawn normally and give no extra reading badges or mission marks.</p>
+      <div id="manual-anime-arts"></div>
     </div>
     <div class="dialog-actions"><button id="manual-close" type="button" data-i18n="common.backToGame">Back to game</button></div>
   </dialog>
@@ -658,7 +673,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261223-77" type="module"></script>
+  <script src="./v2/main.js?v=20261223-89" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

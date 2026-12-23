@@ -1,10 +1,47 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261222-58";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
+import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261223-84";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261223-83";
 
 export class MagicEffects {
   constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40 } = {}) {
-    Object.assign(this, { scene, low, character, cpuSkinning, maxActive: Math.max(40, Number(maxActive) || 40), active: [] });
+    Object.assign(this, {
+      scene, low, character, cpuSkinning,
+      maxActive: Math.max(40, Number(maxActive) || 40),
+      active: [],
+      procVfx: [],
+      _lastProcTime: null,
+    });
+  }
+  spawnProcedural(fx, x = 0, y = 0, z = 0) {
+    if (!fx?.group || !this.scene) return null;
+    if (!this.procVfx) this.procVfx = [];
+    while (this.procVfx.length >= 12) {
+      const oldest = this.procVfx.shift();
+      oldest?.group?.parent?.remove?.(oldest.group);
+      oldest?.dispose?.();
+    }
+    fx.group.position.set(x, y, z);
+    this.scene.add(fx.group);
+    this.procVfx.push(fx);
+    return fx;
+  }
+  spawnAnimeAwsArt(artIdOrKey, origin, opts = {}) {
+    if (typeof createAnimeAwsVfx !== "function") return null;
+    const desc = Array.isArray(ANIME_AWS_ARTS)
+      ? ANIME_AWS_ARTS.find(a => a.id === artIdOrKey || a.effectKey === artIdOrKey)
+      : null;
+    const key = desc?.effectKey || artIdOrKey;
+    const fx = createAnimeAwsVfx(key, {
+      color: opts.color ?? desc?.color ?? 0xff9900,
+      radius: opts.radius ?? desc?.radius ?? 6,
+      duration: opts.duration ?? desc?.duration ?? 2.2,
+      THREE,
+    });
+    if (!fx) return null;
+    if (opts.yaw !== undefined && fx.group?.rotation) fx.group.rotation.y = opts.yaw;
+    return this.spawnProcedural(fx, origin?.x ?? 0, opts.y ?? 0.2, origin?.z ?? 0);
   }
   _resolveCharacter(targetOrEffect) {
     const ch = targetOrEffect?.character;
@@ -56,7 +93,33 @@ export class MagicEffects {
     }
   }
   spawn(kind, from, to, level = 1) {
+    if (typeof ANIME_AWS_ARTS !== "undefined" && Array.isArray(ANIME_AWS_ARTS) && ANIME_AWS_ARTS.some(a => a.id === kind)) {
+      const yaw = to?.dx !== undefined || to?.dz !== undefined
+        ? Math.atan2(to.dx || 0, to.dz || 0)
+        : undefined;
+      return this.spawnAnimeAwsArt(kind, from, {
+        color: to?.color,
+        radius: to?.range,
+        duration: to?.duration,
+        yaw,
+      });
+    }
     const ownerId = to?.ownerId || "local";
+    if (!this.low() && typeof createThunderStrikeFx === "function" && (kind === "lightning" || kind === "bolt")) {
+      try {
+        const tx = to?.x ?? from?.x ?? 0;
+        const tz = to?.z ?? from?.z ?? 0;
+        const r = Math.max(3, Math.min(8, Number(to?.range) || 4));
+        this.spawnProcedural(createThunderStrikeFx({ color: to?.color || SPELLS.lightning.color, radius: r, height: 22, THREE }), tx, 0, tz);
+      } catch {}
+    } else if (!this.low() && typeof createPrismParryFx === "function" && (kind === "ward" || kind === "storm")) {
+      try {
+        const wx = from?.x ?? to?.x ?? 0;
+        const wz = from?.z ?? to?.z ?? 0;
+        const r = Math.max(2, Math.min(6, (Number(to?.range) || 5) * 0.55));
+        this.spawnProcedural(createPrismParryFx({ color: to?.color || SPELLS.storm.color, radius: r, THREE }), wx, 1.5, wz);
+      } catch {}
+    }
     if (kind === "avatar" || kind === "titan") {
       const giants = this.active.filter(
         effect => (effect.kind === "avatar" || effect.kind === "titan") && (effect.ownerId || "local") === ownerId,
@@ -803,6 +866,18 @@ export class MagicEffects {
   }
   update(dt) {
     if (!Number.isFinite(dt) || dt < 0) return;
+    if (Array.isArray(this.procVfx) && this.procVfx.length) {
+      for (let i = this.procVfx.length - 1; i >= 0; i--) {
+        const fx = this.procVfx[i];
+        let alive = false;
+        try { alive = fx.update(dt) !== false; } catch { alive = false; }
+        if (!alive) {
+          fx?.group?.parent?.remove?.(fx.group);
+          fx?.dispose?.();
+          this.procVfx.splice(i, 1);
+        }
+      }
+    }
     for (const effect of [...this.active]) {
       if (effect.kind === "release-wave") effect.age = effect.source.age;
       else effect.age += dt;
@@ -1111,5 +1186,15 @@ export class MagicEffects {
       }
     }
   }
-  clear() { [...this.active].forEach(effect => this.remove(effect)); }
+  clear() {
+    [...this.active].forEach(effect => this.remove(effect));
+    if (Array.isArray(this.procVfx)) {
+      for (const fx of this.procVfx) {
+        fx?.group?.parent?.remove?.(fx.group);
+        fx?.dispose?.();
+      }
+      this.procVfx.length = 0;
+    }
+    this._lastProcTime = null;
+  }
 }

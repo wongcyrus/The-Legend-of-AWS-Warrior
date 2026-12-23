@@ -18,7 +18,7 @@ import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
 import { MP_EMOTES } from "./multiplayer-client.js?v=20261217-mp-sync-32";
-import { applyHeroColorTint } from "./character-setup.js?v=20261223-64";
+import { applyHeroColorTint } from "./character-setup.js?v=20261223-85";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -266,8 +266,15 @@ export class RemotePlayerManager {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (!material?.color) continue;
         material.userData ||= {};
-        material.userData.originalColor ||= material.color.clone();
-        if (color === null) material.color.copy(material.userData.originalColor);
+        if (!material.userData.originalColor || typeof material.userData.originalColor.r !== "number") {
+          material.userData.originalColor = {
+            r: Number.isFinite(material.color.r) ? material.color.r : 1,
+            g: Number.isFinite(material.color.g) ? material.color.g : 1,
+            b: Number.isFinite(material.color.b) ? material.color.b : 1,
+          };
+        }
+        const orig = material.userData.originalColor;
+        if (color === null) material.color.setRGB(orig.r, orig.g, orig.b);
         else material.color.setHex(color);
       }
     });

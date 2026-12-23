@@ -59,19 +59,40 @@ export function saveCharacterProfile({ name = "", heroId = "daodun", colorId = "
 function cloneAndTintMaterial(mat, tintColor) {
   if (!mat || !mat.color) return mat;
   let target = mat;
-  if (!target.userData?._tintCloned) {
-    if (typeof mat.clone === "function") {
+  const hasValidBase = target.userData?._tintCloned &&
+    typeof target.userData?._baseColor?.r === "number" &&
+    typeof target.userData?._baseColor?.g === "number" &&
+    typeof target.userData?._baseColor?.b === "number";
+  if (!hasValidBase) {
+    if (!target.userData?._tintCloned && typeof mat.clone === "function") {
       target = mat.clone();
     }
+    const r = Number.isFinite(target.color?.r) ? target.color.r : 1;
+    const g = Number.isFinite(target.color?.g) ? target.color.g : 1;
+    const b = Number.isFinite(target.color?.b) ? target.color.b : 1;
     target.userData = { ...(target.userData || {}) };
     target.userData._tintCloned = true;
-    target.userData._baseColor = target.color.clone();
+    // Store plain RGB numbers (never a THREE.Color) so Material.clone()'s
+    // JSON.parse(JSON.stringify(userData)) can never corrupt _baseColor!
+    target.userData._baseColor = { r, g, b };
   }
   const base = target.userData._baseColor;
-  target.color.copy(base);
-  if (tintColor) {
+  if (typeof target.color.setRGB === "function") {
+    target.color.setRGB(base.r, base.g, base.b);
+  } else if (typeof target.color.copy === "function") {
+    target.color.copy(base);
+  } else {
+    target.color.r = base.r;
+    target.color.g = base.g;
+    target.color.b = base.b;
+  }
+  if (tintColor && typeof tintColor.r === "number") {
     if (typeof target.color.multiply === "function") {
       target.color.multiply(tintColor);
+    } else {
+      target.color.r *= tintColor.r;
+      target.color.g *= tintColor.g;
+      target.color.b *= tintColor.b;
     }
   }
   return target;

@@ -121,12 +121,13 @@ Crucially, **instructions are 100% tool-agnostic**. Because the grader inspects 
 
 ---
 
-### Stage 5: Slay a Monster to Grade! (Combat, Timed Perfect Parry, 18 Cloud Arts & 6 Heroes)
+### Stage 5: Slay a Monster to Grade! (Combat, Timed Perfect Parry, 28 Cloud Arts & 6 Heroes)
 
 Once your AWS resources are ready, you do not click a gray "Submit Assignment" button — **you jump back into the Cloudlands and defeat any monster**:
 
 - **15 Melee Weapons, 5 Shields & Timed Perfect Parry**: Swap freely (`C` / `V` or `Shift + Scroll`) between fast blades (`Dagger`, `Cutlass`, `Scimitar`), balanced axes and maces, and heavy long-reach weapons (`Spear`, `Claymore`, `Hammer_Double`, `Scythe`). Hold **`R`** to block frontal attacks — or press **`R` within `0.25s`** of impact to trigger a **Timed Perfect Parry** that negates even heavy boss strikes with zero guard break, reflects desert Cactus spikes back for **`2×` damage**, and staggers melee attackers for `2.5s` (**`+25%`** bonus counter-damage).
-- **MP-Driven Cloud Arts (`Ready` / `Base` / `Combos` / `Ult` + `Z`/`[`/`]`)**: No combo memorization required — the **`Ready`** tab automatically filters all **18 unique Anime × AWS Cloud Arts** (`5` Base + `12` Awakening Combos auto-mapped to their cheapest valid MP recipes from `27–72 MP` + the `87 MP` 5-Art Ultimates) to what your earned MP wallet can cast right now. Press **`Z`** (or **`[` / `]`**) to cycle affordable arts, click a card to arm and click again or press **`X`** to cast — or toggle all 5 runes (`3`–`7`) to unleash the alternating 5-Art Ultimates: **Global Deployment / 全域部署** (`4×` purple `6×`-scale Cloud Avatars) and **Hyperscale Rumbling / 地鳴・超大規模踏境** (`7.5×`-scale Colossal Titans)!
+- **MP-Driven Cloud Arts (`Ready` / `Base` / `Combos` / `Ult` + `Z`/`[`/`]` + `🎤 Voice Cast`)**: No combo memorization required — the **`Ready`** tab automatically filters all **28 unique Anime × AWS Cloud Arts** (`5` Base + `10` Tier-1 2-Art + `10` Tier-2 3-Art + `2` Tier-3 4-Art + `1` Alternating 5-Art Ultimate) to what your earned MP wallet can cast right now. Press **`Z`** (or **`[` / `]`**) to cycle affordable arts, speak hands-free with **Voice Cast** (`EN` / `粵語` / `中文`), click a card to arm and click again or press **`X`** to cast — or toggle all 5 runes (`3`–`7`) to unleash the alternating 5-Art Ultimates: **Global Deployment / 全域部署** (`4×` purple `6×`-scale Cloud Avatars) and **Hyperscale Rumbling / 地鳴・超大規模踏境** (`7.5×`-scale Colossal Titans)!
+- **Procedural 3D VFX Attribution (`00GameDevs-VFX-Library`, MIT License)**: Three core effects (*Astral Gate* portals, *Prism Parry* shield bursts, and *Thunder Strike* lightning) plus our **10 newest AWS × 動漫 Cloud Arts** (*Shield Advanced*, *S3 Glacier*, *Kinesis*, *CloudTrail*, *SQS*, *KMS*, *CodePipeline*, *GuardDuty*, *Transit Gateway*, and *Direct Connect*) were adapted to **Three.js `r118.1`** (zero textures, zero GLBs) with gratitude and endorsement for [`00vchannel/00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library).
 - **Zero-Stress Auto-Revive & Background `GRADING...`**: Defeated by the Frostpeak Titan right before grading? Your warrior automatically revives in Cloudhaven Village with full HP after a brief recovery pause (or immediately via `Space`), keeping your active AWS mission intact. The moment a monster falls, the top-center **`GRADING...`** banner starts ticking while Python `pytest` checks your Account B resources — with optional desktop notifications if you switch tabs.
 
 #### 6 Playable Heroes ("我的刀盾" Default + 5 CC0/Classic Heroes) & Hero-Aware Super Magic
@@ -222,7 +223,8 @@ After running AWS Warrior V2 with real higher-diploma cloud engineering cohorts,
 | Resource | Link |
 | - | - |
 | **Main Repository (3D RPG, Python 3.14 Grader & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
-| **Complete Player Handbook (Controls, 18 Cloud Arts & Bestiary)** | [`PLAYER_GUIDE.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/PLAYER_GUIDE.md) |
+| **Complete Player Handbook (Controls, 28 Cloud Arts & Bestiary)** | [`PLAYER_GUIDE.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/PLAYER_GUIDE.md) |
+| **All 28 Cloud Arts Showcase Video (YouTube)** | [https://youtu.be/y6sbZ53Xhzo](https://youtu.be/y6sbZ53Xhzo) |
 | **Hands-On AWS Lab & Auto-Grading Demo (YouTube)** | [Watch on YouTube](https://youtu.be/WotO9UelefM) |
 | **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
 | **Next: Part 6 — Serverless Durable Stateful Grader & Cross-Account IAM Roles** | [`PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md`](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles) |

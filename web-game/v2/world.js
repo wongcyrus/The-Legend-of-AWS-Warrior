@@ -5,6 +5,7 @@ import { MAPS, isMapWalkable } from "./maps.js?v=20261222-62";
 import { buildExpedition, buildGates } from "./map-world.js?v=20261223-63";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261222-58";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
+import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
 
 let cachedZeroMatrix = null;
 function getZeroMatrix() {
@@ -47,6 +48,7 @@ export class World {
     if (map.id !== "village") {
       buildExpedition(this);
       buildGates(this);
+      this._attachAstralGates?.();
       buildServiceLandmarks(this);
       return;
     }
@@ -58,7 +60,23 @@ export class World {
     this.buildAdventure();
     this.buildHorizon();
     buildGates(this);
+    this._attachAstralGates?.();
     buildServiceLandmarks(this);
+  }
+
+  _attachAstralGates() {
+    if (typeof createAstralGateFx !== "function" || !Array.isArray(this.map?.gates)) return;
+    for (const gate of this.map.gates) {
+      try {
+        const fx = createAstralGateFx({ color: gate.color || 0x38bdf8, radius: 3.1, THREE });
+        if (!fx?.group) continue;
+        fx.group.position.set(gate.x, 4.6, gate.z);
+        this.scene.add(fx.group);
+        this.animated.push({ object: fx.group, fx, type: "astral-gate" });
+      } catch {
+        // Safe fallback inside minimal test mocks.
+      }
+    }
   }
 
   material(color, extra = {}) {
@@ -674,8 +692,10 @@ export class World {
         if (plaque.userData.frame) plaque.userData.frame.visible = plaque.visible;
       }
     }
-    this.animated.forEach(({ object, type, offset = 0 }) => {
-      if (type === "crystal") {
+    this.animated.forEach(({ object, fx, type, offset = 0 }) => {
+      if (type === "astral-gate") {
+        fx?.update?.(stepDt);
+      } else if (type === "crystal") {
         object.rotation.y = time * 0.3 + offset;
         object.position.y = 4 + Math.sin(time * 1.4 + offset) * 0.5;
       } else if (type === "ripple") {

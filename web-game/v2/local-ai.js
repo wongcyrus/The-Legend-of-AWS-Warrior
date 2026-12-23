@@ -62,6 +62,39 @@ function withTimeout(promise, timeoutMs) {
   });
 }
 
+function parseMagicToolJson(raw) {
+  if (typeof raw !== "string") return null;
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || typeof parsed.tool !== "string") return null;
+  const validSpells = new Set(["lightning", "fireball", "frost", "storm", "shockwave"]);
+  const validWeapons = new Map([["sword", "Sword"], ["axe", "Axe"], ["unarmed", "Unarmed"]]);
+  const tool = parsed.tool.trim();
+  if (tool === "cast_cloud_art" && Array.isArray(parsed.spells)) {
+    const spells = [];
+    for (const s of parsed.spells) {
+      if (typeof s !== "string") continue;
+      const id = s.trim().toLowerCase();
+      if (validSpells.has(id) && !spells.includes(id)) spells.push(id);
+    }
+    return spells.length ? { tool: "cast_cloud_art", spells } : null;
+  }
+  if (tool === "switch_weapon" && typeof parsed.weapon === "string") {
+    const weapon = validWeapons.get(parsed.weapon.trim().toLowerCase());
+    return weapon ? { tool: "switch_weapon", weapon } : null;
+  }
+  if (tool === "block") return { tool: "block" };
+  if (tool === "dodge") return { tool: "dodge" };
+  return null;
+}
+
 function cleanReplyText(raw) {
   return String(raw || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -387,6 +420,30 @@ export function createLocalAiManager({
     return { text: safeFallback, source: "fallback" };
   }
 
+  async function resolveMagicCommand(transcript) {
+    const clean = String(transcript || "").trim();
+    if (!clean || disposed || status !== "ready" || !engine) return null;
+    const prompt = [
+      "Map this voice command to exactly ONE JSON tool call. Zero prose, zero markdown.",
+      'Valid tools:',
+      '{"tool":"cast_cloud_art","spells":["lightning"]} (valid spells: lightning, fireball, frost, storm, shockwave)',
+      '{"tool":"switch_weapon","weapon":"Sword"} (valid weapons: Sword, Axe, Unarmed)',
+      '{"tool":"block"}',
+      '{"tool":"dodge"}',
+      '{"tool":"none"}',
+      `Command: ${JSON.stringify(clean.slice(0, 160))}`,
+    ].join("\n");
+    try {
+      const raw = await withTimeout(
+        engine.generate(prompt, { maxTokens: 48, temperature: 0.1 }),
+        timeoutMs,
+      );
+      return parseMagicToolJson(typeof raw === "string" ? raw : raw?.text);
+    } catch {
+      return null;
+    }
+  }
+
   function dispose() {
     disposed = true;
     const prev = engine;
@@ -403,6 +460,7 @@ export function createLocalAiManager({
     startBackgroundLoad,
     moderateText,
     replyAsNpc,
+    resolveMagicCommand,
     getStatus,
     dispose,
   };

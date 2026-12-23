@@ -63,9 +63,9 @@ You can use keyboard/mouse shortcuts or click the interactive action chips in th
 
 ---
 
-## Playable Heroes (`HERO` Bar)
+## Playable Heroes & Character Setup
 
-Switch heroes live at any time from the left-side **`HERO`** selector (your selection persists locally in `localStorage` under `aws_warrior_hero_v2`). Every hero supports all 15 melee weapons, all 5 shields, and hero-aware Cloud Art clones & super magic:
+When you launch the game, the **Choose Your Warrior** start screen lets you pick your display name (`2–20` chars), one of **6 playable heroes**, and **8 color tint presets** with a live 3D rotating preview (your hero and color tint sync to teammates in Co-op). To change your character later, open **Settings → Edit Character** (or **Reset Character & Settings** to start fresh). Every hero supports all 15 melee weapons, all 5 shields, and hero-aware Cloud Art clones & super magic:
 
 | Selector | Hero | Asset & License | Weapon / Shield Mount Notes |
 | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ Select any Awakening Combo directly from **`Ready`** / **`Combos`** (or toggle *
 |---|---|---|---|---|
 | **`3 + 4`** *(or `4 + 5`)* | **`Fargate Blade Barrage`**<br>**千刃・容器萬解** | **`27 MP`** / `20s` *(or `35 MP` / `45s`)* | AWS Fargate & Amazon ECS | *Bleach (Senbonzakura) / Fate (Gate of Babylon)* — Opens 5 golden container portals behind the Warrior and fires **18 glowing blades** up to **75 units** ahead across 3 staggered volleys (`2.2×` Power per volley). |
 | **`3 + 5`** | **`Dynamo Singularity`**<br>**赫式・毫秒爆裂** | **`32 MP`** / `45s` | Amazon DynamoDB | *Jujutsu Kaisen (Hollow Purple `虛式「茈」`)* — Fuses *Blue (`蒼`)* and *Red (`赫`)* orbs in front of the Warrior into a **colossal 18-unit Hollow Purple (`茈`) sphere** that **shoots 115 units across the map**, dealing **4 sweeping waves of `3.4×` Power** damage + knockback (plus **Cold-Start Surge** lightning). |
-| **`3 + 6`** *(or `4 + 6`)* | **`ALB Almighty Push`**<br>**神羅・負載天征** | **`27 MP`** / `25s` *(or `30 MP` / `25s`)* | Elastic Load Balancing (ALB) | *Naruto (Shinra Tensei `神羅天征`)* — The Warrior flies up into the sky (`y = 18`) while a **360° gravity sphere** and 16 radial shock-spikes expand outward directly from his body across **32 units**, dealing **`3.0×` Power** damage per wave and hurling enemies backward (`6` units) while summoning **VPC Peered Fleet** shadow clones. |
+| **`4 + 6`** (**`30 MP`**) | **`ALB Almighty Push`**<br>**神羅・負載天征** | Elastic Load Balancing (ALB) | *Naruto (Shinra Tensei `神羅天征`)* — The Warrior flies up into the sky (`y = 18`) while a **360° gravity sphere** and 16 radial shock-spikes expand outward directly from his body across **32 units**, dealing **`3.0×` Power** damage per wave and hurling enemies backward (`6` units) while summoning **VPC Peered Fleet** shadow clones. |
 | **`5 + 6`** *(or `6 + 7`)* | **`CloudWatch Omniscience`**<br>**天照・全知之眼** | **`35 MP`** / `45s` *(or `40 MP` / `60s`)* | Amazon CloudWatch & AWS X-Ray | *Naruto (Sharingan & Amaterasu `天照`)* — Darkens the field into an obsidian void and erupts **24 roaring pitch-black Amaterasu flame pillars** (`0x050208`) with a floating Mangekyō eye and sweeping X-Ray beam that pulse **6 times over 7s** (`1.8×` Power + `1.5s` slow). |
 | **`3 + 7`** *(or `4 + 7`)* | **`CloudFront Edge Flash`**<br>**炎呼吸・邊緣瞬閃** | **`37 MP`** / `60s` *(or `40 MP` / `60s`)* | Amazon CloudFront | *Demon Slayer (Thunderclap and Flash × Rengoku)* — Unleashes **twin spiraling flame-and-thunder dragon helices** and 8 sequential Edge-PoP fire pillars along a **65-unit** corridor for **3 rapid slashes** (`3.2×` Power each). |
 | **`5 + 7`** | **`Bedrock Titan Meteor`**<br>**天礙震星・基岩星隕** | **`45 MP`** / `60s` | Amazon Bedrock | *Naruto (Tengai Shinsei `天礙震星`)* — Tears open a sky portal and drops **twin colossal craggy rock boulders** straight down from the sky **22 units** ahead after `1.2s`, dealing **`9.0×` Power** AoE damage across a **26-unit** radius and raising tectonic spires. |
@@ -137,7 +137,7 @@ Select any Awakening Combo directly from **`Ready`** / **`Combos`** (or toggle *
 #### Tier 2 — 3-Art Grand Awakening Combos
 | Cheapest Combo Keys *(Cheapest MP)* | English / Chinese Banner | AWS Service Theme | Anime Reference & Combat Effect |
 |---|---|---|---|
-| **`3 + 4 + 6`** (**`42 MP`**) *(or `3+4+5` / `3+4+7`)* | **`EKS Susanoo Mecha`**<br>**須佐能乎・容器魔神** | Amazon EKS | *Naruto (Complete Body Susanoo `完成体・須佐能乎`)* — Manifests a **3.8× glowing cyan spectral clone of your active hero inside proportionally scaled Susanoo wireframe armor & hexagonal ribcage rings** around the Warrior, cleaving **4 times** with twin energy katanas across a **42-unit** radius (`4.2×` Power + knockback per cleave). |
+| **`3 + 4 + 5`** (**`47 MP`**) | **`EKS Susanoo Mecha`**<br>**須佐能乎・容器魔神** | Amazon EKS | *Naruto (Complete Body Susanoo `完成体・須佐能乎`)* — Manifests a **3.8× glowing cyan spectral clone of your active hero inside proportionally scaled Susanoo wireframe armor & hexagonal ribcage rings** around the Warrior, cleaving **4 times** with twin energy katanas across a **42-unit** radius (`4.2×` Power + knockback per cleave). |
 | **`3 + 5 + 6`** (**`47 MP`**) *(or `4 + 5 + 6`)* | **`Step Functions Malevolent Shrine`**<br>**伏魔御廚子・無伺服器斬界** | AWS Step Functions | *Jujutsu Kaisen (Malevolent Shrine `伏魔御廚子`)* — Summons a **16-unit dark-crimson Torii Shrine** and unleashes **8 rapid omnidirectional Cleave & Dismantle (`捌` & `解`) slash waves** across a **38-unit** radius over `4.5s` (`2.8×` Power + slow per wave). |
 | **`3 + 6 + 7`** (**`52 MP`**) *(or `3/4 + 5 + 7`)* | **`Lake Formation Planetary Devastation`**<br>**地爆天星・資料湖封印** | AWS Lake Formation | *Naruto (Chibaku Tensei `地爆天星`)* — Launches a **pitch-black gravity singularity** into the sky (`y = 24`) `22` units ahead that rips **18 massive earthen boulders** up from the ground into a floating planetoid, pulling enemies inward 3 times before an **`8.5×` Power** AoE crush. |
 | **`4 + 6 + 7`** (**`55 MP`**) *(or `5 + 6 + 7`)* | **`EBS Snapshot Time Rewind`**<br>**時空回溯・快照結界** | Amazon EBS Snapshots | *JoJo's Bizarre Adventure / Bleach (Santen Kesshun)* — Projects a **34-unit golden celestial clockwork astrolabe** with counter-rotating hands that heavily slows enemies (`2.5s`) and pulses **4 golden time-shockwaves** (`3.4×` Power each). |
@@ -153,6 +153,35 @@ Select **all 5 Cloud Arts (`3`–`7`)** to transform the cast button into **全�
 - **Cast 1, 3, 5… — 全域部署 / `Global Deployment`**: Summons **four giant Cloud Avatars** (6× player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone (representing AWS Global Multi-Region Infrastructure).
 - **Cast 2, 4, 6… — 地鳴・超大規模踏境 / `Hyperscale Rumbling`** *(Attack on Titan — The Rumbling `地鳴` × AWS Hyperscale Infrastructure)*: Erects the **Founding Titan's colossal white skeletal ribcage and spine** at the caster's position and unleashes a **ring of 7.5× crimson Colossal Titans marching outward** across the 128-unit radius in clouds of scalding steam and molten footsteps (representing AWS planet-scale hyperscale compute power).
 - Both forms release three expanding execution waves across a **128-unit radius** that defeat ordinary monsters and bosses on contact (blocked only by solid walls and buildings).
+
+### 10 New AWS × 動漫 Cloud Arts (Unified Into the 28-Art Pool)
+
+| All 28 Cloud Arts Showcase | `Dedicated Fiber Beam` (`68u` NEW) | `Hyperscale Rumbling` (`ULTIMATE`) |
+| :---: | :---: | :---: |
+| ![All 28 Cloud Arts Showcase Banner](docs/images/v89_all_28_cloud_arts_banner.jpg) | ![Direct Connect Dedicated Fiber Beam 68u with Ready (28) HUD](docs/images/v89_direct_connect_beam.jpg) | ![Hyperscale Rumbling 128u Colossal Titans Ultimate](docs/images/v89_hyperscale_rumbling.jpg) |
+All 10 procedural AWS × 動漫 Cloud Arts are now part of the **unified 28-art server-authoritative pool** (`5` Base + `10` Tier-1 2-Art + `10` Tier-2 3-Art + `2` Tier-3 4-Art + `1` Alternating 5-Art Ultimate). Cast them via **`Ready` / `Combos`**, **`Z` / `[` `]`**, **`3–7` runes + `X`**, **Combat Guide `Cast` buttons**, or **`🎤 Voice Cast`**:
+
+| Tier & Keys | Cost / CD | Name (動漫 Style) | AWS Service | Coverage & Effect | Voice Triggers |
+|---|---|---:|---|---|---|
+| **Tier 1:** `3 + 6` | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (*Seven Rings of Aegis*) | AWS Shield Advanced | `24u` dome (centered) · `2× 1.6×` Power + push | `"shield advanced"`, `"神盾"` |
+| **Tier 1:** `4 + 5` | `35 MP` / `45s` | **氷河絕域・千年封存** (*Glacier Deep Archive*) | Amazon S3 Glacier | `32u` ice arena · `3× 1.8×` Power + slow | `"glacier"`, `"冰川"`, `"千年封存"` |
+| **Tier 1:** `4 + 7` | `40 MP` / `60s` | **水呼吸・無限串流斬** (*Kinesis Stream Slash*) | Amazon Kinesis | `36u` wave corridor (`±12u`) · `3× 2.4×` Power | `"kinesis"`, `"串流"`, `"水呼吸"` |
+| **Tier 1:** `6 + 7` | `40 MP` / `60s` | **六眼審計・萬象追蹤陣** (*CloudTrail Audit Matrix*) | AWS CloudTrail | `38u` domain · `3× 1.9×` Power + slow | `"cloudtrail"`, `"審計"`, `"六眼"` |
+| **Tier 2:** `3 + 4 + 6` | `42 MP` / `25s` | **無限箭製・佇列連彈** (*Unlimited Queue Volley*) | Amazon SQS | `34u` rain · `3× 2.2×` Power | `"sqs"`, `"佇列"`, `"無限箭製"` |
+| **Tier 2:** `4 + 5 + 6` | `50 MP` / `45s` | **王之寶庫・金鑰鎖鏈** (*Gate of KMS Chains*) | Amazon KMS | `28u` chains · `3× 2.5×` Power + slow | `"kms"`, `"金鑰"`, `"王之寶庫"` |
+| **Tier 2:** `3 + 4 + 7` | `52 MP` / `60s` | **萬象一閃・千本部署陣** (*Thousand Deploy Blades*) | AWS CodePipeline | `34u` blade rain · `3× 2.6×` Power | `"codepipeline"`, `"千本"`, `"部署陣"` |
+| **Tier 2:** `3 + 6 + 7` | `52 MP` / `60s` | **月牙天衝・威脅斷罪** (*GuardDuty Threat Nova*) | Amazon GuardDuty | `60u` corridor (`±13u`) · `3× 3.2×` Power | `"guardduty"`, `"月牙"`, `"威脅斷罪"` |
+| **Tier 2:** `4 + 5 + 7` | `60 MP` / `60s` | **萬象天引・星樞中轉** (*Transit Singularity*) | AWS Transit Gateway | `36u` vortex · `3× 2.8×` Power + slow | `"transit gateway"`, `"萬象天引"` |
+| **Tier 2:** `5 + 6 + 7` | `60 MP` / `60s` | **魔貫光殺・光纖專線** (*Dedicated Fiber Beam*) | AWS Direct Connect | `68u` fiber beam (`±10u`) · `3× 3.5×` Power | `"direct connect"`, `"光纖"`, `"魔貫光殺"` |
+
+*Visual VFX powered by procedural shaders adapted under the MIT License from [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (also powering the swirling **Astral Gate** portals, **Prism Parry** shield bursts, and **Thunder Strike** lightning).*
+
+### Hands-Free Streaming Voice Cast (`🎤 Voice Cast`)
+Click **`🎤 Voice Cast`** on the right edge of the HUD to continuously listen for **English**, **Cantonese (`粵語`)**, or **Mandarin (`中文`)** combat commands—with zero extra clicks per cast:
+- **Base Spells**: `"lambda"` / `"雷切"` / `"電佢"` · `"ec2"` / `"auto scaling"` / `"影分身"` · `"s3"` / `"storage"` / `"儲存"` · `"vpc"` / `"barrier"` / `"結界"` · `"heal"` / `"recovery"` / `"補血"`
+- **Combos & Ultimates**: `"global deployment"` / `"全域部署"` / `"地鳴"` · `"aurora"` / `"excalibur"` · `"fargate"` · `"dynamo"` · `"bedrock"` · `"cloudfront"` · `"cloudwatch"` · `"alb"`
+- **Weapons & Defense**: `"sword"` / `"刀"` / `"劍"` · `"axe"` / `"斧"` · `"unarmed"` / `"拳"` · `"block"` / `"parry"` / `"格擋"` · `"dodge"` / `"roll"` / `"閃避"`
+- A live pill below the button displays the latest heard command (`Heard: "lambda"`).
 
 ---
 
@@ -177,20 +206,22 @@ Across the four maps, you will battle **16 animated creature species** from the 
 
 ---
 
-## 6. Voice Practice & Earning MP
+## 6. Voice Practice, Gemma 4 WebAI NPC Chat & Earning MP
 
 1. Click any **AWS Service Sign**, **Building Plaque**, or **Mission Service Badge**—or walk up to an AWS sign and press **`G`** or click the **`#explore-hint`** HUD prompt (which prioritizes the AWS sign whenever it is closer than a nearby guide, even while an AWS lab mission or background setup/cleanup/grading is running)—to open the **Service Reader**.
 2. Click **Voice practice** to choose between:
    - **Read Aloud (`5 / 10 / 15 MP`)**: Available across all 302 AWS service discoveries in **English (`en-US`)**, **Cantonese (`zh-HK`)**, and **Mandarin (`zh-CN`)**.
    - **Answer a Question (`10 / 20 / 30 MP`)**: Available on services with approved Q&A questions.
 3. Speak using your computer's microphone or click **Use phone microphone (QR)** to pair your phone. Passing with a score of `60+` awards MP directly to your server-backed wallet and marks the service discovery as **Read**.
+4. **On-Device Gemma 4 WebAI NPC Chat** *(Optional)*: Supported browsers automatically download and cache the local **Gemma 4 E2B** model in OPFS (check **Settings** for the live `Gemma 4` / `Fallback` status indicator). Once ready, press **`G`** near a guide (works for **both guests and signed-in players**) for live AI conversations with NPC persona, region, and chat-history context via typing or the **`🎤`** mic button. When Gemma 4 is unavailable, the chat input stays hidden cleanly.
 
 ---
 
 ## 7. Shared Co-op Multiplayer & Standalone Safe Solo Mode
 
 When Co-op Multiplayer is enabled on your environment:
-- **Co-op Pill (`Co-op: N Online`)**: Shows teammates in your realm with live 3D weapons, shields, and Cloud Arts visuals, broadcasts passed missions, and credits shared monster and Cloudlands Guardian boss kills (`CO-OP KILL!`) to all contributors who dealt damage within 30 seconds.
+- **Co-op Pill (`Co-op: N Online`)**: Shows teammates in your realm with live 3D weapons, shields, color tints, and Cloud Arts visuals, syncs **destructible world props** across players, broadcasts passed missions, and credits shared monster and Cloudlands Guardian boss kills (`CO-OP KILL!`) to all contributors who dealt damage within 30 seconds.
+- **Teams & Private Team Chat**: Create or join a squad of up to **4 players** using a **4-character team code** for **private cross-map Team Chat** (messages are capped at 160 chars, rate-limited, URL-masked, and profanity-filtered server-side).
 - **Single Active Game Session per Account**: Opening the game with the same account in a second browser tab or device transfers control to the newest window and locks the earlier window (**Session Active Elsewhere** with **Take Over Here** or **Switch Account**). Standalone `/marks.html` and `/tasks.html` pages can still be opened alongside your active game.
 - **Display Names & Persistent Preferences**: Your Co-op display name supports `2–20` characters (`letters`, `numbers`, `CJK`, `spaces`, `-`, and `_`; HTML/control/BiDi characters and blocked terms are rejected) and is saved with your account so it carries over across devices (subject to a daily change limit). Leave it blank to keep your saved name or default `Warrior-XXXX` tag.
 - **Room Settings & Idle Auto-Pause**: Click the Co-op pill to set your display name or choose a room (when your instructor enables multiple sections). Inactive background tabs pause after 2 minutes (`Co-op: Paused`) and automatically rejoin when you return or move.

@@ -319,6 +319,10 @@ Selecting all 5 Cloud Arts (`3`-`7`) transforms the cast button into **全域部
 
 #### 19. 地鳴・超大規模踏境 (Hyperscale Rumbling — 50% Chance)
 
+> [!NOTE]
+> **December 2026 Expansion — Now 28 Unified Cloud Arts!**  
+> Ten additional AWS × 動漫 Cloud Arts (*AWS Shield Advanced*, *Amazon S3 Glacier*, *Amazon Kinesis*, *AWS CloudTrail*, *Amazon SQS*, *Amazon KMS*, *AWS CodePipeline*, *Amazon GuardDuty*, *AWS Transit Gateway*, and *AWS Direct Connect*) now fill the previously duplicated 2-Art and 3-Art combo slots (`5` Base + `10` Tier-1 + `10` Tier-2 + `2` Tier-3 + alternating 5-Art Ultimates) — complete with **Hands-Free Streaming Voice Cast** (`EN` / `粵語` / `中文`), **on-device Gemma 4 WebAI NPC chat**, **4-player Teams**, and **zero-texture procedural 3D VFX** adapted under the MIT License from and warmly endorsing [`00vchannel/00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library). See [`PLAYER_GUIDE.md`](../../PLAYER_GUIDE.md) for all 28 recipes · **Showcase Video:** [All 28 Cloud Arts on YouTube](https://youtu.be/y6sbZ53Xhzo).
+
 - **Keys / Cost / Cooldown**: Keys `3+4+5+6+7` | `87 MP` | `60s` cooldown
 - **AWS Service Theme**: AWS Hyperscale Compute Fleet
 - **Anime Inspiration and 3D Combat Effect**: *Attack on Titan (The Rumbling)* — Erects the **Founding Titan's colossal skeletal spine and ribcage** at the origin and marches an expanding wall of **7.5x crimson Colossal Titans** outward in scalding steam across `128 units`.

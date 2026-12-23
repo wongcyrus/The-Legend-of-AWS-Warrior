@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261223-66";
-import { RemotePlayerManager } from "./remote-players.js?v=20261223-64";
+import { RemotePlayerManager } from "./remote-players.js?v=20261223-89";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261223-63";
+import { World } from "./world.js?v=20261223-84";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261222-62";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -74,12 +74,15 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages } from "./aws-world.js?v=20261222-58";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-29";
-import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261222-58";
-import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261223-89";
+import { MagicEffects } from "./magic-effects.js?v=20261223-89";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
-import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261223-65";
-import { createLocalAiManager } from "./local-ai.js?v=20261223-77";
+import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261223-89";
+import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
+import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
+import { createPrismParryFx } from "./procedural-vfx.js?v=20261223-84";
+import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261223-83";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -1156,6 +1159,14 @@ class HealthComponent extends health_component.HealthComponent {
         if (result.parried) {
           game.feedback.show(position, "PERFECT PARRY", "#ffd978");
           game.sound.play("perfectParry");
+          if (typeof createPrismParryFx === "function" && game.magicEffects?.spawnProcedural) {
+            try {
+              game.magicEffects.spawnProcedural(
+                createPrismParryFx({ color: 0xffd978, radius: 2.6, THREE }),
+                this._parent._position.x, 1.8, this._parent._position.z,
+              );
+            } catch {}
+          }
           if (message.direction && message.attacker?.GetComponent?.("HealthComponent")?.IsAlive?.()) {
             message.attacker.Broadcast({
               topic: "health.damage", value: message.value * 2, attacker: this._parent,
@@ -1423,8 +1434,15 @@ class EquipWeapon extends equip_weapon_component.EquipWeapon {
     this._target?.traverse(object => {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (!material?.color) continue;
-        material.userData.originalColor ||= material.color.clone();
-        if (color === null) material.color.copy(material.userData.originalColor);
+        if (!material.userData.originalColor || typeof material.userData.originalColor.r !== "number") {
+          material.userData.originalColor = {
+            r: Number.isFinite(material.color.r) ? material.color.r : 1,
+            g: Number.isFinite(material.color.g) ? material.color.g : 1,
+            b: Number.isFinite(material.color.b) ? material.color.b : 1,
+          };
+        }
+        const orig = material.userData.originalColor;
+        if (color === null) material.color.setRGB(orig.r, orig.g, orig.b);
         else material.color.setHex(color);
       }
     });
@@ -3128,6 +3146,40 @@ class Game {
     const manual = document.getElementById("combat-manual");
     document.getElementById("manual-button").onclick = () => this.showCombatManual();
     document.getElementById("manual-close").onclick = () => manual.close();
+    const animeArtsContainer = document.getElementById("manual-anime-arts");
+    if (animeArtsContainer && Array.isArray(ANIME_AWS_ARTS) && !animeArtsContainer.childElementCount) {
+      const heading = document.createElement("h3");
+      heading.textContent = "Anime × AWS Cloud Arts (Now in the Main Combo Pool)";
+      animeArtsContainer.appendChild(heading);
+      const grid = document.createElement("div");
+      grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin:8px 0 12px;";
+      for (const art of ANIME_AWS_ARTS) {
+        const comboEntry = COMBO_ARTS.find(c => c.id === art.id);
+        const mpCost = comboEntry ? comboEntry.requires.reduce((sum, id) => sum + (SPELLS[id]?.cost || 0), 0) : 0;
+        const cdSec = comboEntry ? Math.max(...comboEntry.requires.map(id => SPELLS[id]?.cooldown || 0)) : 0;
+        const card = document.createElement("div");
+        card.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid rgba(255,211,129,0.35);border-radius:8px;background:rgba(12,26,34,0.72);";
+        const info = document.createElement("div");
+        const titleEl = document.createElement("div");
+        titleEl.style.cssText = "font-size:12.5px;font-weight:800;color:#ffe8b6;";
+        titleEl.textContent = art.label;
+        const subEl = document.createElement("div");
+        subEl.style.cssText = "font-size:11px;color:#9be8d8;";
+        subEl.textContent = `${art.service} · ${mpCost} MP · ${cdSec}s CD`;
+        info.append(titleEl, subEl);
+        const tryBtn = document.createElement("button");
+        tryBtn.type = "button";
+        tryBtn.textContent = "Cast";
+        tryBtn.style.cssText = "flex:none;padding:4px 10px;border-radius:6px;border:1px solid #ffd381;background:rgba(255,190,85,0.2);color:#ffe8b6;font-weight:700;cursor:pointer;";
+        tryBtn.onclick = () => {
+          manual.close?.();
+          this.castAnimeAwsArt?.(art.id);
+        };
+        card.append(info, tryBtn);
+        grid.appendChild(card);
+      }
+      animeArtsContainer.appendChild(grid);
+    }
     manual.addEventListener("close", () => this.renderer?.domElement.focus());
     this.spell = "lightning";
     this.magicLevel = 1;
@@ -3865,6 +3917,7 @@ class Game {
   }
 
   async start() {
+    if (typeof window !== "undefined") window.__awsWarriorGame = this;
     await this.syncProgress();
     const assets = new Assets();
     this.assets = assets;
@@ -5945,6 +5998,12 @@ class Game {
       const key = guideKey(mapId, guideInfo.name);
       const history = this._npcChatHistory.get(key) || [];
       const fallbackText = speechEl?.textContent || persona.greeting || "";
+      if (speechEl) speechEl.textContent = "Thinking…";
+      const pillEl2 = document.getElementById("rpg-dialogue-pill");
+      if (pillEl2) {
+        pillEl2.hidden = false;
+        pillEl2.textContent = "Gemma 4";
+      }
       const backgroundParts = [];
       if (persona.greeting) backgroundParts.push(persona.greeting);
       if (Array.isArray(persona.smallTalk) && persona.smallTalk.length) {
@@ -5975,14 +6034,20 @@ class Game {
           : "Greet the player naturally in character using their name/hero and comment on this location.") + missionHint,
         fallbackReply: fallbackText,
       }).then(res => {
-        if (!res?.text || res.source === "fallback") return;
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (!res?.text || res.source === "fallback") {
+          if (el && el.textContent === "Thinking…") el.textContent = fallbackText;
+          return;
+        }
         const curInfo = this._npcDialogGuide?.guideInfo;
         if (!curInfo || guideKey(curInfo.mapId || this.map?.id || "village", curInfo.name) !== key) return;
         const curHist = this._npcChatHistory.get(key) || [];
         this._npcChatHistory.set(key, [...curHist, { role: "npc", text: res.text }].slice(-6));
-        const el = document.getElementById("rpg-dialogue-speech");
         if (el) el.textContent = res.text;
-      }).catch(() => {});
+      }).catch(() => {
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (el && el.textContent === "Thinking…") el.textContent = fallbackText;
+      });
     }
     return true;
   }
@@ -5999,8 +6064,13 @@ class Game {
     this._npcTalkIndexes?.set?.(key, nextIdx + 1);
     const speechEl = document.getElementById("rpg-dialogue-speech");
     const counterEl = document.getElementById("rpg-dialogue-counter");
-    if (speechEl) speechEl.textContent = line;
     if (this.localAi?.getStatus?.().status === "ready") {
+      if (speechEl) speechEl.textContent = "Thinking…";
+      const pillEl2 = document.getElementById("rpg-dialogue-pill");
+      if (pillEl2) {
+        pillEl2.hidden = false;
+        pillEl2.textContent = "Gemma 4";
+      }
       if (!this._npcChatHistory) this._npcChatHistory = new Map();
       const history = this._npcChatHistory.get(key) || [];
       const reqKey = key;
@@ -6032,16 +6102,24 @@ class Game {
           : "Greet the player warmly in character and share a concise tip about this area or AWS.",
         fallbackReply: line,
       }).then(res => {
-        if (!res?.text || res.source === "fallback") return;
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (!res?.text || res.source === "fallback") {
+          if (el && el.textContent === "Thinking…") el.textContent = line;
+          return;
+        }
         const nextHistory = [...(this._npcChatHistory.get(reqKey) || []), { role: "npc", text: res.text }].slice(-6);
         this._npcChatHistory.set(reqKey, nextHistory);
         const curInfo = this._npcDialogGuide?.guideInfo;
         if (!curInfo) return;
         if (guideKey(curInfo.mapId || this.map?.id || "village", curInfo.name) !== reqKey) return;
         if ((this._npcTalkIndexes?.get?.(reqKey) ?? 0) !== reqIdx + 1) return;
-        const el = document.getElementById("rpg-dialogue-speech");
         if (el) el.textContent = res.text;
-      }).catch(() => {});
+      }).catch(() => {
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (el && el.textContent === "Thinking…") el.textContent = line;
+      });
+    } else if (speechEl) {
+      speechEl.textContent = line;
     }
     if (counterEl) {
       counterEl.textContent = `${(nextIdx % total) + 1}/${total}`;
@@ -7470,6 +7548,120 @@ class Game {
     try {
       this.localAi.startBackgroundLoad();
     } catch {}
+    this.initVoiceCast?.();
+  }
+
+  initVoiceCast() {
+    if (this._voiceCastInitDone) return;
+    this._voiceCastInitDone = true;
+    const uiLang = typeof getLanguage === "function" ? getLanguage() : "en";
+    const speechLang = uiLang === "zh-HK" ? "yue-Hant-HK" : uiLang === "zh-CN" ? "zh-CN" : "en-US";
+    const SpeechRecognitionCtor = typeof window !== "undefined"
+      ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
+      : null;
+    let btn = null;
+    let pill = null;
+    if (typeof document !== "undefined" && document.body && !document.getElementById("voice-cast-wrap")) {
+      const wrap = document.createElement("div");
+      wrap.id = "voice-cast-wrap";
+      wrap.className = "v2-ui voice-cast-wrap";
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "voice-cast-btn";
+      btn.className = "voice-cast-btn";
+      btn.setAttribute("aria-pressed", "false");
+      btn.textContent = "🎤 Voice Cast";
+      pill = document.createElement("div");
+      pill.id = "voice-cast-pill";
+      pill.className = "voice-cast-pill";
+      pill.hidden = true;
+      wrap.appendChild(btn);
+      wrap.appendChild(pill);
+      document.body.appendChild(wrap);
+    }
+    this.voiceCast = createVoiceCastController({
+      SpeechRecognitionCtor,
+      localAi: this.localAi,
+      lang: speechLang,
+      onHeard: (info, isFinalArg) => {
+        if (!pill) return;
+        const raw = typeof info === "string" ? info : info?.transcript;
+        const isFinal = typeof info === "object" && info !== null ? Boolean(info.isFinal) : Boolean(isFinalArg);
+        const clean = String(raw || "").trim();
+        if (!clean) {
+          pill.hidden = true;
+          return;
+        }
+        pill.hidden = false;
+        pill.textContent = `Heard: "${clean.slice(0, 42)}"`;
+        pill.classList.toggle("is-final", Boolean(isFinal));
+      },
+      onStatus: st => {
+        if (!btn) return;
+        const active = st === "listening";
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+        btn.textContent = active ? "🔴 Voice Cast ON" : st === "unsupported" ? "🎤 Voice N/A" : "🎤 Voice Cast";
+        if (!active && pill) pill.hidden = true;
+      },
+      onCommand: cmd => {
+        if (!cmd || !this.ready) return;
+        if (cmd.tool === "cast_cloud_art" && Array.isArray(cmd.spells) && cmd.spells.length) {
+          this.selectedSpells = [...cmd.spells];
+          this.spell = this.selectedSpells[0];
+          if (typeof document !== "undefined") {
+            document.querySelectorAll("#spell-bar button[data-spell]").forEach(item => {
+              item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell)));
+            });
+          }
+          this.updateMagicUI?.();
+          this.castMagic?.();
+        } else if (cmd.tool === "cast_anime_art" && cmd.artId) {
+          this.castAnimeAwsArt?.(cmd.artId);
+        } else if (cmd.tool === "switch_weapon" && cmd.weapon) {
+          this.selectWeapon?.(cmd.weapon);
+        } else if (cmd.tool === "block") {
+          this.startBlock?.();
+        } else if (cmd.tool === "dodge") {
+          this.tryDodge?.();
+        }
+      },
+    });
+    if (btn) {
+      if (!this.voiceCast.isSupported()) {
+        btn.disabled = true;
+        btn.textContent = "🎤 Voice N/A";
+        btn.title = "SpeechRecognition is not available in this browser.";
+      } else {
+        btn.addEventListener("click", () => {
+          const curLang = typeof getLanguage === "function" ? getLanguage() : "en";
+          this.voiceCast.setLang(curLang === "zh-HK" ? "yue-Hant-HK" : curLang === "zh-CN" ? "zh-CN" : "en-US");
+          this.voiceCast.toggle();
+        });
+      }
+    }
+  }
+
+  castAnimeAwsArt(artId) {
+    if (!this.player || !this.magicEffects) return false;
+    const desc = Array.isArray(ANIME_AWS_ARTS)
+      ? ANIME_AWS_ARTS.find(a => a.id === artId || a.effectKey === artId)
+      : null;
+    if (!desc) return false;
+    const comboEntry = COMBO_ARTS.find(c => c.id === desc.id);
+    if (comboEntry) {
+      this.selectedSpells = [...comboEntry.requires];
+      this.spell = this.selectedSpells[0];
+      if (typeof document !== "undefined") {
+        document.querySelectorAll("#spell-bar button[data-spell]").forEach(item => {
+          item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell)));
+        });
+      }
+      this.updateMagicUI?.();
+      this.castMagic?.();
+      return true;
+    }
+    return false;
   }
 
   getMultiplayerLocalState() {

@@ -37,21 +37,22 @@ export const COMBO_ARTS = [
   { id: "omniscience", requires: ["frost", "storm"], label: "天照・全知之眼", englishLabel: "CloudWatch Omniscience", service: "Amazon CloudWatch", color: 0x050208 },
   { id: "edge-flash", requires: ["lightning", "shockwave"], label: "炎呼吸・邊緣瞬閃", englishLabel: "CloudFront Edge Flash", service: "Amazon CloudFront", color: 0xff5500 },
   { id: "titan-meteor", requires: ["frost", "shockwave"], label: "天礙震星・基岩星隕", englishLabel: "Bedrock Titan Meteor", service: "Amazon Bedrock", color: 0xd95b26 },
-  { id: "almighty-push", requires: ["lightning", "storm"], label: "神羅・負載天征", englishLabel: "ALB Almighty Push", service: "Elastic Load Balancing", color: 0xa87bff },
-  { id: "blade-barrage", requires: ["fireball", "frost"], label: "千刃・容器萬解", englishLabel: "Fargate Blade Barrage", service: "AWS Fargate", color: 0xffb400 },
-  { id: "edge-flash", requires: ["fireball", "shockwave"], label: "炎呼吸・邊緣瞬閃", englishLabel: "CloudFront Edge Flash", service: "Amazon CloudFront", color: 0xff5500 },
-  { id: "omniscience", requires: ["storm", "shockwave"], label: "天照・全知之眼", englishLabel: "CloudWatch Omniscience", service: "Amazon CloudWatch", color: 0x050208 },
-  // 3-Art Grand Awakening Combos (all 10 trios)
+  // Remaining 4 unique 2-Art pairs (AWS × 動漫 VFX Pack 2)
+  { id: "shield-rho-aegis", requires: ["lightning", "storm"], label: "熾天覆七圓環・神盾天穹", englishLabel: "Seven Rings of Aegis", service: "AWS Shield Advanced", color: 0x38bdf8 },
+  { id: "glacier-deep-archive", requires: ["fireball", "frost"], label: "氷河絕域・千年封存", englishLabel: "Glacier Deep Archive", service: "Amazon S3 Glacier", color: 0x7dd3fc },
+  { id: "kinesis-stream-slash", requires: ["fireball", "shockwave"], label: "水呼吸・無限串流斬", englishLabel: "Kinesis Stream Slash", service: "Amazon Kinesis", color: 0x0ea5e9 },
+  { id: "cloudtrail-audit-matrix", requires: ["storm", "shockwave"], label: "六眼審計・萬象追蹤陣", englishLabel: "CloudTrail Audit Matrix", service: "AWS CloudTrail", color: 0x22d3ee },
+  // 3-Art Grand Awakening Combos (all 10 unique trios)
   { id: "susanoo-mecha", requires: ["lightning", "fireball", "frost"], label: "須佐能乎・容器魔神", englishLabel: "EKS Susanoo Mecha", service: "Amazon EKS", color: 0x38bdf8 },
-  { id: "susanoo-mecha", requires: ["lightning", "fireball", "storm"], label: "須佐能乎・容器魔神", englishLabel: "EKS Susanoo Mecha", service: "Amazon EKS", color: 0x38bdf8 },
-  { id: "susanoo-mecha", requires: ["lightning", "fireball", "shockwave"], label: "須佐能乎・容器魔神", englishLabel: "EKS Susanoo Mecha", service: "Amazon EKS", color: 0x38bdf8 },
+  { id: "sqs-unlimited-queue", requires: ["lightning", "fireball", "storm"], label: "無限箭製・佇列連彈", englishLabel: "Unlimited Queue Volley", service: "Amazon SQS", color: 0xff9900 },
+  { id: "codepipeline-blade-rain", requires: ["lightning", "fireball", "shockwave"], label: "萬象一閃・千本部署陣", englishLabel: "Thousand Deploy Blades", service: "AWS CodePipeline", color: 0x4ade80 },
   { id: "malevolent-shrine", requires: ["lightning", "frost", "storm"], label: "伏魔御廚子・無伺服器斬界", englishLabel: "Step Functions Malevolent Shrine", service: "AWS Step Functions", color: 0xdc2626 },
-  { id: "malevolent-shrine", requires: ["fireball", "frost", "storm"], label: "伏魔御廚子・無伺服器斬界", englishLabel: "Step Functions Malevolent Shrine", service: "AWS Step Functions", color: 0xdc2626 },
+  { id: "kms-golden-chains", requires: ["fireball", "frost", "storm"], label: "王之寶庫・金鑰鎖鏈", englishLabel: "Gate of KMS Chains", service: "Amazon KMS", color: 0xfbbf24 },
   { id: "planetary-devastation", requires: ["lightning", "frost", "shockwave"], label: "地爆天星・資料湖封印", englishLabel: "Lake Formation Planetary Devastation", service: "AWS Lake Formation", color: 0xc084fc },
-  { id: "planetary-devastation", requires: ["fireball", "frost", "shockwave"], label: "地爆天星・資料湖封印", englishLabel: "Lake Formation Planetary Devastation", service: "AWS Lake Formation", color: 0xc084fc },
-  { id: "planetary-devastation", requires: ["lightning", "storm", "shockwave"], label: "地爆天星・資料湖封印", englishLabel: "Lake Formation Planetary Devastation", service: "AWS Lake Formation", color: 0xc084fc },
+  { id: "transit-singularity", requires: ["fireball", "frost", "shockwave"], label: "萬象天引・星樞中轉", englishLabel: "Transit Singularity", service: "AWS Transit Gateway", color: 0x818cf8 },
+  { id: "guardduty-threat-nova", requires: ["lightning", "storm", "shockwave"], label: "月牙天衝・威脅斷罪", englishLabel: "GuardDuty Threat Nova", service: "Amazon GuardDuty", color: 0xef4444 },
   { id: "time-rewind", requires: ["fireball", "storm", "shockwave"], label: "時空回溯・快照結界", englishLabel: "EBS Snapshot Time Rewind", service: "Amazon EBS Snapshots", color: 0xfbbf24 },
-  { id: "time-rewind", requires: ["frost", "storm", "shockwave"], label: "時空回溯・快照結界", englishLabel: "EBS Snapshot Time Rewind", service: "Amazon EBS Snapshots", color: 0xfbbf24 },
+  { id: "direct-connect-laser", requires: ["frost", "storm", "shockwave"], label: "魔貫光殺・光纖專線", englishLabel: "Dedicated Fiber Beam", service: "AWS Direct Connect", color: 0xa855f7 },
   // 4-Art Mythic Awakening Combos (all 5 quartets)
   { id: "aurora-excalibur", requires: ["lightning", "fireball", "frost", "storm"], label: "誓約勝利・極光聖劍", englishLabel: "Aurora Excalibur", service: "Amazon Aurora", color: 0x64ffda },
   { id: "aurora-excalibur", requires: ["lightning", "fireball", "frost", "shockwave"], label: "誓約勝利・極光聖劍", englishLabel: "Aurora Excalibur", service: "Amazon Aurora", color: 0x64ffda },
@@ -428,6 +429,17 @@ export const COMBO_COVERAGE = {
   "time-rewind": { shape: "circle", range: 34, duration: 4.0 },
   "aurora-excalibur": { shape: "corridor", range: 110, halfWidth: 10, duration: 3.2 },
   "infinite-void": { shape: "circle", range: 44, duration: 6.0 },
+  // AWS × 動漫 VFX Pack 2 (integrated into unified combo pool)
+  "shield-rho-aegis": { shape: "circle", range: 24, followPlayer: true, duration: 2.8, mult: 1.6, push: 5, pulses: 2, sound: "magicGravity" },
+  "glacier-deep-archive": { shape: "circle", range: 32, duration: 2.8, mult: 1.8, slow: 2.5, pulses: 3, sound: "magicFrost" },
+  "kinesis-stream-slash": { shape: "corridor", range: 36, halfWidth: 12, duration: 2.4, mult: 2.4, pulses: 3, sound: "magicBeam" },
+  "cloudtrail-audit-matrix": { shape: "circle", range: 38, duration: 3.0, mult: 1.9, slow: 2.0, pulses: 3, sound: "magicDomain" },
+  "sqs-unlimited-queue": { shape: "circle", range: 34, offset: 12, duration: 2.6, mult: 2.2, pulses: 3, sound: "magicMeteor" },
+  "codepipeline-blade-rain": { shape: "circle", range: 34, offset: 12, duration: 2.6, mult: 2.6, pulses: 3, sound: "magicMeteor" },
+  "kms-golden-chains": { shape: "circle", range: 28, offset: 10, duration: 2.6, mult: 2.5, slow: 1.8, pulses: 3, sound: "magicTime" },
+  "transit-singularity": { shape: "circle", range: 36, offset: 12, duration: 2.8, mult: 2.8, slow: 2.0, pulses: 3, sound: "magicGravity" },
+  "guardduty-threat-nova": { shape: "corridor", range: 60, halfWidth: 13, duration: 2.5, mult: 3.2, pulses: 3, sound: "magicBeam" },
+  "direct-connect-laser": { shape: "corridor", range: 68, halfWidth: 10, duration: 2.5, mult: 3.5, pulses: 3, sound: "magicBeam" },
 };
 
 export function inCorridor(origin, forward, target, { minZ = -1, maxZ = 100, halfWidth = 10 } = {}) {
@@ -1057,6 +1069,32 @@ export class MagicCombat {
           for (const target of this.enemies(combo, spec?.range ?? 44, this.waveClear)) {
             this.damage(target, Math.round(combo.power * (combo.step === 6 ? 6.0 : 3.2)), combo.batch);
             this.slow?.(target, target.boss ? 1.0 : 3.0);
+          }
+        }
+      } else if (spec?.pulses) {
+        const pulses = spec.pulses;
+        const stepInterval = Math.max(0.35, (spec.duration - 0.35) / pulses);
+        while (combo.step < pulses && combo.age + 1e-8 >= 0.25 + combo.step * stepInterval) {
+          combo.step++;
+          if (combo.step === 1 && spec.sound) this.sound?.(spec.sound);
+          const dmg = Math.round(combo.power * (spec.mult ?? 2.2));
+          if (spec.shape === "corridor") {
+            const forward = { x: combo.dx, z: combo.dz };
+            const hw = spec.halfWidth ?? 10;
+            this.destroy?.corridor?.(combo, forward, spec.range + 2, hw, { spell: combo.id });
+            for (const target of this.enemies(combo, spec.range + 4, this.waveClear)) {
+              if (inCorridor(combo, forward, target, { minZ: -2, maxZ: spec.range + 2, halfWidth: hw })) {
+                this.damage(target, dmg, combo.batch);
+                if (spec.slow) this.slow?.(target, target.boss ? 0.6 : spec.slow);
+              }
+            }
+          } else {
+            this.destroy?.circle?.(combo.x, combo.z, spec.range, { spell: combo.id });
+            for (const target of this.enemies(combo, spec.range, this.waveClear)) {
+              this.damage(target, dmg, combo.batch);
+              if (spec.slow) this.slow?.(target, target.boss ? 0.6 : spec.slow);
+              if (spec.push) this.push?.(target, combo, target.boss ? 1.5 : spec.push);
+            }
           }
         }
       }

@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  VALID_SPELLS,
+  VALID_WEAPONS,
+  parseMagicToolCall,
+  matchVoiceCommand,
+  createVoiceCastController,
+} from '../v2/voice-cast.js';
+import { createLocalAiManager } from '../v2/local-ai.js';
+
+test('parseMagicToolCall strictly validates tools and rejects hallucinations', () => {
+  assert.deepEqual([...VALID_SPELLS], ['lightning', 'fireball', 'frost', 'storm', 'shockwave']);
+  assert.deepEqual([...VALID_WEAPONS], ['Sword', 'Axe', 'Unarmed']);
+
+  assert.deepEqual(
+    parseMagicToolCall('Sure! {"tool":"cast_cloud_art","spells":["lightning","lightning","bogus","frost"]}'),
+    { tool: 'cast_cloud_art', spells: ['lightning', 'frost'] },
+  );
+  assert.equal(parseMagicToolCall('{"tool":"cast_cloud_art","spells":["meteor"]}'), null);
+  assert.deepEqual(parseMagicToolCall('{"tool":"switch_weapon","weapon":"axe"}'), {
+    tool: 'switch_weapon',
+    weapon: 'Axe',
+  });
+  assert.equal(parseMagicToolCall('{"tool":"switch_weapon","weapon":"laser"}'), null);
+  assert.deepEqual(parseMagicToolCall('{"tool":"block"}'), { tool: 'block' });
+  assert.deepEqual(parseMagicToolCall('{"tool":"dodge"}'), { tool: 'dodge' });
+  assert.equal(parseMagicToolCall('{"tool":"none"}'), null);
+  assert.equal(parseMagicToolCall('{"tool":"rm_rf"}'), null);
+  assert.equal(parseMagicToolCall('not json'), null);
+});
+
+test('matchVoiceCommand supports English, Cantonese, Mandarin, multi-spell, combos, weapons, and actions', () => {
+  // Base spells across languages
+  assert.deepEqual(matchVoiceCommand('cast lambda now'), { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.deepEqual(matchVoiceCommand('雷切！'), { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.deepEqual(matchVoiceCommand('影分身'), { tool: 'cast_cloud_art', spells: ['fireball'] });
+  assert.deepEqual(matchVoiceCommand('凍住佢'), { tool: 'cast_cloud_art', spells: ['frost'] });
+  assert.deepEqual(matchVoiceCommand('開 VPC 結界'), { tool: 'cast_cloud_art', spells: ['storm'] });
+  assert.deepEqual(matchVoiceCommand('快啲補血'), { tool: 'cast_cloud_art', spells: ['shockwave'] });
+
+  // Multi-spell phrase
+  assert.deepEqual(matchVoiceCommand('freeze with s3 and zap with lambda'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'frost'],
+  });
+
+  // Combos & ultimates
+  assert.deepEqual(matchVoiceCommand('極光聖劍'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball', 'frost', 'storm'],
+  });
+  assert.deepEqual(matchVoiceCommand('trigger global deployment'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball', 'frost', 'storm', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('基岩星隕'), {
+    tool: 'cast_cloud_art',
+    spells: ['frost', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('almighty push'), {
+    tool: 'cast_cloud_art',
+    spells: ['fireball', 'storm'],
+  });
+
+  // Weapons & actions
+  assert.deepEqual(matchVoiceCommand('拔刀'), { tool: 'switch_weapon', weapon: 'Sword' });
+  assert.deepEqual(matchVoiceCommand('switch to axe'), { tool: 'switch_weapon', weapon: 'Axe' });
+  assert.deepEqual(matchVoiceCommand('用拳頭'), { tool: 'switch_weapon', weapon: 'Unarmed' });
+  assert.deepEqual(matchVoiceCommand('格擋'), { tool: 'block' });
+  assert.deepEqual(matchVoiceCommand('dodge roll'), { tool: 'dodge' });
+  assert.equal(matchVoiceCommand('what time is it'), null);
+});
+
+test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON and rejects invalid output', async () => {
+  const ai = createLocalAiManager({
+    navigator: { gpu: { requestAdapter: async () => ({}) } },
+    loadEngine: async () => ({
+      async generate(prompt) {
+        if (prompt.includes('zap the monster')) return '{"tool":"cast_cloud_art","spells":["lightning"]}';
+        if (prompt.includes('hallucinate')) return '{"tool":"cast_cloud_art","spells":["nuke"]}';
+        return '{"tool":"none"}';
+      },
+      dispose() {},
+    }),
+  });
+  assert.equal(await ai.resolveMagicCommand('zap the monster'), null); // not ready yet
+  await ai.startBackgroundLoad();
+  assert.deepEqual(await ai.resolveMagicCommand('zap the monster'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning'],
+  });
+  assert.equal(await ai.resolveMagicCommand('hallucinate'), null);
+  assert.equal(await ai.resolveMagicCommand('hello'), null);
+  ai.dispose();
+});
+
+test('createVoiceCastController streams results, debounces, restarts on end, uses Gemma fallback, and stops on denied', async () => {
+  const instances = [];
+  class FakeSpeechRecognition {
+    constructor() {
+      this.started = 0;
+      this.stopped = 0;
+      instances.push(this);
+    }
+    start() { this.started++; }
+    stop() { this.stopped++; }
+    abort() { this.stopped++; }
+  }
+
+  let clock = 1000;
+  const commands = [];
+  const statuses = [];
+  const heard = [];
+  const mockAi = {
+    getStatus: () => ({ status: 'ready' }),
+    resolveMagicCommand: async text => (text.includes('zap it') ? { tool: 'cast_cloud_art', spells: ['lightning'] } : null),
+  };
+
+  const controller = createVoiceCastController({
+    SpeechRecognitionCtor: FakeSpeechRecognition,
+    localAi: mockAi,
+    onCommand: cmd => commands.push(cmd),
+    onHeard: h => heard.push(h),
+    onStatus: s => statuses.push(s.status),
+    debounceMs: 1500,
+    now: () => clock,
+  });
+
+  assert.equal(controller.isSupported(), true);
+  assert.equal(controller.start(), true);
+  assert.equal(controller.isActive(), true);
+  const rec = instances[0];
+  assert.equal(rec.continuous, true);
+  assert.equal(rec.interimResults, true);
+  assert.equal(rec.maxAlternatives, 1);
+
+  // Fast interim keyword hit fires immediately
+  rec.onresult({
+    resultIndex: 0,
+    results: [{ isFinal: false, 0: { transcript: 'lambda' } }],
+  });
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands[0], { tool: 'cast_cloud_art', spells: ['lightning'] });
+
+  // Duplicate inside 1500ms debounce window is ignored
+  clock += 500;
+  rec.onresult({
+    resultIndex: 0,
+    results: [{ isFinal: true, 0: { transcript: 'lambda' } }],
+  });
+  assert.equal(commands.length, 1);
+
+  // Non-keyword final falls back to Gemma 4 after debounce window
+  clock += 2000;
+  rec.onresult({
+    resultIndex: 0,
+    results: [{ isFinal: true, 0: { transcript: 'please zap it now' } }],
+  });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.ok(heard.length >= 2);
+
+  // Auto-restart on onend while active
+  rec.onend();
+  await new Promise(r => setTimeout(r, 160));
+  assert.ok(rec.started >= 2);
+
+  // Permission denied stops cleanly
+  rec.onerror({ error: 'not-allowed' });
+  assert.equal(controller.isActive(), false);
+  assert.ok(statuses.includes('denied'));
+
+  controller.dispose();
+});
