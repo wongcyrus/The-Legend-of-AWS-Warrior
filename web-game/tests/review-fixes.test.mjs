@@ -123,13 +123,16 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const htmlTag = '20261223-63';
   const charTag = '20261223-64';
   const styleFixTag = '20261223-65';
+  const teamTag = '20261223-66';
+  const aiCdnTag = '20261223-67';
+  const resetBtnTag = '20261223-77';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${styleFixTag}`, `v2/main.js?v=${styleFixTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${resetBtnTag}`, `v2/main.js?v=${resetBtnTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${charTag}`, `./remote-players.js?v=${charTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${mpTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./world.js?v=${htmlTag}`, `./monsters.js?v=${releaseTag}`, `./monster-models.js?v=${fixTag}`, `./character-setup.js?v=${styleFixTag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${teamTag}`, `./remote-players.js?v=${charTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${mpTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./world.js?v=${htmlTag}`, `./monsters.js?v=${releaseTag}`, `./monster-models.js?v=${fixTag}`, `./character-setup.js?v=${styleFixTag}`, `./local-ai.js?v=${resetBtnTag}`, `./team-chat.js?v=${teamTag}`]],
     ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
     ['../v2/magic-effects.js', [`./magic.js?v=${releaseTag}`]],
     ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
@@ -143,7 +146,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261223-65/);
+  assert.match(sw, /aws-warrior-assets-v20261223-77/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

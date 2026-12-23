@@ -758,6 +758,9 @@ export class MultiplayerClient {
         if (Array.isArray(msg.destroyed) && msg.destroyed.length) {
           this.callbacks.onPropDestroyed?.(msg.destroyed, msg.mapId || this.lastMapId);
         }
+        if ("team" in msg) {
+          this.callbacks.onTeamState?.(msg.team || null);
+        }
         this.callbacks.onConnectionChange?.(true, hydratedMsg);
         this.callbacks.onWelcome?.(hydratedMsg);
         break;
@@ -870,6 +873,15 @@ export class MultiplayerClient {
           this.callbacks.onPropDestroyed?.(msg.ids, msg.mapId || this.lastMapId);
         }
         break;
+      case "team_state":
+        this.callbacks.onTeamState?.(msg.team || null);
+        break;
+      case "team_chat":
+        this.callbacks.onTeamChat?.(msg);
+        break;
+      case "team_error":
+        this.callbacks.onTeamError?.(msg);
+        break;
       default:
         break;
     }
@@ -952,6 +964,30 @@ export class MultiplayerClient {
   sendDestroy(ids, mapId = this.lastMapId) {
     if (!this.isCoopActive() || !Array.isArray(ids) || !ids.length) return false;
     return this._send({ type: "destroy", mapId: mapId || this.lastMapId || "village", ids });
+  }
+
+  sendTeamCreate(name = "") {
+    if (!this.isCoopActive()) return false;
+    return this._send({ type: "team_create", name: String(name || "").slice(0, 16) });
+  }
+
+  sendTeamJoin(code) {
+    if (!this.isCoopActive()) return false;
+    const clean = String(code || "").trim().toUpperCase();
+    if (!clean) return false;
+    return this._send({ type: "team_join", code: clean });
+  }
+
+  sendTeamLeave() {
+    if (!this.isCoopActive()) return false;
+    return this._send({ type: "team_leave" });
+  }
+
+  sendTeamChat(text) {
+    if (!this.isCoopActive()) return false;
+    const clean = String(text || "").slice(0, 160);
+    if (!clean.trim()) return false;
+    return this._send({ type: "team_chat", text: clean });
   }
 
   sendMonsterHit({ mapId, monsterId, damage, kind = "melee", slow = 0, push = 0, fromX = 0, fromZ = 0 } = {}) {

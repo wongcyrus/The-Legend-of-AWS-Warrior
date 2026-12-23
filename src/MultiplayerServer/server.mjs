@@ -9,6 +9,7 @@ import {
   DEFAULT_AOI_MAX_PLAYERS,
   MAP_IDS,
   MAX_PLAYERS_PER_ROOM,
+  sanitizeChatText,
 } from "./world-sim.mjs";
 
 const HELLO_TIMEOUT_MS = 10_000;
@@ -337,6 +338,14 @@ export function createMultiplayerServer({
     }
   }
 
+  function sendTeamState(team) {
+    if (!team) return;
+    const payload = { type: "team_state", team };
+    for (const member of team.members) {
+      sendWs(socketsByPlayerId.get(member.playerId), payload);
+    }
+  }
+
   function cleanupPlayerSocket(ws) {
     const pid = ws._playerId;
     if (!pid) return;
@@ -344,6 +353,9 @@ export function createMultiplayerServer({
       socketsByPlayerId.delete(pid);
       const removed = sim.removePlayer(pid);
       if (removed) {
+        if (removed.remainingTeam) {
+          sendTeamState(removed.remainingTeam);
+        }
         broadcastToMap(removed.mapId, {
           type: "player_leave",
           playerId: removed.id,
@@ -484,6 +496,7 @@ export function createMultiplayerServer({
           players: welcomeNearest.map(p => sim.serializePlayer(p)),
           monsters: sim.getMapMonsters(serialized.mapId),
           destroyed: sim.getDestroyedIds(serialized.mapId),
+          team: sim.getTeamSnapshotForPlayer(serialized.id),
         };
         if (welcomeRest.length) {
           welcomePayload.minimap = welcomeRest.map(p => [Math.round(p.x), Math.round(p.z)]);
@@ -663,6 +676,9 @@ export function createMultiplayerServer({
             playerId,
             nextMapPlayers.length > aoiMaxPlayers ? { origin: player, maxRange: eventAoiRange } : {},
           );
+          if (player.teamId) {
+            sendTeamState(sim.getTeamSnapshotForPlayer(playerId));
+          }
           break;
         }
         case "monster_hit": {
@@ -687,6 +703,56 @@ export function createMultiplayerServer({
               mapId,
               ids: newlyDestroyed,
             });
+          }
+          break;
+        }
+        case "team_create": {
+          ws._lastActivityAt = now;
+          const res = sim.createTeam(playerId, msg.name);
+          if (res.prevTeam) sendTeamState(res.prevTeam);
+          if (res.ok && res.team) sendTeamState(res.team);
+          break;
+        }
+        case "team_join": {
+          ws._lastActivityAt = now;
+          const res = sim.joinTeamByCode(playerId, msg.code);
+          if (!res.ok) {
+            sendWs(ws, {
+              type: "team_error",
+              error: res.error || "not_found",
+              message: res.message || "Unable to join team.",
+            });
+            break;
+          }
+          if (res.prevTeam) sendTeamState(res.prevTeam);
+          if (res.team) sendTeamState(res.team);
+          break;
+        }
+        case "team_leave": {
+          ws._lastActivityAt = now;
+          const res = sim.leaveTeam(playerId);
+          sendWs(ws, { type: "team_state", team: null });
+          if (res.team) sendTeamState(res.team);
+          break;
+        }
+        case "team_chat": {
+          ws._lastActivityAt = now;
+          const sanitized = sanitizeChatText(msg.text);
+          const check = sim.canSendTeamChat(playerId, sanitized.text, now);
+          if (!check.ok) break;
+          const team = sim.teams.get(player.teamId);
+          if (!team) break;
+          const payload = {
+            type: "team_chat",
+            teamId: team.id,
+            playerId,
+            playerName: player.name,
+            text: sanitized.text,
+            filtered: sanitized.filtered,
+            ts: now,
+          };
+          for (const memberId of team.members) {
+            sendWs(socketsByPlayerId.get(memberId), payload);
           }
           break;
         }

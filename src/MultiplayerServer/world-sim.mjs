@@ -57,6 +57,50 @@ const BUILDING_ID_RE = /^b:(\d+)$/;
 const RUIN_ID_RE = /^r:(\d+)$/;
 const OBSTACLE_ID_RE = /^o:(\d+)$/;
 const MAX_DESTROY_IDS_PER_CALL = 32;
+
+export const MAX_TEAM_SIZE = 4;
+export const TEAM_CHAT_MAX_LEN = 160;
+export const TEAM_CHAT_MIN_INTERVAL_MS = 700;
+const TEAM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const TEAM_URL_RE = /(?:https?:\/\/\S+|www\.\S+)/gi;
+const TEAM_PROFANITY_RE = /\b(?:fuck(?:ing|er|ed)?|shit(?:ty|head)?|bitch(?:es)?|asshole|bastard|dickhead|cunt|nigger|faggot|retard(?:ed)?)\b/gi;
+const CONTROL_STRIP_RE = /[\u0000-\u001F\u007F\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
+
+export function generateTeamCode(random = Math.random) {
+  let code = "";
+  for (let i = 0; i < 4; i += 1) {
+    const idx = Math.floor(random() * TEAM_CODE_ALPHABET.length) % TEAM_CODE_ALPHABET.length;
+    code += TEAM_CODE_ALPHABET[idx];
+  }
+  return code;
+}
+
+export function sanitizeChatText(raw) {
+  if (typeof raw !== "string") return { text: "", filtered: false };
+  let text = raw.replace(/[\r\n\t]+/g, " ").replace(CONTROL_STRIP_RE, "").replace(/\s+/g, " ").trim();
+  let filtered = false;
+  if (TEAM_URL_RE.test(text)) {
+    TEAM_URL_RE.lastIndex = 0;
+    text = text.replace(TEAM_URL_RE, "[link removed]");
+    filtered = true;
+  }
+  if (TEAM_PROFANITY_RE.test(text)) {
+    TEAM_PROFANITY_RE.lastIndex = 0;
+    text = text.replace(TEAM_PROFANITY_RE, "***");
+    filtered = true;
+  }
+  if (text.length > TEAM_CHAT_MAX_LEN) {
+    text = text.slice(0, TEAM_CHAT_MAX_LEN).trim();
+  }
+  return { text, filtered };
+}
+
+function sanitizeTeamName(rawName, fallback) {
+  if (typeof rawName !== "string") return fallback;
+  const cleaned = rawName.replace(/[\r\n\t]+/g, " ").replace(CONTROL_STRIP_RE, "").replace(/\s+/g, " ").trim();
+  if (cleaned.length < 2) return fallback;
+  return cleaned.slice(0, 16).trim() || fallback;
+}
 const PLAYER_SPAWN_RINGS = Object.freeze([
   { r: 5.5, slots: 8 },
   { r: 9.5, slots: 12 },
@@ -112,6 +156,10 @@ export class CoopWorldSim {
     this.players = new Map();
     this.maps = new Map();
     this.destroyed = new Map();
+    this.teams = new Map();
+    this.teamCodes = new Map();
+    this.lastTeamChatAt = new Map();
+    this.lastTeamChatText = new Map();
     const scenery = createScenery(71829);
     this._villageTrees = Array.isArray(scenery?.trees) ? scenery.trees : [];
     for (const mapId of MAP_IDS) {
@@ -379,6 +427,7 @@ export class CoopWorldSim {
       id: playerId,
       name: sanitizeDisplayName(displayName, playerId),
       mapId: normalizedMap,
+      teamId: null,
       hero: "daodun",
       heroColor: null,
       weapon: "Sword",
@@ -403,8 +452,121 @@ export class CoopWorldSim {
   removePlayer(playerId) {
     const existing = this.players.get(playerId);
     if (!existing) return null;
+    const left = this.leaveTeam(playerId);
+    this.lastTeamChatAt.delete(playerId);
+    this.lastTeamChatText.delete(playerId);
     this.players.delete(playerId);
-    return this.serializePlayer(existing);
+    const serialized = this.serializePlayer(existing);
+    if (left.team) {
+      serialized.remainingTeam = left.team;
+    }
+    return serialized;
+  }
+
+  _serializeTeam(team) {
+    if (!team) return null;
+    const members = [];
+    for (const pid of team.members) {
+      const p = this.players.get(pid);
+      if (p) members.push({ playerId: p.id, name: p.name, mapId: p.mapId });
+    }
+    return {
+      id: team.id,
+      name: team.name,
+      code: team.code,
+      leaderId: team.leaderId,
+      members,
+    };
+  }
+
+  getTeamSnapshotForPlayer(playerId) {
+    const player = this.players.get(playerId);
+    if (!player || !player.teamId) return null;
+    return this._serializeTeam(this.teams.get(player.teamId) || null);
+  }
+
+  createTeam(playerId, rawName = "") {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: "not_found", message: "Player not found.", team: null, prevTeam: null };
+    const left = this.leaveTeam(playerId);
+    let code = generateTeamCode(this.random);
+    for (let i = 0; i < 32 && this.teamCodes.has(code); i += 1) {
+      code = generateTeamCode(this.random);
+    }
+    const name = sanitizeTeamName(rawName, `Team ${code}`);
+    const id = `team-${code.toLowerCase()}-${Date.now().toString(36)}`;
+    const team = {
+      id,
+      name,
+      code,
+      leaderId: playerId,
+      members: new Set([playerId]),
+    };
+    this.teams.set(id, team);
+    this.teamCodes.set(code, id);
+    player.teamId = id;
+    return { ok: true, team: this._serializeTeam(team), prevTeam: left.team };
+  }
+
+  joinTeamByCode(playerId, rawCode) {
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, error: "not_found", message: "Player not found.", team: null, prevTeam: null };
+    const code = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
+    const teamId = code ? this.teamCodes.get(code) : null;
+    const team = teamId ? this.teams.get(teamId) : null;
+    if (!team) {
+      return { ok: false, error: "not_found", message: "Team code not found.", team: null, prevTeam: null };
+    }
+    if (team.members.has(playerId)) {
+      return { ok: true, team: this._serializeTeam(team), prevTeam: null };
+    }
+    if (team.members.size >= MAX_TEAM_SIZE) {
+      return { ok: false, error: "full", message: "That team is full (max 4 players).", team: null, prevTeam: null };
+    }
+    const left = this.leaveTeam(playerId);
+    team.members.add(playerId);
+    player.teamId = team.id;
+    return { ok: true, team: this._serializeTeam(team), prevTeam: left.team };
+  }
+
+  leaveTeam(playerId) {
+    const player = this.players.get(playerId);
+    if (!player || !player.teamId) return { ok: true, team: null };
+    const teamId = player.teamId;
+    player.teamId = null;
+    const team = this.teams.get(teamId);
+    if (!team) return { ok: true, team: null };
+    team.members.delete(playerId);
+    if (team.members.size === 0) {
+      this.teams.delete(teamId);
+      this.teamCodes.delete(team.code);
+      return { ok: true, team: null };
+    }
+    if (team.leaderId === playerId) {
+      team.leaderId = team.members.values().next().value;
+    }
+    return { ok: true, team: this._serializeTeam(team) };
+  }
+
+  canSendTeamChat(playerId, text, nowMs = Date.now()) {
+    const player = this.players.get(playerId);
+    if (!player || !player.teamId || !this.teams.has(player.teamId)) {
+      return { ok: false, error: "no_team" };
+    }
+    const norm = typeof text === "string" ? text.trim().toLowerCase() : "";
+    if (!norm) return { ok: false, error: "empty" };
+    const lastAt = this.lastTeamChatAt.get(playerId) || 0;
+    if (lastAt > 0 && nowMs - lastAt < TEAM_CHAT_MIN_INTERVAL_MS) {
+      return { ok: false, error: "rate_limited" };
+    }
+    const prev = this.lastTeamChatText.get(playerId);
+    const nextCount = prev && prev.text === norm ? prev.count + 1 : 1;
+    if (nextCount >= 3) {
+      return { ok: false, error: "duplicate_spam" };
+    }
+    this.lastTeamChatAt.set(playerId, nowMs);
+    this.lastTeamChatText.set(playerId, { text: norm, count: nextCount });
+    return { ok: true };
   }
 
   updatePlayerState(playerId, msg, nowMs = Date.now()) {

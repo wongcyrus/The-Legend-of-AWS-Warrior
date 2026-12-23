@@ -23,7 +23,7 @@ import {
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261223-64";
+} from "./multiplayer-client.js?v=20261223-66";
 import { RemotePlayerManager } from "./remote-players.js?v=20261223-64";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
@@ -78,6 +78,8 @@ import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, Magi
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261223-65";
+import { createLocalAiManager } from "./local-ai.js?v=20261223-77";
+import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -3186,6 +3188,31 @@ class Game {
         this.openCharacterSetup?.({ editing: true });
       };
     }
+    const resetSettingsBtn = document.getElementById("reset-settings-btn");
+    if (resetSettingsBtn) {
+      resetSettingsBtn.onclick = () => {
+        const ok = typeof window === "undefined" || typeof window.confirm !== "function"
+          ? true
+          : window.confirm("Reset character (name, hero, color) and local display settings? Your AWS sign-in and mission marks will NOT be affected.");
+        if (!ok) return;
+        try {
+          localStorage.removeItem("aws_warrior_character_v2");
+          localStorage.removeItem("aws_warrior_hero_v2");
+          localStorage.removeItem("aws-warrior:v2:quality");
+          localStorage.removeItem("aws-warrior:v2:task-font-size");
+        } catch {}
+        this.characterProfile = null;
+        this.displayName = "";
+        this.heroColorId = "original";
+        this.heroColor = null;
+        this.quality = "medium";
+        this.selectHero?.(DEFAULT_HERO);
+        const qSelect = document.getElementById("quality");
+        if (qSelect) qSelect.value = "medium";
+        if (settingsDialog?.open) settingsDialog.close?.();
+        this.openCharacterSetup?.({ editing: false });
+      };
+    }
     const cameraViewSelect = document.getElementById("camera-view");
     if (cameraViewSelect) {
       this.syncCameraViewportUI();
@@ -3487,6 +3514,62 @@ class Game {
         };
       }
       if (acceptBtn) acceptBtn.onclick = () => this.acceptNpcMissionFromDialog?.();
+      const chatForm = document.getElementById("rpg-chat-form");
+      const chatInput = document.getElementById("rpg-chat-input");
+      const chatMic = document.getElementById("rpg-chat-mic");
+      if (chatInput) {
+        chatInput.addEventListener("keydown", e => e.stopPropagation());
+        chatInput.addEventListener("keyup", e => e.stopPropagation());
+      }
+      if (chatForm) {
+        chatForm.addEventListener("submit", e => {
+          e.preventDefault();
+          const msg = String(chatInput?.value || "").trim();
+          if (!msg) return;
+          if (chatInput) chatInput.value = "";
+          this.sendNpcChatMessage?.(msg);
+        });
+      }
+      if (chatMic) {
+        const SpeechRec = typeof window !== "undefined"
+          ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+          : null;
+        if (!SpeechRec) {
+          chatMic.disabled = true;
+          chatMic.title = "Speech recognition unavailable in this browser";
+        } else {
+          chatMic.onclick = () => {
+            if (this._npcMicActive) {
+              try { this._npcMicRec?.stop?.(); } catch {}
+              return;
+            }
+            const rec = new SpeechRec();
+            this._npcMicRec = rec;
+            this._npcMicActive = true;
+            chatMic.classList.add("is-listening");
+            const lang = getLanguage?.() || "en-US";
+            rec.lang = lang.startsWith("zh-HK") ? "yue-Hant-HK" : lang.startsWith("zh") ? "zh-CN" : "en-US";
+            rec.interimResults = false;
+            rec.maxAlternatives = 1;
+            rec.onresult = ev => {
+              const transcript = String(ev?.results?.[0]?.[0]?.transcript || "").trim();
+              if (transcript) {
+                if (chatInput) chatInput.value = transcript;
+                this.sendNpcChatMessage?.(transcript);
+                if (chatInput) chatInput.value = "";
+              }
+            };
+            const done = () => {
+              this._npcMicActive = false;
+              this._npcMicRec = null;
+              chatMic.classList.remove("is-listening");
+            };
+            rec.onerror = done;
+            rec.onend = done;
+            try { rec.start(); } catch { done(); }
+          };
+        }
+      }
     }
     if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
       const isOutsideDialog = (event, dlg) => {
@@ -5852,7 +5935,55 @@ class Game {
     }
     const wasHidden = box.hidden;
     box.hidden = false;
+    const chatForm = document.getElementById("rpg-chat-form");
+    if (chatForm) {
+      chatForm.hidden = this.localAi?.getStatus?.().status !== "ready";
+    }
     if (wasHidden) this.sound?.play?.("uiClick");
+    if (this.localAi?.getStatus?.().status === "ready") {
+      if (!this._npcChatHistory) this._npcChatHistory = new Map();
+      const key = guideKey(mapId, guideInfo.name);
+      const history = this._npcChatHistory.get(key) || [];
+      const fallbackText = speechEl?.textContent || persona.greeting || "";
+      const backgroundParts = [];
+      if (persona.greeting) backgroundParts.push(persona.greeting);
+      if (Array.isArray(persona.smallTalk) && persona.smallTalk.length) {
+        backgroundParts.push(...persona.smallTalk.slice(0, 2));
+      }
+      const missionHint = (!ctx.visited && !this._packAllCompleted && this.getAuthToken?.())
+        ? " Naturally mention you also have an AWS mission ready whenever they click Accept Mission."
+        : "";
+      const playerInfo = {
+        name: this.displayName || this.characterProfile?.name || "",
+        hero: this.hero || "warrior",
+        hp: this.player?._health,
+        maxHp: this.player?._maxHealth,
+        mp: this.magicWallet?.balance,
+        xp: this.xp,
+        signedIn: Boolean(this.getAuthToken?.()),
+      };
+      this.localAi.replyAsNpc({
+        npcName: persona.name || guideInfo.name,
+        npcTitle: persona.title || persona.role || "AWS guide",
+        npcRegion: persona.region || "",
+        npcBackground: backgroundParts.join(" "),
+        mapName: this.map?.name || mapId,
+        playerInfo,
+        history,
+        message: (history.length
+          ? "Welcome the player back warmly in character, remembering your previous chat."
+          : "Greet the player naturally in character using their name/hero and comment on this location.") + missionHint,
+        fallbackReply: fallbackText,
+      }).then(res => {
+        if (!res?.text || res.source === "fallback") return;
+        const curInfo = this._npcDialogGuide?.guideInfo;
+        if (!curInfo || guideKey(curInfo.mapId || this.map?.id || "village", curInfo.name) !== key) return;
+        const curHist = this._npcChatHistory.get(key) || [];
+        this._npcChatHistory.set(key, [...curHist, { role: "npc", text: res.text }].slice(-6));
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (el) el.textContent = res.text;
+      }).catch(() => {});
+    }
     return true;
   }
 
@@ -5869,9 +6000,122 @@ class Game {
     const speechEl = document.getElementById("rpg-dialogue-speech");
     const counterEl = document.getElementById("rpg-dialogue-counter");
     if (speechEl) speechEl.textContent = line;
+    if (this.localAi?.getStatus?.().status === "ready") {
+      if (!this._npcChatHistory) this._npcChatHistory = new Map();
+      const history = this._npcChatHistory.get(key) || [];
+      const reqKey = key;
+      const reqIdx = nextIdx;
+      const backgroundParts = [];
+      if (persona.greeting) backgroundParts.push(persona.greeting);
+      if (Array.isArray(persona.smallTalk) && persona.smallTalk.length) {
+        backgroundParts.push(...persona.smallTalk.slice(0, 2));
+      }
+      const playerInfo = {
+        name: this.displayName || this.characterProfile?.name || "",
+        hero: this.hero || "warrior",
+        hp: this.player?._health,
+        maxHp: this.player?._maxHealth,
+        mp: this.magicWallet?.balance,
+        xp: this.xp,
+        signedIn: Boolean(this.getAuthToken?.()),
+      };
+      this.localAi.replyAsNpc({
+        npcName: persona.name || guideInfo.name,
+        npcTitle: persona.title || persona.role || "AWS guide",
+        npcRegion: persona.region || "",
+        npcBackground: backgroundParts.join(" "),
+        mapName: this.map?.name || mapId,
+        playerInfo,
+        history,
+        message: history.length
+          ? "Continue our conversation naturally with a fresh tip, reaction to the player, or comment about this place."
+          : "Greet the player warmly in character and share a concise tip about this area or AWS.",
+        fallbackReply: line,
+      }).then(res => {
+        if (!res?.text || res.source === "fallback") return;
+        const nextHistory = [...(this._npcChatHistory.get(reqKey) || []), { role: "npc", text: res.text }].slice(-6);
+        this._npcChatHistory.set(reqKey, nextHistory);
+        const curInfo = this._npcDialogGuide?.guideInfo;
+        if (!curInfo) return;
+        if (guideKey(curInfo.mapId || this.map?.id || "village", curInfo.name) !== reqKey) return;
+        if ((this._npcTalkIndexes?.get?.(reqKey) ?? 0) !== reqIdx + 1) return;
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (el) el.textContent = res.text;
+      }).catch(() => {});
+    }
     if (counterEl) {
       counterEl.textContent = `${(nextIdx % total) + 1}/${total}`;
       counterEl.hidden = false;
+    }
+    this.sound?.play?.("uiClick");
+  }
+
+  sendNpcChatMessage(rawText) {
+    const text = String(rawText || "").trim().slice(0, 200);
+    const guideInfo = this._npcDialogGuide?.guideInfo;
+    if (!text || !guideInfo) return;
+    const mapId = guideInfo.mapId || this.map?.id || "village";
+    const key = guideKey(mapId, guideInfo.name);
+    const persona = getNpcPersona(mapId, guideInfo.name);
+    if (!this._npcChatHistory) this._npcChatHistory = new Map();
+    const prevHistory = this._npcChatHistory.get(key) || [];
+    const nextHistory = [...prevHistory, { role: "player", text }].slice(-6);
+    this._npcChatHistory.set(key, nextHistory);
+    const speechEl = document.getElementById("rpg-dialogue-speech");
+    const fallbackLine = pickSmallTalkLine(mapId, guideInfo.name, nextHistory.length);
+    const reqKey = key;
+    if (this.localAi?.getStatus?.().status === "ready") {
+      if (speechEl) speechEl.textContent = "…";
+      const backgroundParts = [];
+      if (persona.greeting) backgroundParts.push(persona.greeting);
+      if (Array.isArray(persona.smallTalk) && persona.smallTalk.length) {
+        backgroundParts.push(...persona.smallTalk.slice(0, 2));
+      }
+      const playerInfo = {
+        name: this.displayName || this.characterProfile?.name || "",
+        hero: this.hero || "warrior",
+        hp: this.player?._health,
+        maxHp: this.player?._maxHealth,
+        mp: this.magicWallet?.balance,
+        xp: this.xp,
+        signedIn: Boolean(this.getAuthToken?.()),
+      };
+      this.localAi.replyAsNpc({
+        npcName: persona.name || guideInfo.name,
+        npcTitle: persona.title || persona.role || "AWS guide",
+        npcRegion: persona.region || "",
+        npcBackground: backgroundParts.join(" "),
+        mapName: this.map?.name || mapId,
+        playerInfo,
+        history: nextHistory,
+        message: text,
+        fallbackReply: fallbackLine,
+      }).then(res => {
+        const reply = res?.text || fallbackLine;
+        const curHist = this._npcChatHistory.get(reqKey) || [];
+        this._npcChatHistory.set(reqKey, [...curHist, { role: "npc", text: reply }].slice(-6));
+        const curInfo = this._npcDialogGuide?.guideInfo;
+        if (!curInfo || guideKey(curInfo.mapId || this.map?.id || "village", curInfo.name) !== reqKey) return;
+        const el = document.getElementById("rpg-dialogue-speech");
+        if (el) el.textContent = reply;
+        const pill = document.getElementById("rpg-dialogue-pill");
+        if (pill) {
+          pill.hidden = false;
+          pill.textContent = res?.source === "gemma4" ? "Gemma 4" : "Fallback";
+        }
+      }).catch(err => {
+        console.warn?.("[NPC Chat] error:", err);
+        if (speechEl) speechEl.textContent = fallbackLine;
+      });
+    } else {
+      const reply = fallbackLine;
+      this._npcChatHistory.set(reqKey, [...nextHistory, { role: "npc", text: reply }].slice(-6));
+      if (speechEl) speechEl.textContent = reply;
+      const pill = document.getElementById("rpg-dialogue-pill");
+      if (pill) {
+        pill.hidden = false;
+        pill.textContent = "Fallback";
+      }
     }
     this.sound?.play?.("uiClick");
   }
@@ -5946,6 +6190,16 @@ class Game {
     }
     if (!guide) return;
     if (!this.getAuthToken()) {
+      const box = typeof document !== "undefined" ? document.getElementById?.("rpg-dialogue") : null;
+      const guideInfo = guide.guideInfo || null;
+      if (box && guideInfo && typeof this.openNpcDialog === "function") {
+        if (!box.hidden && this._npcDialogGuide === guide) {
+          this.cycleNpcSmallTalk();
+        } else {
+          this.openNpcDialog(guide);
+        }
+        return;
+      }
       const message = "Sign in first to talk to a guide and receive AWS tasks. You can still explore and fight without signing in.";
       this.status(message);
       this.showKeyDialog(message);
@@ -5961,7 +6215,8 @@ class Game {
     const isVisited = Boolean(guideInfo && this.guideRotation?.isVisited?.(mapId, guideInfo.name));
     const cannotProvideMission = Boolean(this._packAllCompleted || isVisited);
 
-    if (!cannotProvideMission) {
+    const gemmaReady = this.localAi?.getStatus?.().status === "ready";
+    if (!cannotProvideMission && !gemmaReady) {
       this.closeNpcDialogue?.(false);
       this.talk(guide);
       return;
@@ -6037,6 +6292,16 @@ class Game {
       return;
     }
     if (!this.getAuthToken()) {
+      const box = typeof document !== "undefined" ? document.getElementById?.("rpg-dialogue") : null;
+      const guideInfo = guide.guideInfo || null;
+      if (box && guideInfo && typeof this.openNpcDialog === "function") {
+        if (!box.hidden && this._npcDialogGuide === guide) {
+          this.cycleNpcSmallTalk();
+        } else {
+          this.openNpcDialog(guide);
+        }
+        return;
+      }
       const message = "Sign in first to talk to a guide and receive AWS tasks. You can still explore and fight without signing in.";
       this.status(message);
       this.showKeyDialog(message);
@@ -6867,6 +7132,7 @@ class Game {
         this.checkAwsCredentialStatus?.({ alertOnExpired: true });
       }
       this.warmOfflineMapAssets?.();
+      this.initLocalAiAndTeamChat?.();
     }
     this.restoreCheckpoint();
     const beforeX = this.player._position.x, beforeZ = this.player._position.z;
@@ -7161,6 +7427,51 @@ class Game {
     });
   }
 
+  updateGemmaStatusIndicator(info) {
+    if (typeof document === "undefined") return;
+    const el = document.getElementById("settings-gemma-status");
+    if (!el) return;
+    const status = typeof info === "string" ? info : (info?.status || "idle");
+    const pct = Math.round(Math.max(0, Math.min(1, Number(info?.progress) || 0)) * 100);
+    const reason = info?.reason ? ` (${info.reason})` : "";
+    el.dataset.status = status;
+    const textEl = el.querySelector(".settings-ai-text");
+    const chatForm = document.getElementById("rpg-chat-form");
+    if (chatForm) chatForm.hidden = status !== "ready";
+    if (!textEl) return;
+    if (status === "ready") textEl.textContent = "Gemma 4 WebAI: Ready (WebGPU)";
+    else if (status === "loading") textEl.textContent = `Gemma 4 WebAI: ${pct}%${info?.reason ? ` · ${info.reason}` : "…"}`;
+    else if (status === "checking") textEl.textContent = "Gemma 4 WebAI: Checking WebGPU…";
+    else if (status === "unavailable" || status === "error") textEl.textContent = `Gemma 4 WebAI: Fallback${reason}`;
+    else textEl.textContent = "Gemma 4 WebAI: Idle";
+  }
+
+  initLocalAiAndTeamChat() {
+    if (this._teamChatInitDone) return;
+    this._teamChatInitDone = true;
+    this.localAi = createLocalAiManager({
+      onStatus: s => {
+        this.teamChatUi?.setAiStatus?.(s);
+        this.updateGemmaStatusIndicator?.(s);
+      },
+    });
+    this.updateGemmaStatusIndicator?.(this.localAi.getStatus?.());
+    if (typeof document !== "undefined" && document.body) {
+      this.teamChatUi = createTeamChatUi({
+        container: document.body,
+        localAi: this.localAi,
+        onCreate: name => this.multiplayer?.sendTeamCreate?.(name),
+        onJoin: code => this.multiplayer?.sendTeamJoin?.(code),
+        onLeave: () => this.multiplayer?.sendTeamLeave?.(),
+        onSend: text => this.multiplayer?.sendTeamChat?.(text),
+      });
+      this.teamChatUi.setConnected(Boolean(this.multiplayer?.isCoopActive?.()));
+    }
+    try {
+      this.localAi.startBackgroundLoad();
+    } catch {}
+  }
+
   getMultiplayerLocalState() {
     if (!this.player) return null;
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
@@ -7326,7 +7637,9 @@ class Game {
             this.refreshMultiplayerUI();
           },
           onConnectionChange: (connected, info) => {
+            this.teamChatUi?.setConnected?.(Boolean(connected));
             if (!connected) {
+              this.teamChatUi?.setTeamState?.(null);
               try {
                 this.remotePlayers?.clear?.();
               } catch {}
@@ -7361,6 +7674,15 @@ class Game {
             if (!mapId || mapId === this.map?.id) {
               this.world?.applyDestroyedIds?.(ids);
             }
+          }),
+          onTeamState: team => this.guardMultiplayer("teamState", () => {
+            this.teamChatUi?.setTeamState?.(team || null);
+          }),
+          onTeamChat: msg => this.guardMultiplayer("teamChat", () => {
+            this.teamChatUi?.addMessage?.(msg);
+          }),
+          onTeamError: msg => this.guardMultiplayer("teamError", () => {
+            this.teamChatUi?.setError?.(msg?.message || msg?.error || "Team action failed.");
           }),
           onSnapshot: msg => this.guardMultiplayer("snapshot", () => this.applyCoopSnapshot(msg)),
           onPlayerJoin: player => this.guardMultiplayer("playerJoin", () => {

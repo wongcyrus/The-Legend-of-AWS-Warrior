@@ -689,3 +689,114 @@ test("sanitizeHeroColor normalizes valid hex tints and rejects invalid values", 
   sim.updatePlayerState("hc1", { heroColor: "javascript:alert(1)" });
   assert.equal(sim.players.get("hc1").heroColor, null);
 });
+
+test("MultiplayerServer manages Teams (max 4, 4-char code) and private filtered Team Chat", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    devSecret: "team-secret",
+    devRoomId: "cloudlands",
+    tickMs: 60,
+    keepaliveMs: 1000,
+    afkTimeoutMs: 0,
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const makeTicket = (id, name) => signJoinTicket({ playerId: id, displayName: name, roomId: "cloudlands", exp }, "team-secret");
+
+  let wsA;
+  let wsB;
+  let wsC;
+  try {
+    wsA = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    wsB = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    wsC = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const [wA, wB, wC] = await Promise.all([
+      nextMessage(wsA, m => m.type === "welcome"),
+      nextMessage(wsB, m => m.type === "welcome"),
+      nextMessage(wsC, m => m.type === "welcome"),
+      (wsA.send(JSON.stringify({ type: "hello", joinTicket: makeTicket("ta", "Alice"), mapId: "village" })),
+      wsB.send(JSON.stringify({ type: "hello", joinTicket: makeTicket("tb", "Bob"), mapId: "village" })),
+      wsC.send(JSON.stringify({ type: "hello", joinTicket: makeTicket("tc", "Charlie"), mapId: "village" })),
+      Promise.resolve()),
+    ]);
+    assert.equal(wA.team, null);
+    assert.equal(wB.team, null);
+    assert.equal(wC.team, null);
+
+    // 1. A creates team
+    const teamAP = nextMessage(wsA, m => m.type === "team_state" && m.team);
+    wsA.send(JSON.stringify({ type: "team_create", name: "Cloud Squad" }));
+    const teamA = (await teamAP).team;
+    assert.match(teamA.code, /^[A-Z2-9]{4}$/);
+    assert.equal(teamA.leaderId, "ta");
+    assert.equal(teamA.members.length, 1);
+
+    // 2. Bad join code -> team_error
+    const errP = nextMessage(wsB, m => m.type === "team_error");
+    wsB.send(JSON.stringify({ type: "team_join", code: "ZZZZ" }));
+    const err = await errP;
+    assert.equal(err.error, "not_found");
+
+    // 3. B joins with code (case-insensitive)
+    const joinA = nextMessage(wsA, m => m.type === "team_state" && m.team?.members.length === 2);
+    const joinB = nextMessage(wsB, m => m.type === "team_state" && m.team?.members.length === 2);
+    wsB.send(JSON.stringify({ type: "team_join", code: teamA.code.toLowerCase() }));
+    await Promise.all([joinA, joinB]);
+
+    // 4. A sends team_chat with URL + bidi/control chars -> A & B receive masked text, C receives NOTHING
+    const cChats = [];
+    const onC = raw => {
+      const m = JSON.parse(raw.toString("utf8"));
+      if (m.type === "team_chat") cChats.push(m);
+    };
+    wsC.on("message", onC);
+
+    const chatA = nextMessage(wsA, m => m.type === "team_chat");
+    const chatB = nextMessage(wsB, m => m.type === "team_chat");
+    wsA.send(JSON.stringify({ type: "team_chat", text: "Hi\u202e\ncheck https://evil.example now!" }));
+    const [mA, mB] = await Promise.all([chatA, chatB]);
+    assert.equal(mA.text, "Hi check [link removed] now!");
+    assert.equal(mA.filtered, true);
+    assert.deepEqual(mB, mA);
+
+    // 5. Rate limit (<700ms) drops immediate follow-up
+    const aChats = [];
+    const onA = raw => {
+      const m = JSON.parse(raw.toString("utf8"));
+      if (m.type === "team_chat") aChats.push(m);
+    };
+    wsA.on("message", onA);
+    wsA.send(JSON.stringify({ type: "team_chat", text: "too fast" }));
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(aChats.length, 0);
+
+    // 6. Duplicate 3x spam block (via sim clock directly so test stays fast)
+    const t0 = Date.now() + 5_000;
+    assert.equal(srv.sim.canSendTeamChat("ta", "same msg", t0).ok, true);
+    assert.equal(srv.sim.canSendTeamChat("ta", "same msg", t0 + 1_000).ok, true);
+    assert.equal(srv.sim.canSendTeamChat("ta", "same msg", t0 + 2_000).error, "duplicate_spam");
+
+    await new Promise(r => setTimeout(r, 40));
+    wsC.off("message", onC);
+    wsA.off("message", onA);
+    assert.equal(cChats.length, 0);
+
+    // 7. A disconnects -> B promoted to leader; B leaves -> team deleted
+    const promoB = nextMessage(wsB, m => m.type === "team_state" && m.team?.leaderId === "tb");
+    wsA.close();
+    const afterPromo = await promoB;
+    assert.equal(afterPromo.team.members.length, 1);
+
+    const leftB = nextMessage(wsB, m => m.type === "team_state" && m.team === null);
+    wsB.send(JSON.stringify({ type: "team_leave" }));
+    await leftB;
+    assert.equal(srv.sim.teams.size, 0);
+  } finally {
+    try { wsA?.close(); } catch {}
+    try { wsB?.close(); } catch {}
+    try { wsC?.close(); } catch {}
+    await srv.close();
+  }
+});

@@ -1,0 +1,409 @@
+export const GEMMA4_MODEL = Object.freeze({
+  id: "litert-community/gemma-4-E2B-it-litert-lm",
+  revision: "cbb97a3e73fd566bd089ca762461458c78ed4761",
+  file: "gemma-4-E2B-it-web.litertlm",
+  bytes: 2008432640,
+});
+
+export const GEMMA4_MODEL_URL =
+  `https://huggingface.co/${GEMMA4_MODEL.id}/resolve/${GEMMA4_MODEL.revision}/${GEMMA4_MODEL.file}`;
+
+const URL_RE = /(?:https?:\/\/|www\.)\S+/i;
+const OBVIOUS_SLUR_RE = /\b(?:f+u+c+k+|s+h+i+t+|b+i+t+c+h+|a+s+s+h+o+l+e+|k+y+s+|r+e+t+a+r+d+)\b/i;
+
+export function detectWebGpuSupport(nav = globalThis.navigator) {
+  try {
+    return Boolean(nav?.gpu && typeof nav.gpu.requestAdapter === "function");
+  } catch {
+    return false;
+  }
+}
+
+function fallbackModerate(text) {
+  const s = String(text || "");
+  if (URL_RE.test(s)) {
+    return { safe: false, category: "link", reason: "External links are blocked", source: "fallback" };
+  }
+  if (OBVIOUS_SLUR_RE.test(s)) {
+    return { safe: false, category: "profanity", reason: "Inappropriate language", source: "fallback" };
+  }
+  return { safe: true, category: "none", reason: "", source: "fallback" };
+}
+
+function parseModerationJson(raw) {
+  if (typeof raw !== "string") return null;
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1));
+    if (typeof parsed?.safe !== "boolean") return null;
+    return {
+      safe: parsed.safe,
+      category: typeof parsed.category === "string" ? parsed.category : (parsed.safe ? "none" : "policy"),
+      reason: typeof parsed.reason === "string" ? parsed.reason : "",
+      source: "gemma4",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function withTimeout(promise, timeoutMs) {
+  if (!timeoutMs || timeoutMs <= 0) return promise;
+  let timer = null;
+  return new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    timer.unref?.();
+    Promise.resolve(promise).then(
+      val => { clearTimeout(timer); resolve(val); },
+      err => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
+function cleanReplyText(raw) {
+  return String(raw || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function createLocalAiManager({
+  onStatus = null,
+  loadEngine = null,
+  navigator = globalThis.navigator,
+  timeoutMs = 30000,
+} = {}) {
+  let status = "idle"; // "idle" | "checking" | "loading" | "ready" | "unavailable" | "error"
+  let progress = 0;
+  let reason = "";
+  let engine = null;
+  let loadPromise = null;
+  let disposed = false;
+
+  function emit(nextStatus, nextProgress = progress, nextReason = reason) {
+    status = nextStatus;
+    progress = Math.max(0, Math.min(1, Number(nextProgress) || 0));
+    reason = String(nextReason || "");
+    try {
+      onStatus?.(getStatus());
+    } catch {
+      // Never propagate status listener errors.
+    }
+  }
+
+  function getStatus() {
+    return { status, progress, reason };
+  }
+
+  const LITERT_CDN_BASE = "https://cdn.jsdelivr.net/npm/@litert-lm/core@0.15.0";
+
+  async function defaultLoadEngine(reportProgress) {
+    // Load @litert-lm/core from CDN (never bundled locally) when WebGPU is available.
+    reportProgress?.(0.05);
+    const mod = await import(/* @vite-ignore */ `${LITERT_CDN_BASE}/+esm`);
+    const Engine = mod?.Engine;
+    const loadLiteRtLm = mod?.loadLiteRtLm;
+    const SamplerType = mod?.SamplerType;
+    if (typeof Engine?.create !== "function" || typeof loadLiteRtLm !== "function") {
+      throw new Error("LiteRT-LM CDN module missing Engine/loadLiteRtLm");
+    }
+    reportProgress?.(0.15);
+    await loadLiteRtLm(`${LITERT_CDN_BASE}/wasm/`);
+    const OPFS_FILE_NAME = "gemma4-3a08e8d94e23b814ae5414469c370c503813949acb8ceaa17e4ebf8a35af35b5.litertlm";
+    const totalMb = Math.round(GEMMA4_MODEL.bytes / (1024 * 1024));
+    let modelInput = null;
+
+    // 1. Check OPFS cache first (matches proven kubernetes-webai-rag pattern).
+    let opfsHandle = null;
+    try {
+      const storage = navigator?.storage;
+      if (storage?.getDirectory) {
+        const dir = await storage.getDirectory();
+        opfsHandle = await dir.getFileHandle(OPFS_FILE_NAME, { create: true });
+        const existing = await opfsHandle.getFile();
+        if (existing.size === GEMMA4_MODEL.bytes) {
+          reportProgress?.(0.92, "Loading cached Gemma 4 E2B…");
+          modelInput = existing.stream();
+        } else {
+          const est = await storage.estimate?.();
+          if (est && Number.isFinite(est.quota) && Number.isFinite(est.usage)) {
+            if (est.quota - est.usage < GEMMA4_MODEL.bytes) {
+              throw new Error("Insufficient browser storage for Gemma 4");
+            }
+          }
+        }
+      }
+    } catch (quotaErr) {
+      if (/Insufficient browser storage/i.test(String(quotaErr?.message || ""))) throw quotaErr;
+      opfsHandle = null;
+    }
+
+    // 2. If not cached in OPFS, download full file to OPFS first (never pass a live
+    //    redirected HTTP stream into LiteRT-LM WASM — avoids model_data.cc:368 fetch errors).
+    if (!modelInput) {
+      reportProgress?.(0.35, `Downloading 0/${totalMb} MB…`);
+      const resp = await fetch(GEMMA4_MODEL_URL);
+      if (!resp.ok || !resp.body) {
+        throw new Error(`Model download failed (${resp.status})`);
+      }
+      if (opfsHandle && typeof TransformStream === "function") {
+        let received = 0;
+        let lastPct = -1;
+        const writer = await opfsHandle.createWritable();
+        try {
+          await resp.body
+            .pipeThrough(new TransformStream({
+              transform(chunk, controller) {
+                received += chunk.byteLength || 0;
+                const ratio = Math.min(1, received / GEMMA4_MODEL.bytes);
+                const pct = Math.round(ratio * 100);
+                if (pct !== lastPct) {
+                  lastPct = pct;
+                  const mb = Math.round(received / (1024 * 1024));
+                  reportProgress?.(0.35 + ratio * 0.57, `Downloading ${mb}/${totalMb} MB`);
+                }
+                controller.enqueue(chunk);
+              },
+            }))
+            .pipeTo(writer);
+          const cachedFile = await opfsHandle.getFile();
+          if (cachedFile.size !== GEMMA4_MODEL.bytes) {
+            throw new Error(`Incomplete download (${cachedFile.size}/${GEMMA4_MODEL.bytes})`);
+          }
+          await navigator?.storage?.persist?.().catch?.(() => false);
+          modelInput = cachedFile.stream();
+        } catch (pipeErr) {
+          await writer.abort?.().catch?.(() => {});
+          throw pipeErr;
+        }
+      } else {
+        throw new Error("OPFS storage unavailable for 2 GB Gemma 4 cache");
+      }
+    }
+
+    // 3. Hand verified local OPFS file stream to LiteRT-LM Engine.create.
+    reportProgress?.(0.95, "Initializing WebGPU engine…");
+    const rawEngine = await Engine.create({
+      model: modelInput,
+      mainExecutorSettings: { maxNumTokens: 2048 },
+    });
+    reportProgress?.(1, "");
+    return {
+      async generate(prompt, opts = {}) {
+        const conv = await rawEngine.createConversation({
+          preface: {
+            messages: [{ role: "system", content: opts.systemPrompt || "Be concise." }],
+            extra_context: { enable_thinking: false },
+          },
+          sessionConfig: {
+            maxOutputTokens: Math.max(16, Math.min(256, Number(opts.maxTokens) || 120)),
+            samplerParams: SamplerType?.GREEDY != null ? { type: SamplerType.GREEDY } : undefined,
+          },
+        });
+        let text = "";
+        try {
+          if (typeof conv.sendMessageStreaming === "function") {
+            for await (const chunk of conv.sendMessageStreaming(prompt)) {
+              const part = typeof chunk === "string"
+                ? chunk
+                : typeof chunk?.content === "string"
+                  ? chunk.content
+                  : Array.isArray(chunk?.content)
+                    ? chunk.content.filter(p => typeof p?.text === "string").map(p => p.text).join("")
+                    : typeof chunk?.text === "string"
+                      ? chunk.text
+                      : "";
+              if (!part) continue;
+              text += part;
+            }
+          } else if (typeof conv.sendMessage === "function") {
+            const res = await conv.sendMessage(prompt);
+            text = typeof res === "string"
+              ? res
+              : typeof res?.content === "string"
+                ? res.content
+                : Array.isArray(res?.content)
+                  ? res.content.filter(p => typeof p?.text === "string").map(p => p.text).join("")
+                  : (res?.text || "");
+          }
+        } finally {
+          try { await conv?.delete?.(); } catch {}
+        }
+        if (!text.trim()) throw new Error("Gemma 4 returned an empty response");
+        return text;
+      },
+      async dispose() {
+        await rawEngine.close?.();
+        await rawEngine.dispose?.();
+      },
+    };
+  }
+
+  function startBackgroundLoad() {
+    if (disposed) return Promise.resolve(false);
+    if (status === "ready") return Promise.resolve(true);
+    if (loadPromise) return loadPromise;
+
+    loadPromise = (async () => {
+      emit("checking", 0, "");
+      if (!detectWebGpuSupport(navigator)) {
+        emit("unavailable", 0, "WebGPU not supported");
+        return false;
+      }
+      if (!loadEngine && typeof navigator?.gpu?.requestAdapter === "function") {
+        try {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (!adapter) {
+            emit("unavailable", 0, "No WebGPU adapter");
+            return false;
+          }
+        } catch {
+          emit("unavailable", 0, "WebGPU adapter failed");
+          return false;
+        }
+      }
+      emit("loading", 0, "Loading Gemma 4 E2B");
+      try {
+        const loader = typeof loadEngine === "function" ? loadEngine : defaultLoadEngine;
+        const loaded = await loader((p, label) => {
+          if (!disposed && status === "loading") {
+            emit("loading", p, label || "Loading Gemma 4 E2B");
+          }
+        });
+        if (disposed) {
+          await loaded?.dispose?.();
+          return false;
+        }
+        if (!loaded || typeof loaded.generate !== "function") {
+          emit("unavailable", 0, "Engine unavailable");
+          return false;
+        }
+        engine = loaded;
+        emit("ready", 1, "");
+        return true;
+      } catch (err) {
+        if (!disposed) {
+          const msg = String(err?.message || err || "");
+          const missing = !loadEngine && /cannot find|failed to resolve|only urls with a scheme|unsupported.*scheme|module|litert-lm/i.test(msg);
+          emit(missing ? "unavailable" : "error", 0, msg || "Model load failed");
+        }
+        return false;
+      } finally {
+        loadPromise = null;
+      }
+    })();
+
+    return loadPromise;
+  }
+
+  async function moderateText(text) {
+    const fast = fallbackModerate(text);
+    if (!fast.safe) return fast;
+    if (disposed || status !== "ready" || !engine) {
+      return { safe: true, category: "none", reason: "", source: "fallback" };
+    }
+    const prompt = [
+      "Classify this game team chat message for safety (harassment, hate, bullying, self-harm, scams).",
+      'Reply strictly as JSON: {"safe":true,"category":"none","reason":""}',
+      `Message: ${JSON.stringify(String(text || "").slice(0, 160))}`,
+    ].join("\n");
+    try {
+      const raw = await withTimeout(
+        engine.generate(prompt, { maxTokens: 64, temperature: 0.1 }),
+        timeoutMs,
+      );
+      const parsed = parseModerationJson(typeof raw === "string" ? raw : raw?.text);
+      if (parsed) return parsed;
+    } catch {
+      // Safe fallback on timeout or parse error.
+    }
+    return { safe: true, category: "none", reason: "", source: "fallback" };
+  }
+
+  async function replyAsNpc({
+    npcName = "Guide",
+    npcTitle = "",
+    npcRole = "AWS Guide",
+    npcRegion = "",
+    npcBackground = "",
+    mapName = "Cloudlands",
+    playerInfo = null,
+    history = [],
+    message = "",
+    fallbackReply = "",
+  } = {}) {
+    const safeFallback = String(fallbackReply || "Let's keep exploring AWS together!");
+    if (disposed || status !== "ready" || !engine) {
+      return { text: safeFallback, source: "fallback" };
+    }
+    const roleDesc = npcTitle || npcRole || "AWS Guide";
+    const placeDesc = npcRegion && npcRegion !== mapName ? `${npcRegion} (${mapName})` : (npcRegion || mapName);
+    const systemLines = [
+      `You are ${npcName}, ${roleDesc}, stationed in ${placeDesc} inside the educational 3D RPG "The Legend of AWS Warrior".`,
+      "Stay in character. Reply in 1-2 short, vivid sentences with zero thinking tags or markdown. Do not repeat earlier lines.",
+    ];
+    if (npcBackground) {
+      systemLines.push(`Background & lore: ${String(npcBackground).slice(0, 480)}`);
+    }
+    if (playerInfo && typeof playerInfo === "object") {
+      const parts = [];
+      if (playerInfo.name) parts.push(`name="${String(playerInfo.name).slice(0, 24)}"`);
+      if (playerInfo.hero) parts.push(`hero=${String(playerInfo.hero).slice(0, 20)}`);
+      if (Number.isFinite(playerInfo.hp) && Number.isFinite(playerInfo.maxHp)) {
+        parts.push(`HP=${Math.round(playerInfo.hp)}/${Math.round(playerInfo.maxHp)}`);
+      }
+      if (Number.isFinite(playerInfo.mp)) parts.push(`MP=${Math.round(playerInfo.mp)}`);
+      if (Number.isFinite(playerInfo.xp)) parts.push(`XP=${Math.round(playerInfo.xp)}`);
+      if (typeof playerInfo.signedIn === "boolean") {
+        parts.push(playerInfo.signedIn ? "signed-in student" : "exploring guest");
+      }
+      if (parts.length) systemLines.push(`Player: ${parts.join(", ")}`);
+    }
+    const recent = Array.isArray(history) ? history.slice(-6) : [];
+    const promptLines = [];
+    if (recent.length) {
+      promptLines.push("Recent conversation:");
+      for (const turn of recent) {
+        if (!turn?.text) continue;
+        const speaker = turn.role === "npc" ? npcName : (playerInfo?.name || "Player");
+        promptLines.push(`${speaker}: ${String(turn.text).slice(0, 200)}`);
+      }
+    }
+    promptLines.push(`Prompt: ${String(message || "Say something fresh in character about this place or AWS.").slice(0, 220)}`);
+    const prompt = promptLines.join("\n");
+    try {
+      const raw = await withTimeout(
+        engine.generate(prompt, { systemPrompt: systemLines.join("\n"), maxTokens: 120, temperature: 0.65 }),
+        timeoutMs,
+      );
+      const text = cleanReplyText(typeof raw === "string" ? raw : raw?.text);
+      if (text) return { text, source: "gemma4" };
+    } catch (err) {
+      console.warn?.("[LocalAI] replyAsNpc failed, using fallback:", err?.message || err);
+    }
+    return { text: safeFallback, source: "fallback" };
+  }
+
+  function dispose() {
+    disposed = true;
+    const prev = engine;
+    engine = null;
+    try {
+      prev?.dispose?.();
+    } catch {
+      // Ignore dispose errors.
+    }
+    emit("idle", 0, "");
+  }
+
+  return {
+    startBackgroundLoad,
+    moderateText,
+    replyAsNpc,
+    getStatus,
+    dispose,
+  };
+}
