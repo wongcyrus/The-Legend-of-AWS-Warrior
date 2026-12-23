@@ -18,6 +18,7 @@ import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
 import { MP_EMOTES } from "./multiplayer-client.js?v=20261217-mp-sync-32";
+import { applyHeroColorTint } from "./character-setup.js?v=20261223-64";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -670,6 +671,7 @@ export class RemotePlayerManager {
         entry.activeAction = animations.idle || Object.values(animations)[0] || null;
         entry.activeState = "idle";
         entry.activeAction?.reset?.().play?.();
+        if (typeof applyHeroColorTint === "function") applyHeroColorTint(model, entry.heroColor || null);
         this._syncEquipment(entry);
       })
       .catch(() => {
@@ -726,12 +728,16 @@ export class RemotePlayerManager {
     const nextWeapon = data.weapon || "Sword";
     const nextShield = data.shield || "Shield_Round";
     const nextFinish = Object.hasOwn(FINISHES, data.finish) ? data.finish : "plain";
+    const nextColor = typeof data.heroColor === "string" && /^#[0-9a-fA-F]{6}$/.test(data.heroColor)
+      ? data.heroColor.toLowerCase()
+      : null;
 
     if (!entry) {
       entry = {
         id,
         name: nextName,
         heroId: nextHero,
+        heroColor: nextColor,
         weapon: nextWeapon,
         shield: nextShield,
         finish: nextFinish,
@@ -797,14 +803,21 @@ export class RemotePlayerManager {
     entry.shield = nextShield;
     entry.finish = nextFinish;
 
+    const colorChanged = entry.heroColor !== nextColor;
+    entry.heroColor = nextColor;
     if (entry.heroId !== nextHero) {
       if (entry.model || entry._loadingModel) {
         this._instantiateHero(entry, nextHero);
       } else {
         entry.heroId = nextHero;
       }
-    } else if (equipChanged && entry.model) {
-      this._syncEquipment(entry);
+    } else {
+      if (colorChanged && entry.model && typeof applyHeroColorTint === "function") {
+        applyHeroColorTint(entry.model, nextColor);
+      }
+      if (equipChanged && entry.model) {
+        this._syncEquipment(entry);
+      }
     }
 
     if (Number.isFinite(Number(data.x))) entry.targetX = Number(data.x);

@@ -591,6 +591,7 @@ export class MultiplayerClient {
         joinTicket: joinData.joinTicket,
         mapId: latest.mapId || "village",
         hero: latest.hero || "daodun",
+        heroColor: latest.heroColor ?? this.heroColor ?? null,
         weapon: latest.weapon || "Sword",
         shield: latest.shield || "Shield_Round",
         finish: latest.finish || "plain",
@@ -706,6 +707,7 @@ export class MultiplayerClient {
       ...raw,
       name: raw.name ?? prev.name ?? raw.id,
       hero: raw.hero ?? prev.hero ?? "daodun",
+      heroColor: raw.heroColor !== undefined ? raw.heroColor : (prev.heroColor ?? null),
       weapon: raw.weapon ?? prev.weapon ?? "Sword",
       shield: raw.shield ?? prev.shield ?? "Shield_Round",
       finish: raw.finish ?? prev.finish ?? "plain",
@@ -715,6 +717,7 @@ export class MultiplayerClient {
       id: merged.id,
       name: merged.name,
       hero: merged.hero,
+      heroColor: merged.heroColor,
       weapon: merged.weapon,
       shield: merged.shield,
       finish: merged.finish,
@@ -882,10 +885,21 @@ export class MultiplayerClient {
     }
   }
 
+  setDisplayName(name) {
+    this.displayName = typeof name === "string" ? name.trim().slice(0, 20) : "";
+  }
+
+  setHeroColor(colorHex) {
+    this.heroColor = typeof colorHex === "string" && /^#[0-9a-fA-F]{6}$/.test(colorHex)
+      ? colorHex.toLowerCase()
+      : null;
+  }
+
   sendState(state, nowMs = Date.now()) {
     if (!this.isCoopActive()) return false;
     if (state.mapId) this.lastMapId = state.mapId;
-    const discreteKey = `${state.mapId}|${state.hero}|${state.weapon}|${state.shield}|${state.finish}|${state.state}`;
+    const heroColor = state.heroColor !== undefined ? state.heroColor : (this.heroColor ?? null);
+    const discreteKey = `${state.mapId}|${state.hero}|${heroColor || ""}|${state.weapon}|${state.shield}|${state.finish}|${state.state}`;
     if (discreteKey === this._lastDiscreteKey && nowMs - this._lastStateSentAt < STATE_INTERVAL_MS) {
       return false;
     }
@@ -898,6 +912,7 @@ export class MultiplayerClient {
       z: state.z,
       yaw: state.yaw,
       hero: state.hero,
+      heroColor,
       weapon: state.weapon,
       shield: state.shield,
       finish: state.finish,

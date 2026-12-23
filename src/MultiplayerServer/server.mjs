@@ -43,6 +43,7 @@ function stateSignature(player) {
     z: player.z,
     yaw: player.yaw,
     hero: player.hero,
+    heroColor: player.heroColor ?? null,
     weapon: player.weapon,
     shield: player.shield,
     finish: player.finish,
@@ -516,6 +517,7 @@ export function createMultiplayerServer({
               yawDiff(updated.yaw, prev.yaw) > 0.02 ||
               updated.mapId !== prev.mapId ||
               updated.hero !== prev.hero ||
+              updated.heroColor !== prev.heroColor ||
               updated.weapon !== prev.weapon ||
               updated.shield !== prev.shield ||
               updated.finish !== prev.finish ||

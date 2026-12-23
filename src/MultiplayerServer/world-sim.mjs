@@ -97,6 +97,14 @@ function normalizeGearName(value, fallback) {
   return GEAR_NAME_RE.test(text) ? text : fallback;
 }
 
+const HERO_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeHeroColor(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return HERO_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
 export class CoopWorldSim {
   constructor({ random = Math.random, maxPlayers = MAX_PLAYERS_PER_ROOM } = {}) {
     this.random = random;
@@ -372,6 +380,7 @@ export class CoopWorldSim {
       name: sanitizeDisplayName(displayName, playerId),
       mapId: normalizedMap,
       hero: "daodun",
+      heroColor: null,
       weapon: "Sword",
       shield: "Shield_Round",
       finish: "plain",
@@ -411,11 +420,13 @@ export class CoopWorldSim {
       player.yaw = ((Number(msg.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     }
     const prevHero = player.hero;
+    const prevHeroColor = player.heroColor;
     const prevWeapon = player.weapon;
     const prevShield = player.shield;
     const prevFinish = player.finish;
     const prevMaxHp = player.maxHp;
     if (typeof msg.hero === "string" && ALLOWED_HEROES.has(msg.hero)) player.hero = msg.hero;
+    if (msg.heroColor !== undefined) player.heroColor = sanitizeHeroColor(msg.heroColor);
     if (msg.weapon !== undefined) player.weapon = normalizeGearName(msg.weapon, player.weapon);
     if (msg.shield !== undefined) player.shield = normalizeGearName(msg.shield, player.shield);
     if (typeof msg.finish === "string" && ALLOWED_FINISHES.has(msg.finish)) player.finish = msg.finish;
@@ -430,6 +441,7 @@ export class CoopWorldSim {
     }
     if (
       player.hero !== prevHero ||
+      player.heroColor !== prevHeroColor ||
       player.weapon !== prevWeapon ||
       player.shield !== prevShield ||
       player.finish !== prevFinish ||
@@ -472,6 +484,7 @@ export class CoopWorldSim {
       name: player.name,
       mapId: player.mapId,
       hero: player.hero,
+      heroColor: player.heroColor ?? null,
       weapon: player.weapon,
       shield: player.shield,
       finish: player.finish,

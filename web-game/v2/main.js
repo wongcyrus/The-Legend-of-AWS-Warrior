@@ -23,8 +23,8 @@ import {
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261223-63";
-import { RemotePlayerManager } from "./remote-players.js?v=20261222-58";
+} from "./multiplayer-client.js?v=20261223-64";
+import { RemotePlayerManager } from "./remote-players.js?v=20261223-64";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -77,6 +77,7 @@ import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-29
 import { SPELLS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261222-58";
 import { MagicEffects } from "./magic-effects.js?v=20261217-mp-sync-32";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
+import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261223-65";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -169,6 +170,9 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     this._stateMachine?.SetState?.(nextState);
 
     const game = this._params?.game;
+    if (game?.heroColor) {
+      applyHeroColorTint(this._target, game.heroColor);
+    }
     if (game?._pendingCoopSpawn && game._pendingCoopSpawn.mapId === game.map?.id) {
       game.applyCoopSpawnPosition(game._pendingCoopSpawn, game._pendingCoopSpawn.mapId);
     }
@@ -1552,6 +1556,17 @@ class Game {
     this.guard = new ShieldGuard();
     this.worldEvents = new WorldEvents();
     this.hero = readSavedHero();
+    this.characterProfile = loadCharacterProfile();
+    if (this.characterProfile) {
+      this.hero = getHeroProfile(this.characterProfile.heroId).id;
+      this.heroColorId = this.characterProfile.colorId || "original";
+      this.heroColor = colorPresetById(this.heroColorId).hex;
+      this.displayName = this.characterProfile.name || "";
+    } else {
+      this.heroColorId = "original";
+      this.heroColor = null;
+      this.displayName = "";
+    }
     this.weapon = "Sword";
     this.infinitiveMagic = false;
     this._nextUltimateRumbling = false;
@@ -3164,6 +3179,13 @@ class Game {
     const settingsDialog = document.getElementById("settings-dialog");
     const settingsClose = document.getElementById("settings-close");
     const settingsCloseX = document.getElementById("settings-close-x");
+    const editCharBtn = document.getElementById("edit-character-btn");
+    if (editCharBtn) {
+      editCharBtn.onclick = () => {
+        if (settingsDialog?.open) settingsDialog.close?.();
+        this.openCharacterSetup?.({ editing: true });
+      };
+    }
     const cameraViewSelect = document.getElementById("camera-view");
     if (cameraViewSelect) {
       this.syncCameraViewportUI();
@@ -6839,7 +6861,9 @@ class Game {
       clearTimeout(this.loadTimeout);
       document.getElementById("loading").hidden = true;
       document.body.dataset.ready = "true";
-      if (!this.promptForKeyIfMissing()) {
+      if (!this.characterProfile) {
+        this.openCharacterSetup?.({ editing: false });
+      } else if (!this.promptForKeyIfMissing()) {
         this.checkAwsCredentialStatus?.({ alertOnExpired: true });
       }
       this.warmOfflineMapAssets?.();
@@ -7076,6 +7100,67 @@ class Game {
     this.showCoopToast?.("Co-op paused automatically after an error; continuing in standalone solo mode. Your AWS missions are unaffected.");
   }
 
+  openCharacterSetup({ editing = false } = {}) {
+    if (typeof document === "undefined" || !document.body) return;
+    if (!this.characterModal) {
+      this.characterModal = createCharacterSetupModal({
+        heroes: HEROES,
+        initialProfile: this.characterProfile || {
+          name: this.displayName || "",
+          heroId: this.hero || DEFAULT_HERO,
+          colorId: this.heroColorId || "original",
+        },
+        onConfirm: profile => {
+          const saved = saveCharacterProfile(profile);
+          this.characterProfile = saved;
+          this.displayName = saved.name;
+          this.heroColorId = saved.colorId;
+          this.heroColor = colorPresetById(saved.colorId).hex;
+          this.selectHero(saved.heroId);
+          const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+          if (ctrl?._target) applyHeroColorTint(ctrl._target, this.heroColor);
+          this.multiplayer?.setDisplayName?.(saved.name);
+          this.multiplayer?.setHeroColor?.(this.heroColor);
+          this.syncMultiplayerEquipState?.(true);
+          if (!editing && !this.promptForKeyIfMissing()) {
+            this.checkAwsCredentialStatus?.({ alertOnExpired: true });
+          }
+          this.renderer?.domElement?.focus?.();
+        },
+        onCancel: prior => {
+          if (editing && prior) {
+            this.heroColorId = prior.colorId || "original";
+            this.heroColor = colorPresetById(this.heroColorId).hex;
+            if (prior.heroId && prior.heroId !== this.hero) {
+              this.selectHero(prior.heroId);
+            }
+            const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+            if (ctrl?._target) applyHeroColorTint(ctrl._target, this.heroColor);
+          }
+          this.renderer?.domElement?.focus?.();
+        },
+      });
+    }
+    this.characterModal.open({
+      profile: this.characterProfile || {
+        name: this.displayName || "",
+        heroId: this.hero || DEFAULT_HERO,
+        colorId: this.heroColorId || "original",
+      },
+      editing,
+      onPreview: ({ heroId, colorHex }) => {
+        if (heroId && heroId !== this.hero) {
+          this.heroColor = colorHex || null;
+          this.selectHero(heroId);
+        } else {
+          this.heroColor = colorHex || null;
+          const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+          if (ctrl?._target) applyHeroColorTint(ctrl._target, this.heroColor);
+        }
+      },
+    });
+  }
+
   getMultiplayerLocalState() {
     if (!this.player) return null;
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
@@ -7091,6 +7176,7 @@ class Game {
       z: this.player._position?.z || 0,
       yaw,
       hero: this.hero || "daodun",
+      heroColor: this.heroColor || null,
       weapon: this.weapon || "Sword",
       shield: this.shield || "Shield_Round",
       finish: this.progress?.data?.finish || "plain",

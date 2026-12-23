@@ -7,7 +7,7 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-32">
+  <link rel="stylesheet" href="./v2/style.css?v=20261223-65">
   <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
@@ -110,8 +110,6 @@
     <div class="health-track mp-track" role="meter" aria-label="Magic points" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mp-bar"></div></div>
     <div class="player-stats"><span><span data-i18n="hud.xp">XP</span> <b id="stats-experience">0</b></span><span><span data-i18n="hud.power">Power</span> <b id="stats-strength">50</b></span><span><span data-i18n="hud.monsters">Monsters</span> <b id="defeated">0</b></span></div>
     <div hidden><span id="stats-wisdomness"></span><span id="stats-benchpress"></span><span id="stats-curl"></span></div>
-    <div class="equipment-heading" data-i18n="hud.hero">Hero</div>
-    <div id="hero-bar" class="equipment-bar hero-bar" role="group" aria-label="Select hero character"></div>
     <div class="equipment-heading" data-i18n="hud.weapons">Weapons</div>
     <div id="weapon-bar" class="equipment-bar" role="group" aria-label="Equip a weapon"></div>
     <div class="equipment-heading" data-i18n="hud.shields">Shields</div>
@@ -620,6 +618,9 @@
       <section class="settings-group" aria-labelledby="settings-graphics-heading">
         <h3 id="settings-graphics-heading" data-i18n="settings.graphicsGroup">Graphics</h3>
         <div class="settings-field">
+          <button id="edit-character-btn" type="button" class="settings-secondary-btn">Edit Character</button>
+        </div>
+        <div class="settings-field">
           <label for="quality" data-i18n="settings.quality">Quality</label>
           <select id="quality" class="settings-select">
             <option value="low" data-i18n="settings.qualityLow">Low (Best FPS)</option>
@@ -643,7 +644,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261223-63" type="module"></script>
+  <script src="./v2/main.js?v=20261223-65" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { sanitizeDisplayName, signJoinTicket, verifyJoinTicket } from "../auth.mjs";
-import { CoopWorldSim, PLAYER_SPAWN_MIN_SPACING } from "../world-sim.mjs";
+import { CoopWorldSim, PLAYER_SPAWN_MIN_SPACING, sanitizeHeroColor } from "../world-sim.mjs";
 import { createMultiplayerServer } from "../server.mjs";
 
 function nextMessage(ws, predicate = () => true, timeoutMs = 4000) {
@@ -669,4 +669,23 @@ test("MultiplayerServer syncs structural destruction across players, updates can
     try { wsC?.close(); } catch {}
     await srv.close();
   }
+});
+
+test("sanitizeHeroColor normalizes valid hex tints and rejects invalid values", () => {
+  assert.equal(sanitizeHeroColor("#FFD27D"), "#ffd27d");
+  assert.equal(sanitizeHeroColor("  #9Ad8fF "), "#9ad8ff");
+  assert.equal(sanitizeHeroColor("red"), null);
+  assert.equal(sanitizeHeroColor("javascript:alert(1)"), null);
+  assert.equal(sanitizeHeroColor("#fff"), null);
+  assert.equal(sanitizeHeroColor(null), null);
+
+  const sim = new CoopWorldSim();
+  sim.addPlayer({ playerId: "hc1", displayName: "Tint", mapId: "village" });
+  const before = sim.players.get("hc1").metaVersion;
+  sim.updatePlayerState("hc1", { heroColor: "#FFD27D" });
+  assert.equal(sim.players.get("hc1").heroColor, "#ffd27d");
+  assert.equal(sim.serializePlayer(sim.players.get("hc1")).heroColor, "#ffd27d");
+  assert.equal(sim.players.get("hc1").metaVersion, before + 1);
+  sim.updatePlayerState("hc1", { heroColor: "javascript:alert(1)" });
+  assert.equal(sim.players.get("hc1").heroColor, null);
 });

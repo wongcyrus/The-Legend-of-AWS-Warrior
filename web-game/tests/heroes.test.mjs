@@ -176,7 +176,7 @@ test('CC0 GLBs (ShibaInu, Husky, Fox, RobotExpressive) exist with bones, animati
   assert.equal(sourcesJson.quaterniusCharacters.license, 'CC0-1.0');
 
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /id="hero-bar"/);
+  assert.match(html, /id="edit-character-btn"/);
 });
 
 test('EquipWeapon uses Chef Knife for Sword on daodun and swaps cleanly between FBX & GLB heroes', () => {
