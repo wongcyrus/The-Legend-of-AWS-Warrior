@@ -16,7 +16,7 @@ Welcome to the **11-part technical deep dive** into **The Legend of AWS Warrior 
 
 ### 1. [Part 1 - The Game: Gamifying Cloud Architecture, Oral Interview Prep and 28 Anime x AWS Cloud Arts in a 3D Action RPG](PART1_THE_GAME.md) *(Published on [AWS Builder Center](https://builder.aws.com/content/3LS44Q4LyiYOfUK1aatHL43DMUC))*
 
-- **Cover Image**: `docs/images/aws_warrior_v2_blog_part1_cover.png` (`1.64 MiB`, `< 2 MB`)
+- **Cover Image**: `docs/images/aws_warrior_v2_blog_part1_cover.jpg` (`1200×630`, real 3D in-game screenshot composited with Parts 6–11 cover typography)
 - **Defeating the "Copy-to-AI, Paste-Back" Reflex**: Spoken English (`en-US`), Hong Kong Cantonese (`zh-HK`), and Simplified Chinese (`zh-CN`) AWS explanations fuel the 100 MP wallet across **302 discoverable AWS service plaques**, **Ephemeral Mobile QR-Code Wireless Microphone Handoff**, and **28 Anime × AWS Cloud Arts** *(expanded Dec 2026 with 10 procedural VFX arts adapted under MIT from [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library))*.
 
 ### 2. [Part 2 - The AWS Design: Zero-Trust Serverless Referee, Amazon Bedrock AgentCore Runtime and Single-Table DynamoDB Architecture](PART2_AWS_DESIGN.md) *(Published on [AWS Builder Center](https://builder.aws.com/content/3LSIrGdoptFKZ6lJxQv2Vj4lwat))*
