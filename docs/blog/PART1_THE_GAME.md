@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior V2 (Part 1 - The Game): Gamifying Cloud Architecture, Oral Interview Prep and 19 Anime x AWS Cloud Arts in a 3D Action RPG
+## The Legend of AWS Warrior V2 (Part 1 - The Game): Gamifying Cloud Architecture, Oral Interview Prep and 28 Anime x AWS Cloud Arts in a 3D Action RPG
 
 > **[INSERT COVER IMAGE: docs/images/aws_warrior_v2_blog_part1_cover.png — Blog Part 1 Cover Banner]**
 
@@ -29,7 +29,7 @@ After running V1 across hundreds of students in the Generative AI era, we observ
 4. **Why Build a 3D Action RPG? Because Fun is the Key to Learning**: Asking a student to repeat an oral architecture explanation into a standard web form feels like a chore. Asking them to speak an Amazon S3 or VPC architecture explanation so they can charge up **Magic Power (MP)** to unleash an anime-inspired **Aurora Excalibur** or **Hyperscale Rumbling** ultimate against a dungeon boss turns oral practice into an engaging gameplay loop.
 5. **Solving the Classroom Hardware Bottleneck (Lab PCs Have No Microphones)**: In university computer laboratories, students sit at institutional desktop PCs that **do not have built-in microphones**, and institutions cannot practically manage shared headsets for hundreds of students every day. We needed a frictionless way for a student playing the 3D RPG on a mic-less lab PC to use their own **smartphone as an instant wireless voice controller**—without logging in or typing long URLs.
 
-Enter **The Legend of AWS Warrior V2**—a complete generational leap into a **four-region 3D open-world Action RPG** built in Three.js (`r118`), featuring **302 discoverable AWS service landmarks**, **trilingual oral practice**, **ephemeral Mobile QR-Code Handoff**, **responsive melee and timed shield parry combat**, and **19 Anime x AWS Cloud Arts**.
+Enter **The Legend of AWS Warrior V2**—a complete generational leap into a **four-region 3D open-world Action RPG** built in Three.js (`r118`), featuring **302 discoverable AWS service landmarks**, **trilingual oral practice**, **ephemeral Mobile QR-Code Handoff**, **responsive melee and timed shield parry combat**, and **28 Anime x AWS Cloud Arts**.
 
 ---
 
@@ -147,7 +147,7 @@ Any monster close enough to melee-strike the Warrior can **always** be struck ba
 
 ---
 
-## 5. The 19 Anime x AWS Cloud Arts and Cataclysmic 5-Art Ultimates
+## 5. The 28 Anime x AWS Cloud Arts and Cataclysmic 5-Art Ultimates
 
 Passing graded voice practice activities charges the server-backed **MP Wallet** (up to `100 MP`). Players toggle Cloud Arts using keys **`3`-`7`** and press **`X`** to cast. Every cast is authorized atomically by the server (`POST /voice/casts`) before local 3D effects and Cantonese battle cries fire, and all monster kills from a single cast (including multi-wave ultimates) share **one grading batch** so multi-kill waves never spam duplicate AWS mission-grading calls.
 
