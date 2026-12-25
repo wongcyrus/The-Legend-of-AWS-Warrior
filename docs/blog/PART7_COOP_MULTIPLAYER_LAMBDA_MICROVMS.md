@@ -3,7 +3,7 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> **Summary:** Parts 5–6 covered single-player hands-on AWS missions and the Serverless Durable Stateful Grader. This post explains how we added **optional real-time 3D Co-op Multiplayer** to **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)** using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, **Spatial AOI + Compact Snapshots (Option B)**, and a **5-layer classroom safety net** — supporting **up to 150 classmates in one shared room** (`150/150` live-verified on a single `1024 MiB` MicroVM at `3.29 MB/s` crowded / `2.54 MB/s` split, `234.1 ms` p99 RTT, `0` drops) with automatic fill-first overflow into `cloudlands-2` on the 151st student, scaling down to **`≈$0.08/month`** when idle.
+> **Summary:** Parts 5–6 covered single-player hands-on AWS missions and the Serverless Durable Stateful Grader. This post explains how we added **optional real-time 3D Co-op Multiplayer** to **[The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)** using **AWS Lambda MicroVMs (`AWS::Lambda::MicrovmImage`)**, **Amazon Bedrock Guardrails (`ApplyGuardrail`)**, **Compress-Once Shared Delta Broadcast (`deflate-raw`)**, and a **5-layer classroom safety net** — supporting **up to 150 classmates in one shared room** (`150/150` live-verified on a single `1024 MiB` ARM64 MicroVM at **`0.90 MB/s`** crowded classroom mix / **`0.17 MB/s`** 100-player 4-map split, **`5.0` compress ops/sec**, **`77.9–85.8 MiB` RSS**, `222–248 ms` p99 RTT, `0` drops) with automatic fill-first overflow into `cloudlands-2` on the 151st student, scaling down to **`≈$0.08/month`** when idle.
 
 ![The Legend of AWS Warrior V2 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_blog_part7_cover.jpg)
 
@@ -190,6 +190,52 @@ To let an entire **100–150 student lecture cohort** share **one single `1024 M
 | **Level 3 Real Chrome WebGL Calls / Geometries** | `7,617` calls / `791` geom (`50` players) | `3,185` calls / `740` geom (`50` players) | `3,175` calls / `541` geom (`100` players) | **`2,525` calls / `541` geom** *(flat `20` loaded models, `0` exceptions)* |
 | **Level 3 Real Chrome Frame Time p99 (SwiftShader)** | `983.3 ms` (`50` players) | `400.0 ms` (`50` players) | `383.3 ms` (`100` players) | **`366.7 ms`** (`150` players — `2.68×` faster at `3×` players) |
 
+### 6.4 December 2026 Upgrade: Compress-Once Shared Delta Broadcast & Live Amazon CloudWatch Telemetry
+
+Option B (`v18.0`) kept 150 crowded players below AWS's `4.0 MB/s` cap, but left two major sources of wasted wire traffic and MicroVM CPU:
+
+1. **Per-Client Serialization & Idle Resends:** Even when students stood still reading AWS Console instructions, every `5 Hz` tick ran `150` separate distance sorts and `JSON.stringify()` calls (`750/sec`), re-broadcasting stationary players and idle monsters. Turning on built-in `ws` `perMessageDeflate` only made CPU and RAM worse (`750` independent zlib contexts/sec, driving RSS to `≈241 MiB`).
+2. **Full Inbound Frames:** Browsers re-sent unchanged `hero`, `weapon`, `shield`, `finish`, and `maxHp` fields (`176 B`) at `10 Hz`.
+
+Our **`v20261225-91` Compress-Once Shared Delta** pipeline eliminates both bottlenecks across three coordinated layers:
+
+![AWS Lambda MicroVMs Compress-Once Shared Delta Broadcast Architecture](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part7_compress_once_delta_architecture.jpg)
+*Compress-Once Shared Delta pipeline: inbound delta `sendState()` eliminates idle client uploads, the ARM64 MicroVM runs `1× JSON.stringify` + `1× zlib.deflateRawSync` per active map tick (`5.0` ops/sec total instead of `750/sec`), and browsers inflate binary frames natively via `DecompressionStream("deflate-raw")`.*
+
+1. **Client Inbound Delta (`web-game/v2/multiplayer-client.js`):** `sendState()` skips stationary ticks completely (**`0 B/s`**) and sends only changed fields when moving (`{ type, mapId, x, z, yaw, state }` ≈ **`65 B`** vs. `176 B` full, **`-63%`** ingress), resetting cleanly on `welcome`, `map_sync`, `map_change`, or reconnect.
+2. **Per-Entity Versioning & Quiet-Tick Silence (`world-sim.mjs`, `server.mjs`):** Players and monsters track `stateVersion` (movement/HP) and `metaVersion` (gear/hero swaps). Room-wide `5 Hz` cadence now activates whenever either the map **or** total room exceeds `20` players (preventing a 7-realm spread from reverting to `10 Hz`), and ticks with zero changed entities skip encoding completely (**`0 B`** sent).
+3. **Compress-Once Shared Map Broadcast (`perMessageDeflate: false`):** Instead of `750` per-socket zlib contexts, `server.mjs` computes **one** shared delta per active map tick, calls `JSON.stringify()` **once**, compresses **once** with `zlib.deflateRawSync(buf, { level: 1 })` (for payloads `>= 256 B`), and fans out that **single pre-compressed binary `Buffer`** to every client that advertised `compression: ["deflate-raw"]` in `hello` (falling back seamlessly to plain JSON for legacy clients). Redundant `player_meta` broadcasts are suppressed above `15` players because the next compressed delta automatically hydrates changed `metaVersion` entries, while `player_magic`/`player_attack`/`player_join` events stay distance-filtered within `110` units above `20` players.
+4. **Zero-Drift Backpressure & Native Browser FIFO Decoding:** If a slow student socket exceeds `64 KiB` `bufferedAmount`, the server skips volatile deltas and sets `_needsFullSync = true`, automatically sending one compressed full anchor (`delta: false`) on the next healthy tick. Browsers decode binary frames with native `new DecompressionStream("deflate-raw")` inside a strict FIFO receive queue so a plain-text `player_leave` can never overtake an in-flight binary `snapshot`.
+
+#### Measured Live AWS Lambda MicroVM Benchmarks (`1024 MiB` ARM64, HK ↔ `us-east-1`, Direct TLS `wss://`)
+
+![Live AWS Lambda MicroVM Benchmarks and Amazon CloudWatch Telemetry](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/part7_chart_delta_compression_comparison.jpg)
+*Left: Live AWS wire egress comparing `v18.0` Option B vs. `v20261225-91` Compress-Once Shared Delta across 100–150 live bots (`-66%` to `-90%` wire savings). Right: Real Amazon CloudWatch Logs and Metrics captured directly from the ARM64 MicroVM during the live test window (`5.0` compress ops/sec, `9.5%` peak CPU, `77.9–85.8 MiB` RSS, `0` drops).*
+
+| Live AWS Scenario (`1024 MiB` ARM64, HK ↔ `us-east-1`) | Before (`v18.0` Option B, AOI 25) | **After (`v20261225-91` Compress-Once Shared Delta)** | Wire Savings | Live Compression Ratio | Live `p50 / p99` RTT | Egress Cost (`$0.09/GB`, Zero Free Tier) |
+| - | - | - | - | - | - | - |
+| **150 Village — 100% Moving** *(ALL 150 visible, 0 AOI drops!)* | `3.29 MB/s` (`11.56 GB/hr`) | **`2.98 MB/s` (`10.47 GB/hr`)** | **`-9.4%`** *(6× more peers/client)* | **`3.16×`** (`9.38 MB/s` raw) | `224.1` / `248.5 ms` | `$0.94 / hr` |
+| **150 4-Map Split — 100% Moving** | `2.54 MB/s` (`8.92 GB/hr`) | **`0.86 MB/s` (`3.03 GB/hr`)** | **`-66.0%`** | **`2.79×`** | `225.5` / `237.9 ms` | **`$0.27 / hr`** |
+| **150 Village — 25% Active Classroom Mix** | `3.29 MB/s` (`11.56 GB/hr`) | **`0.90 MB/s` (`3.18 GB/hr`)** | **`-72.5%`** | **`2.74×`** | `220.2` / `230.6 ms` | **`$0.29 / hr`** |
+| **150 4-Map Split — 25% Active Classroom Mix** | `2.54 MB/s` (`8.92 GB/hr`) | **`0.36 MB/s` (`1.25 GB/hr`)** | **`-86.0%`** | **`2.22×`** | `207.7` / `222.6 ms` | **`$0.11 / hr`** |
+| **100 Village — 25% Active Typical Class** | `2.07 MB/s` (`7.28 GB/hr`) | **`0.42 MB/s` (`1.49 GB/hr`)** | **`-79.5%`** | **`2.61×`** | `218.9` / `227.1 ms` | **`$0.13 / hr`** |
+| **100 4-Map Split — 25% Active Typical Class** | `1.70 MB/s` (`5.99 GB/hr`) | **`0.17 MB/s` (`0.60 GB/hr`)** | **`-90.0%`** | **`1.96×`** | `218.4` / `226.4 ms` | **`$0.054 / hr`** |
+
+#### Real Amazon CloudWatch Verification (Captured Live During the 150-Bot & 100-Bot Runs)
+
+Every 15 seconds while players are connected, the MicroVM emits a compact, zero-PII runtime telemetry line to CloudWatch Logs (`/aws/lambda/microvms/<stack>-mp-room`):
+
+```text
+[07:21:08 UTC] [MultiplayerServer] stats players=150 maps=1 wireOutKBps=3078.9 jsonOutKBps=9758.5 ratio=3.17x compressOpsPerSec=5.0 cpuPct=9.5 rssMiB=77.9 heapMiB=12.1 skippedBp=0 skippedIdle=3126
+[07:22:08 UTC] [MultiplayerServer] stats players=150 maps=1 wireOutKBps=896.0  jsonOutKBps=2518.2 ratio=2.81x compressOpsPerSec=5.0 cpuPct=5.6 rssMiB=85.6 heapMiB=13.0 skippedBp=0 skippedIdle=6801
+[07:23:23 UTC] [MultiplayerServer] stats players=100 maps=4 wireOutKBps=174.7  jsonOutKBps=342.8  ratio=1.96x compressOpsPerSec=20.0 cpuPct=4.1 rssMiB=85.8 heapMiB=9.9  skippedBp=0 skippedIdle=8677
+```
+
+- **MicroVM ARM64 Headroom:** Even with **150 players** moving nonstop on one map, the single `1024 MiB` MicroVM used just **`9.5%` of 1 vCPU** (out of 2 peak vCPUs), **`77.9 MiB` RSS** (`7.6%` of baseline memory), **`5.0` shared compress ops/sec**, and **`0` backpressure drops** (`skippedBp=0`).
+- **Control Plane (`AWS/Lambda` `MultiplayerControlFunction`):** **`403`** invocations across the three thundering-herd runs (`151 + 151 + 101`), **`0` errors**, **`0` throttles**, **`109.5 ms`** warm average duration (`999.8 ms` cold avg / `2,949 ms` max for the single MicroVM launch lock holder).
+- **Room Table (`AWS/DynamoDB` `MultiplayerRoomTable`):** **`2 RCU / join`**, **`51 WCU`** on initial cold launch only, and **`0 RCU / 0 WCU`** during live gameplay.
+- **Operational Quota Tip:** AWS Lambda MicroVMs enforces a **50-version-per-image** limit (`Status Code: 402`). In CI/CD or active dev stacks, prune older unused image versions via `list_microvm_image_versions` + `delete_microvm_image_version` (and terminate any existing `SUSPENDED` room VM so the next join boots the newly published version).
+
 ---
 
 ## 7. Deployment Recipes, Live Admin CLI & End-to-End Verification
@@ -246,12 +292,12 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 
 | Layer | Command | Verified Result |
 | - | - | - |
-| **MicroVM Room Server** | `cd src/MultiplayerServer && npm test` | **10 passed** (tickets, spawn separation, shield sync, boss multi-contributor kill, `4408` AFK, `4409` eviction, backpressure guard + adaptive crowding, Option B compact snapshots + `player_meta` + nearest-`K` Spatial AOI) |
+| **MicroVM Room Server** | `cd src/MultiplayerServer && npm test` | **14 passed** (tickets, spawn separation, shield sync, boss multi-contributor kill, `4408` AFK, `4409` eviction, backpressure guard + adaptive crowding, Option B compact AOI, synced destructible props, 4-player Teams + filtered Team Chat, Compress-Once Shared Map Broadcast + quiet-tick silence) |
 | **Python Control Plane & Grader** | `pytest src/StatefulGrader/tests/ --ignore=src/StatefulGrader/tests/test_live_ws_integration.py --ignore=src/StatefulGrader/tests/test_live_multiplayer_integration.py` | **91 passed** (per-user caching, 3-layer blocklist, `429` daily quota, `ApplyGuardrail` fail-open/close, CLI `blocklist` & `reset-name`, fill-first overflow + `fullUntil` recovery) |
-| **Frontend V2 & Portal** | `node --test web-game/tests/*.test.mjs` | **397 passed** (3D hero/weapon/shield/Cloud Arts remote sync, Settings modal, camera viewports, front-of-sign `G`, `400`/`429` inline errors, zero-`innerHTML` audit, `4429` automatic overflow retry, Option B compact AOI hydration) |
+| **Frontend V2 & Portal** | `node --test web-game/tests/*.test.mjs` | **436 passed** (3D hero/weapon/shield/Cloud Arts remote sync, Settings modal, camera viewports, front-of-sign `G`, `400`/`429` inline errors, zero-`innerHTML` audit, `4429` automatic overflow retry, delta snapshot merging, inbound delta `sendState()`, native `DecompressionStream("deflate-raw")` FIFO ordering) |
 | **AWS CDK Infrastructure** | `cd cdk && npx tsc --noEmit && npm test` | `tsc --noEmit` clean, **17 passed** (`CfnMicrovmImage`, `CfnGuardrail`, pinned `CfnGuardrailVersion`, scoped `bedrock:ApplyGuardrail`, `GAME_SESSION_TABLE`, Cognito Authorizer) |
 | **2-Browser Headless Chrome E2E** | `node web-game/tests/multiplayer-browser-integration.mjs` | **11 / 11 scenarios passed** (non-overlapping spawns, live 3D weapons/shields/Cloud Arts, `CO-OP KILL!`, map isolation, `?solo=1`, Safe Solo breaker, session takeover, inline XSS/blocklist rejection) |
-| **3-Level Load Test Suite (150 Players)** | `load-test.mjs` (`--mode=local` & `--mode=hybrid`) + `load_test_multiplayer.py --bots 150` | **Passed** (`150/150` live AWS single-room `3.29 MB/s` crowded / `2.54 MB/s` split, `234.1 ms` p99 RTT, `151st` → `4429`, `0` drops; `150` players in Chrome `2,525` draw calls / `541` flat geometries) |
+| **3-Level Load Test Suite (150 Players)** | `load-test.mjs` (`--mode=local` & `--mode=hybrid`) + `load_test_multiplayer.py --bots 150` | **Passed** (Live AWS `1024 MiB` ARM64: **`0.90 MB/s`** 150-bot crowded 25% classroom mix, **`0.17 MB/s`** 100-bot 4-map split, **`5.0` compress ops/sec**, **`77.9–85.8 MiB` RSS**, **`9.5%` peak CPU**, `222–248 ms` p99 RTT, `151st` → `4429`, `0` drops & `0` CloudWatch errors) |
 
 ---
 

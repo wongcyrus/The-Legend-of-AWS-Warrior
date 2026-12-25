@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { deflateRawSync } from "node:zlib";
 import * as THREE from "../v2/vendor/three/build/three.module.js";
 import {
   MultiplayerClient,
@@ -689,10 +690,11 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
     dispose() { this.disposedCount += 1; }
   }
   class FakeColor {
-    constructor(hex = 0) { this.hex = hex; }
+    constructor(hex = 0) { this.hex = hex; this.r = 1; this.g = 1; this.b = 1; }
     clone() { return new FakeColor(this.hex); }
-    copy(c) { this.hex = c.hex; }
+    copy(c) { this.hex = c.hex; this.r = c.r; this.g = c.g; this.b = c.b; }
     setHex(h) { this.hex = h; }
+    setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; }
   }
   class FakeRes {
     constructor() { this.disposedCount = 0; }
@@ -1320,6 +1322,111 @@ test("MultiplayerClient rehydrates compact AOI snapshots, player_meta updates, m
   assert.equal(client.onlinePlayers.get("p1").hero, "fox");
 });
 
+test("MultiplayerClient merges delta snapshots (upserts, removed peers, and compact monster hydration)", () => {
+  const snapshots = [];
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage: memStorage({ api_key: "k1" }),
+    callbacks: { onSnapshot: s => snapshots.push(s) },
+  });
+
+  client._handleServerMessage({
+    type: "welcome",
+    playerId: "p0",
+    displayName: "Me",
+    roomId: "cloudlands",
+    mapId: "village",
+    mapPlayerCount: 3,
+    roomPlayerCount: 3,
+    players: [
+      { id: "p0", name: "Me", hero: "daodun", weapon: "Sword", shield: "Shield_Round", finish: "plain", x: 0, z: 20, yaw: 0, hp: 100, maxHp: 100 },
+      { id: "p1", name: "Alice", hero: "shiba", weapon: "Axe", shield: "Shield_Heater", finish: "gold", x: 5, z: 20, yaw: 1, hp: 100, maxHp: 100 },
+      { id: "p2", name: "Bob", hero: "fox", weapon: "Sword", shield: "None", finish: "plain", x: 10, z: 20, yaw: 2, hp: 100, maxHp: 100 },
+    ],
+    monsters: [
+      { id: 0, kind: "Ghost", label: "Ghost", boss: false, elite: false, ranged: false, x: 40, z: 40, yaw: 0, hp: 80, maxHp: 80, alive: true, state: "idle" },
+      { id: 1, kind: "Cyclops", label: "Crystal Warden", boss: true, elite: false, ranged: false, x: 70, z: 70, yaw: 0, hp: 480, maxHp: 480, alive: true, state: "idle" },
+    ],
+  });
+
+  // Delta snapshot updates ONLY p1 (compact), removes p2 (left AOI), and updates ONLY monster 1 (compact)
+  client._handleServerMessage({
+    type: "snapshot",
+    delta: true,
+    compact: true,
+    aoi: true,
+    mapId: "village",
+    mapPlayerCount: 3,
+    roomPlayerCount: 3,
+    players: [{ id: "p1", x: 7.5, z: 21, yaw: 1.5, state: "run", hp: 90 }],
+    removed: ["p2"],
+    monsters: [{ id: 1, x: 68, z: 69, yaw: 0.4, hp: 420, alive: true, state: "walk" }],
+  });
+
+  const snap = snapshots.at(-1);
+  // Full merged visible players list keeps untouched p0, updates hydrated p1, and drops removed p2
+  assert.deepEqual(snap.players.map(p => p.id).sort(), ["p0", "p1"]);
+  const p1 = snap.players.find(p => p.id === "p1");
+  assert.equal(p1.name, "Alice");
+  assert.equal(p1.hero, "shiba");
+  assert.equal(p1.x, 7.5);
+  assert.equal(p1.hp, 90);
+  // Only changed monster 1 is emitted, hydrated with preserved boss/kind/maxHp metadata
+  assert.equal(snap.monsters.length, 1);
+  assert.equal(snap.monsters[0].id, 1);
+  assert.equal(snap.monsters[0].kind, "Cyclops");
+  assert.equal(snap.monsters[0].boss, true);
+  assert.equal(snap.monsters[0].maxHp, 480);
+  assert.equal(snap.monsters[0].hp, 420);
+  // Untouched monster 0 stays cached in client.onlineMonsters
+  assert.equal(client.onlineMonsters.get(0).hp, 80);
+});
+
+test("MultiplayerClient sendState skips stationary frames, sends minimal deltas on movement, and resets on map_change", () => {
+  const sent = [];
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage: memStorage({ api_key: "k1" }),
+  });
+  client.welcomed = true;
+  client.socket = { readyState: 1, send: raw => sent.push(JSON.parse(raw)), close() {} };
+
+  const base = {
+    mapId: "village", x: 10.1234, z: 20.5678, yaw: 1.2345,
+    hero: "daodun", heroColor: "#ff9900", weapon: "Sword", shield: "Shield_Round", finish: "plain",
+    state: "idle", hp: 100, maxHp: 100,
+  };
+  // 1. First frame sends full state with rounded coordinates
+  assert.equal(client.sendState(base, 1000), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].x, 10.12);
+  assert.equal(sent[0].hero, "daodun");
+  assert.equal(sent[0].weapon, "Sword");
+
+  // 2. Completely stationary frames (even >100ms later or sub-cm float jitter) send 0 frames!
+  assert.equal(client.sendState({ ...base, x: 10.124 }, 1500), false);
+  assert.equal(client.sendState(base, 2500), false);
+  assert.equal(sent.length, 1);
+
+  // 3. Movement frame (>100ms) sends ONLY changed movement fields — omits unchanged hero/weapon/shield/finish/maxHp!
+  assert.equal(client.sendState({ ...base, x: 11.5, state: "run" }, 2600), true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], { type: "state", mapId: "village", x: 11.5, state: "run" });
+
+  // 4. Discrete weapon swap fires immediately even within 100ms, sending ONLY weapon!
+  assert.equal(client.sendState({ ...base, x: 11.5, state: "run", weapon: "Axe" }, 2620), true);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[2], { type: "state", mapId: "village", weapon: "Axe" });
+
+  // 5. sendMapChange resets delta state so next state frame on new map sends full state
+  assert.equal(client.sendMapChange("desert", 0, 200), true);
+  assert.equal(client.sendState({ ...base, mapId: "desert", x: 0, z: 200 }, 2700), true);
+  assert.equal(sent.at(-1).hero, "daodun");
+  assert.equal(sent.at(-1).weapon, "Sword");
+});
+
 test("MultiplayerClient omits x/z from hello when local player has not spawned yet so server resolves separated map spawn", async () => {
   const storage = memStorage();
   const sockets = [];
@@ -1389,5 +1496,109 @@ test("MultiplayerClient omits x/z from hello when local player has not spawned y
   assert.equal(sockets[1].sent[0].type, "hello");
   assert.equal(sockets[1].sent[0].x, 0);
   assert.equal(sockets[1].sent[0].z, 20);
+  client.disconnect();
+});
+
+test("MultiplayerClient advertises deflate-raw, decompresses binary frames, and preserves FIFO ordering with text frames", async () => {
+  const storage = memStorage();
+  const sockets = [];
+  const events = [];
+
+  class BinaryMockWs {
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 1;
+      this.binaryType = "blob";
+      this.sent = [];
+      this.listeners = new Map();
+      sockets.push(this);
+      setTimeout(() => this.emit("open", {}), 0);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, evt) {
+      for (const fn of this.listeners.get(type) || []) fn(evt);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage,
+    getToken: () => "test-token",
+    WebSocketImpl: BinaryMockWs,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        roomId: "cloudlands",
+        wsUrl: "wss://vm1.example/mp",
+        protocols: ["lambda-microvms"],
+        joinTicket: "t-bin",
+        playerId: "p0",
+        displayName: "Hero0",
+      }),
+    }),
+    callbacks: {
+      onWelcome: m => events.push(`welcome:${m.players.length}`),
+      onSnapshot: m => events.push(`snapshot:${m.players.map(p => p.id).sort().join(",")}`),
+      onPlayerLeave: m => events.push(`leave:${m.playerId}`),
+    },
+  });
+
+  assert.equal(await client.connect({ mapId: "village", x: 0, z: 20 }), true);
+  await new Promise(r => setTimeout(r, 15));
+  const sock = sockets[0];
+  assert.equal(sock.binaryType, "arraybuffer");
+  assert.deepEqual(sock.sent[0].compression, ["deflate-raw"]);
+
+  const toArrayBuffer = obj => {
+    const buf = deflateRawSync(Buffer.from(JSON.stringify(obj), "utf8"), { level: 1 });
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  };
+
+  // Emit compressed binary welcome, compressed binary delta snapshot adding p1,
+  // and immediately a plain text player_leave for p1 back-to-back in the same tick!
+  // Strict FIFO queue ensures player_leave NEVER overtakes the binary snapshot.
+  sock.emit("message", {
+    data: toArrayBuffer({
+      type: "welcome",
+      playerId: "p0",
+      displayName: "Hero0",
+      roomId: "cloudlands",
+      mapId: "village",
+      players: [{ id: "p0", name: "Hero0", hero: "daodun", x: 0, z: 20 }],
+      monsters: [],
+    }),
+  });
+  sock.emit("message", {
+    data: toArrayBuffer({
+      type: "snapshot",
+      delta: true,
+      compact: true,
+      mapId: "village",
+      mapPlayerCount: 2,
+      roomPlayerCount: 2,
+      players: [{ id: "p1", name: "Peer1", hero: "shiba", x: 5, z: 20 }],
+      monsters: [],
+    }),
+  });
+  sock.emit("message", {
+    data: JSON.stringify({ type: "player_leave", playerId: "p1", mapId: "village" }),
+  });
+
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(events, ["welcome:1", "snapshot:p0,p1", "leave:p1"]);
+  assert.equal(client.onlinePlayers.has("p1"), false);
+  assert.equal(client.onlinePlayers.has("p0"), true);
   client.disconnect();
 });

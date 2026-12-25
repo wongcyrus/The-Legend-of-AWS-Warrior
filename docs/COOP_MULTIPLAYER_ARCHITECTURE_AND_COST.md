@@ -174,7 +174,28 @@ Measured directly against live `AwsWarriorDev` (`v18.0`, `1024 MiB`) and isolate
 | **150 students evenly split across 4 maps** (`5 Hz`, AOI `25`, **Live AWS**) | `3,559 B` | **`2.54 MB/s`** *(63% of `4 MB/s` cap)* | **`8.92 GB / hr`** | **`224.3 ms` / `237.7 ms`** |
 | **150 students ALL crowded on Village** (`5 Hz`, AOI `25`, **Live AWS**) | `4,353 B` | **`3.29 MB/s`** *(82% of `4 MB/s` cap)* | **`11.56 GB / hr`** | **`208.7 ms` / `234.1 ms`** |
 
-> **Key FinOps & Capacity Insight:** Compared to naive $O(N^2)$ `10 Hz` broadcasts (`25.06 GB/hr` at 50 crowded players, throttling at AWS's `4.0 MB/s` cap with `14,325 ms` p99 RTT), Option B cuts bandwidth per player by **~85% at scale**—running **100 crowded students on Village for just `7.28 GB/hr` (`2.07 MB/s`, `231.9 ms` p99 RTT)**, fitting **13+ hours/month of 100-player classes inside AWS's `100 GB/mo` free tier (`$0` egress)**!
+> **Key FinOps & Capacity Insight:** Compared to naive $O(N^2)$ `10 Hz` broadcasts (`25.06 GB/hr` at 50 crowded players, throttling at AWS's `4.0 MB/s` cap with `14,325 ms` p99 RTT), Option B cut bandwidth per player by **~85% at scale**—and our December 2026 **Compress-Once Shared Delta (`v20261225-91`)** upgrade below cuts live AWS classroom wire egress by an additional **66% to 90%** while slashing MicroVM CPU and RAM.
+
+### 4.3.1 Compress-Once Shared Delta Broadcast (`v20261225-91` — Live AWS MicroVM & CloudWatch Benchmarks)
+
+![AWS Lambda MicroVMs Compress-Once Shared Delta Broadcast Architecture](images/aws_warrior_v2_part7_compress_once_delta_architecture.jpg)
+
+![Live AWS Lambda MicroVM Benchmarks and Amazon CloudWatch Telemetry](images/part7_chart_delta_compression_comparison.jpg)
+
+Instead of per-socket `perMessageDeflate` (`750` independent zlib deflates/sec and `~150 MiB` zlib context RAM at 150 players) or per-client AOI re-serialization, `server.mjs` (`perMessageDeflate: false`) computes **one** per-map delta per active tick (skipping stationary entities and emitting `0 B` on quiet ticks), calls `JSON.stringify()` **once**, compresses **once** with `zlib.deflateRawSync(buf, { level: 1 })` (for payloads `>= 256 B`), and fans out that **single pre-compressed binary Buffer** to all `deflate-raw`-capable sockets (`5.0` ops/sec total at 150 players). Browsers decode binary frames natively via `DecompressionStream("deflate-raw")` in a strict FIFO queue and send inbound delta `sendState()` frames (`0 B` stationary, `~65 B` moving).
+
+Measured directly on live `AwsWarriorDev` (`1024 MiB` ARM64, `us-east-1`, HK ↔ `us-east-1` direct TLS `wss://`) with real Amazon CloudWatch Logs (`/aws/lambda/microvms/<stack>-mp-room`) and Metrics:
+
+| Live AWS Scenario (`1024 MiB` ARM64) | `v18.0` Option B (AOI 25) | **`v20261225-91` Compress-Once Shared Delta** | Savings | Live ARM64 CPU / RSS (CloudWatch) | Live `p50 / p99` RTT | Egress Cost (`$0.09/GB`) |
+|---|---|---|---|---|---|---|
+| **150 Village — 100% Moving** *(ALL 150 visible)* | `3.29 MB/s` (`11.56 GB/hr`) | **`2.98 MB/s` (`10.47 GB/hr`)** | **`-9.4%`** *(6x more peers)* | **`9.5%` CPU · `77.9 MiB` RSS · `5.0` ops/s** | `224.1` / `248.5 ms` | `$0.94 / hr` |
+| **150 4-Map Split — 100% Moving** | `2.54 MB/s` (`8.92 GB/hr`) | **`0.86 MB/s` (`3.03 GB/hr`)** | **`-66.0%`** | **`12.1%` CPU · `85.0 MiB` RSS** | `225.5` / `237.9 ms` | **`$0.27 / hr`** |
+| **150 Village — 25% Active Classroom Mix** | `3.29 MB/s` (`11.56 GB/hr`) | **`0.90 MB/s` (`3.18 GB/hr`)** | **`-72.5%`** | **`5.6%` CPU · `85.6 MiB` RSS · `5.0` ops/s** | `220.2` / `230.6 ms` | **`$0.29 / hr`** |
+| **150 4-Map Split — 25% Active Classroom Mix** | `2.54 MB/s` (`8.92 GB/hr`) | **`0.36 MB/s` (`1.25 GB/hr`)** | **`-86.0%`** | **`6.3%` CPU · `85.8 MiB` RSS** | `207.7` / `222.6 ms` | **`$0.11 / hr`** |
+| **100 Village — 25% Active Typical Class** | `2.07 MB/s` (`7.28 GB/hr`) | **`0.42 MB/s` (`1.49 GB/hr`)** | **`-79.5%`** | **`3.4%` CPU · `86.0 MiB` RSS** | `218.9` / `227.1 ms` | **`$0.13 / hr`** |
+| **100 4-Map Split — 25% Active Typical Class** | `1.70 MB/s` (`5.99 GB/hr`) | **`0.17 MB/s` (`0.60 GB/hr`)** | **`-90.0%`** | **`4.1%` CPU · `85.8 MiB` RSS · `20.0` ops/s** | `218.4` / `226.4 ms` | **`$0.054 / hr`** |
+
+- **CloudWatch Control Plane & DynamoDB Metrics (same 3-run window):** `MultiplayerControlFunction` logged `403` invocations (`0` errors, `0` throttles, `109.5 ms` warm avg); `MultiplayerRoomTable` consumed `2 RCU/join` and `0 RCU / 0 WCU` during live gameplay; `skippedBp=0` across every run.
 
 ### 4.4 Full Classroom & Worst-Case Monthly Budget Table (`1024 MiB` vs. `512 MiB`)
 
@@ -239,20 +260,20 @@ npx cdk deploy -c voice=true -c multiplayer=true \
 ### Fill-First Bin-Packing Overflow & Scaling Beyond 150 Students
 1. **Default Single-Room Packing (`1` VM up to `150` students):** With `mpAllowedRooms=cloudlands` and `mpMaxActiveMicrovms=2` (or higher), all students pack into `cloudlands` first (`1` VM only, `$0` for idle overflow capacity). Only if `cloudlands` reaches `150/150` (`4429 Room full`) does `MultiplayerControlFunction` mark `cloudlands` with a `45s` `fullUntil` hint and automatically open `cloudlands-2`—without overwriting the student's primary `localStorage` room preference, so subsequent sessions pack back into `cloudlands` first while `cloudlands-2` suspends to `$0` when empty.
 2. **Client WebGL Draw-Call & Memory Budget (`remote-players.js`):** Remote peers disable `castShadow`, cap rendered models to the nearest `20` (`12` on Low quality) within `95` units, lazily instantiate FBX/GLB models/nameplates only when visible, and dispose distant peer meshes beyond `26` loaded models—keeping WebGL draw calls at `2,525` and geometries flat at `541` even at **150 players in Cloudlands Village**.
-3. **MicroVM Image Rollout Note:** After deploying a new `MultiplayerMicrovmImage` version, terminate any existing `SUSPENDED` room MicroVM (by its `MultiplayerRoomTable` ID) so the next join boots the new image version instead of resuming the older snapshot.
+3. **MicroVM Image Rollout & 50-Version Quota Note:** After deploying a new `MultiplayerMicrovmImage` version, terminate any existing `SUSPENDED` room MicroVM (by its `MultiplayerRoomTable` ID) so the next join boots the new image version instead of resuming the older snapshot. AWS Lambda MicroVMs also enforces a **50-version-per-image** limit (`Status Code: 402`); prune older unused versions via `list_microvm_image_versions` + `delete_microvm_image_version` in CI/CD or active dev stacks.
 
 ---
 
 ## 6. Verification & 3-Level Load-Test Suite
 
 - **Offline Unit Suites:**
-  - `cd src/MultiplayerServer && npm test` (**10 passed**: join tickets, multi-contributor boss combat, AFK `4408`, backpressure guard, adaptive crowding, compact snapshots, `player_meta`, and nearest-$K$ Spatial AOI)
-  - `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py --ignore=tests/test_live_multiplayer_integration.py` (**87 passed**: room lock/picker, `429` capacity cap, fill-first bin-packing overflow + `fullUntil` recovery, active hours, `mp_sweep`, runtime `__config__` kill-switch & `manage_multiplayer.py` CLI)
-  - `cd web-game && node --test tests/*.test.mjs` (**369 passed**: `?solo=1` override, 3-error `MultiplayerFaultGuard`, admin pause UI, hidden-tab pause, `4429` automatic overflow retry, Option B AOI hydration, remote shadow/culling checks)
-  - `cd cdk && npm run check && npm test` (**14 passed**: `mpMinMemoryMiB`, governance env vars, EventBridge rule synthesis, `TeacherAdminApi`)
+  - `cd src/MultiplayerServer && npm test` (**14 passed**: join tickets, multi-contributor boss combat, AFK `4408`, backpressure guard, adaptive crowding, compact AOI, synced destructible props, 4-player Teams + filtered Team Chat, and Compress-Once Shared Map Broadcast + quiet-tick silence)
+  - `cd src/StatefulGrader && pytest tests/ --ignore=tests/test_live_ws_integration.py --ignore=tests/test_live_multiplayer_integration.py` (**91 passed**: room lock/picker, `429` capacity cap, fill-first bin-packing overflow + `fullUntil` recovery, active hours, `mp_sweep`, runtime `__config__` kill-switch & `manage_multiplayer.py` CLI)
+  - `cd web-game && node --test tests/*.test.mjs` (**436 passed**: `?solo=1` override, 3-error `MultiplayerFaultGuard`, admin pause UI, hidden-tab pause, `4429` automatic overflow retry, delta snapshot merging, inbound delta `sendState()`, native `DecompressionStream("deflate-raw")` FIFO decoding, remote shadow/culling checks)
+  - `cd cdk && npm run check && npm test` (**17 passed**: `mpMinMemoryMiB`, governance env vars, EventBridge rule synthesis, `TeacherAdminApi`)
 - **2-Browser Headless Chrome E2E:** `node web-game/tests/multiplayer-browser-integration.mjs` (**11 / 11 scenarios passed**)
 - **3-Level Load-Test Suite:**
-  - **Level 1 (Local Isolated Server, 150 Bots + 151st -> `4429`):** `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150 --duration=15 --hz=10`
-  - **Level 2 (Live AWS `AwsWarriorDev` 150-Bot Thundering Herd + Direct TLS `wss://` + 151st -> `4429`):** `uv run --with boto3 python3 src/StatefulGrader/scripts/load_test_multiplayer.py --stack AwsWarriorDev --bots 150 --duration 20 --hz 10`
+  - **Level 1 (Local Isolated Server, 150 Bots + 151st -> `4429`):** `node src/MultiplayerServer/load-test.mjs --mode=local --bots=150 --duration=15 --hz=10 --active-fraction=0.25`
+  - **Level 2 (Live AWS `AwsWarriorDev` 150-Bot Thundering Herd + Direct TLS `wss://` + 151st -> `4429`):** `python3 src/StatefulGrader/scripts/load_test_multiplayer.py --stack AwsWarriorDev --bots 150 --duration 20 --hz 10 --active-fraction 0.25`
   - **Level 3 (Hybrid Real Chrome Three.js FPS / Draw Calls, 0 to 150 Players):** `node src/MultiplayerServer/load-test.mjs --mode=hybrid --duration=15`
 - **Live AWS E2E:** `MP_STACK_NAME=AwsWarriorDev pytest src/StatefulGrader/tests/test_live_multiplayer_integration.py -v`

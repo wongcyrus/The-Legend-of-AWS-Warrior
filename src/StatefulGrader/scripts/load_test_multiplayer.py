@@ -44,11 +44,12 @@ def _summarize(values: List[float]) -> Dict[str, Any]:
 def _invoke_join(
     lam_client: Any,
     fn_name: str,
-    api_key: str,
+    email: str,
+    sub: str,
     room_id: str,
     max_retries: int = 8,
 ) -> Tuple[int, Dict[str, Any], float, List[int]]:
-    """Invoke MultiplayerControlFunction POST /Prod/mp/join with retry on 503 boot lock."""
+    """Invoke MultiplayerControlFunction POST /Prod/mp/join with Cognito authorizer claims."""
     statuses: List[int] = []
     t0 = time.perf_counter()
     last_code = 0
@@ -60,7 +61,15 @@ def _invoke_join(
                 {
                     "httpMethod": "POST",
                     "path": "/Prod/mp/join",
-                    "headers": {"x-api-key": api_key},
+                    "requestContext": {
+                        "authorizer": {
+                            "claims": {
+                                "email": email,
+                                "email_verified": "true",
+                                "sub": sub,
+                            }
+                        }
+                    },
                     "body": json.dumps({"roomId": room_id}),
                 }
             ).encode("utf-8"),
@@ -138,6 +147,8 @@ def main() -> int:
     parser.add_argument("--bots", type=int, default=50, help="Concurrent bots (default: 50)")
     parser.add_argument("--duration", type=int, default=25, help="Duration in seconds per WSS phase (default: 25)")
     parser.add_argument("--hz", type=int, default=10, help="Bot state update frequency Hz (default: 10)")
+    parser.add_argument("--active-fraction", type=float, default=1.0, help="Fraction of bots moving/fighting (0.0-1.0, default: 1.0)")
+    parser.add_argument("--no-compress", action="store_true", help="Disable deflate-raw negotiation for A/B comparison")
     parser.add_argument("--room", default="cloudlands", help="Target roomId")
     parser.add_argument("--keep-running", action="store_true", help="Do not suspend MicroVM if started by this test")
     args = parser.parse_args()
@@ -147,14 +158,12 @@ def main() -> int:
         return 2
 
     cfn = boto3.client("cloudformation", region_name=args.region)
-    ddb = boto3.resource("dynamodb", region_name=args.region)
     lam = boto3.client("lambda", region_name=args.region)
     vm_client = boto3.client("lambda-microvms", region_name=args.region)
     logs_client = boto3.client("logs", region_name=args.region)
 
     stack = cfn.describe_stacks(StackName=args.stack)["Stacks"][0]
     outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
-    lookup_table = ddb.Table(outputs["ApiKeyLookupTable"])
     image_arn = outputs["MultiplayerMicrovmImageArn"]
     mp_fn_name = cfn.describe_stack_resource(
         StackName=args.stack,
@@ -180,24 +189,22 @@ def main() -> int:
     started_by_test = len(existing_vms) == 0
     test_start_ms = int(time.time() * 1000)
 
-    total_keys = args.bots + 1  # +1 for 51st overflow check
-    temp_keys: List[str] = []
+    total_keys = args.bots + 1  # +1 for overflow check
+    temp_users: List[Tuple[str, str]] = []
     launched_vm_ids: set[str] = set()
 
     try:
-        # 1. Seed temporary ApiKeyLookupTable records
+        # 1. Generate synthetic Cognito user identities (no DB pollution)
         run_tag = secrets.token_hex(4)
-        with lookup_table.batch_writer() as bw:
-            for i in range(1, total_keys + 1):
-                key = f"mp-lt-{run_tag}-{i:02d}-{secrets.token_hex(6)}"
-                email = f"mp-lt-{run_tag}-{i:02d}@example.invalid"
-                bw.put_item(Item={"ApiKey": key, "Email": email})
-                temp_keys.append(key)
+        for i in range(1, total_keys + 1):
+            email = f"mp-lt-{run_tag}-{i:03d}@example.invalid"
+            sub = f"lt-{run_tag}-{i:03d}"
+            temp_users.append((email, sub))
 
-        herd_keys = temp_keys[: args.bots]
-        overflow_key = temp_keys[-1]
+        herd_users = temp_users[: args.bots]
+        overflow_user = temp_users[-1]
 
-        # 2. Phase 2A: 50-player Thundering Herd concurrent POST /Prod/mp/join
+        # 2. Phase 2A: Thundering Herd concurrent POST /Prod/mp/join
         herd_t0 = time.perf_counter()
         joins: List[Dict[str, Any]] = []
         latencies_ms: List[float] = []
@@ -205,8 +212,8 @@ def main() -> int:
         final_status_counts: Dict[str, int] = {}
         retries_total = 0
 
-        with ThreadPoolExecutor(max_workers=min(50, len(herd_keys))) as pool:
-            futs = [pool.submit(_invoke_join, lam, mp_fn_name, k, args.room) for k in herd_keys]
+        with ThreadPoolExecutor(max_workers=min(50, len(herd_users))) as pool:
+            futs = [pool.submit(_invoke_join, lam, mp_fn_name, email, sub, args.room) for email, sub in herd_users]
             for fut in as_completed(futs):
                 code, body, ms, statuses = fut.result()
                 latencies_ms.append(ms)
@@ -227,8 +234,8 @@ def main() -> int:
 
         herd_wall_ms = round((time.perf_counter() - herd_t0) * 1000.0, 1)
 
-        # Mint 51st overflow ticket
-        ov_code, ov_body, _, _ = _invoke_join(lam, mp_fn_name, overflow_key, args.room)
+        # Mint overflow ticket
+        ov_code, ov_body, _, _ = _invoke_join(lam, mp_fn_name, overflow_user[0], overflow_user[1], args.room)
         overflow_join = None
         if ov_code == 200 and ov_body.get("wsUrl") and ov_body.get("joinTicket"):
             launched_vm_ids.add(str(ov_body.get("microvmId") or ""))
@@ -262,15 +269,19 @@ def main() -> int:
         # 3. Phase 2B: Live Direct TLS WSS 50-bot stress via Node load-test.mjs
         repo_root = Path(__file__).resolve().parents[3]
         node_script = repo_root / "src" / "MultiplayerServer" / "load-test.mjs"
+        node_cmd = [
+            "node",
+            str(node_script),
+            "--mode=live",
+            f"--bots={args.bots}",
+            f"--duration={args.duration}",
+            f"--hz={args.hz}",
+            f"--active-fraction={args.active_fraction}",
+        ]
+        if args.no_compress:
+            node_cmd.append("--no-compress")
         proc = subprocess.run(
-            [
-                "node",
-                str(node_script),
-                "--mode=live",
-                f"--bots={args.bots}",
-                f"--duration={args.duration}",
-                f"--hz={args.hz}",
-            ],
+            node_cmd,
             input=json.dumps({"joins": joins, "overflowJoin": overflow_join}),
             capture_output=True,
             text=True,
@@ -294,7 +305,7 @@ def main() -> int:
             "activeMicrovmsObserved": active_vms_after,
             "distinctMicrovmIdsJoined": len(launched_vm_ids),
             "phase2A_thunderingHerd": {
-                "concurrentRequests": len(herd_keys),
+                "concurrentRequests": len(herd_users),
                 "wallClockMs": herd_wall_ms,
                 "firstAttemptStatuses": first_attempt_counts,
                 "finalStatuses": final_status_counts,
@@ -308,13 +319,6 @@ def main() -> int:
         print(json.dumps(report, indent=2))
         return 0
     finally:
-        # Clean up all temporary ApiKeyLookupTable rows
-        with lookup_table.batch_writer() as bw:
-            for k in temp_keys:
-                try:
-                    bw.delete_item(Key={"ApiKey": k})
-                except Exception:
-                    pass
         # Suspend MicroVM if started from cold by this load test to keep Dev cost near $0
         if started_by_test and not args.keep_running and launched_vm_ids:
             for vmid in launched_vm_ids:

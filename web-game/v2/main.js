@@ -23,7 +23,7 @@ import {
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261223-66";
+} from "./multiplayer-client.js?v=20261225-91";
 import { RemotePlayerManager } from "./remote-players.js?v=20261224-90";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {

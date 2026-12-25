@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inflateRawSync } from "node:zlib";
 import { WebSocket } from "ws";
 import { sanitizeDisplayName, signJoinTicket, verifyJoinTicket } from "../auth.mjs";
 import { CoopWorldSim, PLAYER_SPAWN_MIN_SPACING, sanitizeHeroColor } from "../world-sim.mjs";
@@ -334,7 +335,7 @@ test("MultiplayerServer sends session_replaced before 4409, accepts gold finish,
   try {
     const ws1 = await connectWs(wsEndpoint, ["lambda-microvms"]);
     const wsPeer = await connectWs(wsEndpoint, ["lambda-microvms"]);
-    await Promise.all([
+    const [w1, wPeer] = await Promise.all([
       nextMessage(ws1, m => m.type === "welcome"),
       nextMessage(wsPeer, m => m.type === "welcome"),
       (ws1.send(JSON.stringify({ type: "hello", joinTicket: ticketA1, mapId: "village", hero: "fox", weapon: "Axe", shield: "Shield_Heater", finish: "gold" })),
@@ -342,10 +343,13 @@ test("MultiplayerServer sends session_replaced before 4409, accepts gold finish,
       Promise.resolve()),
     ]);
 
-    // Check gold finish preserved in snapshot and magic level/hero broadcast to peer
-    const snapP = nextMessage(wsPeer, m => m.type === "snapshot" && m.players.some(p => p.id === "dup-u" && p.finish === "gold" && p.weapon === "Axe"));
-    const snap = await snapP;
-    assert.ok(snap.players.some(p => p.id === "dup-u" && p.finish === "gold"));
+    // Check gold finish preserved in welcome or delta snapshot and magic level/hero broadcast to peer
+    let hasGoldDup = (wPeer.players || []).some(p => p.id === "dup-u" && p.finish === "gold" && p.weapon === "Axe");
+    if (!hasGoldDup) {
+      const snap = await nextMessage(wsPeer, m => m.type === "snapshot" && m.players.some(p => p.id === "dup-u" && p.finish === "gold" && p.weapon === "Axe"));
+      hasGoldDup = snap.players.some(p => p.id === "dup-u" && p.finish === "gold");
+    }
+    assert.ok(hasGoldDup);
 
     const magicP = nextMessage(wsPeer, m => m.type === "player_magic" && m.playerId === "dup-u");
     ws1.send(JSON.stringify({ type: "magic", spells: ["lightning", "fireball", "frost"], comboId: "susanoo-mecha", rumbling: false, level: 3, x: 5, z: -4, yaw: 0.7 }));
@@ -481,24 +485,45 @@ test("MultiplayerServer enforces snapshot backpressure guard and adaptive crowde
     await w2P;
 
     // 1. Adaptive crowded-map throttling (2 players > crowdedMapPlayers=1, tickMs=80 -> ~160ms snapshot interval)
-    const s1 = await nextMessage(ws1, m => m.type === "snapshot");
-    const s2 = await nextMessage(ws1, m => m.type === "snapshot");
-    assert.ok(s2.ts - s1.ts >= 130, `expected throttled interval >= 130ms, got ${s2.ts - s1.ts}ms`);
+    //    Continuously nudge bp-2 so delta snapshots have fresh state changes every tick.
+    let stepX = 1;
+    const mover = setInterval(() => {
+      stepX += 1;
+      if (ws2.readyState === WebSocket.OPEN) {
+        ws2.send(JSON.stringify({ type: "state", mapId: "village", x: stepX, z: 20, yaw: 0.5, state: "run" }));
+      }
+    }, 45);
+    try {
+      const s1 = await nextMessage(ws1, m => m.type === "snapshot" && m.delta === true);
+      const s2 = await nextMessage(ws1, m => m.type === "snapshot" && m.delta === true);
+      assert.ok(s2.ts - s1.ts >= 130, `expected throttled interval >= 130ms, got ${s2.ts - s1.ts}ms`);
 
-    // 2. Backpressure guard skips volatile snapshots when bufferedAmount > threshold,
-    //    while non-volatile pong still succeeds immediately.
-    const serverSockets = [...srv.wss.clients];
-    assert.ok(serverSockets.length >= 2);
-    const backedUp = serverSockets[0];
-    Object.defineProperty(backedUp, "bufferedAmount", { get: () => 256 * 1024, configurable: true });
-    const beforeSkipped = srv.getState().skippedSnapshots;
-    await new Promise(r => setTimeout(r, 220));
-    assert.ok(srv.getState().skippedSnapshots > beforeSkipped, "expected skippedSnapshots to increment under backpressure");
+      // 2. Backpressure guard skips volatile snapshots when bufferedAmount > threshold,
+      //    while non-volatile pong still succeeds immediately, and recovers missed deltas once cleared.
+      const serverSockets = [...srv.wss.clients];
+      assert.ok(serverSockets.length >= 2);
+      const backedUp = serverSockets[0];
+      let fakeBuffered = 256 * 1024;
+      Object.defineProperty(backedUp, "bufferedAmount", { get: () => fakeBuffered, configurable: true });
+      const beforeSkipped = srv.getState().skippedSnapshots;
+      await new Promise(r => setTimeout(r, 220));
+      assert.ok(srv.getState().skippedSnapshots > beforeSkipped, "expected skippedSnapshots to increment under backpressure");
 
-    const pongP = nextMessage(ws1, m => m.type === "pong");
-    ws1.send(JSON.stringify({ type: "ping", ts: Date.now() }));
-    const pong = await pongP;
-    assert.equal(pong.type, "pong");
+      const pongP = nextMessage(ws1, m => m.type === "pong");
+      ws1.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+      const pong = await pongP;
+      assert.equal(pong.type, "pong");
+
+      // Clear backpressure and stop moving -> next delta snapshot still delivers bp-2's latest x!
+      clearInterval(mover);
+      const finalX = stepX + 1;
+      ws2.send(JSON.stringify({ type: "state", mapId: "village", x: finalX, z: 20, yaw: 0.5, state: "idle" }));
+      fakeBuffered = 0;
+      const caughtUp = await nextMessage(ws1, m => m.type === "snapshot" && m.players.some(p => p.id === "bp-2" && p.x === finalX));
+      assert.ok(caughtUp);
+    } finally {
+      clearInterval(mover);
+    }
 
     ws1.close();
     ws2.close();
@@ -542,41 +567,59 @@ test("MultiplayerServer Option B: compact snapshots, player_meta, and nearest-K 
       await wP;
     }
 
-    // Wait for an AOI snapshot on p0: must contain only 3 players (p0 + nearest 2: p1, p2)
-    // and report mapPlayerCount === 5 + roomPlayerCount === 5.
+    // Wait for AOI delta snapshot on p0 once all 5 players are present:
+    // p0 already has itself from welcome, so only newly visible nearest peers (p1, p2) are sent (not Far3/Far4).
     const aoiSnap = await nextMessage(
       sockets[0],
-      m => m.type === "snapshot" && m.aoi === true && m.mapPlayerCount === 5,
+      m => m.type === "snapshot" && m.delta === true && m.aoi === true && m.mapPlayerCount === 5,
     );
     assert.equal(aoiSnap.compact, true);
-    assert.equal(aoiSnap.players.length, 3);
     assert.equal(aoiSnap.roomPlayerCount, 5);
-    const ids = aoiSnap.players.map(p => p.id).sort();
-    assert.deepEqual(ids, ["p0", "p1", "p2"]);
+    assert.ok(aoiSnap.players.every(p => p.id !== "p3" && p.id !== "p4"));
 
-    // Subsequent snapshot for already-known peers omits static fields (compact format)
+    // Subsequent movement on already-known peer p1 sends ONLY p1 in compact format (omitting static name)
+    // and omits unchanged p0/p2 and unchanged monsters!
+    sockets[1].send(JSON.stringify({ type: "state", mapId: "village", x: 11, z: 20, state: "run" }));
     const compactSnap = await nextMessage(
       sockets[0],
-      m => m.type === "snapshot" && m.aoi === true && m.players.every(p => p.name === undefined),
+      m => m.type === "snapshot" && m.delta === true && m.aoi === true && m.players.some(p => p.id === "p1" && p.x === 11),
     );
-    assert.equal(compactSnap.players.length, 3);
-    assert.equal(compactSnap.monsters[0].kind, undefined); // compact monster omits static kind
+    assert.equal(compactSnap.players.length, 1);
+    assert.equal(compactSnap.players[0].name, undefined);
+    assert.equal(compactSnap.monsters.length, 0);
 
     // Gear change on p1 automatically re-hydrates p1's updated weapon in AOI snapshot without N^2 meta fan-out
-    sockets[1].send(JSON.stringify({ type: "state", mapId: "village", weapon: "Claymore", x: 10, z: 20 }));
+    sockets[1].send(JSON.stringify({ type: "state", mapId: "village", weapon: "Claymore", x: 11, z: 20 }));
     const metaSnap = await nextMessage(
       sockets[0],
       m => m.type === "snapshot" && m.players.some(p => p.id === "p1" && p.weapon === "Claymore"),
     );
     assert.ok(metaSnap);
 
-    // Moving Far3 (p3) right next to p0 causes p3 to enter p0's AOI with full metadata hydrated!
+    // Moving Far3 (p3) right next to p0 causes p3 to enter p0's AOI with full metadata hydrated
+    // AND emits removed: ["p2"] for the displaced peer!
     sockets[3].send(JSON.stringify({ type: "state", mapId: "village", x: 2, z: 20, hero: "fox" }));
     const enterSnap = await nextMessage(
       sockets[0],
       m => m.type === "snapshot" && m.players.some(p => p.id === "p3" && p.name === "Far3" && p.hero === "fox"),
     );
     assert.ok(enterSnap);
+    assert.ok(Array.isArray(enterSnap.removed) && enterSnap.removed.includes("p2"));
+
+    // Wait for the 1 Hz minimap sync after the AOI swap, then verify subsequent quiet ticks send 0 frames!
+    await new Promise(r => setTimeout(r, 550));
+    let quietFrames = 0;
+    const countQuiet = raw => {
+      const parsed = JSON.parse(raw.toString("utf8"));
+      if (parsed.type === "snapshot") quietFrames += 1;
+    };
+    sockets[0].on("message", countQuiet);
+    const beforeIdle = srv.getState().skippedIdleSnapshots;
+    await new Promise(r => setTimeout(r, 250));
+    sockets[0].off("message", countQuiet);
+    assert.equal(quietFrames, 0, "expected 0 snapshot frames during completely quiet ticks");
+    assert.ok(srv.getState().skippedIdleSnapshots > beforeIdle);
+    assert.equal(srv.getState().compress, true);
   } finally {
     for (const ws of sockets) {
       try { ws.close(); } catch {}
@@ -797,6 +840,110 @@ test("MultiplayerServer manages Teams (max 4, 4-char code) and private filtered 
     try { wsA?.close(); } catch {}
     try { wsB?.close(); } catch {}
     try { wsC?.close(); } catch {}
+    await srv.close();
+  }
+});
+
+test("MultiplayerServer Compress-Once Shared Map Broadcast: 1 deflateRaw per map tick across N clients, legacy JSON fallback, and quiet tick silence", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    devSecret: "compress-once-secret",
+    devRoomId: "cloudlands",
+    tickMs: 50,
+    crowdedMapPlayers: 100,
+    aoiMaxPlayers: 150,
+    compress: true,
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const makeTicket = (id, name) => signJoinTicket({ playerId: id, displayName: name, roomId: "cloudlands", exp }, "compress-once-secret");
+
+  const nextDecodedMessage = (ws, predicate = () => true, timeoutMs = 4000) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.off("message", onMessage);
+      reject(new Error("Timed out waiting for decoded WebSocket message"));
+    }, timeoutMs);
+    function onMessage(raw, isBinary) {
+      const text = isBinary ? inflateRawSync(raw).toString("utf8") : raw.toString("utf8");
+      const msg = JSON.parse(text);
+      if (predicate(msg, isBinary, raw.length)) {
+        clearTimeout(timer);
+        ws.off("message", onMessage);
+        resolve({ msg, isBinary, wireBytes: raw.length, jsonBytes: Buffer.byteLength(text, "utf8") });
+      }
+    }
+    ws.on("message", onMessage);
+  });
+
+  const sockets = [];
+  try {
+    // 3 clients advertise deflate-raw; 1 legacy client omits compression
+    for (let i = 0; i < 4; i += 1) {
+      const ws = await connectWs(wsEndpoint, ["lambda-microvms"]);
+      sockets.push(ws);
+      const wP = nextDecodedMessage(ws, m => m.type === "welcome");
+      const hello = {
+        type: "hello",
+        joinTicket: makeTicket(`co-${i}`, `Hero${i}`),
+        mapId: "village",
+        x: i * 8,
+        z: 20,
+      };
+      if (i < 3) hello.compression = ["deflate-raw"];
+      ws.send(JSON.stringify(hello));
+      const { msg: wMsg, isBinary, wireBytes, jsonBytes } = await wP;
+      assert.equal(wMsg.type, "welcome");
+      if (i < 3) {
+        assert.equal(isBinary, true, "expected welcome to arrive as compressed binary deflate-raw");
+        assert.ok(wireBytes < jsonBytes, `expected compressed welcome (${wireBytes}B) < raw JSON (${jsonBytes}B)`);
+      } else {
+        assert.equal(isBinary, false, "expected legacy client without compression to receive plain JSON text");
+      }
+    }
+
+    // Let initial join delta settle
+    await new Promise(r => setTimeout(r, 150));
+
+    // Move all 4 players in the same tick so the shared delta exceeds COMPRESS_MIN_BYTES (256B)
+    const opsBefore = srv.getState().compressOps;
+    const snapsP = sockets.map(ws =>
+      nextDecodedMessage(ws, m => m.type === "snapshot" && m.delta === true && m.players.some(p => p.id === "co-0" && p.x === 42)),
+    );
+    sockets[0].send(JSON.stringify({ type: "state", mapId: "village", x: 42, z: 24, yaw: 1.1, state: "run" }));
+    sockets[1].send(JSON.stringify({ type: "state", mapId: "village", x: 52, z: 24, yaw: 1.2, state: "run" }));
+    sockets[2].send(JSON.stringify({ type: "state", mapId: "village", x: 62, z: 24, yaw: 1.3, state: "run" }));
+    sockets[3].send(JSON.stringify({ type: "state", mapId: "village", x: 72, z: 24, yaw: 1.4, state: "run" }));
+
+    const snaps = await Promise.all(snapsP);
+    const opsDelta = srv.getState().compressOps - opsBefore;
+
+    // 3 compressed clients MUST share ONE deflateRawSync per tick (never 3x per tick)!
+    assert.ok(opsDelta >= 1 && opsDelta <= 2, `expected 1 shared compress op (not 3 per client), got ${opsDelta}`);
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(snaps[i].isBinary, true, `compressed client ${i} should receive binary deflate-raw snapshot`);
+      assert.ok(snaps[i].wireBytes < snaps[i].jsonBytes);
+    }
+    assert.equal(snaps[3].isBinary, false, "legacy client should still receive plain text JSON snapshot");
+
+    // Quiet ticks: 0 snapshot frames and 0 compressOps
+    await new Promise(r => setTimeout(r, 100));
+    const quietOpsBefore = srv.getState().compressOps;
+    let quietFrames = 0;
+    const onQuiet = (raw, isBinary) => {
+      const m = JSON.parse(isBinary ? inflateRawSync(raw).toString("utf8") : raw.toString("utf8"));
+      if (m.type === "snapshot") quietFrames += 1;
+    };
+    sockets[0].on("message", onQuiet);
+    await new Promise(r => setTimeout(r, 220));
+    sockets[0].off("message", onQuiet);
+    assert.equal(quietFrames, 0);
+    assert.equal(srv.getState().compressOps, quietOpsBefore);
+  } finally {
+    for (const ws of sockets) {
+      try { ws.close(); } catch {}
+    }
     await srv.close();
   }
 });

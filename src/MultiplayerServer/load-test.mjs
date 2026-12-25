@@ -18,6 +18,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fork, spawn } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 import { WebSocket } from "ws";
 import { signJoinTicket } from "./auth.mjs";
 import { createMultiplayerServer } from "./server.mjs";
@@ -38,12 +39,19 @@ function parseArgs(argv) {
     bots: 50,
     durationSec: 20,
     stateHz: 10,
+    activeFraction: 1.0,
+    compress: true,
   };
   for (const arg of argv) {
     if (arg.startsWith("--mode=")) opts.mode = arg.slice(7);
     else if (arg.startsWith("--bots=")) opts.bots = Math.max(1, Number(arg.slice(7)) || 50);
     else if (arg.startsWith("--duration=")) opts.durationSec = Math.max(5, Number(arg.slice(11)) || 20);
     else if (arg.startsWith("--hz=")) opts.stateHz = Math.max(1, Math.min(20, Number(arg.slice(5)) || 10));
+    else if (arg.startsWith("--active-fraction=")) {
+      const f = Number(arg.slice(18));
+      if (Number.isFinite(f)) opts.activeFraction = Math.max(0, Math.min(1, f));
+    }
+    else if (arg === "--no-compress") opts.compress = false;
   }
   return opts;
 }
@@ -72,12 +80,12 @@ function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
 
-function openBotSocket(cfg, initialMapId, botIndex) {
+function openBotSocket(cfg, initialMapId, botIndex, { compress = true } = {}) {
   return new Promise((resolveBot, rejectBot) => {
     const startMs = performance.now();
     const ws = cfg.protocols?.length
-      ? new WebSocket(cfg.wsUrl, cfg.protocols)
-      : new WebSocket(cfg.wsUrl);
+      ? new WebSocket(cfg.wsUrl, cfg.protocols, { perMessageDeflate: false })
+      : new WebSocket(cfg.wsUrl, { perMessageDeflate: false });
 
     const bot = {
       index: botIndex,
@@ -93,12 +101,19 @@ function openBotSocket(cfg, initialMapId, botIndex) {
       connectedMs: 0,
       welcomeMs: 0,
       monsters: [],
+      monstersMap: new Map(),
       lastSnapshotAt: 0,
       snapshotGapsMs: [],
       snapshotBytes: [],
+      snapshotDecompressedBytes: [],
       totalRxBytes: 0,
+      totalDecompressedRxBytes: 0,
       totalRxMessages: 0,
+      binaryRxFrames: 0,
+      textRxFrames: 0,
       totalTxMessages: 0,
+      wireBytesReadBase: 0,
+      wireBytesWrittenBase: 0,
       rttSamplesMs: [],
       pendingPingAt: 0,
       closedCode: null,
@@ -118,7 +133,7 @@ function openBotSocket(cfg, initialMapId, botIndex) {
 
     ws.once("open", () => {
       bot.connectedMs = performance.now() - startMs;
-      ws.send(JSON.stringify({
+      const hello = {
         type: "hello",
         joinTicket: cfg.joinTicket,
         mapId: initialMapId,
@@ -127,27 +142,56 @@ function openBotSocket(cfg, initialMapId, botIndex) {
         shield: bot.shield,
         x: bot.x,
         z: bot.z,
-      }));
+      };
+      if (compress) {
+        hello.compression = ["deflate-raw"];
+      }
+      ws.send(JSON.stringify(hello));
       bot.totalTxMessages += 1;
     });
 
-    ws.on("message", raw => {
-      const bufLen = Buffer.isBuffer(raw) ? raw.length : Buffer.byteLength(String(raw), "utf8");
-      bot.totalRxBytes += bufLen;
+    ws.on("message", (raw, isBinary) => {
+      const wireFrameLen = Buffer.isBuffer(raw) ? raw.length : Buffer.byteLength(String(raw), "utf8");
+      bot.totalRxBytes += wireFrameLen;
       bot.totalRxMessages += 1;
+      let text;
+      let decompressedLen = wireFrameLen;
+      try {
+        if (isBinary) {
+          bot.binaryRxFrames += 1;
+          const inflated = inflateRawSync(raw);
+          decompressedLen = inflated.length;
+          text = inflated.toString("utf8");
+        } else {
+          bot.textRxFrames += 1;
+          text = raw.toString("utf8");
+        }
+      } catch {
+        return;
+      }
+      bot.totalDecompressedRxBytes += decompressedLen;
       let msg;
       try {
-        msg = JSON.parse(raw.toString("utf8"));
+        msg = JSON.parse(text);
       } catch {
         return;
       }
       const now = performance.now();
       if (msg.type === "welcome") {
         bot.welcomeMs = now - startMs;
-        bot.monsters = Array.isArray(msg.monsters) ? msg.monsters : [];
-        if (Array.isArray(msg.spawnPosition) && msg.spawnPosition.length >= 2) {
-          bot.x = Number(msg.spawnPosition[0]) || bot.x;
-          bot.z = Number(msg.spawnPosition[1]) || bot.z;
+        bot.monstersMap.clear();
+        for (const m of Array.isArray(msg.monsters) ? msg.monsters : []) {
+          if (m && m.id !== undefined) bot.monstersMap.set(m.id, m);
+        }
+        bot.monsters = [...bot.monstersMap.values()];
+        if (msg.spawnPosition && typeof msg.spawnPosition === "object") {
+          if (Array.isArray(msg.spawnPosition) && msg.spawnPosition.length >= 2) {
+            bot.x = Number(msg.spawnPosition[0]) || bot.x;
+            bot.z = Number(msg.spawnPosition[1]) || bot.z;
+          } else {
+            if (Number.isFinite(Number(msg.spawnPosition.x))) bot.x = Number(msg.spawnPosition.x);
+            if (Number.isFinite(Number(msg.spawnPosition.z))) bot.z = Number(msg.spawnPosition.z);
+          }
         }
         welcomed = true;
         clearTimeout(timer);
@@ -156,7 +200,11 @@ function openBotSocket(cfg, initialMapId, botIndex) {
       }
       if (msg.type === "map_sync") {
         bot.mapId = msg.mapId || bot.mapId;
-        bot.monsters = Array.isArray(msg.monsters) ? msg.monsters : [];
+        bot.monstersMap.clear();
+        for (const m of Array.isArray(msg.monsters) ? msg.monsters : []) {
+          if (m && m.id !== undefined) bot.monstersMap.set(m.id, m);
+        }
+        bot.monsters = [...bot.monstersMap.values()];
         return;
       }
       if (msg.type === "snapshot") {
@@ -164,9 +212,22 @@ function openBotSocket(cfg, initialMapId, botIndex) {
           bot.snapshotGapsMs.push(now - bot.lastSnapshotAt);
         }
         bot.lastSnapshotAt = now;
-        bot.snapshotBytes.push(bufLen);
+        bot.snapshotBytes.push(wireFrameLen);
+        bot.snapshotDecompressedBytes.push(decompressedLen);
         if (Array.isArray(msg.monsters)) {
-          bot.monsters = msg.monsters;
+          if (msg.delta === true) {
+            for (const m of msg.monsters) {
+              if (m && m.id !== undefined) {
+                bot.monstersMap.set(m.id, { ...(bot.monstersMap.get(m.id) || {}), ...m });
+              }
+            }
+          } else {
+            bot.monstersMap.clear();
+            for (const m of msg.monsters) {
+              if (m && m.id !== undefined) bot.monstersMap.set(m.id, m);
+            }
+          }
+          bot.monsters = [...bot.monstersMap.values()];
         }
         return;
       }
@@ -207,9 +268,15 @@ function resetBotMetrics(bots) {
     b.lastSnapshotAt = 0;
     b.snapshotGapsMs = [];
     b.snapshotBytes = [];
+    b.snapshotDecompressedBytes = [];
     b.totalRxBytes = 0;
+    b.totalDecompressedRxBytes = 0;
     b.totalRxMessages = 0;
+    b.binaryRxFrames = 0;
+    b.textRxFrames = 0;
     b.totalTxMessages = 0;
+    b.wireBytesReadBase = b.ws?._socket?.bytesRead || 0;
+    b.wireBytesWrittenBase = b.ws?._socket?.bytesWritten || 0;
     b.rttSamplesMs = [];
     b.pendingPingAt = 0;
     b.killsObserved = 0;
@@ -217,7 +284,7 @@ function resetBotMetrics(bots) {
   }
 }
 
-async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
+async function runBotPhase(bots, { durationSec, stateHz, mapMode, activeFraction = 1.0 }) {
   // Position bots into requested map layout
   for (let i = 0; i < bots.length; i++) {
     const targetMap = mapMode === "split" ? MAPS[i % MAPS.length] : "village";
@@ -234,6 +301,7 @@ async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
   await sleep(600);
   resetBotMetrics(bots);
 
+  const activeCount = activeFraction <= 0 ? 0 : Math.min(bots.length, Math.max(1, Math.round(bots.length * activeFraction)));
   const phaseStartMs = performance.now();
   const stateIntervalMs = Math.round(1000 / stateHz);
   let step = 0;
@@ -241,7 +309,7 @@ async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
   const stateTimer = setInterval(() => {
     step += 1;
     const angle = step * 0.25;
-    for (let i = 0; i < bots.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const b = bots[i];
       if (b.ws.readyState !== WebSocket.OPEN) continue;
       const radius = 12 + (i % 6) * 2.5;
@@ -250,32 +318,32 @@ async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
       b.z = Number((22 + Math.sin(theta) * radius).toFixed(2));
       b.yaw = Number((theta + Math.PI / 2).toFixed(2));
 
-      // Rotate weapon/shield occasionally to stress equipState sync
-      if (step % 40 === i % 40) {
-        b.weapon = WEAPONS[(i + step) % WEAPONS.length];
-        b.shield = SHIELDS[(i + step) % SHIELDS.length];
-      }
       const stateName = step % 15 === i % 15 ? "attack" : (step % 23 === i % 23 ? "block" : "run");
-      b.ws.send(JSON.stringify({
+      // Realistic client-side inbound delta (matching web-game/v2/multiplayer-client.js):
+      // send only changed fields; include weapon/shield only when swapped.
+      const statePayload = {
         type: "state",
         mapId: b.mapId,
         x: b.x,
         z: b.z,
         yaw: b.yaw,
-        hero: b.hero,
-        weapon: b.weapon,
-        shield: b.shield,
         state: stateName,
-        hp: 100,
-      }));
+      };
+      if (step % 40 === i % 40) {
+        b.weapon = WEAPONS[(i + step) % WEAPONS.length];
+        b.shield = SHIELDS[(i + step) % SHIELDS.length];
+        statePayload.weapon = b.weapon;
+        statePayload.shield = b.shield;
+      }
+      b.ws.send(JSON.stringify(statePayload));
       b.totalTxMessages += 1;
 
-      // Staggered Cloud Arts & monster hits (stays well below 25 msg/s rate limit)
-      if (step % 25 === i % 25) {
+      // Staggered Cloud Arts & monster hits (~1 spell / 10s per active bot, stays well below rate limit)
+      if (step % 100 === i % 100) {
         b.ws.send(JSON.stringify({
           type: "magic",
           mapId: b.mapId,
-          spellKey: SPELL_KEYS[(i + step) % SPELL_KEYS.length],
+          spells: [SPELL_KEYS[(i + step) % SPELL_KEYS.length]],
           x: b.x,
           z: b.z,
           yaw: b.yaw,
@@ -316,9 +384,15 @@ async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
   const actualSec = Math.max(0.1, (performance.now() - phaseStartMs) / 1000);
   const allGaps = [];
   const allSnapBytes = [];
+  const allSnapDecompressedBytes = [];
   const allRtt = [];
   let totalRxBytes = 0;
+  let totalDecompressedRxBytes = 0;
+  let totalTcpWireReadBytes = 0;
+  let totalTcpWireWrittenBytes = 0;
   let totalRxMsgs = 0;
+  let totalBinaryFrames = 0;
+  let totalTextFrames = 0;
   let totalTxMsgs = 0;
   let unexpectedCloses = 0;
   let openSockets = 0;
@@ -329,12 +403,18 @@ async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
     if (b.ws.readyState === WebSocket.OPEN) openSockets += 1;
     if (b.unexpectedClose) unexpectedCloses += 1;
     totalRxBytes += b.totalRxBytes;
+    totalDecompressedRxBytes += b.totalDecompressedRxBytes;
+    totalTcpWireReadBytes += Math.max(0, (b.ws?._socket?.bytesRead || 0) - b.wireBytesReadBase);
+    totalTcpWireWrittenBytes += Math.max(0, (b.ws?._socket?.bytesWritten || 0) - b.wireBytesWrittenBase);
     totalRxMsgs += b.totalRxMessages;
+    totalBinaryFrames += b.binaryRxFrames;
+    totalTextFrames += b.textRxFrames;
     totalTxMsgs += b.totalTxMessages;
     totalKillsObserved += b.killsObserved;
     totalMagicObserved += b.magicObserved;
     for (const g of b.snapshotGapsMs) allGaps.push(g);
     for (const sb of b.snapshotBytes) allSnapBytes.push(sb);
+    for (const sdb of b.snapshotDecompressedBytes) allSnapDecompressedBytes.push(sdb);
     for (const r of b.rttSamplesMs) allRtt.push(r);
   }
 
@@ -342,21 +422,38 @@ async function runBotPhase(bots, { durationSec, stateHz, mapMode }) {
   const effectiveHz = avgSnapGap > 0 ? Number((1000 / avgSnapGap).toFixed(2)) : 0;
   const egressKBps = Number((totalRxBytes / 1024 / actualSec).toFixed(1));
   const egressGBPerHour = Number(((totalRxBytes / actualSec) * 3600 / (1024 ** 3)).toFixed(2));
+  const decompressedEgressKBps = Number((totalDecompressedRxBytes / 1024 / actualSec).toFixed(1));
+  const decompressedEgressGBPerHour = Number(((totalDecompressedRxBytes / actualSec) * 3600 / (1024 ** 3)).toFixed(2));
+  const tcpWireEgressKBps = Number((totalTcpWireReadBytes / 1024 / actualSec).toFixed(1));
+  const tcpWireEgressGBPerHour = Number(((totalTcpWireReadBytes / actualSec) * 3600 / (1024 ** 3)).toFixed(2));
+  const tcpWireIngressKBps = Number((totalTcpWireWrittenBytes / 1024 / actualSec).toFixed(1));
+  const compressionRatio = totalRxBytes > 0 ? Number((totalDecompressedRxBytes / totalRxBytes).toFixed(2)) : 1;
 
   return {
     mapMode,
     botCount: bots.length,
+    activeBots: activeCount,
+    activeFraction,
     openSockets,
     unexpectedCloses,
     durationSec: Number(actualSec.toFixed(1)),
     effectiveSnapshotHz: effectiveHz,
     snapshotGapMs: summarizeSeries(allGaps),
-    snapshotPayloadBytes: summarizeSeries(allSnapBytes),
+    snapshotWireBytes: summarizeSeries(allSnapBytes),
+    snapshotDecompressedBytes: summarizeSeries(allSnapDecompressedBytes),
     pingRttMs: summarizeSeries(allRtt),
     totalTxMessages: totalTxMsgs,
     totalRxMessages: totalRxMsgs,
+    binaryRxFrames: totalBinaryFrames,
+    textRxFrames: totalTextFrames,
     serverEgressKBps: egressKBps,
     projectedEgressGBPerHour: egressGBPerHour,
+    decompressedEgressKBps,
+    projectedDecompressedGBPerHour: decompressedEgressGBPerHour,
+    tcpWireEgressKBps,
+    projectedTcpWireEgressGBPerHour: tcpWireEgressGBPerHour,
+    tcpWireIngressKBps,
+    compressionRatio,
     killsObserved: totalKillsObserved,
     magicBroadcastsObserved: totalMagicObserved,
   };
@@ -374,7 +471,13 @@ async function runLevel1Local(opts) {
   const devSecret = "local-load-test-secret-0123456789";
   const workerPath = resolve(__dirname, "load-test-worker.mjs");
   const child = fork(workerPath, [], {
-    env: { ...process.env, MP_DEV_SECRET: devSecret, MP_DEV_ROOM_ID: "cloudlands", MP_TICK_MS: "100" },
+    env: {
+      ...process.env,
+      MP_DEV_SECRET: devSecret,
+      MP_DEV_ROOM_ID: "cloudlands",
+      MP_TICK_MS: "100",
+      MP_WS_COMPRESS: opts.compress ? "true" : "false",
+    },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
 
@@ -415,7 +518,7 @@ async function runLevel1Local(opts) {
     // Connect N bots concurrently
     const connectStart = performance.now();
     const bots = await Promise.all(
-      Array.from({ length: opts.bots }, (_, i) => openBotSocket(makeCfg(i + 1), "village", i)),
+      Array.from({ length: opts.bots }, (_, i) => openBotSocket(makeCfg(i + 1), "village", i, { compress: opts.compress })),
     );
     const connectAllMs = Number((performance.now() - connectStart).toFixed(1));
     const connectedCount = bots.filter(b => b.ws.readyState === WebSocket.OPEN).length;
@@ -423,7 +526,7 @@ async function runLevel1Local(opts) {
     // Verify (N+1)st overflow rejection (4429 Room full) when testing at room cap (default 150)
     let overflowResult = null;
     if (opts.bots >= 150) {
-      const overflowBot = await openBotSocket(makeCfg(opts.bots + 1), "village", opts.bots);
+      const overflowBot = await openBotSocket(makeCfg(opts.bots + 1), "village", opts.bots, { compress: opts.compress });
       overflowResult = {
         closedCode: overflowBot.closedCode,
         closedReason: overflowBot.closedReason,
@@ -431,13 +534,23 @@ async function runLevel1Local(opts) {
       };
     }
 
-    // Phase 1A: All 50 on Village (worst-case broadcast fan-out)
+    // Phase 1A: All N on Village (worst-case broadcast fan-out)
     await rpc({ type: "reset" });
-    const crowdedMetrics = await runBotPhase(bots, { durationSec: opts.durationSec, stateHz: opts.stateHz, mapMode: "village" });
+    const crowdedMetrics = await runBotPhase(bots, {
+      durationSec: opts.durationSec,
+      stateHz: opts.stateHz,
+      mapMode: "village",
+      activeFraction: opts.activeFraction,
+    });
     const crowdedServer = (await rpc({ type: "stats", reset: true })).stats;
 
-    // Phase 1B: 50 split evenly across 4 realms
-    const splitMetrics = await runBotPhase(bots, { durationSec: opts.durationSec, stateHz: opts.stateHz, mapMode: "split" });
+    // Phase 1B: N split evenly across 4 realms
+    const splitMetrics = await runBotPhase(bots, {
+      durationSec: opts.durationSec,
+      stateHz: opts.stateHz,
+      mapMode: "split",
+      activeFraction: opts.activeFraction,
+    });
     const splitServer = (await rpc({ type: "stats", reset: false })).stats;
 
     await closeBots(bots);
@@ -446,6 +559,8 @@ async function runLevel1Local(opts) {
     console.log(JSON.stringify({
       level: 1,
       mode: "local",
+      compress: opts.compress,
+      activeFraction: opts.activeFraction,
       botsRequested: opts.bots,
       botsConnected: connectedCount,
       connectAllMs,
@@ -471,7 +586,7 @@ async function runLevel2Live(opts) {
   const bots = [];
   for (let offset = 0; offset < joins.length; offset += 25) {
     const slice = joins.slice(offset, offset + 25);
-    const wave = await Promise.all(slice.map((j, idx) => openBotSocket(j, "village", offset + idx)));
+    const wave = await Promise.all(slice.map((j, idx) => openBotSocket(j, "village", offset + idx, { compress: opts.compress })));
     bots.push(...wave);
     if (offset + 25 < joins.length) await sleep(250);
   }
@@ -480,7 +595,7 @@ async function runLevel2Live(opts) {
 
   let overflowResult = null;
   if (overflowJoin && openBots.length >= 150) {
-    const overflowBot = await openBotSocket(overflowJoin, "village", joins.length);
+    const overflowBot = await openBotSocket(overflowJoin, "village", joins.length, { compress: opts.compress });
     overflowResult = {
       closedCode: overflowBot.closedCode,
       closedReason: overflowBot.closedReason,
@@ -488,14 +603,16 @@ async function runLevel2Live(opts) {
     };
   }
 
-  const crowded = await runBotPhase(openBots, { durationSec: opts.durationSec, stateHz: opts.stateHz, mapMode: "village" });
-  const split = await runBotPhase(openBots, { durationSec: opts.durationSec, stateHz: opts.stateHz, mapMode: "split" });
+  const crowded = await runBotPhase(openBots, { durationSec: opts.durationSec, stateHz: opts.stateHz, mapMode: "village", activeFraction: opts.activeFraction });
+  const split = await runBotPhase(openBots, { durationSec: opts.durationSec, stateHz: opts.stateHz, mapMode: "split", activeFraction: opts.activeFraction });
 
   await closeBots(openBots);
 
   console.log(JSON.stringify({
     level: 2,
     mode: "live-wss",
+    compress: opts.compress,
+    activeFraction: opts.activeFraction,
     botsAttempted: joins.length,
     botsConnected: openBots.length,
     connectAllMs,

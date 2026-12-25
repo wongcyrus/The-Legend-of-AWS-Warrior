@@ -45,7 +45,7 @@ export const MAX_PLAYERS_PER_ROOM = Math.max(
 );
 export const DEFAULT_AOI_MAX_PLAYERS = Math.max(
   10,
-  Number(process.env.MP_AOI_MAX_PLAYERS || 25),
+  Number(process.env.MP_AOI_MAX_PLAYERS || 150),
 );
 export const PLAYER_SPAWN_MIN_SPACING = 4.5;
 export const CONTRIBUTOR_WINDOW_MS = 30_000;
@@ -239,6 +239,8 @@ export class CoopWorldSim {
       aim: null,
       slowRemaining: 0,
       contributors: new Map(),
+      stateVersion: 1,
+      metaVersion: 1,
     };
   }
 
@@ -440,6 +442,7 @@ export class CoopWorldSim {
       hp: 100,
       maxHp: 100,
       metaVersion: 1,
+      stateVersion: 1,
       lastHitByMonster: new Map(),
       lastUltimateStartMs: 0,
       joinedAtMs: nowMs,
@@ -576,6 +579,11 @@ export class CoopWorldSim {
       return null;
     }
     const limit = MAPS[player.mapId]?.limit ?? 165;
+    const prevX = round2(player.x);
+    const prevZ = round2(player.z);
+    const prevYaw = round3(player.yaw);
+    const prevState = player.state;
+    const prevHp = player.hp;
     if (msg.x !== undefined) player.x = clampCoord(msg.x, limit);
     if (msg.z !== undefined) player.z = clampCoord(msg.z, limit);
     if (Number.isFinite(Number(msg.yaw))) {
@@ -601,15 +609,25 @@ export class CoopWorldSim {
     if (Number.isFinite(hp) && hp >= 0) {
       player.hp = Math.min(player.maxHp, Math.round(hp));
     }
-    if (
+    const metaChanged =
       player.hero !== prevHero ||
       player.heroColor !== prevHeroColor ||
       player.weapon !== prevWeapon ||
       player.shield !== prevShield ||
       player.finish !== prevFinish ||
-      player.maxHp !== prevMaxHp
-    ) {
+      player.maxHp !== prevMaxHp;
+    if (metaChanged) {
       player.metaVersion = (player.metaVersion || 1) + 1;
+    }
+    if (
+      metaChanged ||
+      round2(player.x) !== prevX ||
+      round2(player.z) !== prevZ ||
+      round3(player.yaw) !== prevYaw ||
+      player.state !== prevState ||
+      player.hp !== prevHp
+    ) {
+      player.stateVersion = (player.stateVersion || 1) + 1;
     }
     player.updatedAtMs = nowMs;
     return player;
@@ -624,6 +642,7 @@ export class CoopWorldSim {
     player.x = resolved.x;
     player.z = resolved.z;
     player.state = "idle";
+    player.stateVersion = (player.stateVersion || 1) + 1;
     player.updatedAtMs = nowMs;
     return { prevMap, nextMap: mapId, player: this.serializePlayer(player), spawnAdjusted: resolved.adjusted };
   }
@@ -839,6 +858,7 @@ export class CoopWorldSim {
     }
 
     monster.hp = Math.max(0, monster.hp - appliedDamage);
+    monster.stateVersion = (monster.stateVersion || 1) + 1;
     const damagedEvent = {
       type: "monster_damaged",
       mapId: monster.mapId,
@@ -930,7 +950,146 @@ export class CoopWorldSim {
     monster.aim = null;
     monster.slowRemaining = 0;
     monster.contributors.clear();
+    monster.stateVersion = (monster.stateVersion || 1) + 1;
+    monster.metaVersion = (monster.metaVersion || 1) + 1;
     return true;
+  }
+
+  _stepSingleMonster(mapId, monster, mapPlayers, activePlayers, clampedDt, nowMs, attacks, respawns) {
+    if (!monster.alive) {
+      if (monster.respawnRemaining > 0) {
+        monster.respawnRemaining = Math.max(0, monster.respawnRemaining - clampedDt);
+      }
+      if (monster.respawnRemaining <= 0) {
+        if (this._respawnMonster(monster, mapPlayers)) {
+          respawns.push({
+            type: "monster_respawn",
+            mapId,
+            monsterId: monster.id,
+            x: round2(monster.x),
+            z: round2(monster.z),
+            hp: monster.hp,
+            maxHp: monster.maxHp,
+          });
+        } else {
+          monster.respawnRemaining = 1;
+        }
+      }
+      return;
+    }
+
+    if (mapPlayers.length === 0) {
+      monster.state = "idle";
+      monster.windupRemaining = 0;
+      monster.targetPlayerId = null;
+      return;
+    }
+
+    let effectiveDt = clampedDt;
+    if (monster.slowRemaining > 0) {
+      monster.slowRemaining = Math.max(0, monster.slowRemaining - clampedDt);
+      effectiveDt *= 0.4;
+    }
+    if (monster.cooldownRemaining > 0) {
+      monster.cooldownRemaining = Math.max(0, monster.cooldownRemaining - clampedDt);
+    }
+
+    let nearest = null;
+    let nearestDist = Infinity;
+    for (const p of activePlayers) {
+      if (monster.boss && Math.hypot(p.x - BOSS.x, p.z - BOSS.z) > 28) continue;
+      const d = Math.hypot(p.x - monster.x, p.z - monster.z);
+      if (d <= 36 && d < nearestDist) {
+        nearest = p;
+        nearestDist = d;
+      }
+    }
+
+    if (monster.windupRemaining > 0) {
+      monster.windupRemaining = Math.max(0, monster.windupRemaining - clampedDt);
+      monster.state = "attack";
+      if (monster.windupRemaining <= 0) {
+        const targetPlayer = this.players.get(monster.targetPlayerId);
+        const stillOnMap = targetPlayer && targetPlayer.mapId === mapId &&
+          targetPlayer.hp > 0 && !this.isSafe(mapId, targetPlayer.x, targetPlayer.z);
+        const distNow = stillOnMap
+          ? Math.hypot(targetPlayer.x - monster.x, targetPlayer.z - monster.z)
+          : Infinity;
+        const aim = monster.aim || (stillOnMap ? { x: targetPlayer.x, z: targetPlayer.z } : null);
+        const canHit = monster.ranged
+          ? Boolean(aim && stillOnMap)
+          : Boolean(stillOnMap && distNow <= monster.profile.reach + 1.5 &&
+            this.hasClearShot(mapId, monster, targetPlayer));
+        if (canHit && aim) {
+          attacks.push({
+            type: "monster_attack",
+            mapId,
+            monsterId: monster.id,
+            kind: monster.kind,
+            elite: monster.elite,
+            boss: monster.boss,
+            ranged: monster.ranged,
+            targetPlayerId: targetPlayer.id,
+            origin: { x: round2(monster.x), z: round2(monster.z) },
+            aim: { x: round2(aim.x), z: round2(aim.z) },
+            damage: monster.damage,
+            ts: nowMs,
+          });
+        }
+        monster.cooldownRemaining = monster.profile.cooldown;
+        monster.windupRemaining = 0;
+        monster.targetPlayerId = null;
+        monster.aim = null;
+        monster.state = "idle";
+      }
+      return;
+    }
+
+    if (!nearest) {
+      monster.state = "idle";
+      return;
+    }
+
+    const dx = nearest.x - monster.x;
+    const dz = nearest.z - monster.z;
+    monster.yaw = Math.atan2(dx, dz);
+
+    if (nearestDist <= monster.profile.range && monster.cooldownRemaining <= 0 &&
+        this.hasClearShot(mapId, monster, nearest)) {
+      monster.windupRemaining = monster.profile.windup;
+      monster.targetPlayerId = nearest.id;
+      monster.aim = { x: nearest.x, z: nearest.z };
+      monster.state = "attack";
+      return;
+    }
+
+    if (monster.ranged || monster.speed <= 0 || nearestDist <= 3.0) {
+      monster.state = "idle";
+      return;
+    }
+
+    const stepDist = Math.min(monster.speed * effectiveDt, Math.max(0, nearestDist - 2.4));
+    if (stepDist <= 0.01) {
+      monster.state = "idle";
+      return;
+    }
+    const nx = (dx / nearestDist) * stepDist;
+    const nz = (dz / nearestDist) * stepDist;
+    const candX = monster.x + nx;
+    const candZ = monster.z + nz;
+    let moved = false;
+    if (this.canWalk(mapId, candX, candZ) && !this.isSafe(mapId, candX, candZ)) {
+      monster.x = candX;
+      monster.z = candZ;
+      moved = true;
+    } else if (this.canWalk(mapId, candX, monster.z) && !this.isSafe(mapId, candX, monster.z)) {
+      monster.x = candX;
+      moved = true;
+    } else if (this.canWalk(mapId, monster.x, candZ) && !this.isSafe(mapId, monster.x, candZ)) {
+      monster.z = candZ;
+      moved = true;
+    }
+    monster.state = moved ? "walk" : "idle";
   }
 
   step(dt, nowMs = Date.now()) {
@@ -948,140 +1107,26 @@ export class CoopWorldSim {
       const activePlayers = mapPlayers.filter(p => p.hp > 0 && !this.isSafe(mapId, p.x, p.z));
 
       for (const monster of monsters) {
-        if (!monster.alive) {
-          if (monster.respawnRemaining > 0) {
-            monster.respawnRemaining = Math.max(0, monster.respawnRemaining - clampedDt);
-          }
-          if (monster.respawnRemaining <= 0) {
-            if (this._respawnMonster(monster, mapPlayers)) {
-              respawns.push({
-                type: "monster_respawn",
-                mapId,
-                monsterId: monster.id,
-                x: round2(monster.x),
-                z: round2(monster.z),
-                hp: monster.hp,
-                maxHp: monster.maxHp,
-              });
-            } else {
-              monster.respawnRemaining = 1;
-            }
-          }
-          continue;
+        const prevX = round2(monster.x);
+        const prevZ = round2(monster.z);
+        const prevYaw = round3(monster.yaw);
+        const prevState = monster.state;
+        const prevAlive = monster.alive;
+        const prevHp = Math.max(0, Math.ceil(monster.hp));
+        const prevVer = monster.stateVersion || 1;
+        this._stepSingleMonster(mapId, monster, mapPlayers, activePlayers, clampedDt, nowMs, attacks, respawns);
+        if (
+          (monster.stateVersion || 1) === prevVer && (
+            round2(monster.x) !== prevX ||
+            round2(monster.z) !== prevZ ||
+            round3(monster.yaw) !== prevYaw ||
+            monster.state !== prevState ||
+            monster.alive !== prevAlive ||
+            Math.max(0, Math.ceil(monster.hp)) !== prevHp
+          )
+        ) {
+          monster.stateVersion = prevVer + 1;
         }
-
-        if (mapPlayers.length === 0) {
-          monster.state = "idle";
-          monster.windupRemaining = 0;
-          monster.targetPlayerId = null;
-          continue;
-        }
-
-        let effectiveDt = clampedDt;
-        if (monster.slowRemaining > 0) {
-          monster.slowRemaining = Math.max(0, monster.slowRemaining - clampedDt);
-          effectiveDt *= 0.4;
-        }
-        if (monster.cooldownRemaining > 0) {
-          monster.cooldownRemaining = Math.max(0, monster.cooldownRemaining - clampedDt);
-        }
-
-        let nearest = null;
-        let nearestDist = Infinity;
-        for (const p of activePlayers) {
-          if (monster.boss && Math.hypot(p.x - BOSS.x, p.z - BOSS.z) > 28) continue;
-          const d = Math.hypot(p.x - monster.x, p.z - monster.z);
-          if (d <= 36 && d < nearestDist) {
-            nearest = p;
-            nearestDist = d;
-          }
-        }
-
-        if (monster.windupRemaining > 0) {
-          monster.windupRemaining = Math.max(0, monster.windupRemaining - clampedDt);
-          monster.state = "attack";
-          if (monster.windupRemaining <= 0) {
-            const targetPlayer = this.players.get(monster.targetPlayerId);
-            const stillOnMap = targetPlayer && targetPlayer.mapId === mapId &&
-              targetPlayer.hp > 0 && !this.isSafe(mapId, targetPlayer.x, targetPlayer.z);
-            const distNow = stillOnMap
-              ? Math.hypot(targetPlayer.x - monster.x, targetPlayer.z - monster.z)
-              : Infinity;
-            const aim = monster.aim || (stillOnMap ? { x: targetPlayer.x, z: targetPlayer.z } : null);
-            const canHit = monster.ranged
-              ? Boolean(aim && stillOnMap)
-              : Boolean(stillOnMap && distNow <= monster.profile.reach + 1.5 &&
-                this.hasClearShot(mapId, monster, targetPlayer));
-            if (canHit && aim) {
-              attacks.push({
-                type: "monster_attack",
-                mapId,
-                monsterId: monster.id,
-                kind: monster.kind,
-                elite: monster.elite,
-                boss: monster.boss,
-                ranged: monster.ranged,
-                targetPlayerId: targetPlayer.id,
-                origin: { x: round2(monster.x), z: round2(monster.z) },
-                aim: { x: round2(aim.x), z: round2(aim.z) },
-                damage: monster.damage,
-                ts: nowMs,
-              });
-            }
-            monster.cooldownRemaining = monster.profile.cooldown;
-            monster.windupRemaining = 0;
-            monster.targetPlayerId = null;
-            monster.aim = null;
-            monster.state = "idle";
-          }
-          continue;
-        }
-
-        if (!nearest) {
-          monster.state = "idle";
-          continue;
-        }
-
-        const dx = nearest.x - monster.x;
-        const dz = nearest.z - monster.z;
-        monster.yaw = Math.atan2(dx, dz);
-
-        if (nearestDist <= monster.profile.range && monster.cooldownRemaining <= 0 &&
-            this.hasClearShot(mapId, monster, nearest)) {
-          monster.windupRemaining = monster.profile.windup;
-          monster.targetPlayerId = nearest.id;
-          monster.aim = { x: nearest.x, z: nearest.z };
-          monster.state = "attack";
-          continue;
-        }
-
-        if (monster.ranged || monster.speed <= 0 || nearestDist <= 3.0) {
-          monster.state = "idle";
-          continue;
-        }
-
-        const stepDist = Math.min(monster.speed * effectiveDt, Math.max(0, nearestDist - 2.4));
-        if (stepDist <= 0.01) {
-          monster.state = "idle";
-          continue;
-        }
-        const nx = (dx / nearestDist) * stepDist;
-        const nz = (dz / nearestDist) * stepDist;
-        const candX = monster.x + nx;
-        const candZ = monster.z + nz;
-        let moved = false;
-        if (this.canWalk(mapId, candX, candZ) && !this.isSafe(mapId, candX, candZ)) {
-          monster.x = candX;
-          monster.z = candZ;
-          moved = true;
-        } else if (this.canWalk(mapId, candX, monster.z) && !this.isSafe(mapId, candX, monster.z)) {
-          monster.x = candX;
-          moved = true;
-        } else if (this.canWalk(mapId, monster.x, candZ) && !this.isSafe(mapId, monster.x, candZ)) {
-          monster.z = candZ;
-          moved = true;
-        }
-        monster.state = moved ? "walk" : "idle";
       }
     }
 

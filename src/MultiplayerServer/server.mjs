@@ -1,6 +1,7 @@
 import http from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateRawSync } from "node:zlib";
 import { WebSocketServer, WebSocket } from "ws";
 import { verifyJoinTicket } from "./auth.mjs";
 import {
@@ -32,6 +33,8 @@ const DEFAULT_EVENT_AOI_RANGE = Math.max(
   40,
   Number(process.env.MP_EVENT_AOI_RANGE || 110),
 );
+const DEFAULT_WS_COMPRESS = String(process.env.MP_WS_COMPRESS || "true").toLowerCase() !== "false";
+const COMPRESS_MIN_BYTES = 256;
 const rawAfkTimeout = process.env.MP_AFK_TIMEOUT_MS;
 const DEFAULT_AFK_TIMEOUT_MS = rawAfkTimeout !== undefined && rawAfkTimeout.trim() !== "" && Number.isFinite(Number(rawAfkTimeout))
   ? Math.max(0, Number(rawAfkTimeout))
@@ -120,6 +123,7 @@ export function createMultiplayerServer({
   aoiMaxPlayers = DEFAULT_AOI_MAX_PLAYERS,
   compactMapPlayers = DEFAULT_COMPACT_MAP_PLAYERS,
   eventAoiRange = DEFAULT_EVENT_AOI_RANGE,
+  compress = DEFAULT_WS_COMPRESS,
 } = {}) {
   const sim = new CoopWorldSim({ maxPlayers });
   const socketsByPlayerId = new Map();
@@ -131,14 +135,61 @@ export function createMultiplayerServer({
   let lastTickAt = Date.now();
   let tickCount = 0;
   let skippedSnapshots = 0;
+  let skippedIdleSnapshots = 0;
+  let compressOps = 0;
+  let wireOutBytes = 0;
+  let jsonOutBytes = 0;
   let tickTimer = null;
   let keepaliveTimer = null;
+  let telemetryTimer = null;
+  let lastTelemetryCpu = process.cpuUsage();
+  let lastTelemetryWall = process.hrtime.bigint();
+  let lastTelemetryWireOut = 0;
+  let lastTelemetryJsonOut = 0;
+  let lastTelemetryCompressOps = 0;
+  const mapBroadcastState = new Map();
 
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_PAYLOAD_BYTES,
     handleProtocols: protocols => (protocols.size ? [...protocols][0] : false),
+    perMessageDeflate: false,
   });
+
+  function sendEncoded(ws, payload) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      const json = JSON.stringify(payload);
+      const byteLen = Buffer.byteLength(json, "utf8");
+      if (ws._supportsDeflateRaw && byteLen >= COMPRESS_MIN_BYTES) {
+        const compressed = deflateRawSync(Buffer.from(json, "utf8"), { level: 1 });
+        compressOps += 1;
+        ws.send(compressed);
+        wireOutBytes += compressed.length;
+        jsonOutBytes += byteLen;
+      } else {
+        ws.send(json);
+        wireOutBytes += byteLen;
+        jsonOutBytes += byteLen;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function seedSharedMapStateIfEmpty(mapId, mapPlayers, mapCount, roomCount) {
+    if (mapCount > aoiMaxPlayers || mapBroadcastState.has(mapId)) return;
+    const mapMonsters = sim.maps.get(mapId) || [];
+    mapBroadcastState.set(mapId, {
+      playerVersions: new Map(mapPlayers.map(p => [p.id, p.stateVersion || 1])),
+      playerMetaVersions: new Map(mapPlayers.map(p => [p.id, p.metaVersion || 1])),
+      monsterVersions: new Map(mapMonsters.map(m => [m.id, m.stateVersion || 1])),
+      monsterMetaVersions: new Map(mapMonsters.map(m => [m.id, m.metaVersion || 1])),
+      mapCount,
+      roomCount,
+    });
+  }
 
   function broadcastToMap(
     mapId,
@@ -147,6 +198,9 @@ export function createMultiplayerServer({
     { volatile = false, origin = null, maxRange = 0 } = {},
   ) {
     const encoded = JSON.stringify(payload);
+    const byteLen = Buffer.byteLength(encoded, "utf8");
+    let compressed = null;
+    let checkedCompress = false;
     const rangeSq = origin && maxRange > 0 ? maxRange * maxRange : 0;
     for (const [pid, client] of socketsByPlayerId.entries()) {
       if (excludePlayerId && pid === excludePlayerId) continue;
@@ -163,7 +217,20 @@ export function createMultiplayerServer({
           continue;
         }
         try {
-          client.send(encoded);
+          if (client._supportsDeflateRaw && byteLen >= COMPRESS_MIN_BYTES) {
+            if (!checkedCompress) {
+              compressed = deflateRawSync(Buffer.from(encoded, "utf8"), { level: 1 });
+              compressOps += 1;
+              checkedCompress = true;
+            }
+            client.send(compressed);
+            wireOutBytes += compressed.length;
+            jsonOutBytes += byteLen;
+          } else {
+            client.send(encoded);
+            wireOutBytes += byteLen;
+            jsonOutBytes += byteLen;
+          }
         } catch {
           // Ignore write failures; keepalive or close handler cleans up.
         }
@@ -171,98 +238,363 @@ export function createMultiplayerServer({
     }
   }
 
+  function initClientDeltaState(ws, mapId, visiblePlayers, mapCount, roomCount, minimap = null) {
+    const mapMonsters = sim.maps.get(mapId) || [];
+    ws._sentPlayerVersions = new Map(visiblePlayers.map(p => [p.id, p.stateVersion || 1]));
+    ws._aoiMetaVersions = new Map(visiblePlayers.map(p => [p.id, p.metaVersion || 1]));
+    ws._sentMonsterVersions = new Map(mapMonsters.map(m => [m.id, m.stateVersion || 1]));
+    ws._sentMonsterMetaVersions = new Map(mapMonsters.map(m => [m.id, m.metaVersion || 1]));
+    ws._sentCounts = { mapCount, roomCount };
+    ws._sentMinimapKey = Array.isArray(minimap) && minimap.length ? JSON.stringify(minimap) : "";
+  }
+
   function broadcastMapSnapshots(mapId, now) {
     const mapPlayers = sim.getPlayersRawOnMap(mapId);
     const mapCount = mapPlayers.length;
     if (!mapCount) return;
 
-    // Adaptive cadence: keep full 10 Hz for normal maps (<= crowdedMapPlayers),
-    // halve snapshot broadcast cadence to 5 Hz on crowded maps (> crowdedMapPlayers).
-    if (tickMs >= 80 && crowdedMapPlayers > 0 && mapCount > crowdedMapPlayers && tickCount % 2 === 1) {
-      return;
-    }
-
-    // Small maps (<= compactMapPlayers): 1 shared full snapshot (100% backward compatible).
-    if (mapCount <= compactMapPlayers) {
-      broadcastToMap(mapId, sim.getMapSnapshot(mapId, now, { compact: false }), null, { volatile: true });
-      return;
-    }
-
-    const compactMonsters = sim.getMapCompactMonsters(mapId);
     const roomCount = sim.players.size;
 
-    // Medium maps (compactMapPlayers < N <= aoiMaxPlayers): 1 shared compact snapshot.
-    if (mapCount <= aoiMaxPlayers) {
-      const compactPlayers = mapPlayers.map(p => sim.serializeCompactPlayer(p));
-      const payload = {
-        type: "snapshot",
-        mapId,
-        ts: now,
-        compact: true,
-        mapPlayerCount: mapCount,
-        roomPlayerCount: roomCount,
-        players: compactPlayers,
-        monsters: compactMonsters,
-      };
-      broadcastToMap(mapId, payload, null, { volatile: true });
+    // Adaptive cadence: keep full 10 Hz for small rooms/maps (<= crowdedMapPlayers),
+    // halve snapshot broadcast cadence to 5 Hz when the map OR room exceeds crowdedMapPlayers
+    // so spreading 100 players across 7 maps does not accidentally revert to 10 Hz.
+    if (
+      tickMs >= 80 &&
+      crowdedMapPlayers > 0 &&
+      (mapCount > crowdedMapPlayers || roomCount > crowdedMapPlayers) &&
+      tickCount % 2 === 1
+    ) {
       return;
     }
 
-    // Large crowded maps (N > aoiMaxPlayers): per-client Spatial AOI (nearest K peers)
-    // with automatic full-metadata hydration on AOI entry or metaVersion change, plus
-    // lightweight 1 Hz minimap coordinates for out-of-AOI classmates.
-    const includeMinimap = tickCount % 10 === 0;
-    const compactById = new Map();
-    for (const p of mapPlayers) {
-      compactById.set(p.id, sim.serializeCompactPlayer(p));
+    const isAoi = mapCount > aoiMaxPlayers;
+    const mapMonsters = sim.maps.get(mapId) || [];
+
+    // Fast path (default for 1..150 players): Compress-Once Shared Map Broadcast.
+    // Computes ONE delta per active map tick, JSON.stringify() ONCE, deflateRawSync() ONCE,
+    // and fans out the single shared binary Buffer to all capable viewers (O(1) CPU/tick).
+    if (!isAoi) {
+      let state = mapBroadcastState.get(mapId);
+      if (!state) {
+        state = {
+          playerVersions: new Map(),
+          playerMetaVersions: new Map(),
+          monsterVersions: new Map(),
+          monsterMetaVersions: new Map(),
+          mapCount: 0,
+          roomCount: 0,
+        };
+        mapBroadcastState.set(mapId, state);
+      }
+
+      const nextPlayerVersions = new Map();
+      const nextPlayerMetaVersions = new Map();
+      const playersOut = [];
+      for (const peer of mapPlayers) {
+        const sVer = peer.stateVersion || 1;
+        const mVer = peer.metaVersion || 1;
+        nextPlayerVersions.set(peer.id, sVer);
+        nextPlayerMetaVersions.set(peer.id, mVer);
+
+        const prevSVer = state.playerVersions.get(peer.id);
+        const prevMVer = state.playerMetaVersions.get(peer.id);
+        if (prevMVer !== mVer) {
+          playersOut.push(sim.serializePlayer(peer));
+        } else if (prevSVer !== sVer) {
+          playersOut.push(sim.serializeCompactPlayer(peer));
+        }
+      }
+
+      const removed = [];
+      for (const prevId of state.playerVersions.keys()) {
+        if (!nextPlayerVersions.has(prevId)) {
+          removed.push(prevId);
+        }
+      }
+
+      const nextMonsterVersions = new Map();
+      const nextMonsterMetaVersions = new Map();
+      const monstersOut = [];
+      for (const monster of mapMonsters) {
+        const sVer = monster.stateVersion || 1;
+        const mVer = monster.metaVersion || 1;
+        nextMonsterVersions.set(monster.id, sVer);
+        nextMonsterMetaVersions.set(monster.id, mVer);
+
+        const prevSVer = state.monsterVersions.get(monster.id);
+        const prevMVer = state.monsterMetaVersions.get(monster.id);
+        if (prevMVer !== mVer) {
+          monstersOut.push(sim.serializeMonster(monster));
+        } else if (prevSVer !== sVer) {
+          monstersOut.push(sim.serializeCompactMonster(monster));
+        }
+      }
+
+      const countsChanged = state.mapCount !== mapCount || state.roomCount !== roomCount;
+      const hasDelta =
+        playersOut.length > 0 ||
+        removed.length > 0 ||
+        monstersOut.length > 0 ||
+        countsChanged;
+
+      let deltaJson = null;
+      let deltaCompressed = null;
+      let deltaCompressedChecked = false;
+      let deltaByteLen = 0;
+
+      if (hasDelta) {
+        const deltaMsg = {
+          type: "snapshot",
+          delta: true,
+          compact: true,
+          mapId,
+          ts: now,
+          mapPlayerCount: mapCount,
+          roomPlayerCount: roomCount,
+          players: playersOut,
+          monsters: monstersOut,
+        };
+        if (removed.length) deltaMsg.removed = removed;
+        deltaJson = JSON.stringify(deltaMsg);
+        deltaByteLen = Buffer.byteLength(deltaJson, "utf8");
+      }
+
+      let fullJson = null;
+      let fullCompressed = null;
+      let fullCompressedChecked = false;
+      let fullByteLen = 0;
+
+      const ensureFull = () => {
+        if (fullJson === null) {
+          const fullMsg = {
+            type: "snapshot",
+            delta: false,
+            compact: false,
+            mapId,
+            ts: now,
+            mapPlayerCount: mapCount,
+            roomPlayerCount: roomCount,
+            players: mapPlayers.map(p => sim.serializePlayer(p)),
+            monsters: mapMonsters.map(m => sim.serializeMonster(m)),
+          };
+          fullJson = JSON.stringify(fullMsg);
+          fullByteLen = Buffer.byteLength(fullJson, "utf8");
+        }
+      };
+
+      for (const viewer of mapPlayers) {
+        const client = socketsByPlayerId.get(viewer.id);
+        if (!client || client.readyState !== WebSocket.OPEN) continue;
+
+        if (client._wasAoi) {
+          client._wasAoi = false;
+          client._needsFullSync = true;
+        }
+
+        const needsFull = Boolean(client._needsFullSync);
+        if (!hasDelta && !needsFull) {
+          skippedIdleSnapshots += 1;
+          continue;
+        }
+
+        if (maxSnapshotBufferedBytes > 0 && (client.bufferedAmount || 0) > maxSnapshotBufferedBytes) {
+          skippedSnapshots += 1;
+          client._needsFullSync = true;
+          continue;
+        }
+
+        try {
+          if (needsFull) {
+            ensureFull();
+            if (client._supportsDeflateRaw && fullByteLen >= COMPRESS_MIN_BYTES) {
+              if (!fullCompressedChecked) {
+                fullCompressed = deflateRawSync(Buffer.from(fullJson, "utf8"), { level: 1 });
+                compressOps += 1;
+                fullCompressedChecked = true;
+              }
+              client.send(fullCompressed);
+              wireOutBytes += fullCompressed.length;
+              jsonOutBytes += fullByteLen;
+            } else {
+              client.send(fullJson);
+              wireOutBytes += fullByteLen;
+              jsonOutBytes += fullByteLen;
+            }
+            client._needsFullSync = false;
+          } else if (deltaJson !== null) {
+            if (client._supportsDeflateRaw && deltaByteLen >= COMPRESS_MIN_BYTES) {
+              if (!deltaCompressedChecked) {
+                deltaCompressed = deflateRawSync(Buffer.from(deltaJson, "utf8"), { level: 1 });
+                compressOps += 1;
+                deltaCompressedChecked = true;
+              }
+              client.send(deltaCompressed);
+              wireOutBytes += deltaCompressed.length;
+              jsonOutBytes += deltaByteLen;
+            } else {
+              client.send(deltaJson);
+              wireOutBytes += deltaByteLen;
+              jsonOutBytes += deltaByteLen;
+            }
+          }
+        } catch {
+          // Ignore write failures; keepalive or close handler cleans up.
+        }
+      }
+
+      if (hasDelta) {
+        state.playerVersions = nextPlayerVersions;
+        state.playerMetaVersions = nextPlayerMetaVersions;
+        state.monsterVersions = nextMonsterVersions;
+        state.monsterMetaVersions = nextMonsterMetaVersions;
+        state.mapCount = mapCount;
+        state.roomCount = roomCount;
+      }
+      return;
     }
-    const fullById = new Map();
+
+    // Spatial AOI fallback path when mapCount > aoiMaxPlayers: per-viewer nearest-K delta snapshots.
+    mapBroadcastState.delete(mapId);
+    const includeMinimap = tickCount % 10 === 0;
+
+    // Lazily serialize changed entities once per map tick and share across viewers.
+    const compactPlayerById = new Map();
+    const fullPlayerById = new Map();
+    const compactMonsterById = new Map();
+    const fullMonsterById = new Map();
 
     for (const viewer of mapPlayers) {
       const client = socketsByPlayerId.get(viewer.id);
       if (!client || client.readyState !== WebSocket.OPEN) continue;
+      client._wasAoi = true;
+
+      const { nearest, rest } = sim.selectNearestPlayers(viewer, mapPlayers, aoiMaxPlayers);
+
+      if (!client._sentPlayerVersions) client._sentPlayerVersions = new Map();
+      if (!client._aoiMetaVersions) client._aoiMetaVersions = new Map();
+      if (!client._sentMonsterVersions) client._sentMonsterVersions = new Map();
+      if (!client._sentMonsterMetaVersions) client._sentMonsterMetaVersions = new Map();
+
+      const nextPlayerVersions = new Map();
+      const nextMetaVersions = new Map();
+      const playersOut = [];
+
+      for (const peer of nearest) {
+        const sVer = peer.stateVersion || 1;
+        const mVer = peer.metaVersion || 1;
+        nextPlayerVersions.set(peer.id, sVer);
+        nextMetaVersions.set(peer.id, mVer);
+
+        const prevSVer = client._sentPlayerVersions.get(peer.id);
+        const prevMVer = client._aoiMetaVersions.get(peer.id);
+        if (prevMVer !== mVer) {
+          let full = fullPlayerById.get(peer.id);
+          if (!full) {
+            full = sim.serializePlayer(peer);
+            fullPlayerById.set(peer.id, full);
+          }
+          playersOut.push(full);
+        } else if (prevSVer !== sVer) {
+          let compact = compactPlayerById.get(peer.id);
+          if (!compact) {
+            compact = sim.serializeCompactPlayer(peer);
+            compactPlayerById.set(peer.id, compact);
+          }
+          playersOut.push(compact);
+        }
+      }
+
+      const removed = [];
+      for (const prevId of client._sentPlayerVersions.keys()) {
+        if (!nextPlayerVersions.has(prevId)) {
+          removed.push(prevId);
+        }
+      }
+
+      const nextMonsterVersions = new Map();
+      const nextMonsterMetaVersions = new Map();
+      const monstersOut = [];
+      for (const monster of mapMonsters) {
+        const sVer = monster.stateVersion || 1;
+        const mVer = monster.metaVersion || 1;
+        nextMonsterVersions.set(monster.id, sVer);
+        nextMonsterMetaVersions.set(monster.id, mVer);
+
+        const prevSVer = client._sentMonsterVersions.get(monster.id);
+        const prevMVer = client._sentMonsterMetaVersions.get(monster.id);
+        if (prevMVer !== mVer) {
+          let fullM = fullMonsterById.get(monster.id);
+          if (!fullM) {
+            fullM = sim.serializeMonster(monster);
+            fullMonsterById.set(monster.id, fullM);
+          }
+          monstersOut.push(fullM);
+        } else if (prevSVer !== sVer) {
+          let compactM = compactMonsterById.get(monster.id);
+          if (!compactM) {
+            compactM = sim.serializeCompactMonster(monster);
+            compactMonsterById.set(monster.id, compactM);
+          }
+          monstersOut.push(compactM);
+        }
+      }
+
+      let minimapOut;
+      let nextMinimapKey = client._sentMinimapKey || "";
+      if (includeMinimap) {
+        const coords = rest.length ? rest.map(p => [Math.round(p.x), Math.round(p.z)]) : [];
+        const key = coords.length ? JSON.stringify(coords) : "";
+        if (key !== nextMinimapKey) {
+          minimapOut = coords;
+          nextMinimapKey = key;
+        }
+      }
+
+      const countsChanged =
+        !client._sentCounts ||
+        client._sentCounts.mapCount !== mapCount ||
+        client._sentCounts.roomCount !== roomCount;
+
+      if (
+        playersOut.length === 0 &&
+        removed.length === 0 &&
+        monstersOut.length === 0 &&
+        minimapOut === undefined &&
+        !countsChanged
+      ) {
+        skippedIdleSnapshots += 1;
+        continue;
+      }
+
+      // Backpressure guard BEFORE sending and BEFORE committing sent versions so
+      // slow clients automatically receive missed deltas on the next healthy tick.
       if (maxSnapshotBufferedBytes > 0 && (client.bufferedAmount || 0) > maxSnapshotBufferedBytes) {
         skippedSnapshots += 1;
         continue;
       }
-      const { nearest, rest } = sim.selectNearestPlayers(viewer, mapPlayers, aoiMaxPlayers);
-      if (!client._aoiMetaVersions) client._aoiMetaVersions = new Map();
-      const nextVersions = new Map();
-      const playersOut = [];
-      for (const peer of nearest) {
-        const ver = peer.metaVersion || 1;
-        nextVersions.set(peer.id, ver);
-        if (client._aoiMetaVersions.get(peer.id) !== ver) {
-          let full = fullById.get(peer.id);
-          if (!full) {
-            full = sim.serializePlayer(peer);
-            fullById.set(peer.id, full);
-          }
-          playersOut.push(full);
-        } else {
-          playersOut.push(compactById.get(peer.id));
-        }
-      }
-      client._aoiMetaVersions = nextVersions;
 
       const msg = {
         type: "snapshot",
-        mapId,
-        ts: now,
+        delta: true,
         compact: true,
         aoi: true,
+        mapId,
+        ts: now,
         mapPlayerCount: mapCount,
         roomPlayerCount: roomCount,
         players: playersOut,
-        monsters: compactMonsters,
+        monsters: monstersOut,
       };
-      if (includeMinimap && rest.length) {
-        msg.minimap = rest.map(p => [Math.round(p.x), Math.round(p.z)]);
-      }
-      try {
-        client.send(JSON.stringify(msg));
-      } catch {
-        // Ignore write failures; keepalive or close handler cleans up.
+      if (removed.length) msg.removed = removed;
+      if (minimapOut !== undefined) msg.minimap = minimapOut;
+
+      if (sendEncoded(client, msg)) {
+        client._sentPlayerVersions = nextPlayerVersions;
+        client._aoiMetaVersions = nextMetaVersions;
+        client._sentMonsterVersions = nextMonsterVersions;
+        client._sentMonsterMetaVersions = nextMonsterMetaVersions;
+        client._sentCounts = { mapCount, roomCount };
+        client._sentMinimapKey = nextMinimapKey;
       }
     }
   }
@@ -325,6 +657,41 @@ export function createMultiplayerServer({
       }, keepaliveMs);
       keepaliveTimer.unref?.();
     }
+
+    if (!telemetryTimer) {
+      lastTelemetryCpu = process.cpuUsage();
+      lastTelemetryWall = process.hrtime.bigint();
+      lastTelemetryWireOut = wireOutBytes;
+      lastTelemetryJsonOut = jsonOutBytes;
+      lastTelemetryCompressOps = compressOps;
+      telemetryTimer = setInterval(() => {
+        if (!running || suspended || sim.players.size === 0) return;
+        const nowWall = process.hrtime.bigint();
+        const wallSec = Math.max(0.1, Number(nowWall - lastTelemetryWall) / 1e9);
+        const cpuDelta = process.cpuUsage(lastTelemetryCpu);
+        const cpuPct = (((cpuDelta.user + cpuDelta.system) / 1e6) / wallSec) * 100;
+        const wireDelta = Math.max(0, wireOutBytes - lastTelemetryWireOut);
+        const jsonDelta = Math.max(0, jsonOutBytes - lastTelemetryJsonOut);
+        const opsDelta = Math.max(0, compressOps - lastTelemetryCompressOps);
+        lastTelemetryCpu = process.cpuUsage();
+        lastTelemetryWall = nowWall;
+        lastTelemetryWireOut = wireOutBytes;
+        lastTelemetryJsonOut = jsonOutBytes;
+        lastTelemetryCompressOps = compressOps;
+        const mem = process.memoryUsage();
+        const wireKBps = (wireDelta / 1024) / wallSec;
+        const jsonKBps = (jsonDelta / 1024) / wallSec;
+        const ratio = wireDelta > 0 ? jsonDelta / wireDelta : 1;
+        console.log(
+          `[MultiplayerServer] stats players=${sim.players.size} maps=${sim.activeMapIds().length}` +
+          ` wireOutKBps=${wireKBps.toFixed(1)} jsonOutKBps=${jsonKBps.toFixed(1)} ratio=${ratio.toFixed(2)}x` +
+          ` compressOpsPerSec=${(opsDelta / wallSec).toFixed(1)} cpuPct=${cpuPct.toFixed(1)}` +
+          ` rssMiB=${(mem.rss / (1024 * 1024)).toFixed(1)} heapMiB=${(mem.heapUsed / (1024 * 1024)).toFixed(1)}` +
+          ` skippedBp=${skippedSnapshots} skippedIdle=${skippedIdleSnapshots}`,
+        );
+      }, 15_000);
+      telemetryTimer.unref?.();
+    }
   }
 
   function stopTickLoop() {
@@ -335,6 +702,10 @@ export function createMultiplayerServer({
     if (keepaliveTimer) {
       clearInterval(keepaliveTimer);
       keepaliveTimer = null;
+    }
+    if (telemetryTimer) {
+      clearInterval(telemetryTimer);
+      telemetryTimer = null;
     }
   }
 
@@ -355,6 +726,9 @@ export function createMultiplayerServer({
       if (removed) {
         if (removed.remainingTeam) {
           sendTeamState(removed.remainingTeam);
+        }
+        if (sim.getPlayersRawOnMap(removed.mapId).length === 0) {
+          mapBroadcastState.delete(removed.mapId);
         }
         broadcastToMap(removed.mapId, {
           type: "player_leave",
@@ -471,6 +845,13 @@ export function createMultiplayerServer({
         ws._playerId = verified.playerId;
         ws._lastActivityAt = now;
         ws._lastStateSig = livePlayer ? stateSignature(livePlayer) : null;
+        ws._supportsDeflateRaw = Boolean(
+          compress &&
+          Array.isArray(msg.compression) &&
+          msg.compression.includes("deflate-raw"),
+        );
+        ws._needsFullSync = false;
+        ws._wasAoi = false;
         socketsByPlayerId.set(verified.playerId, ws);
         clearTimeout(authTimer);
         startTickLoop();
@@ -483,7 +864,11 @@ export function createMultiplayerServer({
           allOnMap,
           aoiMaxPlayers,
         );
-        ws._aoiMetaVersions = new Map(welcomeNearest.map(p => [p.id, p.metaVersion || 1]));
+        const welcomeMinimap = welcomeRest.length
+          ? welcomeRest.map(p => [Math.round(p.x), Math.round(p.z)])
+          : null;
+        initClientDeltaState(ws, serialized.mapId, welcomeNearest, allOnMap.length, sim.players.size, welcomeMinimap);
+        seedSharedMapStateIfEmpty(serialized.mapId, allOnMap, allOnMap.length, sim.players.size);
         const welcomePayload = {
           type: "welcome",
           playerId: serialized.id,
@@ -498,18 +883,18 @@ export function createMultiplayerServer({
           destroyed: sim.getDestroyedIds(serialized.mapId),
           team: sim.getTeamSnapshotForPlayer(serialized.id),
         };
-        if (welcomeRest.length) {
-          welcomePayload.minimap = welcomeRest.map(p => [Math.round(p.x), Math.round(p.z)]);
+        if (welcomeMinimap) {
+          welcomePayload.minimap = welcomeMinimap;
         }
         if (added.spawnAdjusted) {
           welcomePayload.spawnPosition = { x: serialized.x, z: serialized.z };
         }
-        sendWs(ws, welcomePayload);
+        sendEncoded(ws, welcomePayload);
         broadcastToMap(
           serialized.mapId,
           { type: "player_join", player: serialized, mapPlayerCount: allOnMap.length, roomPlayerCount: sim.players.size },
           serialized.id,
-          allOnMap.length > aoiMaxPlayers ? { origin: currentPlayer, maxRange: eventAoiRange } : {},
+          allOnMap.length > crowdedMapPlayers ? { origin: currentPlayer, maxRange: eventAoiRange } : {},
         );
         return;
       }
@@ -541,9 +926,9 @@ export function createMultiplayerServer({
             }
             if ((updated.metaVersion || 1) !== prevMetaVersion) {
               const mapCount = sim.getPlayersRawOnMap(updated.mapId).length;
-              // When AOI is active (mapCount > aoiMaxPlayers), per-client AOI snapshots already
-              // hydrate changed metaVersion on the very next tick, avoiding N^2 meta fan-out.
-              if (mapCount <= aoiMaxPlayers) {
+              // On maps with > compactMapPlayers, the next shared/AOI delta snapshot already
+              // hydrates changed metaVersion inside the single compressed tick without N^2 fan-out.
+              if (mapCount <= compactMapPlayers && mapCount <= aoiMaxPlayers) {
                 broadcastToMap(
                   updated.mapId,
                   { type: "player_meta", player: sim.serializePlayer(updated) },
@@ -567,7 +952,7 @@ export function createMultiplayerServer({
               yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
             },
             playerId,
-            mapCount > aoiMaxPlayers ? { origin: player, maxRange: eventAoiRange } : {},
+            mapCount > crowdedMapPlayers ? { origin: player, maxRange: eventAoiRange } : {},
           );
           break;
         }
@@ -599,7 +984,7 @@ export function createMultiplayerServer({
               yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
             },
             playerId,
-            mapCount > aoiMaxPlayers ? { origin, maxRange: eventAoiRange } : {},
+            mapCount > crowdedMapPlayers ? { origin, maxRange: eventAoiRange } : {},
           );
           break;
         }
@@ -641,6 +1026,11 @@ export function createMultiplayerServer({
           const changed = sim.changePlayerMap(playerId, targetMap, { x: msg.x, z: msg.z }, now);
           if (!changed) break;
           ws._lastStateSig = stateSignature(player);
+          ws._needsFullSync = false;
+          ws._wasAoi = false;
+          if (sim.getPlayersRawOnMap(prevMap).length === 0) {
+            mapBroadcastState.delete(prevMap);
+          }
           broadcastToMap(prevMap, {
             type: "player_leave",
             playerId,
@@ -652,7 +1042,11 @@ export function createMultiplayerServer({
             nextMapPlayers,
             aoiMaxPlayers,
           );
-          ws._aoiMetaVersions = new Map(syncNearest.map(p => [p.id, p.metaVersion || 1]));
+          const syncMinimap = syncRest.length
+            ? syncRest.map(p => [Math.round(p.x), Math.round(p.z)])
+            : null;
+          initClientDeltaState(ws, changed.nextMap, syncNearest, nextMapPlayers.length, sim.players.size, syncMinimap);
+          seedSharedMapStateIfEmpty(changed.nextMap, nextMapPlayers, nextMapPlayers.length, sim.players.size);
           const mapSyncPayload = {
             type: "map_sync",
             mapId: changed.nextMap,
@@ -663,18 +1057,18 @@ export function createMultiplayerServer({
             monsters: sim.getMapMonsters(changed.nextMap),
             destroyed: sim.getDestroyedIds(changed.nextMap),
           };
-          if (syncRest.length) {
-            mapSyncPayload.minimap = syncRest.map(p => [Math.round(p.x), Math.round(p.z)]);
+          if (syncMinimap) {
+            mapSyncPayload.minimap = syncMinimap;
           }
           if (changed.spawnAdjusted) {
             mapSyncPayload.spawnPosition = { x: changed.player.x, z: changed.player.z };
           }
-          sendWs(ws, mapSyncPayload);
+          sendEncoded(ws, mapSyncPayload);
           broadcastToMap(
             changed.nextMap,
             { type: "player_join", player: changed.player, mapPlayerCount: nextMapPlayers.length, roomPlayerCount: sim.players.size },
             playerId,
-            nextMapPlayers.length > aoiMaxPlayers ? { origin: player, maxRange: eventAoiRange } : {},
+            nextMapPlayers.length > crowdedMapPlayers ? { origin: player, maxRange: eventAoiRange } : {},
           );
           if (player.teamId) {
             sendTeamState(sim.getTeamSnapshotForPlayer(playerId));
@@ -772,6 +1166,9 @@ export function createMultiplayerServer({
         suspended,
         roomId: roomId || null,
         players: sim.players.size,
+        compress: Boolean(compress),
+        compressOps,
+        rssMiB: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
       });
       return;
     }
@@ -914,7 +1311,19 @@ export function createMultiplayerServer({
     server,
     hooksServer,
     wss,
-    getState: () => ({ ready, running, suspended, roomId, players: sim.players.size, skippedSnapshots }),
+    getState: () => ({
+      ready,
+      running,
+      suspended,
+      roomId,
+      players: sim.players.size,
+      skippedSnapshots,
+      skippedIdleSnapshots,
+      compressOps,
+      wireOutBytes,
+      jsonOutBytes,
+      compress: Boolean(compress),
+    }),
   };
 }
 

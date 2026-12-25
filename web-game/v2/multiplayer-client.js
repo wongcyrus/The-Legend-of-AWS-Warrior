@@ -37,6 +37,45 @@ const RISKY_DISPLAY_TOKENS = new Set([
   "cookie",
 ]);
 
+function supportsDeflateRaw() {
+  return typeof globalThis.DecompressionStream === "function";
+}
+
+async function decompressDeflateRaw(data) {
+  let bytes;
+  if (data instanceof ArrayBuffer) {
+    bytes = new Uint8Array(data);
+  } else if (ArrayBuffer.isView(data)) {
+    bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  } else if (data && typeof data.arrayBuffer === "function") {
+    bytes = new Uint8Array(await data.arrayBuffer());
+  } else {
+    return null;
+  }
+  const ds = new globalThis.DecompressionStream("deflate-raw");
+  const writer = ds.writable.getWriter();
+  const writePromise = writer.write(bytes).then(() => writer.close());
+  const reader = ds.readable.getReader();
+  const chunks = [];
+  let totalLen = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      totalLen += value.byteLength;
+    }
+  }
+  await writePromise;
+  const merged = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 export function sanitizeRoomInput(value) {
   const cleaned = String(value || "").trim().toLowerCase();
   return ROOM_RE.test(cleaned) ? cleaned : DEFAULT_MP_ROOM;
@@ -190,6 +229,7 @@ export class MultiplayerClient {
     this.microvmId = null;
     this.onlinePlayers = new Map();
     this._playerMeta = new Map();
+    this.onlineMonsters = new Map();
     this.mapPlayerCount = 0;
     this.roomPlayerCount = 0;
     this.lastMapId = "village";
@@ -203,6 +243,7 @@ export class MultiplayerClient {
     this._hiddenTimer = null;
     this._lastStateSentAt = 0;
     this._lastDiscreteKey = "";
+    this._lastSentState = null;
     this._overflowTried = [];
   }
 
@@ -365,6 +406,8 @@ export class MultiplayerClient {
 
   _closeSocketOnly() {
     this.welcomed = false;
+    this._lastSentState = null;
+    this._lastDiscreteKey = "";
     const sock = this.socket;
     this.socket = null;
     if (this._pingTimer) {
@@ -401,6 +444,7 @@ export class MultiplayerClient {
     this._clearTimers();
     this._closeSocketOnly();
     this.onlinePlayers.clear();
+    this.onlineMonsters.clear();
     this.callbacks.onStatus?.(reason);
     this.callbacks.onConnectionChange?.(false, { code: 4409, replacedBySession: true });
     this.callbacks.onSessionReplaced?.({ source: "multiplayer", reason });
@@ -579,6 +623,11 @@ export class MultiplayerClient {
     }
 
     this.socket = socket;
+    try {
+      socket.binaryType = "arraybuffer";
+    } catch {
+      // Mock WebSocket implementations may not expose writable binaryType.
+    }
 
     const handleOpen = () => {
       if (seq !== this._connectSeq || this.socket !== socket) return;
@@ -599,6 +648,9 @@ export class MultiplayerClient {
         hp: Number.isFinite(Number(latest.hp)) ? Number(latest.hp) : 100,
         maxHp: Number.isFinite(Number(latest.maxHp)) ? Number(latest.maxHp) : 100,
       };
+      if (supportsDeflateRaw()) {
+        helloPayload.compression = ["deflate-raw"];
+      }
       if (
         latest.x !== undefined && latest.x !== null &&
         latest.z !== undefined && latest.z !== null &&
@@ -616,16 +668,58 @@ export class MultiplayerClient {
       this._pingTimer.unref?.();
     };
 
-    const handleMessage = event => {
+    const rxQueue = [];
+    let rxDraining = false;
+
+    const dispatchJsonText = text => {
       if (seq !== this._connectSeq || this.socket !== socket) return;
       let msg;
       try {
-        msg = JSON.parse(event?.data ?? event);
+        msg = JSON.parse(text);
       } catch {
         return;
       }
       if (!msg || typeof msg !== "object") return;
       this._handleServerMessage(msg);
+    };
+
+    const drainRxQueue = async () => {
+      if (rxDraining) return;
+      rxDraining = true;
+      try {
+        while (rxQueue.length > 0) {
+          if (seq !== this._connectSeq || this.socket !== socket) {
+            rxQueue.length = 0;
+            return;
+          }
+          const raw = rxQueue.shift();
+          if (typeof raw === "string") {
+            dispatchJsonText(raw);
+            continue;
+          }
+          try {
+            const text = await decompressDeflateRaw(raw);
+            if (typeof text === "string") {
+              dispatchJsonText(text);
+            }
+          } catch {
+            // Ignore malformed binary frame.
+          }
+        }
+      } finally {
+        rxDraining = false;
+      }
+    };
+
+    const handleMessage = event => {
+      if (seq !== this._connectSeq || this.socket !== socket) return;
+      const raw = event?.data ?? event;
+      if (typeof raw === "string" && !rxDraining && rxQueue.length === 0) {
+        dispatchJsonText(raw);
+        return;
+      }
+      rxQueue.push(raw);
+      drainRxQueue().catch(() => {});
     };
 
     const handleClose = event => {
@@ -726,6 +820,23 @@ export class MultiplayerClient {
     return merged;
   }
 
+  _hydrateMonster(raw) {
+    if (!raw || raw.id === undefined || raw.id === null) return raw;
+    const prev = this.onlineMonsters.get(raw.id) || {};
+    const merged = {
+      ...prev,
+      ...raw,
+      kind: raw.kind ?? prev.kind,
+      label: raw.label ?? prev.label,
+      boss: raw.boss !== undefined ? raw.boss : prev.boss,
+      elite: raw.elite !== undefined ? raw.elite : prev.elite,
+      ranged: raw.ranged !== undefined ? raw.ranged : prev.ranged,
+      maxHp: raw.maxHp !== undefined ? raw.maxHp : prev.maxHp,
+    };
+    this.onlineMonsters.set(merged.id, merged);
+    return merged;
+  }
+
   getMinimapPeers() {
     return this.distantMinimapPeers;
   }
@@ -740,6 +851,9 @@ export class MultiplayerClient {
         this.roomId = msg.roomId || this.roomId;
         this.onlinePlayers.clear();
         this._playerMeta.clear();
+        this.onlineMonsters.clear();
+        this._lastSentState = null;
+        this._lastDiscreteKey = "";
         const players = [];
         for (const player of msg.players || []) {
           if (player?.id) {
@@ -748,12 +862,18 @@ export class MultiplayerClient {
             players.push(hydrated);
           }
         }
+        const monsters = [];
+        for (const monster of msg.monsters || []) {
+          if (monster && monster.id !== undefined && monster.id !== null) {
+            monsters.push(this._hydrateMonster(monster));
+          }
+        }
         this.mapPlayerCount = Number(msg.mapPlayerCount) || this.onlinePlayers.size;
         this.roomPlayerCount = Number(msg.roomPlayerCount) || this.mapPlayerCount;
         this.distantMinimapPeers = Array.isArray(msg.minimap)
           ? msg.minimap.map((pt, i) => ({ id: `aoi-${i}`, x: Number(pt[0]) || 0, z: Number(pt[1]) || 0 }))
           : [];
-        const hydratedMsg = { ...msg, players };
+        const hydratedMsg = { ...msg, players, monsters };
         if (msg.mapId) this.lastMapId = msg.mapId;
         if (Array.isArray(msg.destroyed) && msg.destroyed.length) {
           this.callbacks.onPropDestroyed?.(msg.destroyed, msg.mapId || this.lastMapId);
@@ -769,12 +889,21 @@ export class MultiplayerClient {
         if (msg.mapId) this.lastMapId = msg.mapId;
         this.onlinePlayers.clear();
         this._playerMeta.clear();
+        this.onlineMonsters.clear();
+        this._lastSentState = null;
+        this._lastDiscreteKey = "";
         const players = [];
         for (const player of msg.players || []) {
           if (player?.id) {
             const hydrated = this._hydratePlayer(player);
             this.onlinePlayers.set(hydrated.id, hydrated);
             players.push(hydrated);
+          }
+        }
+        const monsters = [];
+        for (const monster of msg.monsters || []) {
+          if (monster && monster.id !== undefined && monster.id !== null) {
+            monsters.push(this._hydrateMonster(monster));
           }
         }
         this.mapPlayerCount = Number(msg.mapPlayerCount) || this.onlinePlayers.size;
@@ -785,17 +914,46 @@ export class MultiplayerClient {
         if (Array.isArray(msg.destroyed) && msg.destroyed.length) {
           this.callbacks.onPropDestroyed?.(msg.destroyed, msg.mapId || this.lastMapId);
         }
-        this.callbacks.onMapSync?.({ ...msg, players });
+        this.callbacks.onMapSync?.({ ...msg, players, monsters });
         break;
       }
       case "snapshot": {
-        this.onlinePlayers.clear();
-        const players = [];
-        for (const player of msg.players || []) {
-          if (player?.id) {
-            const hydrated = this._hydratePlayer(player);
-            this.onlinePlayers.set(hydrated.id, hydrated);
-            players.push(hydrated);
+        let players;
+        let monsters;
+        if (msg.delta === true) {
+          if (Array.isArray(msg.removed)) {
+            for (const removedId of msg.removed) {
+              if (removedId) this.onlinePlayers.delete(removedId);
+            }
+          }
+          for (const player of msg.players || []) {
+            if (player?.id) {
+              const hydrated = this._hydratePlayer(player);
+              this.onlinePlayers.set(hydrated.id, hydrated);
+            }
+          }
+          players = [...this.onlinePlayers.values()];
+          monsters = [];
+          for (const monster of msg.monsters || []) {
+            if (monster && monster.id !== undefined && monster.id !== null) {
+              monsters.push(this._hydrateMonster(monster));
+            }
+          }
+        } else {
+          this.onlinePlayers.clear();
+          players = [];
+          for (const player of msg.players || []) {
+            if (player?.id) {
+              const hydrated = this._hydratePlayer(player);
+              this.onlinePlayers.set(hydrated.id, hydrated);
+              players.push(hydrated);
+            }
+          }
+          monsters = [];
+          for (const monster of msg.monsters || []) {
+            if (monster && monster.id !== undefined && monster.id !== null) {
+              monsters.push(this._hydrateMonster(monster));
+            }
           }
         }
         this.mapPlayerCount = Number(msg.mapPlayerCount) || this.onlinePlayers.size;
@@ -806,10 +964,10 @@ export class MultiplayerClient {
             x: Number(pt[0]) || 0,
             z: Number(pt[1]) || 0,
           }));
-        } else if (!msg.aoi) {
+        } else if (!msg.aoi && !msg.delta) {
           this.distantMinimapPeers = [];
         }
-        this.callbacks.onSnapshot?.({ ...msg, players });
+        this.callbacks.onSnapshot?.({ ...msg, players, monsters });
         break;
       }
       case "player_join": {
@@ -911,27 +1069,54 @@ export class MultiplayerClient {
     if (!this.isCoopActive()) return false;
     if (state.mapId) this.lastMapId = state.mapId;
     const heroColor = state.heroColor !== undefined ? state.heroColor : (this.heroColor ?? null);
-    const discreteKey = `${state.mapId}|${state.hero}|${heroColor || ""}|${state.weapon}|${state.shield}|${state.finish}|${state.state}`;
-    if (discreteKey === this._lastDiscreteKey && nowMs - this._lastStateSentAt < STATE_INTERVAL_MS) {
-      return false;
-    }
-    this._lastDiscreteKey = discreteKey;
-    this._lastStateSentAt = nowMs;
-    return this._send({
-      type: "state",
+    const next = {
       mapId: state.mapId,
-      x: state.x,
-      z: state.z,
-      yaw: state.yaw,
+      x: Number.isFinite(Number(state.x)) ? Math.round(Number(state.x) * 100) / 100 : undefined,
+      z: Number.isFinite(Number(state.z)) ? Math.round(Number(state.z) * 100) / 100 : undefined,
+      yaw: Number.isFinite(Number(state.yaw)) ? Math.round(Number(state.yaw) * 1000) / 1000 : undefined,
       hero: state.hero,
       heroColor,
       weapon: state.weapon,
       shield: state.shield,
       finish: state.finish,
       state: state.state,
-      hp: state.hp,
-      maxHp: state.maxHp,
-    });
+      hp: Number.isFinite(Number(state.hp)) ? Math.round(Number(state.hp)) : undefined,
+      maxHp: Number.isFinite(Number(state.maxHp)) ? Math.round(Number(state.maxHp)) : undefined,
+    };
+    const discreteKey = `${next.mapId}|${next.hero}|${next.heroColor || ""}|${next.weapon}|${next.shield}|${next.finish}|${next.state}`;
+    const prev = this._lastSentState;
+    const payload = { type: "state", mapId: next.mapId };
+    let changedCount = 0;
+
+    if (!prev || prev.mapId !== next.mapId) {
+      for (const [k, v] of Object.entries(next)) {
+        if (k === "mapId" || v === undefined) continue;
+        payload[k] = v;
+        changedCount += 1;
+      }
+    } else {
+      for (const [k, v] of Object.entries(next)) {
+        if (k === "mapId" || v === undefined) continue;
+        if (prev[k] !== v) {
+          payload[k] = v;
+          changedCount += 1;
+        }
+      }
+      if (changedCount === 0) {
+        return false;
+      }
+      if (discreteKey === this._lastDiscreteKey && nowMs - this._lastStateSentAt < STATE_INTERVAL_MS) {
+        return false;
+      }
+    }
+
+    const sent = this._send(payload);
+    if (sent) {
+      this._lastSentState = next;
+      this._lastDiscreteKey = discreteKey;
+      this._lastStateSentAt = nowMs;
+    }
+    return sent;
   }
 
   sendAttack({ weapon, yaw } = {}) {
@@ -958,6 +1143,7 @@ export class MultiplayerClient {
     if (!this.isCoopActive()) return false;
     if (mapId) this.lastMapId = mapId;
     this._lastDiscreteKey = "";
+    this._lastSentState = null;
     return this._send({ type: "map_change", mapId, x, z });
   }
 
@@ -1014,6 +1200,7 @@ export class MultiplayerClient {
     this._clearTimers();
     this._closeSocketOnly();
     this.onlinePlayers.clear();
+    this.onlineMonsters.clear();
     this.callbacks.onStatus?.(reason);
     this.callbacks.onConnectionChange?.(false, { idlePaused: true });
     return true;
@@ -1058,6 +1245,7 @@ export class MultiplayerClient {
     this._closeSocketOnly();
     this.onlinePlayers.clear();
     this._playerMeta.clear();
+    this.onlineMonsters.clear();
     this.mapPlayerCount = 0;
     this.roomPlayerCount = 0;
     this.lastMapId = "village";

@@ -26,6 +26,9 @@ let peakHeapBytes = 0;
 let rssSamples = [];
 let phaseCpuStart = process.cpuUsage();
 let phaseWallStart = process.hrtime.bigint();
+let phaseCompressOpsBase = 0;
+let phaseSkippedIdleBase = 0;
+let phaseSkippedBackpressureBase = 0;
 
 const sampler = setInterval(() => {
   const mem = process.memoryUsage();
@@ -44,6 +47,10 @@ function snapshotStats(reset = false) {
   const avgRss = rssSamples.length
     ? rssSamples.reduce((a, b) => a + b, 0) / rssSamples.length
     : mem.rss;
+  const srvState = server.getState();
+  const phaseCompressOps = Math.max(0, (srvState.compressOps || 0) - phaseCompressOpsBase);
+  const phaseSkippedIdle = Math.max(0, (srvState.skippedIdleSnapshots || 0) - phaseSkippedIdleBase);
+  const phaseSkippedBp = Math.max(0, (srvState.skippedSnapshots || 0) - phaseSkippedBackpressureBase);
   const stats = {
     rssCurrentMiB: Number((mem.rss / (1024 * 1024)).toFixed(2)),
     rssAvgMiB: Number((avgRss / (1024 * 1024)).toFixed(2)),
@@ -57,7 +64,11 @@ function snapshotStats(reset = false) {
       max: Number((eld.max / 1e6).toFixed(2)),
     },
     playerCount: server.sim.players.size,
-    skippedSnapshots: server.getState().skippedSnapshots || 0,
+    compress: Boolean(srvState.compress),
+    compressOps: phaseCompressOps,
+    compressOpsPerSec: Number((phaseCompressOps / wallSec).toFixed(1)),
+    skippedSnapshots: phaseSkippedBp,
+    skippedIdleSnapshots: phaseSkippedIdle,
   };
   if (reset) {
     peakRssBytes = mem.rss;
@@ -66,6 +77,9 @@ function snapshotStats(reset = false) {
     eld.reset();
     phaseCpuStart = process.cpuUsage();
     phaseWallStart = process.hrtime.bigint();
+    phaseCompressOpsBase = srvState.compressOps || 0;
+    phaseSkippedIdleBase = srvState.skippedIdleSnapshots || 0;
+    phaseSkippedBackpressureBase = srvState.skippedSnapshots || 0;
   }
   return stats;
 }
