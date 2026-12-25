@@ -197,6 +197,24 @@ Measured directly on live `AwsWarriorDev` (`1024 MiB` ARM64, `us-east-1`, HK ↔
 
 - **CloudWatch Control Plane & DynamoDB Metrics (same 3-run window):** `MultiplayerControlFunction` logged `403` invocations (`0` errors, `0` throttles, `109.5 ms` warm avg); `MultiplayerRoomTable` consumed `2 RCU/join` and `0 RCU / 0 WCU` during live gameplay; `skippedBp=0` across every run.
 
+#### Updated Zero-AWS-Free-Tier Monthly & Semester Costing (`v18.0` → `v20261225-91`, `us-east-1` ARM64)
+
+Pricing AWS Data Transfer Out at `$0.09/GB` from GB #1 (strict Zero Free Tier), Compress-Once Shared Delta cuts total 100–150 student classroom bills by **`68%–80%`** and lets a single **`512 MiB` Economy MicroVM** (`$0.0315/hr`, `2.0 MB/s` cap, `150` max connections) host 100–149 classroom students cleanly:
+
+| Classroom Profile (`25%` Active Mix) | Active Hrs | Wire Egress (`v18.0` → **New**) | Compute (`1024` / `512 MiB`) + Control | New Egress (`$0.09/GB`) | Total Zero Free Tier (`v18.0` → **New `1024 MiB`**) | **New `512 MiB`** *(Economy)* |
+|---|---|---|---|---|---|---|
+| **Idle / Break Month** | `0 h` | `0` → **`0 GB`** | `$0.08` | `$0.00` | `$0.08` → **`$0.08/mo`** | **`$0.08/mo`** |
+| **One 2h Lecture — 100 students** *(4-map split)* | `2 h` | `12.0` → **`1.2 GB`** | `$0.14` / `$0.07` | **`$0.11`** | `$1.21` → **`$0.24`** (`-80%`) | **`$0.18`** |
+| **One 2h Lecture — 150 students** *(4-map split)* | `2 h` | `17.8` → **`2.5 GB`** | `$0.14` / `$0.07` | **`$0.22`** | `$1.74` → **`$0.36`** (`-79%`) | **`$0.30`** |
+| **Weekly Class — 100 students** *(4h/wk, split)* | `16 h/mo` | `95.8` → **`9.6 GB`** | `$1.11` / `$0.60` | **`$0.86`** | `$9.73` → **`$1.97/mo`** (`-80%`) | **`$1.47/mo`** |
+| **Weekly Class — 150 students** *(4h/wk, split)* | `16 h/mo` | `142.7` → **`20.0 GB`** | `$1.11` / `$0.60` | **`$1.80`** | `$13.95` → **`$2.91/mo`** (`-79%`) | **`$2.40/mo`** |
+| **Weekly Class — 150 students** *(4h/wk, Village)* | `16 h/mo` | `185.0` → **`50.9 GB`** | `$1.11` / `$0.60` | **`$4.58`** | `$17.76` → **`$5.69/mo`** (`-68%`) | **`$5.18/mo`** |
+| **Daily 8h Open Lab — 100 students** *(split)* | `160 h/mo` | `958.4` → **`96.0 GB`** | `$10.29` / `$5.24` | **`$8.64`** | `$96.54` → **`$18.93/mo`** (`-80%`) | **`$13.88/mo`** |
+| **Full 14-Week Semester — 100 students** *(4h/wk)* | `56 h` | `335.4` → **`33.6 GB`** | `$3.88` / `$2.12` | **`$3.02`** | `$34.07` → **`$6.90/term`** (`-80%`) | **`$5.14/term`** |
+
+- **Per-Student Economics:** `$6.90` total for an entire 14-week semester of 100 students (`$0.07`/student on `1024 MiB`, `$5.14` on `512 MiB`).
+- **With `100 GB/mo` AWS Free Tier:** Even a Daily 8h Open Lab with 100 students (`96.0 GB/mo`) pays `$0` egress (`$10.29/mo` on `1024 MiB` / `$5.24/mo` on `512 MiB`).
+
 ### 4.4 Full Classroom & Worst-Case Monthly Budget Table (`1024 MiB` vs. `512 MiB`)
 
 Includes compute + API Gateway + DynamoDB/Lambda + logs + snapshot lifecycle (with AWS Data Transfer Out shown separately for transparency):

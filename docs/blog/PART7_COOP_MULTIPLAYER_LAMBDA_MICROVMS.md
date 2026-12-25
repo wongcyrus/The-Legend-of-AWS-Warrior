@@ -132,7 +132,7 @@ AWS Free Tier expires or is shared across AWS Organizations accounts. The table 
 | **Daily 8h Open Lab, 1 Room** (heavy: 20 on 1 map nonstop) | `160 hrs` | `$10.09` / `$5.04` | `≈$0.20` | `≈$83.97` (`933 GB`) | **`≈$94.26`** / **`≈$89.21`** | `≈$85.26` / `≈$80.21` |
 | **Worst-Case 24/7 Unguarded, 1 Room** | `720 hrs` | `$45.40` *(4× burst `$181.58`)* / `$22.70` | `≈$1.00` | Crowd-dependent (`$0.09/GB`) | **`≈$46.40+`** / **`≈$23.70+`** | `≈$46.40+` / `≈$23.70+` |
 
-> **Key FinOps Lesson from Wire Measurements:** Before Option B, naive full-map `10 Hz` broadcasts scaled quadratically `O(N²)` (`13,922 B/snapshot` at 50 players crowded onto Village = `25.06 GB/hr`), saturating AWS's `4.0 MB/s` `HTTP_INGRESS` cap. With Option B's compact snapshots, adaptive `5 Hz` crowding cadence, and nearest-`25` Spatial AOI (Section 6), **100 crowded players on Village consume only `2.07 MB/s` (`7.28 GB/hr`)** — cutting bandwidth and egress bills by over 70%. Full derivations live in [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
+> **Key FinOps Lesson from Wire Measurements:** Before Option B, naive full-map `10 Hz` broadcasts scaled quadratically `O(N²)` (`13,922 B/snapshot` at 50 players crowded onto Village = `25.06 GB/hr`), saturating AWS's `4.0 MB/s` `HTTP_INGRESS` cap. Option B (`v18.0`) cut 100 crowded players to `2.07 MB/s` (`7.28 GB/hr`), and our **December 2026 Compress-Once Shared Delta (`v20261225-91`, Section 6.4)** cuts live AWS 100–150 student monthly bills by **another `68%–80%`** — down to **`$1.97/mo`** (`1024 MiB`) / **`$1.47/mo`** (`512 MiB`) for a weekly 100-student class (**`$6.90` for a full 14-week semester**), Zero Free Tier. Full derivations live in [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md).
 
 ---
 
@@ -220,6 +220,25 @@ Our **`v20261225-91` Compress-Once Shared Delta** pipeline eliminates both bottl
 | **150 4-Map Split — 25% Active Classroom Mix** | `2.54 MB/s` (`8.92 GB/hr`) | **`0.36 MB/s` (`1.25 GB/hr`)** | **`-86.0%`** | **`2.22×`** | `207.7` / `222.6 ms` | **`$0.11 / hr`** |
 | **100 Village — 25% Active Typical Class** | `2.07 MB/s` (`7.28 GB/hr`) | **`0.42 MB/s` (`1.49 GB/hr`)** | **`-79.5%`** | **`2.61×`** | `218.9` / `227.1 ms` | **`$0.13 / hr`** |
 | **100 4-Map Split — 25% Active Typical Class** | `1.70 MB/s` (`5.99 GB/hr`) | **`0.17 MB/s` (`0.60 GB/hr`)** | **`-90.0%`** | **`1.96×`** | `218.4` / `226.4 ms` | **`$0.054 / hr`** |
+
+#### Updated Zero-AWS-Free-Tier Monthly & Semester Costing (`v18.0` → `v20261225-91`, `us-east-1` ARM64)
+
+Applying our live AWS wire measurements (pricing Data Transfer Out at `$0.09/GB` from GB #1, Zero Free Tier) cuts total 100–150 student classroom bills by **`68%–80%`** and unlocks the **`512 MiB` Economy MicroVM** (`$0.0315/hr`, `2.0 MB/s` sustained cap, `150` connections) for full 100–149 student classes:
+
+| Classroom Profile (`25%` Active Mix) | Active Hrs | Wire Egress (`v18.0` → **New**) | Compute (`1024` / `512 MiB`) + Control | New Egress (`$0.09/GB`) | Total Zero Free Tier (`v18.0` → **New `1024 MiB`**) | **New `512 MiB`** *(Economy)* |
+| - | - | - | - | - | - | - |
+| **Idle / Break Month** | `0 h` | `0` → **`0 GB`** | `$0.08` | `$0.00` | `$0.08` → **`$0.08/mo`** | **`$0.08/mo`** |
+| **One 2h Lecture — 100 students** *(4-map split)* | `2 h` | `12.0` → **`1.2 GB`** | `$0.14` / `$0.07` | **`$0.11`** | `$1.21` → **`$0.24`** (`-80%`) | **`$0.18`** |
+| **One 2h Lecture — 150 students** *(4-map split)* | `2 h` | `17.8` → **`2.5 GB`** | `$0.14` / `$0.07` | **`$0.22`** | `$1.74` → **`$0.36`** (`-79%`) | **`$0.30`** |
+| **Weekly Class — 100 students** *(4h/wk, split)* | `16 h/mo` | `95.8` → **`9.6 GB`** | `$1.11` / `$0.60` | **`$0.86`** | `$9.73` → **`$1.97/mo`** (`-80%`) | **`$1.47/mo`** |
+| **Weekly Class — 150 students** *(4h/wk, split)* | `16 h/mo` | `142.7` → **`20.0 GB`** | `$1.11` / `$0.60` | **`$1.80`** | `$13.95` → **`$2.91/mo`** (`-79%`) | **`$2.40/mo`** |
+| **Weekly Class — 150 students** *(4h/wk, Village)* | `16 h/mo` | `185.0` → **`50.9 GB`** | `$1.11` / `$0.60` | **`$4.58`** | `$17.76` → **`$5.69/mo`** (`-68%`) | **`$5.18/mo`** |
+| **Daily 8h Open Lab — 100 students** *(split)* | `160 h/mo` | `958.4` → **`96.0 GB`** | `$10.29` / `$5.24` | **`$8.64`** | `$96.54` → **`$18.93/mo`** (`-80%`) | **`$13.88/mo`** |
+| **Full 14-Week Semester — 100 students** *(4h/wk)* | `56 h` | `335.4` → **`33.6 GB`** | `$3.88` / `$2.12` | **`$3.02`** | `$34.07` → **`$6.90/term`** (`-80%`) | **`$5.14/term`** |
+
+- **Per-Student Economics:** A full **14-week semester** of live 3D Co-op for **100 students** costs **`$6.90`** total (**`$0.07` per student for the entire term** on `1024 MiB`, or **`$5.14`** on `512 MiB`).
+- **Why `512 MiB` Now Fits 100–149 Students:** With Compress-Once Shared Delta keeping 100–150 classroom students at **`0.17–0.90 MB/s`** (well under `512 MiB`'s `2.0 MB/s` cap) and **`77.9–86.0 MiB` RSS / `4–10%` CPU**, the Economy `512 MiB` tier handles full classrooms at half the compute cost.
+- **With `100 GB/mo` AWS Free Tier:** Even a **Daily 8h Open Lab for 100 students (`96.0 GB/mo`)** stays under `100 GB/mo` (`$0` egress) — **`$10.29/mo`** (`1024 MiB`) or **`$5.24/mo`** (`512 MiB`).
 
 #### Real Amazon CloudWatch Verification (Captured Live During the 150-Bot & 100-Bot Runs)
 
