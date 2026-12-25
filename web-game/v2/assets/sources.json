@@ -16,7 +16,15 @@
       { "map": "archipelago", "dir": "kenney-pirate", "pack": "Kenney Pirate Kit", "source": "https://kenney.nl/assets/pirate-kit", "models": 13 }
     ]
   },
-  "existingAssets": "Nature, weapons and all 16 animated monsters reuse the repository's Quaternius CC0 packs. The default player hero ('daodun', 我的刀盾) uses an original zero-license procedural Three.js model paired with a selectable roster of Quaternius CC0 heroes (ShibaInu.glb, Husky.glb, Fox.glb, RobotExpressive.glb, and KnightCharacter.glb; see quaternius/LICENSE.txt) plus the classic guard FBX.",
+  "existingAssets": "Nature, weapons and all 21 animated Quaternius FBX monsters reuse the repository's Quaternius CC0 packs. The default player hero ('daodun', 我的刀盾) uses an original zero-license procedural Three.js model paired with a selectable roster of Quaternius CC0 heroes (ShibaInu.glb, Husky.glb, Fox.glb, RobotExpressive.glb, and KnightCharacter.glb; see quaternius/LICENSE.txt) plus the classic guard FBX. RobotExpressive.glb is also reused as a Bedrock Foundry Inference Drone.",
+  "expandedMonsters": {
+    "license": "CC0-1.0",
+    "note": "Lazy-loaded per expedition biome portal (0 KB added to Cloudlands Village initial boot). Original licenses in ../../resources/monsters/GLTF/LICENSE.txt.",
+    "packs": [
+      { "author": "Tomás Laulhé (Quaternius)", "pack": "Easy Enemies, Dinosaurs, Fish, Animals & Mech Packs", "source": "https://quaternius.com", "models": ["Spider.glb", "Snake_angry.glb", "Frog.glb", "Velociraptor.glb", "Triceratops.glb", "Trex.glb", "Shark.glb", "Manta_ray.glb", "Wolf.glb", "Mech_Leela.glb"] },
+      { "author": "Kay Lousberg (KayKit)", "pack": "KayKit Character Pack: Skeletons (1.0)", "source": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0", "models": ["Skeleton_Warrior.glb", "Skeleton_Mage.glb", "Skeleton_Rogue.glb"] }
+    ]
+  },
   "quaterniusCharacters": {
     "author": "Tomás Laulhé (Quaternius)",
     "license": "CC0-1.0",

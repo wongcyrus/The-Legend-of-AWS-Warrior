@@ -2,6 +2,7 @@ const ordinary = { health: 80, damage: 6, acceleration: 40, scale: 0.025,
   range: 6, reach: 5.5, windup: 0.8, cooldown: 1.4, hover: 0.35, behavior: "melee" };
 
 export const MONSTERS = {
+  // --- Core 16 Quaternius FBX Monsters ---
   Ghost: { ...ordinary, label: "Ghost",
     behavior: "summoner", element: "frost", tint: 0xdff5ff, emissive: 0x3a9ec9 },
   GreenDemon: { ...ordinary, label: "Green demon" },
@@ -14,18 +15,18 @@ export const MONSTERS = {
     acceleration: 0, range: 38, reach: 38, windup: 1, cooldown: 2.4,
     ranged: true, behavior: "ranged" },
   Bat: { ...ordinary, label: "Vault bat", health: 45, damage: 5,
-    acceleration: 65, scale: 0.022, windup: 0.5, cooldown: 0.9, hover: 2.2 },
+    acceleration: 65, scale: 0.022, windup: 0.5, cooldown: 0.9, hover: 2.2, bob: true },
   Tree: { ...ordinary, label: "Whispering treant", health: 145, damage: 13,
     acceleration: 26, scale: 0.03, range: 6.5, reach: 6.2, windup: 1, cooldown: 1.7,
     behavior: "bomber", emissive: 0x5c3a14 },
   Crab: { ...ordinary, label: "Mirrorwater crab", health: 110, damage: 9,
     acceleration: 35, scale: 0.025, windup: 0.75, cooldown: 1.3 },
   Bee: { ...ordinary, label: "Cloud hornet", health: 55, damage: 7,
-    acceleration: 60, scale: 0.022, windup: 0.55, cooldown: 1, hover: 2 },
+    acceleration: 60, scale: 0.022, windup: 0.55, cooldown: 1, hover: 2, bob: true },
   Demon: { ...ordinary, label: "Crimson demon", health: 130, damage: 15,
     acceleration: 42, scale: 0.028, range: 6.5, reach: 6, windup: 0.85, cooldown: 1.5 },
   YellowDragon: { ...ordinary, label: "Sunspire wyvern", health: 160, damage: 17,
-    acceleration: 46, scale: 0.028, range: 6.5, reach: 6.2, windup: 0.9, cooldown: 1.6, hover: 1.8,
+    acceleration: 46, scale: 0.028, range: 6.5, reach: 6.2, windup: 0.9, cooldown: 1.6, hover: 1.8, bob: true,
     behavior: "charger", element: "fire", tint: 0xffecd2, emissive: 0xd95f18 },
   Alien: { ...ordinary, label: "Void stalker", health: 95, damage: 11,
     acceleration: 52, scale: 0.025, windup: 0.65, cooldown: 1.2,
@@ -39,6 +40,104 @@ export const MONSTERS = {
   Panda: { ...ordinary, label: "Bamboo guardian", health: 140, damage: 14,
     acceleration: 30, scale: 0.029, range: 6.2, reach: 6, windup: 0.95, cooldown: 1.6,
     behavior: "shielded", frontArmor: 0.5, emissive: 0x334155 },
+
+  // --- 5 Newly Activated Local Quaternius FBX Monsters ---
+  Cthulhu: { ...ordinary, label: "Reef kraken", health: 155, damage: 17,
+    acceleration: 36, scale: 0.028, eliteScaleMultiplier: 2.3, range: 11, reach: 7.2, windup: 1.1, cooldown: 1.9,
+    hover: 1.8, bob: true, deathPitch: -Math.PI / 2, deathRoll: 0, deathRestY: 1.5,
+    behavior: "puller", element: "frost", emissive: 0x0d5c63, emissiveIntensity: 0.12 },
+  Mushroom: { ...ordinary, label: "Spore cap", health: 105, damage: 11,
+    acceleration: 30, scale: 0.024, range: 7.5, reach: 6.5, windup: 0.95, cooldown: 1.8,
+    deathRestY: 1.2, behavior: "hazard", element: "poison", emissive: 0x2d6a4f, emissiveIntensity: 0.08 },
+  Penguin: { ...ordinary, label: "Glacier hopper", health: 85, damage: 10,
+    acceleration: 56, scale: 0.025, range: 7, reach: 5.5, windup: 0.7, cooldown: 1.3,
+    deathRestY: 1.2, behavior: "charger", element: "frost", emissive: 0x1e6091, emissiveIntensity: 0.1 },
+  Pig: { ...ordinary, label: "Cloudland boar", health: 95, damage: 10,
+    acceleration: 52, scale: 0.025, hover: 0.4, range: 6.5, reach: 5.5, windup: 0.75, cooldown: 1.4,
+    deathRestY: 1.2, behavior: "charger", emissive: 0x7c4a2d, emissiveIntensity: 0.08 },
+  Chicken: { ...ordinary, label: "Meadow pecker", health: 55, damage: 6,
+    acceleration: 62, scale: 0.022, windup: 0.55, cooldown: 1.0, deathRestY: 1.0, behavior: "melee" },
+
+  // --- 2 Reused Local Quaternius GLB Monsters (Zero Extra Download) ---
+  FoundryDrone: { ...ordinary, label: "Inference drone", format: "gltf",
+    modelPath: "./v2/assets/quaternius/RobotExpressive.glb",
+    health: 120, damage: 13, acceleration: 38, scale: 1.1, hover: 0,
+    range: 26, reach: 6, windup: 1.05, cooldown: 2.1,
+    behavior: "artillery", element: "fire", emissive: 0xc43c1a, emissiveIntensity: 0.14 },
+  CitadelKnight: { ...ordinary, label: "Policy enforcer", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Skeleton_Rogue.glb",
+    health: 165, damage: 16, acceleration: 32, scale: 2.2, hover: 0,
+    range: 6.5, reach: 6.2, windup: 0.95, cooldown: 1.6,
+    behavior: "reflector", frontArmor: 0.6, emissive: 0xb45309, emissiveIntensity: 0.1,
+    clips: { walk: /^Walking_A$|^Running_A$/i, attack: /1H_Melee_Attack_Chop|1H_Melee_Attack_Slice/i } },
+
+  // --- 12 CC0 Animated GLB Monsters (Quaternius + KayKit Skeletons) ---
+  Spider: { ...ordinary, label: "Vault weaver", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Spider.glb",
+    health: 90, damage: 11, acceleration: 54, scale: 1.15, hover: 0,
+    range: 7, reach: 5.8, windup: 0.7, cooldown: 1.35,
+    behavior: "hazard", element: "poison", emissive: 0x2d6a4f, emissiveIntensity: 0.08 },
+  Snake: { ...ordinary, label: "Sunspire viper", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Snake_angry.glb",
+    health: 85, damage: 12, acceleration: 50, scale: 1.35, hover: 0,
+    range: 8, reach: 6, windup: 0.75, cooldown: 1.5,
+    behavior: "hazard", element: "poison", emissive: 0x3f6212, emissiveIntensity: 0.08 },
+  Frog: { ...ordinary, label: "Reef slime-toad", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Frog.glb",
+    health: 110, damage: 10, acceleration: 42, scale: 1.75, hover: 0,
+    range: 6.5, reach: 5.5, windup: 0.85, cooldown: 1.5,
+    behavior: "splitter", splitKind: "Frog", emissive: 0x1b6b5c, emissiveIntensity: 0.08 },
+  Velociraptor: { ...ordinary, label: "Dune raptor", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Velociraptor.glb",
+    health: 105, damage: 14, acceleration: 62, scale: 0.85, hover: 0,
+    range: 8, reach: 6, windup: 0.65, cooldown: 1.25,
+    behavior: "charger", element: "fire", emissive: 0x9a3412, emissiveIntensity: 0.08 },
+  Triceratops: { ...ordinary, label: "Sandstone hornback", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Triceratops.glb",
+    health: 185, damage: 19, acceleration: 26, scale: 0.44, hover: 0,
+    range: 7.5, reach: 6.8, windup: 1.15, cooldown: 1.9,
+    behavior: "shielded", frontArmor: 0.55, emissive: 0x78350f, emissiveIntensity: 0.08 },
+  Trex: { ...ordinary, label: "Canyon rex", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Trex.glb",
+    health: 205, damage: 22, acceleration: 38, scale: 0.45, hover: 0,
+    range: 8, reach: 7.2, windup: 1.1, cooldown: 1.85,
+    behavior: "charger", element: "fire", emissive: 0x7f1d1d, emissiveIntensity: 0.08 },
+  Shark: { ...ordinary, label: "Edge reef shark", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Shark.glb",
+    health: 125, damage: 15, acceleration: 58, scale: 0.58, hover: 2.0, bob: true,
+    range: 8.5, reach: 6.2, windup: 0.75, cooldown: 1.35,
+    behavior: "charger", element: "frost", emissive: 0x0369a1, emissiveIntensity: 0.08 },
+  MantaRay: { ...ordinary, label: "CloudFront ray", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Manta_ray.glb",
+    health: 100, damage: 12, acceleration: 44, scale: 0.85, hover: 2.2, bob: true,
+    deathRoll: Math.PI, deathRestY: 0.55,
+    range: 28, reach: 28, windup: 0.95, cooldown: 2.1,
+    ranged: true, behavior: "ranged", element: "frost", emissive: 0x0284c7, emissiveIntensity: 0.08 },
+  Wolf: { ...ordinary, label: "Frostfang wolf", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Wolf.glb",
+    health: 105, damage: 13, acceleration: 60, scale: 1.55, hover: 0,
+    range: 6.5, reach: 5.5, windup: 0.65, cooldown: 1.2,
+    behavior: "charger", element: "frost", emissive: 0x1d4ed8, emissiveIntensity: 0.08 },
+  FoundryMech: { ...ordinary, label: "Bedrock automaton", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Mech_Leela.glb",
+    health: 180, damage: 20, acceleration: 28, scale: 1.2, hover: 0,
+    eliteScaleMultiplier: 2.0,
+    range: 26, reach: 7, windup: 1.2, cooldown: 2.2,
+    behavior: "artillery", element: "fire", emissive: 0x0f766e, emissiveIntensity: 0.08,
+    clips: { attack: /shoot|punch|swordslash/i } },
+  SkeletonWarrior: { ...ordinary, label: "Citadel boneguard", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Skeleton_Warrior.glb",
+    health: 150, damage: 16, acceleration: 36, scale: 2.2, hover: 0,
+    eliteScaleMultiplier: 2.1,
+    range: 6.5, reach: 6, windup: 0.85, cooldown: 1.5,
+    behavior: "reflector", frontArmor: 0.55, emissive: 0xb45309, emissiveIntensity: 0.1,
+    clips: { walk: /^Walking_A$|^Running_A$/i, attack: /1H_Melee_Attack_Chop|1H_Melee_Attack_Slice/i } },
+  SkeletonMage: { ...ordinary, label: "Archive necromancer", format: "gltf",
+    modelPath: "./resources/monsters/GLTF/Skeleton_Mage.glb",
+    health: 115, damage: 14, acceleration: 30, scale: 2.15, hover: 0,
+    range: 24, reach: 24, windup: 1.0, cooldown: 2.0,
+    behavior: "spawner", spawnKind: "Skull", element: "void", emissive: 0x6d28d9, emissiveIntensity: 0.1,
+    clips: { walk: /^Walking_A$|^Running_A$/i, attack: /Spellcast_Shoot|Spellcast_Raise/i } },
 };
 
 export const SUPER_MONSTERS = {
@@ -54,29 +153,33 @@ export function superMonsterProfile(name, map) {
   const elite = SUPER_MONSTERS[map];
   if (!elite || !Object.hasOwn(MONSTERS, name)) return null;
   const base = MONSTERS[name];
-  return { ...base, ...elite, scale: base.scale * 3.3,
+  const scaleMult = base.eliteScaleMultiplier ?? 3.3;
+  return { ...base, ...elite, scale: base.scale * scaleMult,
     windup: base.windup + 0.5, cooldown: base.cooldown + 0.3,
-    range: base.ranged ? base.range : base.range + 2,
+    range: base.ranged || base.behavior === "artillery" ? base.range : base.range + 2,
     reach: base.ranged ? base.reach : base.reach + 2 };
 }
 
 const rosters = {
   village: ["Ghost", "GreenDemon", "Cyclops", "Skull",
     "Tree", "Crab", "Bee", "Demon", "Panda", "Deer", "YellowDragon", "Alien",
-    "Tree", "Crab", "Bee", "Demon", "Panda", "Deer", "Alien_Tall", "Ghost",
-    "GreenDemon", "Cyclops", "Skull", "Tree"],
-  mountains: ["Yeti", "Yeti", "Deer", "Yeti", "Panda", "Yeti", "YellowDragon",
-    "Yeti", "Deer", "Panda", "Cyclops", "YellowDragon", "Ghost", "Tree", "Yeti"],
-  desert: ["Cactus", "YellowDragon", "Cactus", "Cactus", "Bee", "Cactus", "Crab",
-    "Cactus", "Demon", "Skull", "YellowDragon", "GreenDemon", "Bee", "Crab", "Cactus"],
-  dungeon: ["Bat", "Bat", "Alien", "Bat", "Alien_Tall", "Bat", "Demon",
-    "Bat", "Alien", "Alien_Tall", "Demon", "Ghost", "Skull", "GreenDemon", "Bat"],
-  citadel: ["Demon", "Cyclops", "Alien_Tall", "Skull", "Demon", "Ghost",
-    "Cyclops", "Alien_Tall", "Skull", "Demon", "Ghost", "Demon"],
-  foundry: ["Alien", "Alien_Tall", "Alien", "Demon", "YellowDragon", "Alien_Tall",
-    "Alien", "Cyclops", "Demon", "YellowDragon", "Alien", "Alien_Tall"],
-  archipelago: ["Crab", "Crab", "Bee", "YellowDragon", "Crab", "Ghost",
-    "Bee", "Crab", "YellowDragon", "Ghost", "Crab", "YellowDragon"],
+    "Pig", "Chicken", "Mushroom", "Alien_Tall", "Tree", "Crab", "Bee", "Pig",
+    "Chicken", "Mushroom", "Panda", "Deer"],
+  mountains: ["Yeti", "Yeti", "Wolf", "Yeti", "Penguin", "Yeti", "Yeti", "Triceratops",
+    "Wolf", "Penguin", "Panda", "Deer", "YellowDragon", "Ghost", "Yeti"],
+  desert: ["Cactus", "Velociraptor", "Cactus", "Cactus", "Snake", "Cactus", "Cactus", "Trex",
+    "Triceratops", "Snake", "Velociraptor", "YellowDragon", "Bee", "Demon", "Cactus"],
+  dungeon: ["Bat", "Bat", "Spider", "Bat", "SkeletonMage", "Bat", "Bat", "Mushroom",
+    "Spider", "Alien", "Alien_Tall", "SkeletonWarrior", "Skull", "Ghost", "Bat"],
+  citadel: ["SkeletonWarrior", "CitadelKnight", "SkeletonMage", "Demon", "SkeletonWarrior",
+    "CitadelKnight", "Cyclops", "SkeletonMage", "Ghost", "Alien_Tall",
+    "CitadelKnight", "SkeletonWarrior", "Skull", "Demon", "SkeletonWarrior"],
+  foundry: ["FoundryDrone", "FoundryMech", "Alien", "FoundryDrone", "Alien_Tall",
+    "FoundryMech", "FoundryDrone", "YellowDragon", "Demon", "FoundryMech",
+    "Alien", "FoundryDrone", "Cyclops", "Alien_Tall", "FoundryMech"],
+  archipelago: ["Shark", "MantaRay", "Cthulhu", "Crab", "Frog",
+    "Shark", "MantaRay", "Cthulhu", "Frog", "Crab",
+    "YellowDragon", "Bee", "Shark", "MantaRay", "Cthulhu"],
 };
 
 export function monsterFor(map, index) {
@@ -84,16 +187,19 @@ export function monsterFor(map, index) {
   return roster[index % roster.length];
 }
 
-export function monsterAnimations(clips) {
-  const find = pattern => clips.find(clip => pattern.test(clip.name));
-  const idle = find(/idle/i) || clips[0];
+export function monsterAnimations(clips, profile = null) {
+  const find = pattern => pattern ? clips.find(clip => pattern.test(clip.name)) : null;
+  const custom = profile?.clips || null;
+  const idle = find(custom?.idle) || find(/(?:^|\|)(?:[a-z]+_)?idle$/i) || find(/idle/i) || find(/fly|swim/i) || clips[0];
   if (!idle) throw new Error("Monster has no animation clips.");
+  const deathClip = find(custom?.death) || find(/death_a$|death|die/i) || null;
   return {
     idle,
-    walk: find(/walk/i) || find(/fly|run/i) || idle,
-    attack: find(/bite_front/i) || find(/attack|punch|bite/i) || idle,
-    death: find(/death|die/i) || idle,
-    hit: find(/hitrecieve/i) || find(/hit|hurt|flinch/i) || null,
+    walk: find(custom?.walk) || find(/(?:^|\|)(?:[a-z]+_)?walk(?:ing)?(?:_[a-z])?$/i) || find(/walk/i) || find(/fly|run|swim|gallop|jump/i) || idle,
+    attack: find(custom?.attack) || find(/bite_front/i) || find(/attack|punch|bite|spellcast_shoot|shoot|slash/i) || idle,
+    death: deathClip || idle,
+    hasDeathClip: Boolean(deathClip),
+    hit: find(custom?.hit) || find(/hitrecieve/i) || find(/hit_a$|hit|hurt|flinch/i) || null,
   };
 }
 
@@ -163,6 +269,58 @@ export class SpikeShots {
 
   clear() {
     this.active.forEach(shot => this.remove(shot));
+    this.active.length = 0;
+  }
+}
+
+export class HazardZones {
+  constructor({ spawn = () => {}, remove = () => {}, maxZones = 12 } = {}) {
+    this.active = [];
+    this.spawn = spawn;
+    this.remove = remove;
+    this.maxZones = maxZones;
+  }
+
+  add({ x, z, radius = 5, duration = 4, damage = 5, tickInterval = 0.85,
+    color = 0x52b788, element = "poison", attacker = null } = {}) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || radius <= 0 || duration <= 0) return false;
+    while (this.active.length >= this.maxZones) {
+      const oldest = this.active.shift();
+      this.remove(oldest);
+    }
+    const zone = {
+      x, z, radius, duration, remaining: duration,
+      damage: Math.max(1, Math.round(damage)),
+      tickInterval: Math.max(0.2, tickInterval),
+      tickCooldown: 0.15,
+      color, element, attacker,
+    };
+    this.active.push(zone);
+    this.spawn(zone);
+    return true;
+  }
+
+  update(dt, { player, isSafe = () => false, hit = () => {} } = {}) {
+    const step = Math.max(0, dt);
+    for (const zone of [...this.active]) {
+      zone.remaining -= step;
+      if (zone.remaining <= 0) {
+        const idx = this.active.indexOf(zone);
+        if (idx >= 0) this.active.splice(idx, 1);
+        this.remove(zone);
+        continue;
+      }
+      zone.tickCooldown = Math.max(0, zone.tickCooldown - step);
+      if (player && zone.tickCooldown <= 0 && !isSafe(player.x, player.z) &&
+          Math.hypot(player.x - zone.x, player.z - zone.z) <= zone.radius) {
+        zone.tickCooldown = zone.tickInterval;
+        hit(zone);
+      }
+    }
+  }
+
+  clear() {
+    this.active.forEach(zone => this.remove(zone));
     this.active.length = 0;
   }
 }

@@ -32,7 +32,11 @@ const constantLines = [
 if (!exam) {
   cpSync(join(root, 'web-game'), website, {
     recursive: true,
-    filter: source => !['node_modules', 'tests', '.git'].includes(basename(source)),
+    filter: source => {
+      const name = basename(source);
+      return !['node_modules', 'tests', '.git', 'Blends'].includes(name) &&
+        !/\.blend\d*$/i.test(name);
+    },
   });
   // Serve V2 directly at "/" (index.html) without redirecting to /game-v2.html,
   // while keeping /marks and /playground legacy SPA paths working cleanly.

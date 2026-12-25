@@ -339,7 +339,7 @@
   "manual.world": "World regions, dynamic events & bestiary",
   "manual.worldBody": "Explore four interconnected regions: Cloudlands Village, Frostpeak Highlands (Tailwind: +20% movement speed in northern highlands), Sunspire Desert (Sunspire Oasis: +4 HP/s regeneration), and the nine-room Forgotten Vault (Compute Overclock: +20% melee attack speed in the central chamber). Across the four maps you will encounter 16 distinct creature types including Whispering Treants, Mirrorwater Crabs, Cloud Hornets, Crimson Demons, Sunspire Wyverns, Void Stalkers, Vault Sentinels, Highland Stags, and Bamboo Guardians.",
   "manual.superMonsters": "Super monsters",
-  "manual.superMonstersBody": "Look for the orange SUPER MONSTER nameplate: Frostpeak Titan (Glacial Shockwave & chill), Sunspire Overlord (3-way Spike Volley), or Vault Nightlord (Shadow Step ambush). They are larger, tougher and hit harder. They respawn normally and give no extra reading badges or mission marks.",
+  "manual.superMonstersBody": "Look for the orange SUPER MONSTER nameplate across all 6 expedition realms: Frostpeak Titan (Glacial Shockwave & chill), Sunspire Overlord (3-way Spike Volley), Vault Nightlord (Shadow Step ambush), Citadel Warden (Explicit-Deny frontal reflector), Foundry Colossus (3-point Artillery Barrage), and Archipelago Kraken (Abyssal Vortex pull). They are larger, tougher and hit harder. They respawn normally and give no extra reading badges or mission marks.",
   "settings.eyebrow": "GAME PREFERENCES",
   "settings.heading": "Settings",
   "settings.languageGroup": "Interface Language",

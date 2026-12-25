@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { FBXLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/GLTFLoader.js";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261222-58";
+import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261225-93";
 
 function isGltfProfile(name, profile) {
   const format = profile?.format?.toLowerCase();
@@ -69,7 +69,7 @@ export class MonsterModels {
       new Promise((resolve, reject) => new THREE.TextureLoader(this.manager).load(
         texturePath, resolve, undefined, reject)),
     ]).then(([model, texture]) => {
-      monsterAnimations(model.animations);
+      monsterAnimations(model.animations, profile);
       texture.encoding = THREE.sRGBEncoding;
       texture.flipY = true;
       model.traverse(child => {
@@ -99,7 +99,7 @@ export class MonsterModels {
     ]).then(([gltf, texture]) => {
       const model = gltf.scene || gltf.scenes?.[0];
       const animations = gltf.animations || [];
-      monsterAnimations(animations);
+      monsterAnimations(animations, profile);
       model.animations = animations;
       if (texture) {
         texture.encoding = THREE.sRGBEncoding;
@@ -130,7 +130,7 @@ export class MonsterModels {
         ? child.material.map(clone) : clone(child.material);
     });
     applyMonsterTint(model, profile);
-    return { model, animations: monsterAnimations(template.animations) };
+    return { model, animations: monsterAnimations(template.animations, profile) };
   }
 
   release(model) {

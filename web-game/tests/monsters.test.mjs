@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { MONSTERS, monsterFor, monsterAnimations, clearShot, SpikeShots } from '../v2/monsters.js';
+import { MONSTERS, monsterFor, monsterAnimations, clearShot, SpikeShots, HazardZones } from '../v2/monsters.js';
 import { GUIDE_ARCHETYPES, guideArchetype } from '../v2/guides.js';
 
 function modelExports(context) {
@@ -320,18 +320,27 @@ test('model swaps release unique materials and skeleton textures but preserve ca
   assert.equal(models.ready(['Yeti']), true);
 });
 
-test('all 16 monster species and 4 guide character archetypes have valid local 3D models, textures and licenses', () => {
-  assert.equal(Object.keys(MONSTERS).length, 16);
+test('all 35 monster species and 4 guide character archetypes have valid local 3D models, textures and licenses', () => {
+  assert.equal(Object.keys(MONSTERS).length, 35);
   for (const [name, profile] of Object.entries(MONSTERS)) {
     assert.ok(profile.health > 0 && profile.damage > 0 && profile.scale > 0, name);
-    assert.ok(existsSync(new URL(`../resources/monsters/FBX/${name}.fbx`, import.meta.url)), `${name}.fbx`);
-    assert.ok(existsSync(new URL(`../resources/monsters/Textures/${name}_Texture.png`, import.meta.url)), `${name}_Texture.png`);
+    if (profile.format === 'gltf' || /\.(glb|gltf)$/i.test(profile.modelPath || '')) {
+      const rel = (profile.modelPath || `./resources/monsters/GLTF/${name}.glb`).replace(/^\.\//, '');
+      const url = new URL(`../${rel}`, import.meta.url);
+      assert.ok(existsSync(url), `${name} GLB missing: ${rel}`);
+      const bytes = readFileSync(url);
+      assert.equal(bytes.toString('ascii', 0, 4), 'glTF', `${name} invalid glTF magic`);
+      assert.equal(bytes.readUInt32LE(4), 2, `${name} invalid glTF version`);
+    } else {
+      assert.ok(existsSync(new URL(`../resources/monsters/FBX/${name}.fbx`, import.meta.url)), `${name}.fbx`);
+      assert.ok(existsSync(new URL(`../resources/monsters/Textures/${name}_Texture.png`, import.meta.url)), `${name}_Texture.png`);
+    }
   }
   const spawnedAcrossWorld = new Set(
-    ['village', 'mountains', 'desert', 'dungeon'].flatMap(map =>
+    ['village', 'mountains', 'desert', 'dungeon', 'citadel', 'foundry', 'archipelago'].flatMap(map =>
       Array.from({ length: map === 'village' ? 24 : 15 }, (_, index) => monsterFor(map, index)))
   );
-  assert.equal(spawnedAcrossWorld.size, 16, 'all 16 monster models appear across the four map rosters');
+  assert.equal(spawnedAcrossWorld.size, 35, 'all 35 monster models appear across the seven map rosters');
 
   assert.equal(GUIDE_ARCHETYPES.length, 4);
   for (let i = 0; i < 4; i++) {
@@ -345,15 +354,20 @@ test('all 16 monster species and 4 guide character archetypes have valid local 3
   }
   assert.match(readFileSync(new URL('../v2/assets/quaternius/LICENSE.txt', import.meta.url), 'utf8'),
     /Creative Commons Zero/);
+  assert.match(readFileSync(new URL('../resources/monsters/GLTF/LICENSE.txt', import.meta.url), 'utf8'),
+    /CC0 1\.0 Universal/);
   const playerGuide = readFileSync(new URL('../../PLAYER_GUIDE.md', import.meta.url), 'utf8');
   assert.match(playerGuide, /Timed Perfect Parry/);
   assert.match(playerGuide, /Cold-Start Surge/);
-  assert.match(playerGuide, /16-Monster Bestiary/);
+  assert.match(playerGuide, /35-Monster Bestiary/);
 });
 
 test('monster archetypes define valid behaviors, elements, front armor and visual tints', () => {
-  const validBehaviors = new Set(['melee', 'ranged', 'charger', 'bomber', 'shielded', 'summoner']);
-  const validElements = new Set(['frost', 'fire', 'void']);
+  const validBehaviors = new Set([
+    'melee', 'ranged', 'charger', 'bomber', 'shielded', 'summoner',
+    'puller', 'artillery', 'hazard', 'reflector', 'splitter', 'spawner',
+  ]);
+  const validElements = new Set(['frost', 'fire', 'void', 'poison']);
   for (const [name, profile] of Object.entries(MONSTERS)) {
     assert.ok(validBehaviors.has(profile.behavior), `${name} behavior ${profile.behavior}`);
     if (profile.element !== undefined) {
@@ -381,6 +395,14 @@ test('monster archetypes define valid behaviors, elements, front armor and visua
   assert.equal(MONSTERS.Alien.element, 'void');
   assert.equal(MONSTERS.Cactus.behavior, 'ranged');
   assert.equal(MONSTERS.Cactus.ranged, true);
+  assert.equal(MONSTERS.Cthulhu.behavior, 'puller');
+  assert.equal(MONSTERS.Mushroom.behavior, 'hazard');
+  assert.equal(MONSTERS.Mushroom.element, 'poison');
+  assert.equal(MONSTERS.FoundryMech.behavior, 'artillery');
+  assert.equal(MONSTERS.CitadelKnight.behavior, 'reflector');
+  assert.equal(MONSTERS.SkeletonWarrior.behavior, 'reflector');
+  assert.equal(MONSTERS.SkeletonMage.behavior, 'spawner');
+  assert.equal(MONSTERS.Frog.behavior, 'splitter');
 });
 
 test('monsterAnimations maps optional hit clip from HitRecieve or hit/hurt/flinch without throwing', () => {
@@ -391,6 +413,147 @@ test('monsterAnimations maps optional hit clip from HitRecieve or hit/hurt/flinc
   assert.equal(monsterAnimations([{ name: 'Idle' }, { name: 'Flinch' }]).hit.name, 'Flinch');
   assert.equal(monsterAnimations([{ name: 'Idle' }, { name: 'Hit_Light' }]).hit.name, 'Hit_Light');
   assert.equal(monsterAnimations([{ name: 'Idle' }]).hit, null);
+});
+
+test('monsterAnimations handles aquatic swim, frog jump, cthulhu flying, and KayKit skeleton clips', () => {
+  const cthulhu = monsterAnimations([{ name: 'MonsterArmature|HitRecieve' }, { name: 'MonsterArmature|Flying' }]);
+  assert.equal(cthulhu.idle.name, 'MonsterArmature|Flying');
+  assert.equal(cthulhu.walk.name, 'MonsterArmature|Flying');
+  assert.equal(cthulhu.hasDeathClip, false);
+  const shark = monsterAnimations([{ name: 'Armature|Swim' }]);
+  assert.equal(shark.idle.name, 'Armature|Swim');
+  assert.equal(shark.walk.name, 'Armature|Swim');
+  assert.equal(shark.hasDeathClip, false);
+  const frog = monsterAnimations([
+    { name: 'FrogArmature|Frog_Attack' },
+    { name: 'FrogArmature|Frog_Death' },
+    { name: 'FrogArmature|Frog_Idle' },
+    { name: 'FrogArmature|Frog_Jump' },
+  ]);
+  assert.equal(frog.idle.name, 'FrogArmature|Frog_Idle');
+  assert.equal(frog.walk.name, 'FrogArmature|Frog_Jump');
+  assert.equal(frog.hasDeathClip, true);
+  const skeletonClips = [
+    { name: '2H_Melee_Idle' }, { name: 'Idle' }, { name: 'Walking_A' },
+    { name: '1H_Melee_Attack_Chop' }, { name: 'Spellcast_Shoot' },
+    { name: 'Death_A' }, { name: 'Hit_A' },
+  ];
+  const mage = monsterAnimations(skeletonClips, MONSTERS.SkeletonMage);
+  assert.equal(mage.idle.name, 'Idle');
+  assert.equal(mage.walk.name, 'Walking_A');
+  assert.equal(mage.attack.name, 'Spellcast_Shoot');
+  assert.equal(mage.death.name, 'Death_A');
+  assert.equal(mage.hit.name, 'Hit_A');
+});
+
+test('HazardZones ticks damage inside radius, respects safe zones, caps count, and cleans up', () => {
+  const spawned = [], removed = [], hits = [];
+  const zones = new HazardZones({
+    spawn: z => spawned.push(z),
+    remove: z => removed.push(z),
+    maxZones: 2,
+  });
+  assert.equal(zones.add({ x: 0, z: 0, radius: 5, duration: 2, damage: 6, tickInterval: 0.8 }), true);
+  assert.equal(zones.add({ x: 20, z: 0, radius: 5, duration: 2, damage: 6 }), true);
+  assert.equal(zones.add({ x: 40, z: 0, radius: 5, duration: 2, damage: 6 }), true);
+  assert.equal(zones.active.length, 2, 'enforces maxZones cap');
+  assert.equal(removed.length, 1, 'evicts oldest zone when capped');
+
+  zones.update(0.2, { player: { x: 21, z: 0 }, isSafe: () => false, hit: z => hits.push(z) });
+  assert.equal(hits.length, 1);
+  zones.update(0.9, { player: { x: 21, z: 0 }, isSafe: () => true, hit: z => hits.push(z) });
+  assert.equal(hits.length, 1, 'safe zone blocks hazard tick');
+  zones.update(1.5, { player: { x: 21, z: 0 }, isSafe: () => false, hit: z => hits.push(z) });
+  assert.equal(zones.active.length, 0, 'expired zones are removed');
+  assert.equal(removed.length, 3);
+});
+
+test('new combat behaviors execute puller vortex, artillery 3-point barrage, hazard drop, and spawner add', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const effects = [], hits = [], hazardsAdded = [];
+  let spikesFired = 0, summonedCount = 0;
+  const Attack = runInNewContext(main.match(/class EnemyAttackController[\s\S]*?(?=\nclass HealthComponent)/)[0] +
+    '\nEnemyAttackController;', {
+    entity: { Component: class {} },
+    isSafePosition: () => false,
+    clearShot: () => true,
+    findMovementBlockers: () => [],
+  });
+  const player = {
+    _position: { x: 0, z: 9 },
+    GetComponent: () => ({ IsAlive: () => true }),
+    Broadcast: msg => hits.push(msg),
+    SetPosition() {},
+  };
+  const game = {
+    map: { id: 'archipelago' }, traveling: false, player,
+    dodge: { active: false },
+    world: { canWalk: () => true },
+    sound: { play() {} },
+    magicEffects: { spawn: (...args) => effects.push(args) },
+    hazards: { add: z => hazardsAdded.push(z) },
+    spawnSummonedAdd: () => { summonedCount++; return true; },
+    spikes: { fire: () => { spikesFired++; return true; }, fireFan: () => { spikesFired++; return true; } },
+  };
+  const attack = new Attack(game, false);
+  const parentPos = {
+    x: 0, z: 0,
+    distanceTo: other => Math.hypot(parentPos.x - other.x, parentPos.z - other.z),
+  };
+  attack._parent = { _position: parentPos };
+  attack.ring = { visible: false, position: { set() {} }, scale: { setScalar() {} }, material: { color: { setHex() {} } } };
+  attack.aimLine = { visible: false, geometry: { attributes: { position: { setXYZ() {}, needsUpdate: false } }, computeBoundingSphere() {} } };
+  const controller = {
+    elite: false, kind: 'Cthulhu',
+    profile: MONSTERS.Cthulhu,
+    _stateMachine: { _currentState: { Name: 'idle' }, SetState() {} },
+    _velocity: { set() {} },
+  };
+  const health = { _params: { strength: 17 }, IsAlive: () => true };
+  attack.GetComponent = name => name === 'NPCController' ? controller : health;
+
+  // 1. Puller pulls player closer during windup
+  attack.Update(0.1);
+  assert.ok(attack.remaining > 0);
+  const beforeZ = player._position.z;
+  attack.Update(0.5);
+  assert.ok(player._position.z < beforeZ, 'puller should draw player inward during windup');
+
+  // 2. Elite artillery drops 3-point barrage
+  attack.reset();
+  attack.cooldown = 0;
+  controller.kind = 'FoundryMech';
+  controller.elite = true;
+  controller.profile = MONSTERS.FoundryMech;
+  player._position.x = 0; player._position.z = 18;
+  effects.length = 0;
+  attack.Update(0.1);
+  attack.Update(2.0);
+  assert.equal(effects.filter(([k]) => k === 'ward').length, 3, 'elite artillery spawns 3 blast telegraphs');
+  assert.equal(hits.at(-1)?.burn, true);
+
+  // 3. Hazard drops persistent poison puddle
+  attack.reset();
+  attack.cooldown = 0;
+  controller.kind = 'Mushroom';
+  controller.elite = false;
+  controller.profile = MONSTERS.Mushroom;
+  player._position.x = 0; player._position.z = 5;
+  attack.Update(0.1);
+  attack.Update(2.0);
+  assert.equal(hazardsAdded.length, 1);
+  assert.equal(hazardsAdded[0].element, 'poison');
+
+  // 4. Spawner summons add and fires void projectile
+  attack.reset();
+  attack.cooldown = 0;
+  controller.kind = 'SkeletonMage';
+  controller.profile = MONSTERS.SkeletonMage;
+  player._position.x = 0; player._position.z = 14;
+  attack.Update(0.1);
+  attack.Update(2.0);
+  assert.equal(summonedCount, 1);
+  assert.equal(spikesFired, 1);
 });
 
 test('all 7 map rosters reference valid MONSTERS entries and include varied behaviors', () => {

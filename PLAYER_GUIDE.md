@@ -199,16 +199,19 @@ Each realm features distinct **NPC Guide characters** across **22 guide spots** 
 | **Frostpeak Highlands** *(Northwest Gate)* | **3 Highland Rangers** (`Mountain ranger`, `Glacier architect`, `Frostpeak sage`) | **Highland Tailwind**: `+20%` movement speed in the northern highlands (`z < 0`) | **Frostpeak Titan** *(Glacial Shockwave + 2.5s Frost Slow)* |
 | **Sunspire Desert** *(Northeast Gate)* | **3 Desert Wayfinders** (`Desert wayfinder`, `Oasis cartographer`, `Sunspire oracle`) | **Sunspire Oasis**: `+4 HP/s` regeneration near the central oasis (`(45, -35)`) | **Sunspire Overlord** *(3-Way Fan Spike Volley)* |
 | **Forgotten Vault** *(South Gate)* | **3 Vault Scholars** (`Vault scholar`, `Archive sentinel`, `Sanctum keeper`) | **Compute Overclock**: `+20%` melee attack speed in the central chamber | **Vault Nightlord** *(Shadow Step teleport ambush)* |
-| **IAM Citadel** *(Southwest Gate)* | **3 Security Guides** (`Citadel warden`, `Policy scribe`, `Vault sentinel`) | Lazy-loaded Kenney CC0 fortress & banner kit, AWS IAM/Security hub | Regional guards & monsters |
-| **Bedrock Foundry** *(Southeast Gate)* | **3 GenAI Guides** (`Model architect`, `Agent smith`, `Inference keeper`) | Lazy-loaded industrial foundry kit, Amazon Bedrock & GenAI hub | Regional constructs & monsters |
-| **Edge Archipelago** *(North Gate)* | **3 Edge Guides** (`Harbor captain`, `Edge navigator`, `Stream courier`) | Lazy-loaded sunlit harbor/island kit, CloudFront & Edge networking hub | Regional coastal monsters |
+| **IAM Citadel** *(Southwest Gate)* | **3 Security Guides** (`Citadel warden`, `Policy scribe`, `Vault sentinel`) | Lazy-loaded Kenney CC0 fortress & banner kit, AWS IAM/Security hub | **Citadel Warden** *(Explicit-Deny frontal reflector)* |
+| **Bedrock Foundry** *(Southeast Gate)* | **3 GenAI Guides** (`Model architect`, `Agent smith`, `Inference keeper`) | Lazy-loaded industrial foundry kit, Amazon Bedrock & GenAI hub | **Foundry Colossus** *(3-point Artillery Barrage)* |
+| **Edge Archipelago** *(North Gate)* | **3 Edge Guides** (`Harbor captain`, `Edge navigator`, `Stream courier`) | Lazy-loaded sunlit harbor/island kit, CloudFront & Edge networking hub | **Archipelago Kraken** *(Abyssal Vortex pull)* |
 
-### 16-Monster Bestiary
-Across the four maps, you will battle **16 animated creature species** from the Quaternius CC0 collection:
-- **Cloudlands Village & Outskirts**: `Ghost`, `Green demon`, `Cyclops`, `Skull`, `Whispering treant` (`Tree`), `Mirrorwater crab` (`Crab`), `Cloud hornet` (`Bee`), `Crimson demon` (`Demon`), `Bamboo guardian` (`Panda`), `Highland stag` (`Deer`), `Sunspire wyvern` (`YellowDragon`), `Void stalker` (`Alien`), and `Vault sentinel` (`Alien_Tall`).
-- **Frostpeak Highlands**: `Frostpeak yeti` (`Yeti`), `Highland stag` (`Deer`), `Bamboo guardian` (`Panda`), `Sunspire wyvern` (`YellowDragon`), `Whispering treant` (`Tree`), `Cyclops`, and `Ghost`.
-- **Sunspire Desert**: `Sunspire cactus` (`Cactus` — ranged spikes), `Sunspire wyvern` (`YellowDragon`), `Cloud hornet` (`Bee`), `Mirrorwater crab` (`Crab`), `Crimson demon` (`Demon`), `Green demon`, and `Skull`.
-- **Forgotten Vault**: `Vault bat` (`Bat`), `Void stalker` (`Alien`), `Vault sentinel` (`Alien_Tall`), `Crimson demon` (`Demon`), `Ghost`, `Skull`, and `Green demon`.
+### 35-Monster Bestiary
+Across all seven realms, you will battle **35 animated creature species** from the CC0 Quaternius & KayKit collections across **12 combat behaviors** (`melee`, `ranged`, `charger`, `bomber`, `shielded`, `summoner`, `puller`, `artillery`, `hazard`, `reflector`, `splitter`, and `spawner`):
+- **Cloudlands Village & Outskirts**: `Ghost` *(ally healer)*, `Green demon`, `Cyclops`, `Skull`, `Whispering treant` (`Tree`, bomber), `Mirrorwater crab` (`Crab`), `Cloud hornet` (`Bee`), `Crimson demon` (`Demon`), `Bamboo guardian` (`Panda`, shielded), `Highland stag` (`Deer`, charger), `Sunspire wyvern` (`YellowDragon`, fire charger), `Void stalker` (`Alien`, void blink), `Vault sentinel` (`Alien_Tall`, bomber), `Cloudland boar` (`Pig`, charger), `Meadow pecker` (`Chicken`), and `Spore cap` (`Mushroom`, poison hazard).
+- **Frostpeak Highlands**: `Frostpeak yeti` (`Yeti`, frost shielded), `Frostfang wolf` (`Wolf`, frost charger), `Glacier hopper` (`Penguin`, frost charger), `Sandstone hornback` (`Triceratops`, front-armored), `Bamboo guardian` (`Panda`), `Highland stag` (`Deer`), `Sunspire wyvern`, and `Ghost`.
+- **Sunspire Desert**: `Sunspire cactus` (`Cactus`, ranged spikes), `Dune raptor` (`Velociraptor`, fire charger), `Sunspire viper` (`Snake`, venom hazard), `Canyon rex` (`Trex`, apex charger), `Sandstone hornback` (`Triceratops`), `Sunspire wyvern`, `Cloud hornet`, and `Crimson demon`.
+- **Forgotten Vault**: `Vault bat` (`Bat`), `Vault weaver` (`Spider`, poison hazard), `Archive necromancer` (`SkeletonMage`, void spawner), `Citadel boneguard` (`SkeletonWarrior`, reflector), `Spore cap` (`Mushroom`), `Void stalker`, `Vault sentinel`, `Skull`, and `Ghost`.
+- **IAM Citadel**: `Citadel boneguard` (`SkeletonWarrior`, reflector), `Policy enforcer` (`CitadelKnight`, Explicit-Deny reflector), `Archive necromancer` (`SkeletonMage`, spawner), `Crimson demon`, `Cyclops`, `Ghost`, `Vault sentinel`, and `Skull`.
+- **Bedrock Foundry**: `Bedrock automaton` (`FoundryMech`, artillery), `Inference drone` (`FoundryDrone`, artillery), `Void stalker`, `Vault sentinel`, `Sunspire wyvern`, `Crimson demon`, and `Cyclops`.
+- **Edge Archipelago**: `Edge reef shark` (`Shark`, frost charger), `CloudFront ray` (`MantaRay`, frost ranged), `Reef kraken` (`Cthulhu`, abyssal vortex puller), `Reef slime-toad` (`Frog`, splits on death), `Mirrorwater crab`, `Sunspire wyvern`, and `Cloud hornet`.
 
 ---
 

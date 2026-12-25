@@ -1,0 +1,18 @@
+CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+This directory contains low-poly 3D animated monster models from two CC0 creators:
+
+1. Quaternius (Tomás Laulhé) — https://quaternius.com
+   - Easy Enemies Pack: Spider.glb, Snake_angry.glb, Frog.glb
+   - Animated Dinosaurs Pack: Velociraptor.glb, Triceratops.glb, Trex.glb
+   - Animated Fish Pack: Shark.glb, Manta_ray.glb
+   - Ultimate Animated Animals Pack: Wolf.glb
+   - Animated Mech Pack: Mech_Leela.glb (Leela.glb)
+   GLB conversions sourced via https://github.com/trebeljahr/quaternius-showcase
+   License: CC0 1.0 Universal (Public Domain)
+
+2. KayKit — Kay Lousberg (https://www.kaylousberg.com)
+   - KayKit Character Pack: Skeletons (1.0): Skeleton_Warrior.glb, Skeleton_Mage.glb, Skeleton_Rogue.glb
+   Sourced via https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0
+   License: CC0 1.0 Universal (Public Domain)

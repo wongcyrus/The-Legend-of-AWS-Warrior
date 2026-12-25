@@ -695,7 +695,7 @@ test('each expedition upgrades its last spawn without changing ordinary models o
     assert.equal(profile.label, SUPER_MONSTERS[map.id].label);
     assert.ok(profile.health > MONSTERS[name].health);
     assert.ok(profile.damage > MONSTERS[name].damage);
-    assert.equal(profile.scale, MONSTERS[name].scale * 1.65 * 2);
+    assert.equal(profile.scale, MONSTERS[name].scale * (MONSTERS[name].eliteScaleMultiplier ?? 3.3));
     assert.ok(profile.windup > MONSTERS[name].windup);
   }
   assert.equal(superMonsterProfile('Yeti', 'village'), null);

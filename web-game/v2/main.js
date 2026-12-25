@@ -67,8 +67,8 @@ import { CombatFeedback } from "./feedback.js";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js?v=20261222-62";
-import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots } from "./monsters.js?v=20261222-58";
-import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261222-59";
+import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots, HazardZones } from "./monsters.js?v=20261225-93";
+import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261225-93";
 import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
@@ -701,6 +701,7 @@ class GuideController extends entity.Component {
 
 class NPCController extends npc_entity.NPCController {
   _LoadModels() {
+    if (this._params.skipAutoLoad) return;
     const name = this._params.resourceName.replace(".fbx", "");
     this._params.game.monsterModels.load(name).then(() => this.setMonster(name)).catch(error => {
       this._params.game.failed = true;
@@ -732,16 +733,19 @@ class NPCController extends npc_entity.NPCController {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (material?.emissive) {
           material.emissive.setHex(this.profile.color);
-          material.emissiveIntensity = 0.3;
+          material.emissiveIntensity = 0.16;
         }
       }
     });
     this._target.position.copy(this._parent._position);
     this._params.scene.add(model);
     this._mixer = new THREE.AnimationMixer(model);
+    this._hasDeathAnim = Boolean(animations.hasDeathClip);
+    this._deathProgress = 0;
+    this._deathTiltAxis = "z";
     delete this._animations.hit;
     for (const [state, source] of Object.entries(animations)) {
-      if (!source) continue;
+      if (!source || typeof source !== "object" || typeof source.clone !== "function") continue;
       const clip = source.clone();
       clip.name = state;
       this._animations[state] = { clip, action: this._mixer.clipAction(clip) };
@@ -753,19 +757,47 @@ class NPCController extends npc_entity.NPCController {
 
   _OnPosition(message) {
     super._OnPosition(message);
-    if (this._target && this.profile) this._target.position.y = this.profile.hover;
+    if (this._target && this.profile && this._stateMachine?._currentState?.Name !== "death") {
+      this._target.position.y = this.profile.hover;
+    }
+  }
+
+  _UpdateDeathFall(dt) {
+    if (!this._target || !this.profile) return;
+    this._deathProgress = Math.min(1, (this._deathProgress || 0) + Math.max(0, dt) / 0.45);
+    const ease = 1 - Math.pow(1 - this._deathProgress, 3);
+    const hover = this.profile.hover || 0;
+    if (!this._hasDeathAnim) {
+      // Smoothly topple/flip and settle onto the ground for models lacking a baked death clip.
+      this._target.rotation.order = "YXZ";
+      const targetPitch = this.profile.deathPitch ?? 0;
+      const targetRoll = this.profile.deathRoll ?? (Math.PI / 2);
+      this._target.rotation.x = targetPitch * ease;
+      this._target.rotation.z = targetRoll * ease;
+      const startY = hover;
+      const restBase = this.profile.deathRestY ?? Math.min(startY, 0.45);
+      const restY = this.elite ? restBase * (this.profile.eliteScaleMultiplier ?? 2.3) : restBase;
+      this._target.position.y = startY + (restY - startY) * ease;
+    } else if (hover >= 1.2) {
+      // Flying/hovering monsters with a baked death clip still drop from mid-air onto the ground.
+      this._target.position.y = hover + (0.25 - hover) * ease;
+    }
   }
 
   _OnAIWalk(dt) {
     if (this.profile.ranged) {
-      this._velocity.set(0, 0, 0);
-      this._input._keys.forward = false;
-      if (this._FindPlayer().length()) {
-        const player = this.FindEntity("player");
-        this._target.lookAt(player._position.x, this._target.position.y, player._position.z);
-        this._parent.SetQuaternion(this._target.quaternion);
+      const player = this._FindPlayer().length() ? this.FindEntity("player") : null;
+      const holdPosition = !(this.profile.acceleration > 0) ||
+        !player || this._parent._position.distanceTo(player._position) <= (this.profile.range || 24) * 0.85;
+      if (holdPosition) {
+        this._velocity.set(0, 0, 0);
+        this._input._keys.forward = false;
+        if (player) {
+          this._target.lookAt(player._position.x, this._target.position.y, player._position.z);
+          this._parent.SetQuaternion(this._target.quaternion);
+        }
+        return;
       }
-      return;
     }
     super._OnAIWalk(dt);
     this._input._keys.space = false;
@@ -784,10 +816,21 @@ class NPCController extends npc_entity.NPCController {
     if (!srv.alive) {
       if (health) health._health = 0;
       if (this._stateMachine?._currentState?.Name !== "death") {
+        this._deathProgress = 0;
         this._stateMachine.SetState("death");
       }
-      this._mixer?.update?.(dt);
+      if (this._hasDeathAnim || this._deathProgress < 0.15) {
+        this._mixer?.update?.(dt);
+      }
+      this._UpdateDeathFall(dt);
       return;
+    }
+    if (this._deathProgress > 0) {
+      this._deathProgress = 0;
+      if (this._target) {
+        this._target.rotation.x = 0;
+        this._target.rotation.z = 0;
+      }
     }
     if (health) {
       if (Number.isFinite(Number(srv.maxHp))) health._maxHealth = Math.max(1, srv.maxHp);
@@ -812,7 +855,7 @@ class NPCController extends npc_entity.NPCController {
       this._stateMachine.SetState(desired);
     }
     this._mixer?.update?.(dt);
-    if (this.kind === "Bat" && this._target && health?.IsAlive()) {
+    if ((this.profile?.bob || this.kind === "Bat") && this._target && health?.IsAlive()) {
       this._target.position.y = this.profile.hover + Math.sin(this._params.game.clock.elapsedTime * 7) * 0.35;
     }
   }
@@ -833,21 +876,36 @@ class NPCController extends npc_entity.NPCController {
         : (this._UpdateFromServer(dt), true);
       if (synced) return;
     }
+    if (this._stateMachine?._currentState?.Name === "death") {
+      if (this._hasDeathAnim || this._deathProgress < 0.15) {
+        this._mixer?.update?.(dt);
+      }
+      this._UpdateDeathFall(dt);
+      return;
+    }
     super.Update(dt);
-    if (this.kind === "Bat" && this._target && this.GetComponent("HealthComponent").IsAlive()) {
+    if ((this.profile?.bob || this.kind === "Bat") && this._target && this.GetComponent("HealthComponent").IsAlive()) {
       this._target.position.y = this.profile.hover + Math.sin(this._params.game.clock.elapsedTime * 7) * 0.35;
     }
   }
 
   _OnDeath() {
     if (this._stateMachine._currentState?.Name === "death") return;
+    this._deathProgress = 0;
     this._stateMachine.SetState("death");
     this._params.game.sound.play("death");
     if (this._params.game.isCoopMonstersActive?.()) return;
+    if (this._temporaryMinion) {
+      this._params.game.scheduleTempEnemyRemoval?.(this._parent);
+      return;
+    }
     this._params.game.defeated++;
     document.getElementById("defeated").textContent = this._params.game.defeated;
     this._params.game.onMonsterDefeated?.(this._parent._position);
     this._params.game.grade(this.GetComponent("HealthComponent").deathGradeBatch);
+    if (this.profile?.behavior === "splitter" && !this._isSplitChild) {
+      this._params.game.spawnSplitlings?.(this._parent, this.profile.splitKind || this.kind);
+    }
     if (this._params.boss) this._params.game.rewardBoss();
     else this._params.game.respawns.schedule(this._parent);
   }
@@ -968,10 +1026,19 @@ class EnemyAttackController extends entity.Component {
     const behavior = profile.behavior || (profile.ranged ? "ranged" : "melee");
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.summonCooldown = Math.max(0, (this.summonCooldown || 0) - dt);
+    this.spawnCooldown = Math.max(0, (this.spawnCooldown || 0) - dt);
     this.voidCooldown = Math.max(0, (this.voidCooldown || 0) - dt);
     const distance = this._parent._position.distanceTo(player._position);
     const safe = isSafePosition(this.game.map, player._position.x, player._position.z);
     if (safe) { this.reset(); return; }
+    if (behavior === "spawner" && this.spawnCooldown <= 0 && distance <= 30) {
+      const spawned = this.game.spawnSummonedAdd?.(this._parent, profile.spawnKind || "Skull");
+      if (spawned) {
+        this.spawnCooldown = 9.0;
+        this.game.magicEffects?.spawn("seal", this._parent._position,
+          { range: 4.5, duration: 0.7, color: profile.emissive || 0x8b5cf6 }, 1);
+      }
+    }
     if (behavior === "summoner" && this.summonCooldown <= 0 && distance <= 32) {
       const allies = (this.game.enemies || []).filter(actor => {
         if (actor === this._parent || actor._active === false) return false;
@@ -1016,22 +1083,27 @@ class EnemyAttackController extends entity.Component {
         } else return;
       }
       this.remaining = profile.windup;
-      const cue = { Yeti: "yeti", Cactus: "cactus", Bat: "bat" }[controller.kind];
+      const cue = { Yeti: "yeti", Cactus: "cactus", Bat: "bat", Cthulhu: "yeti", Trex: "yeti", FoundryMech: "cactus" }[controller.kind];
       if (cue) this.game.sound.play(cue, distance);
       this.aim = { x: player._position.x, z: player._position.z };
-      this.bombPos = behavior === "bomber" ? { x: player._position.x, z: player._position.z } : null;
+      const isTargetedBlast = behavior === "bomber" || behavior === "artillery";
+      this.bombPos = isTargetedBlast ? { x: player._position.x, z: player._position.z } : null;
       this.chargeTarget = null;
       controller._velocity.set(0, 0, 0);
       controller._stateMachine.SetState("attack");
-      if (behavior === "bomber") {
+      if (isTargetedBlast) {
         this.ring.position.set(this.bombPos.x, 0.12, this.bombPos.z);
         this.ring.scale.setScalar(Math.max(1.0, (profile.reach || 5.5) / 5.5));
       } else {
         this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
-        this.ring.scale.setScalar(profile.ranged ? 0.7 : profile.reach / 5.5);
+        this.ring.scale.setScalar(profile.ranged || behavior === "spawner" ? 0.7 : profile.reach / 5.5);
       }
       this.ring.visible = true;
-      if (profile.ranged || behavior === "charger") {
+      if (behavior === "puller") {
+        this.game.magicEffects?.spawn("ward", this._parent._position,
+          { range: Math.max(8, profile.range || 10), duration: profile.windup, color: profile.emissive || 0x168aad }, 1);
+      }
+      if (profile.ranged || behavior === "charger" || behavior === "artillery" || behavior === "spawner") {
         let tx = this.aim.x, tz = this.aim.z;
         if (behavior === "charger") {
           const dx = this.aim.x - this._parent._position.x;
@@ -1051,16 +1123,31 @@ class EnemyAttackController extends entity.Component {
       }
     } else {
       this.remaining -= dt;
-      if (behavior === "bomber" && this.bombPos) {
+      const isTargetedBlast = behavior === "bomber" || behavior === "artillery";
+      if (isTargetedBlast && this.bombPos) {
         this.ring.position.set(this.bombPos.x, 0.12, this.bombPos.z);
       } else {
         this.ring.position.set(this._parent._position.x, 0.12, this._parent._position.z);
       }
-      this.ring.material.color.setHex(this.remaining < 0.3 ? 0xff4c4c : 0xffb95e);
+      if (behavior === "puller" && this.remaining > 0 && !this.game.dodge?.active && distance > 3.2 && distance <= (profile.range || 11) + 4) {
+        const pullStep = Math.min(distance - 3.0, 8.0 * dt);
+        const px = player._position.x + ((this._parent._position.x - player._position.x) / distance) * pullStep;
+        const pz = player._position.z + ((this._parent._position.z - player._position.z) / distance) * pullStep;
+        if (this.game.world.canWalk(px, pz) && !isSafePosition(this.game.map, px, pz) &&
+            (!this.game.grid || findMovementBlockers(this.game.grid, player, { x: px, z: pz }, player._position).length === 0)) {
+          player._position.x = px;
+          player._position.z = pz;
+          const playerCtrl = player.GetComponent?.("BasicCharacterController");
+          playerCtrl?._target?.position?.set?.(px, playerCtrl._target.position.y || 0, pz);
+          player.SetPosition?.(player._position);
+        }
+      }
+      this.ring.material.color.setHex(this.remaining < 0.3 ? 0xff4c4c : behavior === "puller" ? 0x56cfe1 : 0xffb95e);
       if (this.remaining <= 0) {
         const chill = Boolean((controller.elite && this.game.map?.id === "mountains") || profile.element === "frost");
         const burn = profile.element === "fire";
-        if (profile.ranged) {
+        const poison = profile.element === "poison";
+        if (profile.ranged || behavior === "spawner") {
           const fired = controller.elite && this.game.spikes.fireFan
             ? this.game.spikes.fireFan(this._parent._position, this.aim, health._params.strength, this._parent)
             : this.game.spikes.fire(this._parent._position, this.aim, health._params.strength, this._parent);
@@ -1087,28 +1174,57 @@ class EnemyAttackController extends entity.Component {
           const hitDist = Math.hypot(player._position.x - (start.x + segX * t), player._position.z - (start.z + segZ * t));
           if (hitDist <= Math.max(3.5, profile.reach || 4.5)) {
             player.Broadcast({
-              topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn,
+              topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn, poison,
             });
           }
-        } else if (behavior === "bomber" && this.bombPos) {
-          const blastPos = new THREE.Vector3(this.bombPos.x, 0, this.bombPos.z);
+        } else if (isTargetedBlast && this.bombPos) {
           const blastRadius = Math.max(5.5, profile.reach || 5.5);
-          this.game.magicEffects?.spawn("ward", blastPos,
-            { range: blastRadius, duration: 0.6, color: profile.emissive || 0xff7733 }, 1);
-          const dBlast = Math.hypot(player._position.x - this.bombPos.x, player._position.z - this.bombPos.z);
-          if (dBlast <= blastRadius) {
+          const targets = [this.bombPos];
+          if (behavior === "artillery" && controller.elite) {
+            const angle = Math.atan2(this.bombPos.z - this._parent._position.z, this.bombPos.x - this._parent._position.x) + Math.PI / 2;
+            targets.push(
+              { x: this.bombPos.x + Math.cos(angle) * 7, z: this.bombPos.z + Math.sin(angle) * 7 },
+              { x: this.bombPos.x - Math.cos(angle) * 7, z: this.bombPos.z - Math.sin(angle) * 7 },
+            );
+          }
+          let hitPlayer = false;
+          for (const pt of targets) {
+            const blastPos = typeof THREE !== "undefined" ? new THREE.Vector3(pt.x, 0, pt.z) : { x: pt.x, y: 0, z: pt.z };
+            this.game.magicEffects?.spawn("ward", blastPos,
+              { range: blastRadius, duration: 0.6, color: profile.emissive || 0xff7733 }, 1);
+            if (!hitPlayer && Math.hypot(player._position.x - pt.x, player._position.z - pt.z) <= blastRadius) {
+              hitPlayer = true;
+              player.Broadcast({
+                topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn, poison,
+              });
+            }
+          }
+          if (behavior === "artillery") this.game.sound.play("slam", distance);
+        } else if (behavior === "hazard") {
+          const dropX = distance <= (profile.reach || 6.5) ? player._position.x : this._parent._position.x;
+          const dropZ = distance <= (profile.reach || 6.5) ? player._position.z : this._parent._position.z;
+          const hzRadius = Math.max(4.5, (profile.reach || 6) * 0.85);
+          this.game.hazards?.add({
+            x: dropX, z: dropZ, radius: hzRadius, duration: 4.0,
+            damage: Math.max(3, Math.round(health._params.strength * 0.4)),
+            tickInterval: 0.85, color: profile.emissive || 0x52b788,
+            element: profile.element || "poison", attacker: this._parent,
+          });
+          if (distance <= profile.reach && clear()) {
             player.Broadcast({
-              topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn,
+              topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn, poison,
             });
           }
         } else if (distance <= profile.reach && clear()) {
-          if (chill || burn) this.game.magicEffects?.spawn("ward", this._parent._position,
+          if (chill || burn || behavior === "puller") this.game.magicEffects?.spawn("ward", this._parent._position,
             { range: profile.reach, duration: 0.6, color: profile.emissive || profile.color || (burn ? 0xd95f18 : 0x2b86c5) }, 1);
           player.Broadcast({
-            topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn,
+            topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn, poison,
           });
         }
-        if (controller.kind === "Yeti") this.game.sound.play("slam", distance);
+        if (controller.kind === "Yeti" || controller.kind === "Cthulhu" || controller.kind === "Trex") {
+          this.game.sound.play("slam", distance);
+        }
         this.remaining = null;
         this.cooldown = profile.cooldown;
         this.ring.visible = false;
@@ -1195,8 +1311,19 @@ class HealthComponent extends health_component.HealthComponent {
         const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this._parent._rotation);
         const dot = (forward.x * toAttackerX + forward.z * toAttackerZ) / len;
         if (dot > 0.35) {
-          message = { ...message, value: Math.max(1, Math.round(message.value * (1 - npc.profile.frontArmor))) };
-          game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "ARMORED", "#c6d7eb");
+          const rawValue = message.value;
+          message = { ...message, value: Math.max(1, Math.round(rawValue * (1 - npc.profile.frontArmor))) };
+          if (npc.profile.behavior === "reflector" && !message.reflected &&
+              message.attacker.GetComponent?.("HealthComponent")?.IsAlive?.()) {
+            const reflectDmg = Math.max(2, Math.round(rawValue * 0.25));
+            game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "REFLECTED", "#f4a261");
+            game.sound.play("block");
+            message.attacker.Broadcast({
+              topic: "health.damage", value: reflectDmg, attacker: this._parent, reflected: true,
+            });
+          } else {
+            game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "ARMORED", "#c6d7eb");
+          }
         }
       }
     }
@@ -1247,6 +1374,9 @@ class HealthComponent extends health_component.HealthComponent {
         playerCtrl.burnTick = 0.9;
         playerCtrl.burnDamage = Math.max(2, Math.round(message.value * 0.25));
         game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "BURNING", "#ff9e52");
+      }
+      if (this._params.updateUI && message.poison) {
+        game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "POISONED", "#7ee068");
       }
       if (!this._params.updateUI && this.IsAlive()) {
         const npc = this.GetComponent("NPCController");
@@ -1608,6 +1738,8 @@ class Game {
     this.markers = [];
     this.guideActors = [];
     this.enemies = [];
+    this.tempEnemies = [];
+    this._pendingTempRemovals = [];
     this.monsterModels = new MonsterModels();
     this.spikeGeometry = new THREE.ConeGeometry(0.35, 2, 5);
     this.spikeGeometry.rotateX(Math.PI / 2);
@@ -1620,6 +1752,29 @@ class Game {
         this.scene.add(shot.mesh);
       },
       remove: shot => this.scene.remove(shot.mesh),
+    });
+    this.hazardGeometry = new THREE.CircleGeometry(1, 24);
+    this.hazardGeometry.rotateX(-Math.PI / 2);
+    this.hazards = new HazardZones({
+      spawn: zone => {
+        const mat = new THREE.MeshBasicMaterial({
+          color: zone.color || 0x52b788,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        zone.mesh = new THREE.Mesh(this.hazardGeometry, mat);
+        zone.mesh.scale.setScalar(zone.radius);
+        zone.mesh.position.set(zone.x, 0.14, zone.z);
+        this.scene.add(zone.mesh);
+      },
+      remove: zone => {
+        if (zone?.mesh) {
+          this.scene.remove(zone.mesh);
+          zone.mesh.material?.dispose?.();
+        }
+      },
     });
     this.cameraDistance = 29;
     this.cameraYaw = 0;
@@ -4127,6 +4282,125 @@ class Game {
     });
   }
 
+  spawnTempEnemy({ kind, x, z, scaleMult = 0.65, hpMult = 0.4, dmgMult = 0.65, owner = null, isSplitChild = false } = {}) {
+    if (this.isCoopMonstersActive?.() || this.traveling) return null;
+    if (!MONSTERS[kind] || !this.monsterModels.ready([kind])) return null;
+    if (this.tempEnemies.length >= 6) return null;
+    if (owner) {
+      const liveOwned = this.tempEnemies.filter(e => e._owner === owner && e.GetComponent("HealthComponent")?.IsAlive()).length;
+      if (liveOwned >= 2) return null;
+    }
+    if (!this.world?.canWalk(x, z) || isSafePosition(this.map, x, z)) return null;
+    const base = MONSTERS[kind];
+    const monster = new entity.Entity();
+    const npc = new NPCController({
+      camera: this.camera, scene: this.scene, game: this, world: this.world, boss: false,
+      skipAutoLoad: true,
+      resourceName: `${kind}.fbx`, resourceTexture: `${kind}_Texture.png`,
+    });
+    npc._temporaryMinion = true;
+    npc._isSplitChild = Boolean(isSplitChild);
+    monster._owner = owner;
+    monster.AddComponent(npc);
+    const hp = Math.max(15, Math.round(base.health * hpMult));
+    const dmg = Math.max(3, Math.round(base.damage * dmgMult));
+    monster.AddComponent(new HealthComponent({ ...this.stats(), health: hp, maxHealth: hp, strength: dmg }));
+    const spatial = new SpatialGridController({ grid: this.grid });
+    monster.AddComponent(spatial);
+    const attack = new EnemyAttackController(this, false);
+    monster.AddComponent(attack);
+    this.scene.add(attack.ring);
+    monster.SetPosition(new THREE.Vector3(x, 0, z));
+    this.manager.Add(monster);
+    npc.setMonster(kind, false);
+    npc.profile = { ...base, health: hp, damage: dmg, scale: base.scale * scaleMult,
+      behavior: isSplitChild ? "melee" : base.behavior === "spawner" ? "melee" : base.behavior };
+    if (npc._target) {
+      npc._target.scale.setScalar(npc.profile.scale);
+      npc._target.position.set(x, npc.profile.hover || 0, z);
+    }
+    npc._position.set(x, 0, z);
+    monster.SetPosition(npc._position);
+    this.tempEnemies.push(monster);
+    this.enemies.push(monster);
+    return monster;
+  }
+
+  spawnSplitlings(parent, kind) {
+    if (!parent?._position) return 0;
+    const offsets = [[2.8, 1.8], [-2.8, -1.8], [2.4, -2.4], [-2.4, 2.4]];
+    let count = 0;
+    for (const [ox, oz] of offsets) {
+      if (count >= 2) break;
+      const x = parent._position.x + ox, z = parent._position.z + oz;
+      if (this.spawnTempEnemy({ kind, x, z, scaleMult: 0.62, hpMult: 0.38, dmgMult: 0.65, isSplitChild: true })) {
+        count++;
+      }
+    }
+    if (count > 0) {
+      this.feedback?.show(parent._position.clone().add(new THREE.Vector3(0, 6, 0)), "SPLIT!", "#52e5c2");
+    }
+    return count;
+  }
+
+  spawnSummonedAdd(parent, kind = "Skull") {
+    if (!parent?._position) return false;
+    const offsets = [[3.5, 0], [-3.5, 0], [0, 3.5], [0, -3.5]];
+    for (const [ox, oz] of offsets) {
+      const x = parent._position.x + ox, z = parent._position.z + oz;
+      const spawned = this.spawnTempEnemy({ kind, x, z, scaleMult: 0.85, hpMult: 0.55, dmgMult: 0.75, owner: parent });
+      if (spawned) {
+        this.feedback?.show(parent._position.clone().add(new THREE.Vector3(0, 7.5, 0)), "SUMMONED!", "#c084fc");
+        return true;
+      }
+    }
+    return false;
+  }
+
+  scheduleTempEnemyRemoval(actor) {
+    if (!actor || this._pendingTempRemovals.some(item => item.actor === actor)) return;
+    this._pendingTempRemovals.push({ actor, remaining: 1.2 });
+  }
+
+  removeTempEnemy(actor) {
+    if (!actor) return;
+    const npc = actor.GetComponent?.("NPCController");
+    if (npc?._target) {
+      npc._mixer?.stopAllAction?.();
+      npc._mixer?.uncacheRoot?.(npc._target);
+      this.monsterModels.release(npc._target);
+      npc._target = null;
+    }
+    const attack = actor.GetComponent?.("EnemyAttackController");
+    if (attack) {
+      attack.reset?.();
+      if (attack.ring) this.scene.remove(attack.ring);
+      if (attack.aimLine) this.scene.remove(attack.aimLine);
+      if (attack.superLabel) this.scene.remove(attack.superLabel);
+    }
+    const spatial = actor.GetComponent?.("SpatialGridController");
+    if (spatial?._client && spatial?._grid) {
+      spatial._grid.Remove(spatial._client);
+      spatial._client = null;
+    }
+    actor.SetActive(false);
+    const ti = this.tempEnemies.indexOf(actor);
+    if (ti >= 0) this.tempEnemies.splice(ti, 1);
+    const ei = this.enemies.indexOf(actor);
+    if (ei >= 0) this.enemies.splice(ei, 1);
+    if (Array.isArray(this.manager?._entities)) {
+      const mi = this.manager._entities.indexOf(actor);
+      if (mi >= 0) this.manager._entities.splice(mi, 1);
+    }
+  }
+
+  clearTempEnemies() {
+    this._pendingTempRemovals.length = 0;
+    for (const actor of [...this.tempEnemies]) {
+      this.removeTempEnemy(actor);
+    }
+  }
+
   respawnEnemy(monster, destination = null) {
     const position = destination || findMonsterSpawn({
       canWalk: (x, z) => this.world.canWalk(x, z),
@@ -4149,11 +4423,14 @@ class Game {
     controller._mixer.stopAllAction();
     controller.magicSlow = 0;
     controller.parried = 0;
+    controller._deathProgress = 0;
     monster.GetComponent("EnemyAttackController").reset();
     controller._stateMachine.SetState("idle");
     controller._animations.idle.action.reset().play();
+    controller._mixer.update(0.016);
     controller._position.set(position.x, 0, position.z);
     monster.SetPosition(controller._position);
+    controller._target.rotation.order = "XYZ";
     controller._target.rotation.set(0, Math.random() * Math.PI * 2, 0);
     monster.SetQuaternion(controller._target.quaternion);
     return true;
@@ -4264,6 +4541,8 @@ class Game {
       [[-map.limit - 20, -map.limit - 20], [map.limit + 20, map.limit + 20]], [80, 80]);
     this.respawns.pending.clear();
     this.spikes.clear();
+    this.hazards?.clear();
+    this.clearTempEnemies?.();
     this.worldEvents?.reset();
     this.magic?.clearProjectiles();
     this.magicEffects?.clear();
@@ -7170,8 +7449,14 @@ class Game {
       }
       for (const name of names) {
         try {
-          await fetch(`./resources/monsters/FBX/${name}.fbx`);
-          await fetch(`./resources/monsters/Textures/${name}_Texture.png`);
+          const profile = MONSTERS[name];
+          if (profile?.format === "gltf" || /\.(glb|gltf)(\?.*)?$/i.test(profile?.modelPath || name || "")) {
+            await fetch(profile?.modelPath || `./resources/monsters/GLTF/${name}.glb`);
+            if (profile?.texturePath) await fetch(profile.texturePath);
+          } else {
+            await fetch(profile?.modelPath || `./resources/monsters/FBX/${name}.fbx`);
+            await fetch(profile?.texturePath || `./resources/monsters/Textures/${name}_Texture.png`);
+          }
         } catch {}
       }
     }, 4000);
@@ -7251,14 +7536,41 @@ class Game {
       this.respawns.update(dt, monster => this.respawnEnemy(monster));
     }
     if (this.traveling || this.progressChanging || !this.player.GetComponent("HealthComponent").IsAlive() ||
-        isSafePosition(this.map, this.player._position.x, this.player._position.z)) this.spikes.clear();
-    else this.spikes.update(dt, {
-      player: this.player._position,
-      canWalk: (x, z) => this.world.canWalk(x, z),
-      isSafe: (x, z) => isSafePosition(this.map, x, z),
-      hit: shot => this.player.Broadcast({ topic: "health.damage", value: shot.damage, attacker: shot.attacker,
-        direction: { x: -shot.vx, z: -shot.vz } }),
-    });
+        isSafePosition(this.map, this.player._position.x, this.player._position.z)) {
+      this.spikes.clear();
+      this.hazards?.clear();
+    } else {
+      this.spikes.update(dt, {
+        player: this.player._position,
+        canWalk: (x, z) => this.world.canWalk(x, z),
+        isSafe: (x, z) => isSafePosition(this.map, x, z),
+        hit: shot => this.player.Broadcast({ topic: "health.damage", value: shot.damage, attacker: shot.attacker,
+          direction: { x: -shot.vx, z: -shot.vz } }),
+      });
+      this.hazards?.update(dt, {
+        player: this.player._position,
+        isSafe: (x, z) => isSafePosition(this.map, x, z),
+        hit: zone => this.player.Broadcast({
+          topic: "health.damage", value: zone.damage, attacker: zone.attacker,
+          poison: zone.element === "poison", burn: zone.element === "fire", chill: zone.element === "frost",
+        }),
+      });
+      this.hazards?.active.forEach(zone => {
+        if (zone.mesh?.material) {
+          const fade = Math.min(1, zone.remaining / 0.8);
+          zone.mesh.material.opacity = (0.32 + 0.14 * Math.sin(time * 6)) * fade;
+        }
+      });
+    }
+    if (this._pendingTempRemovals?.length) {
+      for (let i = this._pendingTempRemovals.length - 1; i >= 0; i--) {
+        this._pendingTempRemovals[i].remaining -= dt;
+        if (this._pendingTempRemovals[i].remaining <= 0) {
+          const { actor } = this._pendingTempRemovals.splice(i, 1)[0];
+          this.removeTempEnemy(actor);
+        }
+      }
+    }
     this.spikes.active.forEach(shot => shot.mesh.position.set(shot.x, 3, shot.z));
     this.world.update(time, this.player._position, this.camera, dt);
     if (this.quality === "low") this.world.detail.visible = false;
