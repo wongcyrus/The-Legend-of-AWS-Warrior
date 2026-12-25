@@ -405,13 +405,13 @@ export class World {
     const scorchGeo = new THREE.CircleBufferGeometry(1, 20);
     scorchGeo.rotateX(-Math.PI / 2);
     const scorchMat = new THREE.MeshBasicMaterial({
-      color: 0x1a1612, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide,
+      color: 0x1a1612, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide,
     });
     this.scorchPool = new THREE.InstancedMesh(scorchGeo, scorchMat, SCORCH_CAPACITY);
     scorchGeo.setAttribute("mapInstanceMatrix", this.scorchPool.instanceMatrix);
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.scorchPool.setMatrixAt(i, zeroMatrix);
     this.scorchPool.frustumCulled = false;
-    this.scorchPool.renderOrder = 1;
+    this.scorchPool.visible = false;
     this.scorchPool.instanceMatrix.needsUpdate = true;
     this.scene.add(this.scorchPool);
   }

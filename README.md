@@ -2,7 +2,7 @@
 
 | All 28 Cloud Arts Showcase (New) | Hands-On AWS Lab & Auto-Grading Demo |
 | :---: | :---: |
-| [![The Legend of AWS Warrior V2 — All 28 Cloud Arts Showcase](https://img.youtube.com/vi/y6sbZ53Xhzo/maxresdefault.jpg)](https://youtu.be/y6sbZ53Xhzo) | [![THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://img.youtube.com/vi/WotO9UelefM/maxresdefault.jpg)](https://youtu.be/WotO9UelefM) |
+| [![The Legend of AWS Warrior V2 — All 28 Cloud Arts Showcase](https://img.youtube.com/vi/LibWCGtP6Nk/hqdefault.jpg)](https://youtu.be/LibWCGtP6Nk) | [![THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://img.youtube.com/vi/WotO9UelefM/maxresdefault.jpg)](https://youtu.be/WotO9UelefM) |
 
 **The Legend of AWS Warrior V2** is an open-source 3D Action RPG and Generative AI cloud engineering platform built for **AWS Academy Learner Lab** and **AWS Free Plan / sandbox** courses, deployed end-to-end with **AWS CDK**:
 
@@ -15,7 +15,7 @@
 
 ## Gameplay Showcase & Key Guides
 
-- **All 28 Cloud Arts Showcase Video (YouTube)**: [The Legend of AWS Warrior V2 — All 28 Anime × AWS Cloud Arts Showcase](https://youtu.be/y6sbZ53Xhzo)
+- **All 28 Cloud Arts Showcase Video (YouTube)**: [The Legend of AWS Warrior V2 — All 28 Anime × AWS Cloud Arts Showcase](https://youtu.be/LibWCGtP6Nk)
 - **Hands-On AWS Lab & Auto-Grading Demo (YouTube)**: [THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://youtu.be/WotO9UelefM)
 - **Cloud Arts Showcase Video**: [All 19 Cloud Arts & Ultimates Showcase (`MP4`)](docs/videos/THE%20LEGEND%20OF%20AWS%20Warrior%20-%20All%2019%20Cloud%20Arts%20%26%20Ultimates%20Showcase.mp4) &middot; [Individual Cloud Art Videos (`docs/videos/`)](docs/videos/)
 - **Documentation**: [Player Guide (`PLAYER_GUIDE.md`)](PLAYER_GUIDE.md) &middot; [Teacher Admin Guide (`docs/TEACHER_ADMIN_GUIDE.md`)](docs/TEACHER_ADMIN_GUIDE.md) &middot; [Stateful Python Grader (`src/StatefulGrader/README.md`)](src/StatefulGrader/README.md) &middot; [Co-op Multiplayer Architecture & Cost (`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`)](docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md) &middot; [Question Generator Architecture (`docs/QUESTION_GENERATOR_AGENT.md`)](docs/QUESTION_GENERATOR_AGENT.md) &middot; [Voice Backend Operations (`src/VoicePractice/OPERATIONS.md`)](src/VoicePractice/OPERATIONS.md) &middot; [Central Config (`CONFIG.md`)](CONFIG.md) &middot; [AWS Academy Constraints & Migration (`docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md`)](docs/AWS_ACADEMY_CONSTRAINTS_AND_MIGRATION.md)
@@ -728,6 +728,32 @@ Town models are a curated subset of Kenney's CC0 Fantasy Town Kit 2.0
 (26 GLBs and a shared texture, about 526 KiB). Their original license and
 provenance are included under `web-game/v2/assets/`. Existing characters,
 animations, and Quaternius packs are reused without duplicating their files.
+
+## Capturing Cloud Arts Demo Videos
+
+The repository includes a reusable showcase capture CLI at [`web-game/scripts/capture-cloud-arts-demo.mjs`](web-game/scripts/capture-cloud-arts-demo.mjs) that records all **28 Cloud Arts (29 casts including both alternating Ultimates)** one-by-one with an instant opening title card (zero idle loading frames), chapter separators, automatic cinematic camera framing, full-screen HUD hiding (`body.magic-cinematic`), live Web Audio SFX, and Cantonese Web Speech TTS:
+
+```bash
+# Record all 28 Cloud Arts (29 casts) to web-game/captures/aws-cloud-arts-demo.webm
+node web-game/scripts/capture-cloud-arts-demo.mjs
+
+# Fast targeted re-take of specific Cloud Art IDs
+node web-game/scripts/capture-cloud-arts-demo.mjs --filter shield-rho-aegis,direct-connect-laser
+
+# Custom output path, hero/color, or custom opening cover image
+node web-game/scripts/capture-cloud-arts-demo.mjs \
+  --out web-game/captures/showcase.webm \
+  --opening docs/images/aws_warrior_v2_blog_part1_cover.jpg \
+  --hero daodun --color original
+
+# Video-only (skip PipeWire/PulseAudio capture) or show all CLI flags
+node web-game/scripts/capture-cloud-arts-demo.mjs --no-audio
+node web-game/scripts/capture-cloud-arts-demo.mjs --help
+```
+
+- **Dynamic catalog:** Imports `buildCloudArtCatalog()` directly from `web-game/v2/magic.js`, so any Cloud Arts added in the future are captured automatically.
+- **Audio & Linux TTS:** Auto-detects `playwright`, Google Chrome/Chromium, `gst-launch-1.0`, and the default PipeWire/PulseAudio monitor (`pactl get-default-sink`), and passes `--enable-speech-dispatcher` to Chrome on Linux so `window.speechSynthesis` exposes Cantonese (`yue`) voices cleanly.
+- **Disk safety:** All raw temporary video/audio files are written to OS temp storage and automatically deleted on exit (use `--keep-temp` to inspect them). `web-game/captures/` is gitignored.
 
 ## Reset your marks
 

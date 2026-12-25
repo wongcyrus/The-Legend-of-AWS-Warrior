@@ -267,6 +267,32 @@ test('Cantonese voice choice persists, excludes other languages and falls back w
   assert.equal(new SoundEffects(options).voiceURI, '');
 });
 
+test('attack speech falls back to Chinese voices when Cantonese is absent and resumes paused synthesis', () => {
+  const spoken = [];
+  let resumed = 0;
+  const voices = [
+    { name: 'English', voiceURI: 'en', lang: 'en-US', localService: true },
+    { name: 'Mandarin TW', voiceURI: 'zh-tw', lang: 'zh-TW', localService: true },
+  ];
+  const synthesis = {
+    paused: true,
+    getVoices: () => voices,
+    speak: value => spoken.push(value),
+    cancel() {},
+    resume: () => { resumed++; synthesis.paused = false; },
+  };
+  const sound = new SoundEffects({
+    storage: null,
+    createContext: null,
+    synthesis,
+    Utterance: class { constructor(text) { this.text = text; } },
+  });
+  assert.equal(sound.speakAttack('熾天覆七圓環・神盾天穹'), true);
+  assert.equal(resumed, 1, 'paused Chrome speechSynthesis queue is resumed before speaking');
+  assert.equal(spoken.at(-1).voice, voices[1], 'falls back to zh-TW when no zh-HK/yue voice exists');
+  assert.equal(spoken.at(-1).lang, 'zh-TW');
+});
+
 test('all new combat, AWS mission, and UI sound cues synthesize cleanly and all bundled CC0 SFX files exist on disk', async () => {
   const sfxDir = new URL('../resources/sfx/', import.meta.url);
   assert.ok(statSync(new URL('LICENSE.txt', sfxDir)).size > 0);

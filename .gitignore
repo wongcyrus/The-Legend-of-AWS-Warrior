@@ -434,3 +434,4 @@ admin/private-questions/
 **/*-trace.json
 web-game/tests/.screenshots/
 web-game/tests/.*-chrome-profile/
+web-game/captures/

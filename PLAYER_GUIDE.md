@@ -176,6 +176,9 @@ All 10 procedural AWS × 動漫 Cloud Arts are now part of the **unified 28-art 
 
 *Visual VFX powered by procedural shaders adapted under the MIT License from [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (also powering the swirling **Astral Gate** portals, **Prism Parry** shield bursts, and **Thunder Strike** lightning).*
 
+- **Cinematic Magic Camera & Full-Screen HUD Hide (`v20261224-90`)**: Casting any of the 28 Cloud Arts automatically pulls the camera into a tailored cinematic angle and smoothly fades out static HUD panels (top bar, left stats/skills drawer, quest card, minimap, and lower controls bar) while keeping the anime technique banner and mission banners visible so you get an unobstructed full-screen view of every vivid effect.
+- **Spoken Technique Callouts (TTS)**: Every cast announces its Cantonese technique name via browser Web Speech synthesis (automatically falling back to other Chinese voices if no Cantonese voice pack is installed; on Linux desktops, launch Chrome with `--enable-speech-dispatcher` to enable system speech voices).
+
 ### Hands-Free Streaming Voice Cast (`🎤 Voice Cast`)
 Click **`🎤 Voice Cast`** on the right edge of the HUD to continuously listen for **English**, **Cantonese (`粵語`)**, or **Mandarin (`中文`)** combat commands—with zero extra clicks per cast:
 - **Base Spells**: `"lambda"` / `"雷切"` / `"電佢"` · `"ec2"` / `"auto scaling"` / `"影分身"` · `"s3"` / `"storage"` / `"儲存"` · `"vpc"` / `"barrier"` / `"結界"` · `"heal"` / `"recovery"` / `"補血"`

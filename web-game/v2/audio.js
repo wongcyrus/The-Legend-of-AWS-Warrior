@@ -245,15 +245,20 @@ export class SoundEffects {
     if (!this.synthesis || !this.Utterance || this.muted || this.paused || !this.volume) return false;
     try {
       this.stopSpeech();
+      if (this.synthesis.paused) {
+        try { this.synthesis.resume?.(); } catch { /* Ignore resume errors. */ }
+      }
       const utterance = new this.Utterance(name.replace(/・/g, "，"));
       const cantonese = this.cantoneseVoices();
-      const maleVoice = cantonese.find(isMaleVoice);
+      const pool = cantonese.length ? cantonese : this.chineseVoices();
+      const maleVoice = pool.find(isMaleVoice);
       utterance.voice = cantonese.find(voice => voice.voiceURI === this.voiceURI) ||
-        maleVoice || cantonese.find(voice => voice.localService) || cantonese[0] || null;
+        maleVoice || pool.find(voice => voice.localService) || pool[0] || null;
       utterance.lang = utterance.voice?.lang || "zh-HK";
       utterance.volume = this.volume;
-      utterance.rate = 0.92;
-      utterance.pitch = isMaleVoice(utterance.voice) ? 0.88 : 0.65;
+      const isEspeak = /espeak/i.test(`${utterance.voice?.name || ""} ${utterance.voice?.voiceURI || ""}`);
+      utterance.rate = isEspeak ? 0.95 : 0.92;
+      utterance.pitch = isMaleVoice(utterance.voice) ? 0.88 : isEspeak ? 0.85 : 0.65;
       this.utterance = utterance;
       this.synthesis.speak(utterance);
       return true;
@@ -264,6 +269,13 @@ export class SoundEffects {
     try {
       return (this.synthesis?.getVoices() || []).filter(voice =>
         /^(zh[-_]HK|yue)(?:[-_]|$)/i.test(voice.lang));
+    } catch { return []; }
+  }
+
+  chineseVoices() {
+    try {
+      return (this.synthesis?.getVoices() || []).filter(voice =>
+        /^(zh|cmn)(?:[-_]|$)/i.test(voice.lang));
     } catch { return []; }
   }
 

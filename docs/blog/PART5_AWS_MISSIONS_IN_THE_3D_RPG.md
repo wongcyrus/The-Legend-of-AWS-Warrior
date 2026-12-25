@@ -230,7 +230,7 @@ After running AWS Warrior V2 with real higher-diploma cloud engineering cohorts,
 | - | - |
 | **Main Repository (3D RPG, Python 3.14 Grader & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
 | **Complete Player Handbook (Controls, 28 Cloud Arts & Bestiary)** | [`PLAYER_GUIDE.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/PLAYER_GUIDE.md) |
-| **All 28 Cloud Arts Showcase Video (YouTube)** | [https://youtu.be/y6sbZ53Xhzo](https://youtu.be/y6sbZ53Xhzo) |
+| **All 28 Cloud Arts Showcase Video (YouTube)** | [https://youtu.be/LibWCGtP6Nk](https://youtu.be/LibWCGtP6Nk) |
 | **Hands-On AWS Lab & Auto-Grading Demo (YouTube)** | [Watch on YouTube](https://youtu.be/WotO9UelefM) |
 | **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
 | **Next: Part 6 — Serverless Durable Stateful Grader & Cross-Account IAM Roles** | [`PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md`](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles) |

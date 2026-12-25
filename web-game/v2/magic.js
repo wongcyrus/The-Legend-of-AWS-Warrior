@@ -5,9 +5,9 @@ export const SPELLS = {
   lightning: { label: "瞬式・事件雷切", englishLabel: "Event-Driven λ", service: "AWS Lambda", color: 0xff9900, cost: 12,
     damage: 320, range: 120, cooldown: 12,
     bestFor: "A distant target and nearby followers", tradeoff: "Aim forward; up to three hits, each bounce halves damage." },
-  fireball: { label: "影分身・彈性軍勢", englishLabel: "Auto Scaling Army", service: "EC2 Auto Scaling", color: 0xed7100, cost: 15,
-    damage: 180, range: 28, cooldown: 20,
-    bestFor: "Sweeping enemies ahead", tradeoff: "Five character shadows advance and attack three times each; walls stop their advance. Each shadow deals its listed damage across three hits." },
+  fireball: { label: "影分身・彈性軍勢", englishLabel: "Auto Scaling Army", service: "EC2 Auto Scaling", color: 0xff7b00, cost: 15,
+    damage: 300, range: 36, cooldown: 20,
+    bestFor: "Sweeping enemies ahead", tradeoff: "Five giant spectral shadows charge in V-formation and unleash three sweeping slash waves each; walls stop their advance. Each shadow deals its listed damage across three hits." },
   frost: { label: "領域展開・無量儲存", englishLabel: "Domain: Infinite Storage", service: "Amazon S3", color: 0x7aa116, cost: 20,
     damage: 600, range: 16, cooldown: 45,
     bestFor: "Holding a crowded position", tradeoff: "Six-second stationary domain: six pulses and a final burst. Boss slow is reduced." },
@@ -38,21 +38,21 @@ export const COMBO_ARTS = [
   { id: "edge-flash", requires: ["lightning", "shockwave"], label: "炎呼吸・邊緣瞬閃", englishLabel: "CloudFront Edge Flash", service: "Amazon CloudFront", color: 0xff5500 },
   { id: "titan-meteor", requires: ["frost", "shockwave"], label: "天礙震星・基岩星隕", englishLabel: "Bedrock Titan Meteor", service: "Amazon Bedrock", color: 0xd95b26 },
   // Remaining 4 unique 2-Art pairs (AWS × 動漫 VFX Pack 2)
-  { id: "shield-rho-aegis", requires: ["lightning", "storm"], label: "熾天覆七圓環・神盾天穹", englishLabel: "Seven Rings of Aegis", service: "AWS Shield Advanced", color: 0x38bdf8 },
-  { id: "glacier-deep-archive", requires: ["fireball", "frost"], label: "氷河絕域・千年封存", englishLabel: "Glacier Deep Archive", service: "Amazon S3 Glacier", color: 0x7dd3fc },
-  { id: "kinesis-stream-slash", requires: ["fireball", "shockwave"], label: "水呼吸・無限串流斬", englishLabel: "Kinesis Stream Slash", service: "Amazon Kinesis", color: 0x0ea5e9 },
-  { id: "cloudtrail-audit-matrix", requires: ["storm", "shockwave"], label: "六眼審計・萬象追蹤陣", englishLabel: "CloudTrail Audit Matrix", service: "AWS CloudTrail", color: 0x22d3ee },
+  { id: "shield-rho-aegis", requires: ["lightning", "storm"], label: "熾天覆七圓環・神盾天穹", englishLabel: "Seven Rings of Aegis", service: "AWS Shield Advanced", color: 0xf43f5e },
+  { id: "glacier-deep-archive", requires: ["fireball", "frost"], label: "氷河絕域・千年封存", englishLabel: "Glacier Deep Archive", service: "Amazon S3 Glacier", color: 0x0369a1 },
+  { id: "kinesis-stream-slash", requires: ["fireball", "shockwave"], label: "水呼吸・無限串流斬", englishLabel: "Kinesis Stream Slash", service: "Amazon Kinesis", color: 0x0284c7 },
+  { id: "cloudtrail-audit-matrix", requires: ["storm", "shockwave"], label: "六眼審計・萬象追蹤陣", englishLabel: "CloudTrail Audit Matrix", service: "AWS CloudTrail", color: 0x0891b2 },
   // 3-Art Grand Awakening Combos (all 10 unique trios)
   { id: "susanoo-mecha", requires: ["lightning", "fireball", "frost"], label: "須佐能乎・容器魔神", englishLabel: "EKS Susanoo Mecha", service: "Amazon EKS", color: 0x38bdf8 },
-  { id: "sqs-unlimited-queue", requires: ["lightning", "fireball", "storm"], label: "無限箭製・佇列連彈", englishLabel: "Unlimited Queue Volley", service: "Amazon SQS", color: 0xff9900 },
-  { id: "codepipeline-blade-rain", requires: ["lightning", "fireball", "shockwave"], label: "萬象一閃・千本部署陣", englishLabel: "Thousand Deploy Blades", service: "AWS CodePipeline", color: 0x4ade80 },
+  { id: "sqs-unlimited-queue", requires: ["lightning", "fireball", "storm"], label: "無限箭製・佇列連彈", englishLabel: "Unlimited Queue Volley", service: "Amazon SQS", color: 0xea580c },
+  { id: "codepipeline-blade-rain", requires: ["lightning", "fireball", "shockwave"], label: "萬象一閃・千本部署陣", englishLabel: "Thousand Deploy Blades", service: "AWS CodePipeline", color: 0x10b981 },
   { id: "malevolent-shrine", requires: ["lightning", "frost", "storm"], label: "伏魔御廚子・無伺服器斬界", englishLabel: "Step Functions Malevolent Shrine", service: "AWS Step Functions", color: 0xdc2626 },
-  { id: "kms-golden-chains", requires: ["fireball", "frost", "storm"], label: "王之寶庫・金鑰鎖鏈", englishLabel: "Gate of KMS Chains", service: "Amazon KMS", color: 0xfbbf24 },
+  { id: "kms-golden-chains", requires: ["fireball", "frost", "storm"], label: "王之寶庫・金鑰鎖鏈", englishLabel: "Gate of KMS Chains", service: "Amazon KMS", color: 0xf59e0b },
   { id: "planetary-devastation", requires: ["lightning", "frost", "shockwave"], label: "地爆天星・資料湖封印", englishLabel: "Lake Formation Planetary Devastation", service: "AWS Lake Formation", color: 0xc084fc },
-  { id: "transit-singularity", requires: ["fireball", "frost", "shockwave"], label: "萬象天引・星樞中轉", englishLabel: "Transit Singularity", service: "AWS Transit Gateway", color: 0x818cf8 },
-  { id: "guardduty-threat-nova", requires: ["lightning", "storm", "shockwave"], label: "月牙天衝・威脅斷罪", englishLabel: "GuardDuty Threat Nova", service: "Amazon GuardDuty", color: 0xef4444 },
+  { id: "transit-singularity", requires: ["fireball", "frost", "shockwave"], label: "萬象天引・星樞中轉", englishLabel: "Transit Singularity", service: "AWS Transit Gateway", color: 0x4f46e5 },
+  { id: "guardduty-threat-nova", requires: ["lightning", "storm", "shockwave"], label: "月牙天衝・威脅斷罪", englishLabel: "GuardDuty Threat Nova", service: "Amazon GuardDuty", color: 0xdc2626 },
   { id: "time-rewind", requires: ["fireball", "storm", "shockwave"], label: "時空回溯・快照結界", englishLabel: "EBS Snapshot Time Rewind", service: "Amazon EBS Snapshots", color: 0xfbbf24 },
-  { id: "direct-connect-laser", requires: ["frost", "storm", "shockwave"], label: "魔貫光殺・光纖專線", englishLabel: "Dedicated Fiber Beam", service: "AWS Direct Connect", color: 0xa855f7 },
+  { id: "direct-connect-laser", requires: ["frost", "storm", "shockwave"], label: "魔貫光殺・光纖專線", englishLabel: "Dedicated Fiber Beam", service: "AWS Direct Connect", color: 0x7e22ce },
   // 4-Art Mythic Awakening Combos (all 5 quartets)
   { id: "aurora-excalibur", requires: ["lightning", "fireball", "frost", "storm"], label: "誓約勝利・極光聖劍", englishLabel: "Aurora Excalibur", service: "Amazon Aurora", color: 0x64ffda },
   { id: "aurora-excalibur", requires: ["lightning", "fireball", "frost", "shockwave"], label: "誓約勝利・極光聖劍", englishLabel: "Aurora Excalibur", service: "Amazon Aurora", color: 0x64ffda },
@@ -163,6 +163,16 @@ const MAGIC_CAMERA_PRIORITY = {
   "blade-barrage": 70,
   "edge-flash": 70,
   omniscience: 68,
+  "direct-connect-laser": 82,
+  "guardduty-threat-nova": 80,
+  "transit-singularity": 78,
+  "kms-golden-chains": 76,
+  "codepipeline-blade-rain": 76,
+  "sqs-unlimited-queue": 74,
+  "cloudtrail-audit-matrix": 74,
+  "kinesis-stream-slash": 72,
+  "glacier-deep-archive": 72,
+  "shield-rho-aegis": 70,
   lightning: 35,
   clone: 32,
   domain: 28,
@@ -366,13 +376,13 @@ export function computeMagicCameraPose(activeEffects = [], {
     lookYOffset = 1;
     fovOffset = 4;
   } else if (kind === "clone") {
-    w = envelope(age, duration, 0.25, 0.7);
-    rawFraming = 42;
-    yawOffset = 0.30;
-    pitchOffset = 0.10;
-    lookAhead = 10;
-    lookYOffset = 2;
-    fovOffset = 3;
+    w = envelope(age, duration, 0.22, 0.65);
+    rawFraming = 32;
+    yawOffset = 0.42;
+    pitchOffset = 0.08;
+    lookAhead = 14;
+    lookYOffset = 2.5;
+    fovOffset = 5;
   } else if (kind === "domain") {
     w = envelope(age, duration, 0.3, 1.2);
     rawFraming = 42;
@@ -387,6 +397,31 @@ export function computeMagicCameraPose(activeEffects = [], {
     pitchOffset = 0.08;
     lookYOffset = 1;
     fovOffset = 2.5;
+  } else if (kind === "direct-connect-laser" || kind === "guardduty-threat-nova" || kind === "kinesis-stream-slash") {
+    w = envelope(age, duration, 0.22, 0.55);
+    const isLongBeam = kind === "direct-connect-laser" || kind === "guardduty-threat-nova";
+    rawFraming = isLongBeam ? 72 : 58;
+    yawOffset = (kind === "guardduty-threat-nova" ? 0.52 : -0.50) * (0.75 + 0.25 * Math.sin(progress * Math.PI));
+    pitchOffset = 0.14;
+    lookAhead = isLongBeam ? 24 : 16;
+    lookYOffset = 4;
+    fovOffset = isLongBeam ? 8 : 6;
+  } else if (kind === "kms-golden-chains" || kind === "sqs-unlimited-queue" || kind === "codepipeline-blade-rain") {
+    w = envelope(age, duration, 0.22, 0.55);
+    rawFraming = 62;
+    yawOffset = 0.48 * Math.sin(progress * Math.PI);
+    pitchOffset = 0.22;
+    lookAhead = 10;
+    lookYOffset = 6;
+    fovOffset = 6;
+  } else if (kind === "cloudtrail-audit-matrix" || kind === "glacier-deep-archive" || kind === "transit-singularity" || kind === "shield-rho-aegis") {
+    w = envelope(age, duration, 0.22, 0.55);
+    rawFraming = kind === "shield-rho-aegis" ? 54 : 64;
+    yawOffset = (kind === "glacier-deep-archive" ? -0.50 : 0.52) * Math.sin(progress * Math.PI);
+    pitchOffset = 0.20;
+    lookAhead = kind === "shield-rho-aegis" ? 0 : 8;
+    lookYOffset = 4;
+    fovOffset = 6;
   } else if (kind === "anchor" || kind === "recall") {
     const win = kind === "recall" ? Math.min(duration, 1.4) : 1.4;
     w = age >= 0 && age < win ? Math.sin((age / win) * Math.PI) : 0;
@@ -751,11 +786,15 @@ export class MagicCombat {
       this.clones.length = 0;
       const peered = this.fields.some(field => field.id === "storm" && !field.done);
       for (let index = 0; index < 5; index++) {
-        const offset = (index - 2) * 2;
-        const spawn = { x: origin.x + forward.z * offset, z: origin.z - forward.x * offset };
+        const offset = (index - 2) * 3.4;
+        const stagger = -Math.abs(index - 2) * 1.4;
+        const spawn = {
+          x: origin.x + forward.z * offset + forward.x * stagger,
+          z: origin.z - forward.x * offset + forward.z * stagger,
+        };
         const position = this.canWalk(spawn.x, spawn.z) && this.clear(origin, spawn) ? spawn : origin;
         const clone = { x: position.x, z: position.z, dx: forward.x, dz: forward.z,
-          age: 0, strikes: 0, damage, batch, peered };
+          age: 0, strikes: 0, damage, batch, peered, slot: index };
         this.clones.push(clone);
         this.effect("clone", clone, { duration: 3.2 }, 1);
       }
@@ -843,22 +882,22 @@ export class MagicCombat {
         const step = Math.min(remaining, 0.05);
         remaining -= step;
         clone.age += step;
-        const next = { x: clone.x + clone.dx * step * 7, z: clone.z + clone.dz * step * 7 };
+        const next = { x: clone.x + clone.dx * step * 10, z: clone.z + clone.dz * step * 10 };
         if (this.canWalk(next.x, next.z) && this.clear(clone, next)) {
           clone.x = next.x; clone.z = next.z;
         }
         if (clone.strikes < 3 && clone.age + 1e-8 >= 0.6 + clone.strikes * 0.85) {
           clone.strikes++;
-          const reach = clone.peered ? 6.5 : 4;
+          const reach = clone.peered ? 7.5 : 5.5;
           const minBack = clone.strikes === 1 ? -4 : -1.5;
-          const target = this.enemies(clone, reach).find(target => {
+          const targets = this.enemies(clone, reach).filter(target => {
             const dx = target.x - clone.x, dz = target.z - clone.z;
             return dx * clone.dx + dz * clone.dz >= minBack;
-          });
+          }).slice(0, 2);
           this.effect("seal", clone, { color: SPELLS.fireball.color, range: reach }, 1);
           this.sound?.("magicBarrage");
           this.destroy?.corridor?.(clone, { x: clone.dx, z: clone.dz }, reach * 2, reach, { spell: "fireball" });
-          if (target) {
+          for (const target of targets) {
             this.damage(target, Math.round(clone.damage / 3), clone.batch);
             if (clone.peered) this.push?.(target, clone, target.boss ? 0.5 : 2.5);
           }

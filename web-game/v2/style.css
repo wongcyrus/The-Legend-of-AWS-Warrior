@@ -444,6 +444,24 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
   transition: top 0.16s ease, opacity 0.18s ease;
 }
 #cloud-art-title.is-visible { opacity: 1; }
+.masthead, .location, .controls, .credits, .player-hud, .quest-card, .minimap, #voice-cast-btn, #voice-cast-pill, #team-chat-toggle, #team-chat-panel, #npc-bubbles {
+  transition: opacity 0.26s ease;
+}
+body.magic-cinematic .masthead,
+body.magic-cinematic .location,
+body.magic-cinematic .controls,
+body.magic-cinematic .credits,
+body.magic-cinematic .player-hud,
+body.magic-cinematic .quest-card,
+body.magic-cinematic .minimap,
+body.magic-cinematic #voice-cast-btn,
+body.magic-cinematic #voice-cast-pill,
+body.magic-cinematic #team-chat-toggle,
+body.magic-cinematic #team-chat-panel,
+body.magic-cinematic #npc-bubbles {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
 body.has-mission-banner #cloud-art-title,
 body:has(#mission-result-banner:not([hidden])) #cloud-art-title {
   top: var(--mission-banner-bottom, 182px);

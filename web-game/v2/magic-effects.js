@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261222-58";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261224-90";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261223-84";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261223-83";
+import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261224-90";
 
 export class MagicEffects {
   constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40 } = {}) {
@@ -33,13 +33,23 @@ export class MagicEffects {
       ? ANIME_AWS_ARTS.find(a => a.id === artIdOrKey || a.effectKey === artIdOrKey)
       : null;
     const key = desc?.effectKey || artIdOrKey;
+    const dur = opts.duration ?? desc?.duration ?? 2.2;
     const fx = createAnimeAwsVfx(key, {
       color: opts.color ?? desc?.color ?? 0xff9900,
       radius: opts.radius ?? desc?.radius ?? 6,
-      duration: opts.duration ?? desc?.duration ?? 2.2,
+      duration: dur,
       THREE,
     });
     if (!fx) return null;
+    fx.kind = desc?.id || artIdOrKey;
+    fx.age = 0;
+    fx.duration = dur;
+    fx.from = origin ? { x: origin.x ?? 0, z: origin.z ?? 0 } : { x: 0, z: 0 };
+    if (opts.dx !== undefined || opts.dz !== undefined) {
+      fx.source = { dx: opts.dx || 0, dz: opts.dz || 0 };
+    } else if (opts.yaw !== undefined) {
+      fx.source = { dx: Math.sin(opts.yaw), dz: Math.cos(opts.yaw) };
+    }
     if (opts.yaw !== undefined && fx.group?.rotation) fx.group.rotation.y = opts.yaw;
     return this.spawnProcedural(fx, origin?.x ?? 0, opts.y ?? 0.2, origin?.z ?? 0);
   }
@@ -101,6 +111,8 @@ export class MagicEffects {
         color: to?.color,
         radius: to?.range,
         duration: to?.duration,
+        dx: to?.dx,
+        dz: to?.dz,
         yaw,
       });
     }
@@ -266,7 +278,8 @@ export class MagicEffects {
     } else if (kind === "clone" || kind === "avatar" || kind === "titan") {
       const controller = this._resolveCharacter(to);
       if (!controller?._target) { material.dispose(); return; }
-      const scaleMultiplier = kind === "titan" ? 7.5 : kind === "avatar" ? 6 : 1;
+      const scaleMultiplier = kind === "titan" ? 7.5 : kind === "avatar" ? 6 : 1.85;
+      if (kind === "clone") material.opacity = 0.90;
       const cloned = this._cloneHeroModel(controller, material, { scaleMultiplier, clipKind: kind });
       model = cloned.model;
       mixer = cloned.mixer;
@@ -276,7 +289,44 @@ export class MagicEffects {
       object.add(model);
       duration = kind === "avatar" || kind === "titan" ? 6 : 3.2;
       if (kind === "clone") {
-        model.rotation.set(0, Math.atan2(from.dx, from.dz), 0);
+        const yaw = Math.atan2(from.dx, from.dz);
+        model.rotation.set(0, yaw, 0);
+        const auraRing = mesh(new THREE.RingGeometry(1.6, 2.35, segments), 0, 0.22, 0);
+        auraRing.rotation.x = -Math.PI / 2;
+        auraRing.material = new THREE.MeshBasicMaterial({
+          color: 0xffd166, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        auraRing.userData = { cloneRing: true };
+        const scaleBeam = mesh(new THREE.BoxGeometry(1.1, 14, 1.1), 0, 7, 0);
+        scaleBeam.material = new THREE.MeshBasicMaterial({
+          color: 0xff9900, transparent: true, opacity: 0.72,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        scaleBeam.userData = { clonePillar: true };
+        const slashArc = mesh(new THREE.RingGeometry(2.1, 3.6, segments, 1, -Math.PI * 0.42, Math.PI * 0.84), 0, 2.2, 0);
+        slashArc.rotation.x = -Math.PI / 2;
+        slashArc.rotation.z = yaw - Math.PI / 2;
+        slashArc.material = new THREE.MeshBasicMaterial({
+          color: 0xffe066, transparent: true, opacity: 0.0, side: THREE.DoubleSide,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        slashArc.userData = { cloneSlash: true, yaw };
+        if (!reduced) {
+          for (let i = 0; i < 2; i++) {
+            const side = i === 0 ? -1.1 : 1.1;
+            const trail = mesh(new THREE.BoxGeometry(0.28, 0.45, 5.2),
+              Math.cos(yaw) * side - Math.sin(yaw) * 2.8,
+              1.6 + i * 0.6,
+              -Math.sin(yaw) * side - Math.cos(yaw) * 2.8);
+            trail.rotation.y = yaw;
+            trail.material = new THREE.MeshBasicMaterial({
+              color: i === 0 ? 0xff5400 : 0xffd166, transparent: true, opacity: 0.78,
+              depthWrite: false, fog: false, toneMapped: false,
+            });
+            trail.userData = { cloneTrail: i + 1 };
+          }
+        }
       } else {
         const bounds = this._measureHeroBounds(model, kind === "titan"
           ? { minY: 0, maxY: 45, width: 16, height: 45, depth: 10, maxZ: 5 }
@@ -740,6 +790,25 @@ export class MagicEffects {
       ring(3).material = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true,
         opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
       mesh(new THREE.OctahedronGeometry(1), 0, 3, 0);
+    } else if (kind === "seal") {
+      const burstR = Math.max(2.6, Math.min(8, radius * 0.85));
+      const shockRing = ring(burstR);
+      shockRing.material = new THREE.MeshBasicMaterial({
+        color: 0xffd166, transparent: true, opacity: 0.92, side: THREE.DoubleSide,
+        depthWrite: false, fog: false, toneMapped: false,
+      });
+      shockRing.userData = { sealRing: true };
+      for (const tilt of [-0.65, 0.65]) {
+        const slash = mesh(new THREE.BoxGeometry(burstR * 1.45, 0.35, 0.6), 0, 2.1, 0);
+        slash.rotation.x = tilt * 0.5;
+        slash.rotation.y = tilt * 1.2;
+        slash.rotation.z = tilt;
+        slash.material = new THREE.MeshBasicMaterial({
+          color: tilt > 0 ? color : 0xfff3b0, transparent: true, opacity: 0.95,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        slash.userData = { sealSlash: tilt };
+      }
     } else {
       ring(1);
       mesh(new THREE.OctahedronGeometry(1), 0, 2, 0);
@@ -869,6 +938,7 @@ export class MagicEffects {
     if (Array.isArray(this.procVfx) && this.procVfx.length) {
       for (let i = this.procVfx.length - 1; i >= 0; i--) {
         const fx = this.procVfx[i];
+        fx.age = (fx.age || 0) + dt;
         let alive = false;
         try { alive = fx.update(dt) !== false; } catch { alive = false; }
         if (!alive) {
@@ -941,6 +1011,24 @@ export class MagicEffects {
         }
         const strikes = effect.kind === "avatar" ? Math.max(0, Math.min(3, Math.floor((effect.age - 0.7) / 1.6) + 1)) :
           effect.source?.strikes || 0;
+        if (effect.kind === "clone") {
+          const strikePulse = strikes > 0 ? Math.max(0, 1 - ((effect.age - (0.6 + (strikes - 1) * 0.85)) / 0.42)) : 0;
+          effect.object.children.forEach(item => {
+            if (item.userData?.cloneRing) {
+              item.rotation.z = effect.age * 4.2;
+              item.scale?.setScalar?.(0.95 + Math.sin(effect.age * 10) * 0.14 + strikePulse * 0.35);
+            } else if (item.userData?.clonePillar) {
+              const beamFade = Math.max(0, 1 - effect.age / 0.65);
+              if (item.scale?.set) item.scale.set(0.7 + beamFade * 0.8, Math.max(0.01, beamFade), 0.7 + beamFade * 0.8);
+              if (item.material) item.material.opacity = beamFade * 0.78;
+            } else if (item.userData?.cloneSlash) {
+              item.scale?.setScalar?.(0.6 + (1 - strikePulse) * 1.2);
+              if (item.material) item.material.opacity = strikePulse * 0.92;
+            } else if (item.userData?.cloneTrail) {
+              if (item.material) item.material.opacity = Math.max(0, (1 - t) * 0.82);
+            }
+          });
+        }
         if (effect.attack && effect.strikes !== strikes) {
           effect.strikes = strikes;
           effect.mixer.stopAllAction();
@@ -1179,6 +1267,18 @@ export class MagicEffects {
               const a = item.userData.voidStar + effect.age * 1.8;
               item.position?.set?.(Math.cos(a) * item.userData.orbitR, item.userData.orbitY, Math.sin(a) * item.userData.orbitR);
             } else if (item.rotation) item.rotation.z += dt * 2.5;
+          }
+        });
+      } else if (effect.kind === "seal") {
+        const expand = 0.35 + t * 0.95;
+        effect.object.children.forEach(item => {
+          if (item.userData?.sealRing) {
+            item.scale?.setScalar?.(expand);
+            if (item.material) item.material.opacity = (1 - t) * 0.92;
+          } else if (item.userData?.sealSlash) {
+            item.scale?.setScalar?.(0.7 + t * 0.75);
+            if (item.rotation) item.rotation.y += dt * 4.5 * Math.sign(item.userData.sealSlash);
+            if (item.material) item.material.opacity = (1 - t) * 0.95;
           }
         });
       } else if (effect.kind !== "lightning") {

@@ -127,16 +127,16 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const aiCdnTag = '20261223-67';
   const resetBtnTag = '20261223-84';
   const pack2Tag = '20261223-83';
-  const htmlTag2 = '20261223-89';
+  const htmlTag2 = '20261224-90';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${htmlTag2}`, `v2/main.js?v=${htmlTag2}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${teamTag}`, `./remote-players.js?v=${htmlTag2}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${mpTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${htmlTag2}`, `./world.js?v=${resetBtnTag}`, `./monsters.js?v=${releaseTag}`, `./monster-models.js?v=${fixTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${resetBtnTag}`, `./procedural-vfx-pack2.js?v=${pack2Tag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${teamTag}`, `./remote-players.js?v=${htmlTag2}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${htmlTag2}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${htmlTag2}`, `./magic-effects.js?v=${htmlTag2}`, `./world.js?v=${htmlTag2}`, `./monsters.js?v=${releaseTag}`, `./monster-models.js?v=${fixTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${htmlTag2}`]],
     ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
-    ['../v2/magic-effects.js', [`./magic.js?v=${releaseTag}`]],
+    ['../v2/magic-effects.js', [`./magic.js?v=${htmlTag2}`]],
     ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
     ['../v2/marks-page.js', [`./auth.js?v=${cognitoTag}`, `./account-api.js?v=${cognitoTag}`]],
     ['../v2/tasks-page.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./markdown.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`]],
@@ -148,7 +148,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261223-89/);
+  assert.match(sw, /aws-warrior-assets-v20261224-90/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

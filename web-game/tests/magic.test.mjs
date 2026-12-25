@@ -535,7 +535,7 @@ test('cloud arts have distinct persistent, delayed, chained and defensive behavi
   blast.cast('fireball');
   blast.magic.update(1);
   assert.ok(blast.hits.length >= 3);
-  assert.ok(blast.hits.every(hit => hit.value === 60));
+  assert.ok(blast.hits.every(hit => hit.value === 100));
   const frost = harness([...targets, { id: 'approaching', x: 0, z: 17 }]);
   frost.cast('frost');
   assert.equal(frost.hits.length, 0);
@@ -1543,7 +1543,7 @@ test('follow-player combos, clamped offset AoE, double meteor hits, and seal/wav
   normalArmy.magic.update(3.2);
   const sealOpts = normalArmy.effects.filter(([k]) => k === 'seal').map(([, , o]) => o.range);
   assert.equal(sealOpts.length, 15);
-  assert.ok(sealOpts.every(r => r === 4));
+  assert.ok(sealOpts.every(r => r === 5.5));
 
   const peeredArmy = harness([]);
   peeredArmy.cast('storm');
@@ -1551,7 +1551,7 @@ test('follow-player combos, clamped offset AoE, double meteor hits, and seal/wav
   peeredArmy.cast('fireball');
   peeredArmy.magic.update(3.2);
   const peeredSealOpts = peeredArmy.effects.filter(([k]) => k === 'seal').map(([, , o]) => o.range);
-  assert.ok(peeredSealOpts.every(r => r === 6.5));
+  assert.ok(peeredSealOpts.every(r => r === 7.5));
 
   // Verify titan-meteor impactWave scale <= 1.0 in MagicEffects
   let maxImpactScale = 0;
@@ -2086,4 +2086,28 @@ test('Ultimate, lightning, fireball army, and corridor combos hit point-blank an
     for (let i = 0; i < 30; i++) h.magic.update(0.1);
     assert.ok(h.hits.some(hit => hit.id === 'point-blank'), `${id} must hit point-blank monster at z=-3`);
   }
+});
+
+test('all 10 new AWS × Anime Cloud Arts drive automatic camera framing and toggle body.magic-cinematic HUD hide', async () => {
+  const newIds = [
+    'shield-rho-aegis', 'glacier-deep-archive', 'kinesis-stream-slash', 'cloudtrail-audit-matrix',
+    'sqs-unlimited-queue', 'kms-golden-chains', 'codepipeline-blade-rain', 'guardduty-threat-nova',
+    'transit-singularity', 'direct-connect-laser',
+  ];
+  for (const id of newIds) {
+    const pose = computeMagicCameraPose(
+      [{ kind: id, age: 0.8, duration: 2.5, from: { x: 0, z: 0 }, source: { dx: 0, dz: 1 } }],
+      { baseDistance: 29, basePitch: 0.65, baseFov: 55, aspect: 16 / 9 },
+    );
+    assert.equal(pose.active, true, `${id} must activate automatic camera framing`);
+    assert.ok(pose.framing > 40, `${id} must pull camera back (${pose.framing})`);
+    assert.ok(pose.fovOffset > 0, `${id} must widen FOV (${pose.fovOffset})`);
+  }
+
+  // Verify style.css hides static HUD panels under body.magic-cinematic while keeping #cloud-art-title visible
+  const css = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
+  assert.match(css, /body\.magic-cinematic\s+\.player-hud/);
+  assert.match(css, /body\.magic-cinematic\s+\.quest-card/);
+  assert.match(css, /body\.magic-cinematic\s+\.minimap/);
+  assert.doesNotMatch(css, /body\.magic-cinematic\s+#cloud-art-title/);
 });

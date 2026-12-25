@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261223-66";
-import { RemotePlayerManager } from "./remote-players.js?v=20261223-89";
+import { RemotePlayerManager } from "./remote-players.js?v=20261224-90";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261223-84";
+import { World } from "./world.js?v=20261224-90";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261222-62";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -60,7 +60,7 @@ import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-32";
-import { SoundEffects } from "./audio.js?v=20261217-mp-sync-32";
+import { SoundEffects } from "./audio.js?v=20261224-90";
 import { BackgroundMusic } from "./bgm.js?v=20261222-58";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js";
@@ -74,15 +74,15 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages } from "./aws-world.js?v=20261222-58";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-29";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261223-89";
-import { MagicEffects } from "./magic-effects.js?v=20261223-89";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261224-90";
+import { MagicEffects } from "./magic-effects.js?v=20261224-90";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
-import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261223-89";
+import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
-import { createPrismParryFx } from "./procedural-vfx.js?v=20261223-84";
-import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261223-83";
+import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
+import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261224-90";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -7069,8 +7069,12 @@ class Game {
       effect.kind === "avatar" || effect.kind === "titan" || effect.kind === "release-boundary");
     const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const baseFov = (this._baseCameraFov ??= this.camera.fov || 55);
+    const allMagicEffects = [
+      ...(this.magicEffects?.active || []),
+      ...(this.magicEffects?.procVfx || []),
+    ];
     const pose = typeof computeMagicCameraPose === "function"
-      ? computeMagicCameraPose(this.magicEffects?.active || [], {
+      ? computeMagicCameraPose(allMagicEffects, {
           baseDistance: this.cameraDistance,
           basePitch: this.cameraPitch ?? 0.65,
           baseFov,
@@ -7079,6 +7083,14 @@ class Game {
           reducedMotion,
         })
       : { active: false, framing: 0, yawOffset: 0, pitchOffset: 0, lookAhead: 0, lookYOffset: 0, fovOffset: 0, forward: null };
+    if (typeof document !== "undefined" && document.body?.classList) {
+      const hasOpenDialog = Boolean(document.querySelector?.("dialog[open]"));
+      const cinematic = Boolean(pose.active) && !hasOpenDialog;
+      if (this._magicCinematicActive !== cinematic) {
+        this._magicCinematicActive = cinematic;
+        document.body.classList.toggle("magic-cinematic", cinematic);
+      }
+    }
     const comboFraming = pose.active && !fullRelease ? pose.framing : 0;
     const framing = fullRelease ? Math.max(pose.framing, 0) : Math.max(comboFraming, charY > 0 ? 48 : 0);
     if (pose.lookAhead) {

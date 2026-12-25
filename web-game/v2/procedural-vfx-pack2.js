@@ -22,7 +22,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "Amazon KMS",
     label: "王之寶庫・金鑰鎖鏈",
     englishLabel: "Gate of KMS Chains",
-    color: 0xfbbf24,
+    color: 0xf59e0b,
     duration: 2.6,
     radius: 28,
     shape: "circle",
@@ -34,7 +34,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "AWS Shield Advanced",
     label: "熾天覆七圓環・神盾天穹",
     englishLabel: "Seven Rings of Aegis",
-    color: 0x38bdf8,
+    color: 0xf43f5e,
     duration: 2.8,
     radius: 24,
     shape: "circle",
@@ -47,7 +47,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "Amazon Kinesis",
     label: "水呼吸・無限串流斬",
     englishLabel: "Kinesis Stream Slash",
-    color: 0x0ea5e9,
+    color: 0x0284c7,
     duration: 2.4,
     radius: 36,
     shape: "corridor",
@@ -60,7 +60,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "Amazon SQS",
     label: "無限箭製・佇列連彈",
     englishLabel: "Unlimited Queue Volley",
-    color: 0xff9900,
+    color: 0xea580c,
     duration: 2.6,
     radius: 34,
     shape: "circle",
@@ -72,7 +72,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "AWS Direct Connect",
     label: "魔貫光殺・光纖專線",
     englishLabel: "Dedicated Fiber Beam",
-    color: 0xa855f7,
+    color: 0x7e22ce,
     duration: 2.5,
     radius: 68,
     shape: "corridor",
@@ -85,7 +85,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "AWS CloudTrail",
     label: "六眼審計・萬象追蹤陣",
     englishLabel: "CloudTrail Audit Matrix",
-    color: 0x22d3ee,
+    color: 0x0891b2,
     duration: 3.0,
     radius: 38,
     shape: "circle",
@@ -97,7 +97,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "Amazon S3 Glacier",
     label: "氷河絕域・千年封存",
     englishLabel: "Glacier Deep Archive",
-    color: 0x7dd3fc,
+    color: 0x0369a1,
     duration: 2.8,
     radius: 32,
     shape: "circle",
@@ -109,7 +109,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "Amazon GuardDuty",
     label: "月牙天衝・威脅斷罪",
     englishLabel: "GuardDuty Threat Nova",
-    color: 0xef4444,
+    color: 0xdc2626,
     duration: 2.5,
     radius: 60,
     shape: "corridor",
@@ -122,7 +122,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "AWS Transit Gateway",
     label: "萬象天引・星樞中轉",
     englishLabel: "Transit Singularity",
-    color: 0x818cf8,
+    color: 0x4f46e5,
     duration: 2.8,
     radius: 36,
     shape: "circle",
@@ -134,7 +134,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     service: "AWS CodePipeline",
     label: "萬象一閃・千本部署陣",
     englishLabel: "Thousand Deploy Blades",
-    color: 0x4ade80,
+    color: 0x10b981,
     duration: 2.6,
     radius: 34,
     shape: "circle",
@@ -157,7 +157,9 @@ function makeMat(T, resources, color, extra = {}) {
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
-    blending: T.AdditiveBlending,
+    blending: T.NormalBlending,
+    fog: false,
+    toneMapped: false,
     side: T.DoubleSide,
     ...extra,
   }));
@@ -206,7 +208,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const chainGeo = track(resources, new T.BoxBufferGeometry(chainW, chainH, chainW));
     const haloGeo = track(resources, new T.TorusBufferGeometry(Math.max(1.8, r * 0.11), 0.18, 6, 20));
     const chainMat = makeMat(T, resources, fxColor);
-    const haloMat = makeMat(T, resources, 0xfff3b0);
+    const haloMat = makeMat(T, resources, 0xfde047);
     const items = [];
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2;
@@ -239,7 +241,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const rings = [];
     const ringMats = [];
     for (let i = 0; i < 7; i++) {
-      const mat = makeMat(T, resources, i % 2 === 0 ? fxColor : 0xe0f2fe, { opacity: 0.72 });
+      const mat = makeMat(T, resources, i % 2 === 0 ? fxColor : 0x38bdf8, { opacity: 0.78 });
       const mesh = new T.Mesh(ringGeo, mat);
       mesh.position.set(0, 1.4 + i * 0.55, 0);
       mesh.rotation.x = Math.PI / 2 - 0.18 * (i - 3) * 0.25;
@@ -247,7 +249,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
       rings.push(mesh);
       ringMats.push(mat);
     }
-    const coreMat = makeMat(T, resources, 0xffffff, { opacity: 0.45 });
+    const coreMat = makeMat(T, resources, 0xfda4af, { opacity: 0.58 });
     const core = new T.Mesh(coreGeo, coreMat);
     core.position.y = 2.6;
     group.add(core);
@@ -268,7 +270,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const arcGeo = track(resources, new T.TorusBufferGeometry(r * 0.72, 0.32, 8, 36, Math.PI * 1.3));
     const waveGeo = track(resources, new T.RingBufferGeometry(r * 0.45, r * 0.78, 32));
     const arcMat = makeMat(T, resources, fxColor);
-    const waveMat = makeMat(T, resources, 0xbae6fd, { opacity: 0.75 });
+    const waveMat = makeMat(T, resources, 0x06b6d4, { opacity: 0.78 });
     const arcs = [];
     for (let i = 0; i < 3; i++) {
       const mesh = new T.Mesh(arcGeo, arcMat);
@@ -299,7 +301,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const tipGeo = track(resources, new T.ConeBufferGeometry(0.36 * scale, 1.1 * scale, 5));
     const ringGeo = track(resources, new T.RingBufferGeometry(r * 0.72, r * 0.9, 32));
     const arrowMat = makeMat(T, resources, fxColor);
-    const tipMat = makeMat(T, resources, 0xfff7d6);
+    const tipMat = makeMat(T, resources, 0xfacc15);
     const ringMat = makeMat(T, resources, fxColor, { opacity: 0.65 });
     const ground = new T.Mesh(ringGeo, ringMat);
     ground.rotation.x = -Math.PI / 2;
@@ -338,9 +340,9 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const coreGeo = track(resources, new T.CylinderBufferGeometry(1.1, 1.8, beamLen, 12));
     const outerGeo = track(resources, new T.CylinderBufferGeometry(2.6, 3.6, beamLen, 12));
     const spiralGeo = track(resources, new T.TorusBufferGeometry(4.2, 0.28, 6, 24));
-    const coreMat = makeMat(T, resources, 0xffffff);
+    const coreMat = makeMat(T, resources, 0xe879f9);
     const outerMat = makeMat(T, resources, fxColor, { opacity: 0.72 });
-    const spiralMat = makeMat(T, resources, 0xe9d5ff, { opacity: 0.85 });
+    const spiralMat = makeMat(T, resources, 0xc084fc, { opacity: 0.88 });
     const core = new T.Mesh(coreGeo, coreMat);
     core.rotation.x = Math.PI / 2;
     core.position.set(0, 2.8, beamLen * 0.5);
@@ -375,8 +377,8 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const innerGeo = track(resources, new T.RingBufferGeometry(r * 0.42, r * 0.56, 4));
     const runeGeo = track(resources, new T.OctahedronBufferGeometry(0.42, 0));
     const outerMat = makeMat(T, resources, fxColor);
-    const innerMat = makeMat(T, resources, 0xa5f3fc);
-    const runeMat = makeMat(T, resources, 0xffffff);
+    const innerMat = makeMat(T, resources, 0x22d3ee);
+    const runeMat = makeMat(T, resources, 0x38bdf8);
     const outer = new T.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = 0.12;
@@ -413,8 +415,8 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const pScale = Math.max(1, Math.min(2.6, r / 12));
     const discGeo = track(resources, new T.CircleBufferGeometry(r * 0.94, 32));
     const pillarGeo = track(resources, new T.ConeBufferGeometry(1.1 * pScale, 7.5 * pScale, 5));
-    const discMat = makeMat(T, resources, fxColor, { opacity: 0.45 });
-    const pillarMat = makeMat(T, resources, 0xe0f2fe, { opacity: 0.88 });
+    const discMat = makeMat(T, resources, fxColor, { opacity: 0.55 });
+    const pillarMat = makeMat(T, resources, 0x38bdf8, { opacity: 0.9 });
     const disc = new T.Mesh(discGeo, discMat);
     disc.rotation.x = -Math.PI / 2;
     disc.position.y = 0.08;
@@ -444,7 +446,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const crescentGeo = track(resources, new T.TorusBufferGeometry(waveR, 0.85, 8, 32, Math.PI));
     const coreGeo = track(resources, new T.CylinderBufferGeometry(1.4, 2.8, Math.max(18, r * 0.45), 10));
     const cresMat = makeMat(T, resources, fxColor);
-    const coreMat = makeMat(T, resources, 0x1e1b4b, { opacity: 0.85, blending: T.NormalBlending });
+    const coreMat = makeMat(T, resources, 0x09040e, { opacity: 0.92 });
     const crescents = [];
     for (let i = 0; i < 4; i++) {
       const c = new T.Mesh(crescentGeo, cresMat);
@@ -472,9 +474,9 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const sphereGeo = track(resources, new T.SphereBufferGeometry(r * 0.34, 16, 16));
     const ringGeo = track(resources, new T.TorusBufferGeometry(r * 0.72, 0.16, 8, 32));
     const debrisGeo = track(resources, new T.BoxBufferGeometry(0.35, 0.35, 0.35));
-    const sphereMat = makeMat(T, resources, 0x1e1b4b, { opacity: 0.9, blending: T.NormalBlending });
+    const sphereMat = makeMat(T, resources, 0x0f0720, { opacity: 0.94 });
     const ringMat = makeMat(T, resources, fxColor);
-    const debrisMat = makeMat(T, resources, 0xc7d2fe);
+    const debrisMat = makeMat(T, resources, 0xa78bfa);
     const sphere = new T.Mesh(sphereGeo, sphereMat);
     sphere.position.y = 3.2;
     group.add(sphere);
@@ -515,7 +517,7 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   const bladeGeo = track(resources, new T.BoxBufferGeometry(0.28 * bScale, 4.4 * bScale, 0.12 * bScale));
   const ringGeo = track(resources, new T.RingBufferGeometry(r * 0.72, r * 0.9, 32));
   const bladeMat = makeMat(T, resources, fxColor);
-  const ringMat = makeMat(T, resources, 0xbbf7d0, { opacity: 0.72 });
+  const ringMat = makeMat(T, resources, 0x22c55e, { opacity: 0.78 });
   const ring = new T.Mesh(ringGeo, ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.1;
