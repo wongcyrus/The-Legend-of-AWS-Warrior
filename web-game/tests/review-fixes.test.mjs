@@ -129,7 +129,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const pack2Tag = '20261223-83';
   const htmlTag2 = '20261224-90';
   const deltaTag = '20261225-91';
-  const monsterTag = '20261225-93';
+  const monsterTag = '20261225-94';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${monsterTag}`, `v2/main.js?v=${monsterTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
@@ -150,7 +150,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261225-93/);
+  assert.match(sw, /aws-warrior-assets-v20261225-94/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

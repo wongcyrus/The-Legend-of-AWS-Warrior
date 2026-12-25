@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { FBXLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/GLTFLoader.js";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261225-93";
+import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261225-94";
 
 function isGltfProfile(name, profile) {
   const format = profile?.format?.toLowerCase();

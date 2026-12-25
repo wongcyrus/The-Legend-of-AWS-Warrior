@@ -35,7 +35,8 @@ if (!exam) {
     filter: source => {
       const name = basename(source);
       return !['node_modules', 'tests', '.git', 'Blends'].includes(name) &&
-        !/\.blend\d*$/i.test(name);
+        !/\.blend\d*$/i.test(name) &&
+        !/^Preview\.(png|jpe?g)$/i.test(name);
     },
   });
   // Serve V2 directly at "/" (index.html) without redirecting to /game-v2.html,
