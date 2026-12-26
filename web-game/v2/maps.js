@@ -12,6 +12,9 @@ const ramp = (id, x, z, width, length, yStart, yEnd, dir, style) => ({
   id, x, z, width, length, yStart, yEnd, dir, style,
   destructible: false,
 });
+const skyRelic = (id, x, z, y, label, kind = "platform") => ({
+  id, x, z, y, label, kind,
+});
 const dungeonWalls = [
   wall(-152, 0, 5, 309), wall(152, 0, 5, 309),
   wall(0, -152, 299, 5), wall(0, 152, 299, 5),
@@ -58,6 +61,14 @@ export const MAPS = {
       ramp("vil-south-ramp-s", 0, 85, 8, 10, 0, 4.0, "N", "timber"),
       ramp("vil-ruins-ramp", 105, -47, 6, 10, 0, 4.5, "E", "stone"),
     ],
+    skyRelics: [
+      skyRelic("vil-stall-red", -15, 10, 6.18, "Red Market Canopy", "prop"),
+      skyRelic("vil-stall-green", 17, 13, 6.18, "Green Market Canopy", "prop"),
+      skyRelic("vil-plaza-step", 24, 5, 6.0, "Plaza Overlook", "platform"),
+      skyRelic("vil-forest-step", -102, -78, 6.5, "Whispering Forest Step", "platform"),
+      skyRelic("vil-south-step", 12, 75, 6.5, "South Meadow Overpass", "platform"),
+      skyRelic("vil-ruins-step", 128, -47, 7.5, "Crystal Ruins Overlook", "platform"),
+    ],
   },
   mountains: {
     id: "mountains", name: "Frostpeak Highlands", limit: 220, spawn: [0, 180],
@@ -89,6 +100,12 @@ export const MAPS = {
       ramp("mtn-mid-ramp2", -10, 15, 6, 8, 4.5, 8.5, "W", "ice"),
       ramp("mtn-north-ramp", 0, -104, 7, 12, 0, 5.0, "N", "ice"),
     ],
+    skyRelics: [
+      skyRelic("mtn-mid-tier2", -19, 15, 8.5, "Glacier Switchback Summit", "platform"),
+      skyRelic("mtn-mid-step", 14, 15, 7.5, "Frostpeak Ridge Step", "platform"),
+      skyRelic("mtn-south-step", 24, 140, 7.0, "Highland Trail Step", "platform"),
+      skyRelic("mtn-north-deck", 0, -115, 5.0, "North Glacier Overlook", "platform"),
+    ],
   },
   desert: {
     id: "desert", name: "Sunspire Desert", limit: 240, spawn: [0, 200],
@@ -119,6 +136,11 @@ export const MAPS = {
       ramp("des-mesa-ramp-e", 14, -5, 6, 10, 0, 4.5, "N", "sandstone"),
       ramp("des-north-ramp", 0, -104, 8, 12, 0, 5.0, "N", "sandstone"),
     ],
+    skyRelics: [
+      skyRelic("des-zig-tier2", 0, 121, 7.5, "Sunspire Ziggurat Crest", "platform"),
+      skyRelic("des-mesa-pillar", 0, -15, 6.5, "Canyon Jump Pillar", "platform"),
+      skyRelic("des-north-dais", 0, -115, 5.0, "Sunspire North Dais", "platform"),
+    ],
   },
   dungeon: {
     id: "dungeon", name: "Forgotten Vault", limit: 155, spawn: [0, 125],
@@ -145,6 +167,12 @@ export const MAPS = {
       ramp("dng-mid-ramp", -21, -2, 6, 10, 0, 4.0, "E", "vault"),
       ramp("dng-west-ramp", -96, 26, 6, 10, 0, 4.0, "N", "vault"),
       ramp("dng-east-ramp", 96, 26, 6, 10, 0, 4.0, "N", "vault"),
+    ],
+    skyRelics: [
+      skyRelic("dng-north-altar", 0, -110, 3.0, "Ancient Vault Altar", "prop"),
+      skyRelic("dng-mid-step", 3, -2, 6.5, "Archive Sanctum Step", "platform"),
+      skyRelic("dng-south-step", 12, 89, 6.0, "Vault Entry Step", "platform"),
+      skyRelic("dng-west-deck", -96, 16, 4.0, "West Chamber Deck", "platform"),
     ],
   },
   citadel: {
@@ -178,6 +206,12 @@ export const MAPS = {
       ramp("cit-mid-ramp", 0, 5, 8, 10, 0, 4.5, "N", "citadel"),
       ramp("cit-north-ramp", 0, -75, 8, 12, 0, 5.0, "N", "citadel"),
     ],
+    skyRelics: [
+      skyRelic("cit-mid-step-w", -13, -5, 7.0, "West Bastion Step", "platform"),
+      skyRelic("cit-mid-step-e", 13, -5, 7.0, "East Bastion Step", "platform"),
+      skyRelic("cit-south-step", -13, 104, 7.0, "South Rampart Step", "platform"),
+      skyRelic("cit-north-dais", 0, -86, 5.0, "Citadel North Dais", "platform"),
+    ],
   },
   foundry: {
     id: "foundry", name: "Bedrock Foundry", limit: 210, spawn: [0, 170],
@@ -210,6 +244,12 @@ export const MAPS = {
       ramp("fnd-core-ramp", -1, 19, 8, 10, 0, 4.5, "N", "foundry"),
       ramp("fnd-north-ramp", -1, -80, 8, 12, 0, 5.0, "N", "foundry"),
     ],
+    skyRelics: [
+      skyRelic("fnd-holo-deck", 0, -37.2, 3.5, "Hologram Console Deck", "prop"),
+      skyRelic("fnd-core-apex", 12, 20, 9.5, "Reactor Apex Pod", "platform"),
+      skyRelic("fnd-core-pod-w", -14, 9, 7.0, "West Reactor Pod", "platform"),
+      skyRelic("fnd-north-deck", -1, -91, 5.0, "Foundry North Deck", "platform"),
+    ],
   },
   archipelago: {
     id: "archipelago", name: "Edge Archipelago", limit: 215, spawn: [0, 175],
@@ -240,6 +280,12 @@ export const MAPS = {
       ramp("arc-harbor-ramp-n", -1, 115, 8, 10, 0, 4.0, "S", "pier"),
       ramp("arc-atoll-ramp", -1, 4, 8, 10, 0, 4.0, "N", "pier"),
       ramp("arc-north-ramp", -1, -91, 8, 10, 0, 4.5, "N", "pier"),
+    ],
+    skyRelics: [
+      skyRelic("arc-stack-w", -14, -6, 6.5, "West Sea-Stack", "platform"),
+      skyRelic("arc-stack-e", 12, -6, 6.5, "East Sea-Stack", "platform"),
+      skyRelic("arc-harbor-step", 12, 125, 6.5, "Harbor Pier Step", "platform"),
+      skyRelic("arc-north-deck", -1, -101, 4.5, "Archipelago North Deck", "platform"),
     ],
   },
 };
