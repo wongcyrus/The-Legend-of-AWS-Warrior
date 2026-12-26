@@ -4086,11 +4086,30 @@ class Game {
       Object.keys(keys).forEach(key => { keys[key] = false; });
     }
     const dialog = document.getElementById("combat-manual");
-    if (!dialog.open) {
+    const wasOpen = Boolean(dialog.open);
+    if (!wasOpen) {
+      this.selectManualTab?.("controls");
       dialog.showModal();
       this.sound?.play?.("dialogOpen");
     }
     document.getElementById("manual-content").scrollTop = 0;
+  }
+
+  selectManualTab(tabId) {
+    if (!["controls", "combat", "arts", "world"].includes(tabId)) return false;
+    this.manualTab = tabId;
+    if (typeof document?.querySelectorAll !== "function") return true;
+    document.querySelectorAll("[data-manual-tab]").forEach(btn => {
+      const selected = btn.dataset?.manualTab === tabId;
+      btn.setAttribute("aria-selected", String(selected));
+      btn.tabIndex = selected ? 0 : -1;
+    });
+    document.querySelectorAll("[data-manual-panel]").forEach(panel => {
+      panel.hidden = panel.dataset?.manualPanel !== tabId;
+    });
+    const content = document.getElementById("manual-content");
+    if (content) content.scrollTop = 0;
+    return true;
   }
 
   bindUI() {
@@ -4115,39 +4134,32 @@ class Game {
     const manual = document.getElementById("combat-manual");
     document.getElementById("manual-button").onclick = () => this.showCombatManual();
     document.getElementById("manual-close").onclick = () => manual.close();
-    const animeArtsContainer = document.getElementById("manual-anime-arts");
-    if (animeArtsContainer && Array.isArray(ANIME_AWS_ARTS) && !animeArtsContainer.childElementCount) {
-      const heading = document.createElement("h3");
-      heading.textContent = "Anime × AWS Cloud Arts (Now in the Main Combo Pool)";
-      animeArtsContainer.appendChild(heading);
-      const grid = document.createElement("div");
-      grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin:8px 0 12px;";
-      for (const art of ANIME_AWS_ARTS) {
-        const comboEntry = COMBO_ARTS.find(c => c.id === art.id);
-        const mpCost = comboEntry ? comboEntry.requires.reduce((sum, id) => sum + (SPELLS[id]?.cost || 0), 0) : 0;
-        const cdSec = comboEntry ? Math.max(...comboEntry.requires.map(id => SPELLS[id]?.cooldown || 0)) : 0;
-        const card = document.createElement("div");
-        card.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid rgba(255,211,129,0.35);border-radius:8px;background:rgba(12,26,34,0.72);";
-        const info = document.createElement("div");
-        const titleEl = document.createElement("div");
-        titleEl.style.cssText = "font-size:12.5px;font-weight:800;color:#ffe8b6;";
-        titleEl.textContent = art.label;
-        const subEl = document.createElement("div");
-        subEl.style.cssText = "font-size:11px;color:#9be8d8;";
-        subEl.textContent = `${art.service} · ${mpCost} MP · ${cdSec}s CD`;
-        info.append(titleEl, subEl);
-        const tryBtn = document.createElement("button");
-        tryBtn.type = "button";
-        tryBtn.textContent = "Cast";
-        tryBtn.style.cssText = "flex:none;padding:4px 10px;border-radius:6px;border:1px solid #ffd381;background:rgba(255,190,85,0.2);color:#ffe8b6;font-weight:700;cursor:pointer;";
-        tryBtn.onclick = () => {
-          manual.close?.();
-          this.castAnimeAwsArt?.(art.id);
-        };
-        card.append(info, tryBtn);
-        grid.appendChild(card);
-      }
-      animeArtsContainer.appendChild(grid);
+    const manualCloseX = document.getElementById("manual-close-x");
+    if (manualCloseX) manualCloseX.onclick = () => manual.close();
+    const manualTabs = [...(manual?.querySelectorAll?.("[data-manual-tab]") || [])];
+    manualTabs.forEach(tabBtn => {
+      tabBtn.onclick = () => {
+        this.selectManualTab(tabBtn.dataset.manualTab);
+        this.sound?.play?.("uiClick");
+      };
+    });
+    const manualTablist = manual?.querySelector?.('.manual-tablist[role="tablist"]');
+    if (manualTablist && manualTabs.length) {
+      manualTablist.addEventListener("keydown", event => {
+        const idx = manualTabs.indexOf(event.target);
+        if (idx === -1) return;
+        let next = -1;
+        if (event.key === "ArrowRight") next = (idx + 1) % manualTabs.length;
+        else if (event.key === "ArrowLeft") next = (idx - 1 + manualTabs.length) % manualTabs.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = manualTabs.length - 1;
+        if (next >= 0) {
+          event.preventDefault();
+          manualTabs[next].focus();
+          this.selectManualTab(manualTabs[next].dataset.manualTab);
+          this.sound?.play?.("uiClick");
+        }
+      });
     }
     manual.addEventListener("close", () => this.renderer?.domElement.focus());
     this.spell = "lightning";

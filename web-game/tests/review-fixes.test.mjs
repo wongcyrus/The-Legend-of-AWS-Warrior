@@ -807,3 +807,52 @@ test('iPad modal safety: confirmPlayerAction suspends open task-dialog without s
   await g.grade(batch);
   assert.equal(batch.graded, false);
 });
+
+test('redesigned Combat Guide uses 4 accessible tabs, removes legacy Cast buttons, and never exposes internal debug shortcuts', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const manualHtml = html.match(/<dialog id="combat-manual"[\s\S]*?<\/dialog>/)?.[0] || '';
+  assert.ok(manualHtml.length > 0, 'Expected #combat-manual dialog in game-v2.html');
+
+  // 4 category tabs + matching panels
+  for (const tab of ['controls', 'combat', 'arts', 'world']) {
+    assert.match(manualHtml, new RegExp(`data-manual-tab="${tab}"`), `Missing tab ${tab}`);
+    assert.match(manualHtml, new RegExp(`data-manual-panel="${tab}"`), `Missing panel ${tab}`);
+  }
+  // No phantom Cast buttons or legacy manual-anime-arts launcher inside the guide
+  assert.doesNotMatch(manualHtml, /manual-anime-arts/);
+  assert.doesNotMatch(manualHtml, /<button[^>]*>\s*Cast\s*<\/button>/i);
+  // Accurate two-handed hybrid controls, never stale X/Z/R/Q/C/V or internal debug shortcut
+  assert.match(manualHtml, /<kbd>Space<\/kbd>/);
+  assert.match(manualHtml, /<kbd class="kbd-mouse">LMB<\/kbd>[\s\S]*?<kbd>J<\/kbd>/);
+  assert.match(manualHtml, /<kbd class="kbd-mouse">RMB<\/kbd>[\s\S]*?<kbd>K<\/kbd>/);
+  assert.match(manualHtml, /<kbd>T<\/kbd>/);
+  assert.doesNotMatch(manualHtml, /Ctrl\+Alt\+M|Infinitive Magic/i);
+
+  // Verify none of the 3 locale bundles leak internal debug shortcuts in manual.* keys
+  for (const lang of ['en', 'zh-CN', 'zh-HK']) {
+    const dict = JSON.parse(readFileSync(new URL(`../v2/locales/${lang}.json`, import.meta.url), 'utf8'));
+    const manualValues = Object.entries(dict).filter(([k]) => k.startsWith('manual.')).map(([, v]) => v).join('\n');
+    assert.doesNotMatch(manualValues, /Ctrl\+Alt\+M|Infinitive Magic|无限魔力|無限魔力/i, `${lang} manual.* leaked debug mode`);
+  }
+
+  // Verify Game.prototype.selectManualTab switches aria-selected, tabIndex, panel hidden, and resets scrollTop
+  const tabBtns = ['controls', 'combat', 'arts', 'world'].map(t => makeEl(`manual-tab-${t}`, { dataset: { manualTab: t }, tabIndex: t === 'controls' ? 0 : -1 }));
+  const panels = ['controls', 'combat', 'arts', 'world'].map(t => makeEl(`manual-panel-${t}`, { dataset: { manualPanel: t }, hidden: t !== 'controls' }));
+  const content = makeEl('manual-content', { scrollTop: 180 });
+  const doc = {
+    getElementById: id => (id === 'manual-content' ? content : null),
+    querySelectorAll: sel => (sel === '[data-manual-tab]' ? tabBtns : sel === '[data-manual-panel]' ? panels : []),
+  };
+  const Game = loadGameClass({ document: doc });
+  const g = Object.create(Game.prototype);
+  assert.equal(g.selectManualTab('arts'), true);
+  assert.equal(g.manualTab, 'arts');
+  assert.equal(tabBtns[2].getAttribute('aria-selected'), 'true');
+  assert.equal(tabBtns[2].tabIndex, 0);
+  assert.equal(tabBtns[0].getAttribute('aria-selected'), 'false');
+  assert.equal(tabBtns[0].tabIndex, -1);
+  assert.equal(panels[2].hidden, false);
+  assert.equal(panels[0].hidden, true);
+  assert.equal(content.scrollTop, 0);
+  assert.equal(g.selectManualTab('bogus'), false);
+});
