@@ -49,6 +49,7 @@ import {
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
 import { World } from "./world.js?v=20261226-106";
+import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-106";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261226-106";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -399,7 +400,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
       this._parent.SetQuaternion?.(this._target.quaternion);
     }
     this._acceleration.z *= 1.3 * (keys.shift && !game.guard.active ? 1.23 : 1) *
-      (game.worldEvents?.speedMultiplier || 1) * (this.frostSlow > 0 ? 0.7 : 1);
+      (game.worldEvents?.speedMultiplier || 1) * (game.skyRelics?.speedMultiplier || 1) * (this.frostSlow > 0 ? 0.7 : 1);
     const runAction = this._animations?.run?.action;
     if (runAction && typeof runAction.setEffectiveTimeScale === "function") {
       runAction.setEffectiveTimeScale(keys.shift && !game.guard.active ? 1.25 : 1);
@@ -791,7 +792,7 @@ class AttackController extends attack_controller.AttackController {
       weapon: equip?._name || game.weapon || "Sword",
       yaw: Math.atan2(forward.x, forward.z),
     });
-    let baseDamage = healthComp._params.strength;
+    let baseDamage = Math.round(healthComp._params.strength * (game?.skyRelics?.powerMultiplier || 1));
     if (item) baseDamage = Math.round(baseDamage * item.Params.damage);
     const weaponReach = Math.max((typeof WEAPONS !== "undefined" ? WEAPONS[equip?.Name]?.reach : 5.5) || 5.5, 4.5);
     const hitX = this._parent._position.x + forward.x * (weaponReach * 0.48);
@@ -3191,7 +3192,7 @@ class Game {
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
     });
     this.magic = new MagicCombat({
-      power: () => this.player.GetComponent("HealthComponent")._params.strength,
+      power: () => Math.round(this.player.GetComponent("HealthComponent")._params.strength * (this.skyRelics?.powerMultiplier || 1)),
       playerPosition: () => this.player?._position,
       sound: cue => this.sound?.play?.(cue),
       targets: () => this.enemies.filter(actor => actor._active !== false &&
@@ -5037,6 +5038,7 @@ class Game {
       onStructureDestroyed: ids => this.multiplayer?.sendDestroy?.(ids),
     });
     this._initPhysics(this.map, this.world, PLAYER_SPAWN);
+    this._initSkyRelics?.(this.map, this.worldRoot);
     this.refreshVoiceAvailability?.();
     this.cameraBoxes = BUILDINGS.map(b => ({
       source: b,
@@ -5054,6 +5056,44 @@ class Game {
       if (!this.ready) this.fail(new Error("Character loading took too long. Check your connection and try again."));
     }, 60000);
     this.frame();
+  }
+
+  _initSkyRelics(map, root) {
+    const carrySurge = this.skyRelics?.surgeRemaining ?? this._skySurgeRemaining ?? 0;
+    this.skyRelics?.dispose?.();
+    this.skyRelics = null;
+    if (typeof SkyRelicManager !== "function" || !root || !Array.isArray(map?.skyRelics) || !map.skyRelics.length) {
+      return null;
+    }
+    this.skyRelics = new SkyRelicManager(root, map, {
+      initialSurgeRemaining: carrySurge,
+      low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
+      onCollect: evt => this._onSkyRelicCollected(evt),
+    });
+    return this.skyRelics;
+  }
+
+  _onSkyRelicCollected(evt) {
+    if (!evt) return;
+    this._skySurgeRemaining = Math.max(this._skySurgeRemaining || 0, evt.surgeDuration || 15);
+    this.sound?.play?.("chest");
+    const health = this.player?.GetComponent?.("HealthComponent");
+    if (health) {
+      if (evt.xp > 0) {
+        if (typeof this.player?.Broadcast === "function") {
+          this.player.Broadcast({ topic: "health.add-experience", value: evt.xp });
+        } else {
+          health._params.experience = (Number(health._params.experience) || 0) + evt.xp;
+        }
+      }
+      if (evt.heal > 0 && health.IsAlive?.() && health._health < health._maxHealth) {
+        health._health = Math.min(health._maxHealth, health._health + evt.heal);
+      }
+      health._UpdateUI?.();
+      const hpEl = typeof document !== "undefined" ? document.getElementById?.("health-value") : null;
+      if (hpEl) hpEl.textContent = `${health._health} / ${health._maxHealth}`;
+    }
+    if (evt.banner) this.status?.(evt.banner);
   }
 
   getGroundHeight(x, z, fromY = 0) {
@@ -5526,6 +5566,7 @@ class Game {
       spatial._client.entity = actor;
     };
     this._initPhysics(map, world, arrival);
+    this._initSkyRelics?.(map, root);
     const arrivalY = this.getGroundHeight?.(arrival[0], arrival[1], 20)?.y ?? 0;
     register(this.player, true, arrival, arrivalY);
     controller._params.world = world;
@@ -8633,6 +8674,8 @@ class Game {
       ? this.enemies.filter(actor => actor._active !== false && actor.GetComponent?.("HealthComponent")?.IsAlive?.())
       : null;
     this.world.update(time, this.player._position, this.camera, dt, peers, liveEnemies);
+    this.skyRelics?.update?.(dt, this.player?._position);
+    if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
     if (this.quality === "low") this.world.detail.visible = false;
     const nowMs = Date.now();
     if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {
