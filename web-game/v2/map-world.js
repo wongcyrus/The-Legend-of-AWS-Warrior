@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
-import { mapScenery } from "./maps.js?v=20261226-97";
+import { mapScenery } from "./maps.js?v=20261226-104";
 import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 
 function gateBanner(world, gate) {
@@ -140,7 +140,9 @@ export function buildExpedition(world) {
   const peaks = [];
   for (let i = 0; i < 28; i++) {
     const angle = i * Math.PI * 2 / 28;
-    peaks.push({ x: Math.sin(angle) * (map.limit + 50), z: Math.cos(angle) * (map.limit + 50),
+    const s = Math.sin(angle), c = Math.cos(angle);
+    const ring = (map.limit + 54) / Math.max(Math.abs(s), Math.abs(c));
+    peaks.push({ x: s * ring, z: c * ring,
       scale: 1 + i % 3 * 0.3, rotation: angle });
   }
   const peakMeshes = instances(world.scene, new THREE.Mesh(new THREE.ConeGeometry(30, 80, 5), obstacleMaterial), peaks, false);

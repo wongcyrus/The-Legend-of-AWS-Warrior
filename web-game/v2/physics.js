@@ -7,6 +7,36 @@ const SKIN_WIDTH = 0.08;
 export const RAPIER_JUMP_VELOCITY = 28;
 export const RAPIER_GRAVITY = 56;
 
+export function buildConeHullVertices(width, height, depth, segments = 7, rotateY = 0) {
+  const base = [];
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < segments; i++) {
+    const theta = (i / segments) * Math.PI * 2 + rotateY;
+    const vx = Math.sin(theta);
+    const vz = Math.cos(theta);
+    base.push([vx, vz]);
+    if (vx < minX) minX = vx;
+    if (vx > maxX) maxX = vx;
+    if (vz < minZ) minZ = vz;
+    if (vz > maxZ) maxZ = vz;
+  }
+  const cx = -(minX + maxX) / 2;
+  const cz = -(minZ + maxZ) / 2;
+  const sx = width / Math.max(maxX - minX, 0.001);
+  const sz = depth / Math.max(maxZ - minZ, 0.001);
+  const verts = new Float32Array((segments + 1) * 3);
+  // Apex at top of cone (matches Three.js ConeGeometry translate + scale)
+  verts[0] = cx * sx;
+  verts[1] = height;
+  verts[2] = cz * sz;
+  for (let i = 0; i < segments; i++) {
+    verts[(i + 1) * 3] = (base[i][0] + cx) * sx;
+    verts[(i + 1) * 3 + 1] = -0.2;
+    verts[(i + 1) * 3 + 2] = (base[i][1] + cz) * sz;
+  }
+  return verts;
+}
+
 let rapierPromise = null;
 let rapierModule = null;
 
@@ -32,8 +62,8 @@ export class WorldPhysics {
     this.controller.enableAutostep(1.6, 0.6, true);
     this.controller.enableSnapToGround(0.5);
     this.controller.setSlideEnabled(true);
-    this.controller.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
-    this.controller.setMinSlopeSlideAngle((55 * Math.PI) / 180);
+    this.controller.setMaxSlopeClimbAngle((35 * Math.PI) / 180);
+    this.controller.setMinSlopeSlideAngle((38 * Math.PI) / 180);
 
     this._tracked = [];
     this._fountainDestroyed = false;
@@ -140,12 +170,20 @@ export class WorldPhysics {
         RAPIER.ColliderDesc.cuboid(sideW / 2, 6, lakeHalfZ).setTranslation(LAKE.x + bridgeHalfW + sideW / 2, 6, LAKE.z),
       );
     } else if (Array.isArray(map?.obstacles)) {
-      const isCone = map.id === "mountains";
+      const isMountain = map.id === "mountains";
+      const isPyramid = map.id === "desert";
       for (const b of map.obstacles) {
-        const halfH = Math.max(1.5, (b.height || 13) / 2);
-        const desc = isCone
-          ? RAPIER.ColliderDesc.cone(halfH, Math.min(b.width, b.depth) / 2).setTranslation(b.x, halfH, b.z)
-          : RAPIER.ColliderDesc.cuboid(b.width / 2, halfH, b.depth / 2).setTranslation(b.x, halfH, b.z);
+        const height = Math.max(3, b.height || 13);
+        const halfH = height / 2;
+        let desc = null;
+        if ((isMountain || isPyramid) && typeof RAPIER.ColliderDesc.convexHull === "function") {
+          const verts = buildConeHullVertices(b.width, height, b.depth, isPyramid ? 4 : 7, isPyramid ? Math.PI / 4 : 0);
+          desc = RAPIER.ColliderDesc.convexHull(verts);
+          if (desc) desc.setTranslation(b.x, 0, b.z);
+        }
+        if (!desc) {
+          desc = RAPIER.ColliderDesc.cuboid(b.width / 2, halfH, b.depth / 2).setTranslation(b.x, halfH, b.z);
+        }
         this._addStaticCollider(desc, () => Boolean(b.destroyed));
       }
     }

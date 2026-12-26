@@ -161,8 +161,19 @@ export function isMagicWaveClear(map, from, to) {
   const obstacles = map.id === "village" ? [...map.obstacles, ...RUIN_WALLS.map(wall => ({
     ...wall, width: wall.rotation === 0 ? 10 : 1.6, depth: wall.rotation === 0 ? 1.6 : 10,
   }))] : map.obstacles;
+  const circular = map.id === "mountains";
   return !obstacles.some(obstacle => {
     if (obstacle.destroyed) return false;
+    if (circular) {
+      const rx = Math.max(obstacle.width / 2, 0.01);
+      const rz = Math.max(obstacle.depth / 2, 0.01);
+      const sx = (from.x - obstacle.x) / rx, sz = (from.z - obstacle.z) / rz;
+      const dx = (to.x - from.x) / rx, dz = (to.z - from.z) / rz;
+      const a = dx * dx + dz * dz;
+      const t = a > 1e-8 ? Math.max(0, Math.min(1, -(sx * dx + sz * dz) / a)) : 0;
+      const px = sx + dx * t, pz = sz + dz * t;
+      return px * px + pz * pz < 1;
+    }
     let enter = 0, exit = 1;
     for (const [axis, size] of [["x", "width"], ["z", "depth"]]) {
       const delta = to[axis] - from[axis];

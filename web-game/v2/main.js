@@ -48,9 +48,9 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-101";
-import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-102";
-import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
+import { World } from "./world.js?v=20261226-104";
+import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-104";
+import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-104";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
@@ -696,7 +696,9 @@ class SpatialGridController extends spatial_grid_controller.SpatialGridControlle
           : 0;
         if (dist > Math.max(baseReach, monsterMeleeReach)) return false;
         return !controller ||
-          clearShot(this._parent._position, target._position, (x, z) => controller._params.world.canWalk(x, z));
+          (typeof isMagicWaveClear === "function" && controller._params?.world?.map
+            ? isMagicWaveClear(controller._params.world.map, this._parent._position, target._position)
+            : clearShot(this._parent._position, target._position, (x, z) => controller._params.world.canWalk(x, z)));
       });
   }
 }
@@ -1517,7 +1519,7 @@ class HealthComponent extends health_component.HealthComponent {
       if (npc?.parried > 0) {
         message = { ...message, value: Math.round(message.value * 1.25) };
       }
-      if (npc?.profile?.frontArmor > 0 && message.attacker?._position) {
+      if (!message.bypassArmor && npc?.profile?.frontArmor > 0 && message.attacker?._position) {
         const toAttackerX = message.attacker._position.x - this._parent._position.x;
         const toAttackerZ = message.attacker._position.z - this._parent._position.z;
         const len = Math.hypot(toAttackerX, toAttackerZ) || 1;
@@ -2654,7 +2656,7 @@ class Game {
         .map(actor => ({ id: actor.Name, actor, x: actor._position.x, z: actor._position.z,
           boss: actor.GetComponent("NPCController").elite || actor.GetComponent("NPCController")._params.boss })),
       canWalk: (x, z) => this.world.canWalk(x, z),
-      clear: (from, to) => clearShot(from, to, (x, z) => this.world.canWalk(x, z)),
+      clear: (from, to) => isMagicWaveClear(this.map, from, to),
       waveClear: (from, to) => isMagicWaveClear(this.map, from, to),
       damage: (target, value, gradingBatch) => {
         this._mpHitKind = "magic";
@@ -2672,6 +2674,7 @@ class Game {
             value: target.actor.GetComponent("HealthComponent")._health,
             attacker: this.player,
             gradingBatch,
+            bypassArmor: true,
           });
         } finally {
           this._mpHitKind = null;

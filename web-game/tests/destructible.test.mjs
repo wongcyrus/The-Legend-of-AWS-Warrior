@@ -703,4 +703,8 @@ test('normal melee attack (power 0) destroys small items and clears their solid 
   // AttackController hooks melee destruction into world.destroyInRadius with power: 0
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   assert.match(main, /game\?\.world\?\.destroyInRadius\?\.\(hitX,\s*hitZ,[\s\S]*?power:\s*0[\s\S]*?spell:\s*"melee"/);
+  // Magic line-of-sight uses isMagicWaveClear (ignoring small props/trees/lake) and Ultimate defeat bypasses frontArmor
+  assert.match(main, /clear:\s*\(from,\s*to\)\s*=>\s*isMagicWaveClear\(this\.map,\s*from,\s*to\)/);
+  assert.match(main, /!message\.bypassArmor && npc\?\.profile\?\.frontArmor > 0/);
+  assert.match(main, /bypassArmor:\s*true/);
 });

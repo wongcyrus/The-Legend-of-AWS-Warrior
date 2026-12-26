@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
-import { MAPS, isMapWalkable } from "./maps.js?v=20261226-97";
-import { buildExpedition, buildGates } from "./map-world.js?v=20261226-100";
+import { MAPS, isMapWalkable } from "./maps.js?v=20261226-104";
+import { buildExpedition, buildGates } from "./map-world.js?v=20261226-104";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -368,10 +368,13 @@ export class World {
   buildHorizon() {
     const random = seededRandom(503);
     const mountains = [];
+    const limit = this.map?.limit || 165;
     for (let i = 0; i < 36; i++) {
       const angle = i * Math.PI * 2 / 36;
-      mountains.push({ x: Math.sin(angle) * 240, z: Math.cos(angle) * 240,
-        scale: 1 + random(), rotation: angle });
+      const s = Math.sin(angle), c = Math.cos(angle);
+      const scale = 1 + random();
+      const ring = (limit + 52) / Math.max(Math.abs(s), Math.abs(c));
+      mountains.push({ x: s * ring, z: c * ring, scale, rotation: angle });
     }
     const mountain = new THREE.Mesh(new THREE.ConeGeometry(23, 60, 5),
       this.material(0x687c77));
@@ -807,7 +810,11 @@ export class World {
       const blocksWalk = entry.collidable || entry.kind === "building" || entry.kind === "wall" ||
         entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower" || entry.kind === "arch";
       if (blocksWalk && hasPlayer) {
-        const clearance = (entry.radius || 2) + 3;
+        const clearance = Math.max(
+          entry.radius || 2,
+          entry.collisionRadius || 0,
+          Math.hypot(entry.halfW || 0, entry.halfD || 0),
+        ) + 4;
         if (Math.hypot(player.x - entry.x, player.z - entry.z) < clearance) continue;
       }
       entry.destroyed = false;
