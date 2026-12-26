@@ -49,7 +49,7 @@ import {
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
 import { World } from "./world.js?v=20261226-101";
-import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-100";
+import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-102";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -3413,7 +3413,6 @@ class Game {
     this.guard.release();
     controller._velocity.set(0, 0, 0);
     controller.resetJump?.();
-    this._initPhysics(map, world, arrival);
     controller._stateMachine.SetState("idle");
     this.sound.play("dodge");
     return true;

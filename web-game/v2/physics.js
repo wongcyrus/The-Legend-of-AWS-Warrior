@@ -13,7 +13,7 @@ let rapierModule = null;
 export async function loadRapier() {
   if (rapierModule) return rapierModule;
   if (!rapierPromise) {
-    rapierPromise = import("./vendor/rapier/rapier.mjs").then(async mod => {
+    rapierPromise = import("./vendor/rapier/rapier.js").then(async mod => {
       const RAPIER = mod.default || mod;
       await RAPIER.init();
       rapierModule = RAPIER;
