@@ -1102,7 +1102,7 @@ test('every two-, three-, and four-spell selection casts one fused move without 
   assert.match(main, /combo \? combo\.label :/, 'combo arts speak only the combo art name without repeating combination elements');
   assert.match(main, /effect\.kind === "avatar" \|\| effect\.kind === "titan" \|\| effect\.kind === "release-boundary"/,
     'updateCamera zooms out for both Global Deployment avatars and The Rumbling titans');
-  assert.match(main, /if \(!fullRelease && !comboFraming && charY <= 0\)/,
+  assert.match(main, /if \(!fullRelease && !comboFraming\)/,
     'updateCamera skips obstacle box clamping when zooming out for ultimates and combos');
 });
 
