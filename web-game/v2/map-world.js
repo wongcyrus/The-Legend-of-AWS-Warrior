@@ -24,7 +24,9 @@ function gateBanner(world, gate) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.encoding = THREE.sRGBEncoding;
   const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
-  world.mesh(new THREE.PlaneGeometry(9.6, 2.4), material, gate.x, 12.0, gate.z);
+  const banner = world.mesh(new THREE.PlaneGeometry(9.6, 2.4), material, gate.x, 12.0, gate.z);
+  banner.userData.gateBanner = gate.to;
+  world.animated?.push({ object: banner, type: "billboard" });
 }
 
 export function buildGates(world) {

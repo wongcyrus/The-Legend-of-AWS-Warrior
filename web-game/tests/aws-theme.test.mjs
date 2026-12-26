@@ -42,6 +42,12 @@ test('discovery and gate panels face the camera on every map without rotating wa
     assert.equal(gate.rotation.y, sign.rotation.y);
     }
   }
+  // Verify transition gate banners registered as billboard animated items also face the camera
+  const banner = { position: { x: -136, y: 12, z: -102 }, rotation: { y: 0 } };
+  world.animated = [{ object: banner, type: 'billboard' }];
+  World.prototype.update.call(world, 0, { x: -110, z: -85 }, { position: { x: -100, y: 15, z: -70 } });
+  const expectedYaw = Math.atan2(-100 - (-136), -70 - (-102));
+  assert.ok(Math.abs(banner.rotation.y - expectedYaw) < 1e-10, 'gate banner must billboard toward camera');
 });
 
 test('AWS landmarks span every map away from gates, walls and existing interactions', () => {

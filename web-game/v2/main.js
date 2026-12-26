@@ -48,7 +48,8 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-97";
+import { World } from "./world.js?v=20261226-99";
+import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-99";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -406,9 +407,15 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
       this._acceleration.z *= 0.4;
       this._velocity.z = THREE.MathUtils.clamp(this._velocity.z, -4, 4);
     }
-    try { super.Update(dt); }
+    try {
+      if (game.physics) {
+        this._UpdateWithRapier(dt, game.physics);
+      } else {
+        super.Update(dt);
+        this._stepJump(dt);
+      }
+    }
     finally {
-      this._stepJump(dt);
       this._ApplyHeroAttackMotion();
       if (this.tapAttack) { keys.space = false; this.tapAttack = false; }
       keys.shift = shift;
@@ -416,10 +423,107 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     }
   }
 
+  _UpdateWithRapier(dt, physics) {
+    if (!this._stateMachine._currentState) return;
+    const input = this.GetComponent("BasicCharacterControllerInput");
+    this._stateMachine.Update(dt, input);
+    if (this._mixer) this._mixer.update(dt);
+    if (this._stateMachine._currentState._action) {
+      this.Broadcast({
+        topic: "player.action",
+        action: this._stateMachine._currentState.Name,
+        time: this._stateMachine._currentState._action.time,
+      });
+    }
+    const currentState = this._stateMachine._currentState;
+    if (currentState.Name !== "walk" && currentState.Name !== "run" && currentState.Name !== "idle") {
+      // Still step vertical gravity if attacking mid-air
+      if (!physics.grounded || physics.feetPosition.y > 0.01) {
+        const res = physics.movePlayer(0, 0, dt, this._params.world);
+        this.jumpY = res.y;
+        this.jumpVy = res.vy;
+        this.jumpGrounded = res.grounded;
+        if (this._target?.position) this._target.position.set(res.x, res.y, res.z);
+        this._position.set(res.x, res.y, res.z);
+        this._parent.SetPosition(this._position);
+      }
+      return;
+    }
+
+    const velocity = this._velocity;
+    const frameDecel = new THREE.Vector3(
+      velocity.x * this._decceleration.x,
+      velocity.y * this._decceleration.y,
+      velocity.z * this._decceleration.z,
+    );
+    frameDecel.multiplyScalar(dt);
+    frameDecel.z = Math.sign(frameDecel.z) * Math.min(Math.abs(frameDecel.z), Math.abs(velocity.z));
+    velocity.add(frameDecel);
+
+    const controlObject = this._target;
+    const _Q = new THREE.Quaternion();
+    const _A = new THREE.Vector3();
+    const _R = controlObject.quaternion.clone();
+
+    const acc = this._acceleration.clone();
+    if (input._keys.shift) acc.multiplyScalar(2.0);
+    if (input._keys.forward) velocity.z += acc.z * dt;
+    if (input._keys.backward) velocity.z -= acc.z * dt;
+    if (input._keys.left) {
+      _A.set(0, 1, 0);
+      _Q.setFromAxisAngle(_A, 4.0 * Math.PI * dt * this._acceleration.y);
+      _R.multiply(_Q);
+    }
+    if (input._keys.right) {
+      _A.set(0, 1, 0);
+      _Q.setFromAxisAngle(_A, 4.0 * -Math.PI * dt * this._acceleration.y);
+      _R.multiply(_Q);
+    }
+    controlObject.quaternion.copy(_R);
+
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(controlObject.quaternion).normalize();
+    const sideways = new THREE.Vector3(1, 0, 0).applyQuaternion(controlObject.quaternion).normalize();
+    forward.multiplyScalar(velocity.z * dt);
+    sideways.multiplyScalar(velocity.x * dt);
+
+    const prevX = controlObject.position.x;
+    const prevZ = controlObject.position.z;
+    const dx = forward.x + sideways.x;
+    const dz = forward.z + sideways.z;
+
+    const res = physics.movePlayer(dx, dz, dt, this._params.world);
+    let finalX = res.x, finalY = res.y, finalZ = res.z;
+    if (finalY < 3.5 && this._params.game?.grid) {
+      const candidate = { x: finalX, z: finalZ };
+      const blockers = findMovementBlockers(this._params.game.grid, this._parent, candidate);
+      if (blockers.length > 0) {
+        finalX = prevX;
+        finalZ = prevZ;
+        velocity.set(0, 0, 0);
+        physics.setPlayerFeetPosition(finalX, finalY, finalZ);
+      }
+    }
+
+    this.jumpY = finalY;
+    this.jumpVy = res.vy;
+    this.jumpGrounded = res.grounded;
+    controlObject.position.set(finalX, finalY, finalZ);
+    this._position.set(finalX, finalY, finalZ);
+    this._parent.SetPosition(this._position);
+    this._parent.SetQuaternion(controlObject.quaternion);
+  }
+
   startJump() {
-    if (this.jumpGrounded === false) return false;
     const stateName = this._stateMachine?._currentState?.Name;
     if (stateName === "attack" || stateName === "death") return false;
+    const physics = this._params?.game?.physics;
+    if (physics) {
+      if (!physics.startJump()) return false;
+      this.jumpGrounded = false;
+      this.jumpVy = physics.vy;
+      return true;
+    }
+    if (this.jumpGrounded === false) return false;
     this.jumpY = this.jumpY || 0;
     this.jumpVy = 22;
     this.jumpGrounded = false;
@@ -431,6 +535,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     this.jumpY = 0;
     this.jumpVy = 0;
     this.jumpGrounded = true;
+    this._params?.game?.physics?.resetJump?.();
     if (this._target?.position && prevY > 0) {
       this._target.position.y = Math.max(0, this._target.position.y - prevY);
     }
@@ -2549,7 +2654,9 @@ class Game {
         const controller = this.player.GetComponent("BasicCharacterController");
         controller._target.position.set(anchor.x, 0, anchor.z);
         controller._velocity.set(0, 0, 0);
+        controller.resetJump?.();
         this.player.SetPosition(controller._target.position);
+        this.physics?.setPlayerFeetPosition?.(anchor.x, 0, anchor.z);
         const health = this.player.GetComponent("HealthComponent");
         health._health = Math.ceil(healthValue);
         health._UpdateUI();
@@ -3258,6 +3365,7 @@ class Game {
     this.guard.release();
     controller._velocity.set(0, 0, 0);
     controller.resetJump?.();
+    this._initPhysics(map, world, arrival);
     controller._stateMachine.SetState("idle");
     this.sound.play("dodge");
     return true;
@@ -4214,7 +4322,13 @@ class Game {
     this.applyQuality();
     window.addEventListener("resize", () => this.resize());
     this.resize();
-    await Promise.all([assets.preload(), loadServiceImages()]);
+    await Promise.all([
+      assets.preload(),
+      loadServiceImages(),
+      loadRapier().then(RAPIER => { this._rapier = RAPIER; }).catch(err => {
+        console.warn("[Physics] Rapier3D unavailable, using 2D fallback:", err?.message || err);
+      }),
+    ]);
     this.models = await assets.templates();
     this.shared = sharedResources(this.models);
     this.worldRoot = new THREE.Group();
@@ -4223,6 +4337,7 @@ class Game {
       low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
       onStructureDestroyed: ids => this.multiplayer?.sendDestroy?.(ids),
     });
+    this._initPhysics(this.map, this.world, PLAYER_SPAWN);
     this.refreshVoiceAvailability?.();
     this.cameraBoxes = BUILDINGS.map(b => ({
       source: b,
@@ -4240,6 +4355,25 @@ class Game {
       if (!this.ready) this.fail(new Error("Character loading took too long. Check your connection and try again."));
     }, 60000);
     this.frame();
+  }
+
+  _initPhysics(map, world, spawn) {
+    if (this.physics) {
+      this.physics.dispose();
+      this.physics = null;
+    }
+    if (!this._rapier) return null;
+    try {
+      this.physics = new WorldPhysics(this._rapier, map, {
+        trees: world?.scenery?.trees || [],
+        spawn,
+        destructibles: world?.destructibles || [],
+      });
+    } catch (err) {
+      console.warn("[Physics] Failed to build Rapier3D world:", err?.message || err);
+      this.physics = null;
+    }
+    return this.physics;
   }
 
   applyQuality() {
@@ -4642,6 +4776,7 @@ class Game {
       ? Math.atan2(map.spawn[0] - arrival[0], map.spawn[1] - arrival[1]) : Math.PI, 0);
     controller._velocity.set(0, 0, 0);
     controller.resetJump?.();
+    this._initPhysics(map, world, arrival);
     controller._stateMachine.SetState("idle");
     this.player.SetQuaternion(controller._target.quaternion);
     const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
@@ -7604,8 +7739,10 @@ class Game {
     const dodge = this.dodge.update(dt, this.player._position, (x, z, from) => this.world.canWalk(x, z) &&
       findMovementBlockers(this.grid, this.player, { x, z }, from).length === 0);
     if (dodge.x !== this.player._position.x || dodge.z !== this.player._position.z) {
-      controller._target.position.set(dodge.x, 0, dodge.z);
+      const y = controller.jumpY || 0;
+      controller._target.position.set(dodge.x, y, dodge.z);
       this.player.SetPosition(controller._target.position);
+      this.physics?.setPlayerFeetPosition?.(dodge.x, y, dodge.z);
     }
     this.sound.step(Math.hypot(this.player._position.x - beforeX, this.player._position.z - beforeZ),
       controller._stateMachine._currentState?.Name === "run");

@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable } from "./maps.js?v=20261226-97";
-import { buildExpedition, buildGates } from "./map-world.js?v=20261226-97";
+import { buildExpedition, buildGates } from "./map-world.js?v=20261226-99";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -245,6 +245,7 @@ export class World {
     const board = this.mesh(new THREE.PlaneGeometry(7, 1.4),
       new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }), x, 4.6, z, group);
     board.rotation.y = -0.4;
+    this.animated.push({ object: board, type: "billboard" });
     if (destructible) this.registerDestructibleObject("sign", group, { x, z, radius: 2.5 });
     return group;
   }
@@ -810,6 +811,13 @@ export class World {
     this.animated.forEach(({ object, fx, type, offset = 0 }) => {
       if (type === "astral-gate") {
         fx?.update?.(stepDt);
+      } else if (type === "billboard") {
+        if (camera?.position && object?.position && object?.rotation) {
+          object.rotation.y = Math.atan2(
+            camera.position.x - object.position.x,
+            camera.position.z - object.position.z,
+          );
+        }
       } else if (type === "crystal") {
         object.rotation.y = time * 0.3 + offset;
         object.position.y = 4 + Math.sin(time * 1.4 + offset) * 0.5;
