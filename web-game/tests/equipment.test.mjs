@@ -133,8 +133,8 @@ test('equipment panel omits repeated controls and only shows active guard and do
   assert.doesNotMatch(hud, /Hold R|Q:|Walk to|Click \/ scroll|equipped at start|cloud-art-title/);
   assert.doesNotMatch(html, /block-button/);
   assert.doesNotMatch(html, /id="(?:weapon-summary|magic-summary|magic-tactics|magic-help|magic-feedback)"/);
-  assert.match(html, /<kbd>R<\/kbd>\s*(?:<span[^>]*>)?Block/);
-  assert.match(html, /<kbd>Q<\/kbd>\s*(?:<span[^>]*>)?Dodge/);
+  assert.match(html, /<kbd>L<\/kbd>\s*(?:<span[^>]*>)?Block/);
+  assert.match(html, /<kbd>U<\/kbd>\s*(?:<span[^>]*>)?Dodge/);
   assert.doesNotMatch(html, /Walk into gates to travel/);
   const css = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
   assert.match(css, /#cloud-art-title\s*\{[\s\S]*?top:\s*74px;[\s\S]*?left:\s*50%;[\s\S]*?transform:\s*translateX\(-50%\);[\s\S]*?width:\s*fit-content;/);

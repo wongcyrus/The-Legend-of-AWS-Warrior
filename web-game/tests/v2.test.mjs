@@ -227,17 +227,19 @@ test('V2 ignores mouse picking and only a non-repeated E outside a dialog reques
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const source = main.match(/class BasicCharacterControllerInput[\s\S]*?(?=\nclass SpatialGridController)/)[0];
   const movement = [];
-  let interactions = 0, prevented = 0;
+  let interactions = 0, jumps = 0, prevented = 0;
   const Input = runInNewContext(source + '\nBasicCharacterControllerInput;', {
     player_input: {
       BasicCharacterControllerInput: class {
+        constructor() { this._keys = { space: false }; }
         _onMouseUp() { assert.fail('V2 must not invoke the Classic mouse picker'); }
         _onKeyDown(event) { movement.push(event.code); }
+        _onKeyUp() {}
       },
     },
   });
   const input = new Input();
-  input._params = { game: { talkToGuide: () => { interactions++; } } };
+  input._params = { game: { talkToGuide: () => { interactions++; }, tryJump: () => { jumps++; }, guard: { release() {} } } };
   for (const button of [0, 1, 2]) {
     input._onMouseUp({ button, target: { closest: () => null } });
   }
@@ -257,8 +259,12 @@ test('V2 ignores mouse picking and only a non-repeated E outside a dialog reques
   assert.equal(interactions, 2);
   press('KeyW');
   press('Space');
+  press('KeyJ');
   assert.ok(movement.includes('KeyW'));
-  assert.ok(movement.includes('Space'));
+  assert.equal(jumps, 1);
+  assert.equal(input._keys.space, true);
+  input._onKeyUp({ code: 'KeyJ' });
+  assert.equal(input._keys.space, false);
   assert.doesNotMatch(main, /PickableComponent|pickerPanel|intersectObjects/);
 });
 
@@ -2877,14 +2883,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261226-99/);
-  assert.match(html, /v2\/main\.js\?v=20261226-99/);
+  assert.match(html, /v2\/style\.css\?v=20261226-100/);
+  assert.match(html, /v2\/main\.js\?v=20261226-100/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261226-99/);
+  assert.match(sw, /aws-warrior-assets-v20261226-100/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {

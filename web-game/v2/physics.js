@@ -24,7 +24,7 @@ export async function loadRapier() {
 }
 
 export class WorldPhysics {
-  constructor(RAPIER, map, { trees = [], spawn = [0, 20], destructibles = [], buildings = BUILDINGS, ruinWalls = RUIN_WALLS } = {}) {
+  constructor(RAPIER, map, { trees = [], spawn = [0, 20], destructibles = [], solidProps = [], buildings = BUILDINGS, ruinWalls = RUIN_WALLS } = {}) {
     this.RAPIER = RAPIER;
     this.map = map;
     this.world = new RAPIER.World({ x: 0, y: -RAPIER_GRAVITY, z: 0 });
@@ -38,7 +38,7 @@ export class WorldPhysics {
     this._tracked = [];
     this._fountainDestroyed = false;
 
-    this._buildStaticWorld(map, trees, destructibles, buildings, ruinWalls);
+    this._buildStaticWorld(map, trees, destructibles, solidProps, buildings, ruinWalls);
 
     const sx = Number(spawn?.[0]) || 0;
     const sz = Number(spawn?.[1]) || 0;
@@ -62,7 +62,7 @@ export class WorldPhysics {
     return collider;
   }
 
-  _buildStaticWorld(map, trees, destructibles, buildings = BUILDINGS, ruinWalls = RUIN_WALLS) {
+  _buildStaticWorld(map, trees, destructibles, solidProps = [], buildings = BUILDINGS, ruinWalls = RUIN_WALLS) {
     const RAPIER = this.RAPIER;
     const limit = map?.limit || 165;
 
@@ -158,6 +158,25 @@ export class WorldPhysics {
       this._addStaticCollider(
         RAPIER.ColliderDesc.cylinder(5.0, trunkR).setTranslation(tree.x, 5.0, tree.z),
         () => Boolean(tree.destroyed),
+      );
+    }
+
+    // Solid static props across all maps (skip village stalls/bench/cart already built with custom heights above)
+    const customHeights = {
+      fence: 1.5, lantern: 3.5, pillar: 4.0, crystal: 3.0, rock: 1.4,
+      "arch-pier": 5.0, "gate-pillar": 5.0, holo: 3.5, container: 2.5,
+      computer: 2.2, crate: 1.2,
+    };
+    for (const prop of solidProps || []) {
+      if (map?.id === "village" && (prop.kind === "stall" || prop.kind === "cart")) continue;
+      const halfH = customHeights[prop.kind] ?? 2.0;
+      const desc = Number.isFinite(prop.halfW) && Number.isFinite(prop.halfD)
+        ? RAPIER.ColliderDesc.cuboid(prop.halfW, halfH, prop.halfD).setTranslation(prop.x, halfH, prop.z)
+        : RAPIER.ColliderDesc.cylinder(halfH, Math.max(0.4, Number(prop.collisionRadius ?? prop.radius) || 1.2)).setTranslation(prop.x, halfH, prop.z);
+      const trackDestructible = prop.kind !== "gate-pillar";
+      this._addStaticCollider(
+        desc,
+        trackDestructible ? () => Boolean(prop.destroyed || prop.parentEntry?.destroyed) : null,
       );
     }
   }

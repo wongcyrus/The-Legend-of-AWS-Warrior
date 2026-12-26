@@ -194,6 +194,7 @@ export function bindServiceReader(game, THREE, { bindVoice = bindVoicePractice }
     }
     return null;
   };
+  game._pickServicePlaque = pickHit;
   document.addEventListener("pointermove", event => {
     const canvas = game.renderer?.domElement;
     if (!canvas || !isGameTarget(event.target) || !game.ready || game.traveling) return;
