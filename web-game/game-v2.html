@@ -538,72 +538,186 @@
       <button id="voice-desktop-close" type="button" data-i18n="voice.backToService">Back to service</button>
     </div>
   </dialog>
-  <dialog id="combat-manual" class="v2-ui task-dialog" closedby="any" aria-labelledby="manual-title">
-    <span class="eyebrow" data-i18n="manual.eyebrow">WARRIOR FIELD GUIDE</span>
-    <h2 id="manual-title" data-i18n="manual.heading">Weapons, shields and magic</h2>
-    <div id="manual-content" class="combat-manual-content" tabindex="0" role="region" aria-label="Combat instructions and power tables">
-      <p data-i18n="manual.intro">The game pauses while this manual is open. Complete AWS tasks in your account, then defeat a monster to grade your work. Magic kills use the same grading rules as melee kills.</p>
-      <h3 data-i18n="manual.howToPlay">How to play &amp; quest loop</h3>
-      <p data-i18n="manual.howToPlayBody">1. Sign in with your approved account and save your AWS Academy credentials using Account in the top bar (or explore freely without signing in). 2. Approach any guide with a golden marker across Cloudlands Village, Frostpeak Highlands, Sunspire Desert, or the Forgotten Vault and press G to receive an AWS task. Once you complete a guide's mission, their marker turns emerald—visit another guide in the world for your next task. 3. Build the requested AWS resources in your AWS account, then defeat any monster to trigger automated grading. Each passed mission restores a village building, unlocks cosmetic weapon finishes, and rewards +20 Max HP (up to 300), +5 Power (up to 150), +100 XP, full HP restoration, and +20 MP (up to 100 MP).</p>
-      <h3 data-i18n="manual.controlsHeroes">Controls &amp; Playable Heroes</h3>
-      <p data-i18n="manual.controlsHeroesBody">WASD: move and turn. Shift: run. Space: melee attack (Shiba Inu, Husky, and Fox leap forward with a horizontal blade slash). X or Cast: unleash your selected Cloud Art. Z / [ ] (or Shift + Z): cycle through currently available Cloud Arts based on your MP. Cloud Arts tabs (Ready / Base / Combos / Ult): use Ready to see every art your current MP can cast with 1 click (click once to arm, click again or press X to cast — no combo memorization required), or open Base / press 3-7 to toggle individual runes manually. R: hold to block (press just before impact for a Perfect Parry). Q: dodge. E / Shift + E: switch camera views (Default, Close, Wide, Overhead, Front) or reset custom drag/zoom; double-click also resets to Default. Scroll: zoom. Shift + scroll or C / V: cycle weapons and shields. Choose your name, hero (我的刀盾, Shiba Inu, Husky, Fox, Robot Mecha, or Cloud Knight), and color tint on the start screen — or update/reset them anytime in Settings. G near a guide: talk or get a task. Walk into a glowing gate at a road end to travel automatically.</p>
-      <h3>Hands-Free Voice Cast (🎤)</h3>
-      <div class="manual-table"><table>
-        <thead><tr><th>How to use</th><th>Example commands (EN / 粵語 / 中文)</th></tr></thead>
-        <tbody>
-          <tr><td>Click <strong>🎤 Voice Cast</strong> once on the right HUD to enable continuous listening (click again to stop). Uses normal MP &amp; cooldowns.</td><td><strong>Base spells:</strong> &ldquo;Lambda&rdquo; / &ldquo;雷切&rdquo;, &ldquo;EC2&rdquo; / &ldquo;影分身&rdquo;, &ldquo;S3&rdquo; / &ldquo;凍住&rdquo;, &ldquo;VPC&rdquo; / &ldquo;結界&rdquo;, &ldquo;Recovery&rdquo; / &ldquo;補血&rdquo;<br><strong>Combos &amp; Ult:</strong> &ldquo;Aurora Excalibur&rdquo; / &ldquo;極光聖劍&rdquo;, &ldquo;Global Deployment&rdquo; / &ldquo;地鳴&rdquo;, &ldquo;Fargate&rdquo;, &ldquo;Dynamo&rdquo;, &ldquo;Bedrock&rdquo;, &ldquo;CloudFront&rdquo;, &ldquo;CloudWatch&rdquo;, &ldquo;ALB&rdquo;<br><strong>Weapons &amp; moves:</strong> &ldquo;Sword&rdquo; / &ldquo;刀&rdquo;, &ldquo;Axe&rdquo; / &ldquo;斧&rdquo;, &ldquo;Block&rdquo; / &ldquo;格擋&rdquo;, &ldquo;Dodge&rdquo; / &ldquo;閃避&rdquo;<br><strong>Natural phrases (Gemma 4 ready):</strong> &ldquo;Freeze them with S3 and zap with Lambda!&rdquo;</td></tr>
-        </tbody>
-      </table></div>
-      <h3>Gemma 4 WebAI NPC Chat, Character &amp; Teams</h3>
-      <ul>
-        <li><strong>Character Setup &amp; Color Tint:</strong> Pick your display name, hero, and color swatch in <em>Choose Your Warrior</em> on first load (synced live to Co-op teammates). Change or reset anytime via <strong>Settings → Edit Character</strong> or <strong>Reset Character &amp; Settings</strong> (your AWS sign-in and marks are kept safe).</li>
-        <li><strong>NPC AI Chat (Gemma 4):</strong> Press <strong>G</strong> near any guide (works signed in or as a guest). Check status in <strong>Settings → Gemma 4 WebAI</strong> (downloads ~1.9 GB once on WebGPU browsers and caches in OPFS). When <strong>Ready</strong>, guides greet you in character using your name, hero, location, lore, and chat history — and unlock typing + mic <strong>🎤</strong> replies. Click <strong>Accept Mission</strong> anytime to start an AWS lab. When unavailable, the chat box hides automatically and scripted lines play normally.</li>
-        <li><strong>Teams &amp; Private Team Chat (Co-op):</strong> After joining a Co-op room, click the <strong>Team</strong> pill to create a <strong>4-player team</strong> or join with a <strong>4-char code</strong>. Chat works across maps strictly inside your team with control/URL/profanity filtering, rate limiting, duplicate spam blocking, per-sender <strong>Mute</strong>, and optional local Gemma 4 safety flagging.</li>
-        <li><strong>Destructible Environment (Co-op Synced):</strong> All 18 Cloud Arts can destroy props, trees, crates, and village structures — clearing collision live for everyone in the room. Portal gates, AWS landmark signs, and outer map walls are indestructible.</li>
-      </ul>
-      <h3 data-i18n="manual.allWeapons">All weapons</h3>
-      <p id="manual-strength"></p>
-      <p data-i18n="manual.unarmedNote">Unarmed uses your full Power because no weapon is equipped; weapon multipliers apply only to equipped items.</p>
-      <div class="manual-table"><table><caption data-i18n="manual.weaponsCaption">Melee damage per landed hit</caption><thead><tr><th scope="col" data-i18n="manual.colWeapon">Weapon</th><th scope="col" data-i18n="manual.colDamage">Damage</th><th scope="col" data-i18n="manual.colMultiplier">Power multiplier</th><th scope="col" data-i18n="manual.colSpeed">Speed</th><th scope="col" data-i18n="manual.colReach">Reach</th><th scope="col" data-i18n="manual.colStyle">Style</th></tr></thead><tbody id="manual-weapons"></tbody></table></div>
-      <h3 data-i18n="manual.allMagic">All magic (MP-Driven Ready Arts &amp; Combinations)</h3>
-      <p id="manual-mode"></p>
-      <p data-i18n="manual.magicOverview">No combo memorization needed: the Ready tab automatically lists every Base Art, Awakening Combo, and Ultimate you can afford right now (selecting each combo&apos;s cheapest MP recipe automatically). Use Z (or [ / ]) during combat to cycle affordable Cloud Arts, click a card once to arm it, and click it again or press X to cast. Prefer manual runes? Open Base (or press 3-7) to toggle spells manually: MP costs add and the longest shared cooldown applies. The entire selection is reserved in one server transaction. Selecting all five (87 MP, 60s shared cooldown) unlocks the Ultimate slot, alternating each cast between Global Deployment (全域部署 — four 6x Cloud Avatars and judgement pillars) and Hyperscale Rumbling (地鳴・超大規模踏境 — Founding Titan ribcage and 7.5x crimson Colossal Titans of your active hero). Their three waves expand across 128 units over 1.2s each and defeat enemies, including bosses, when reached; walls block hits. The avatars and titans last 6 seconds without collision or invulnerability. Travel, death and account changes remove the formation and cancel pending waves.</p>
-      <p id="manual-cast-status" role="status"></p>
-      <p data-i18n="manual.magicMechanics">Damage scales with Power. Storage's listed damage is the total of six pulses plus its final burst. Army summons five shadows of your character, advancing forward and attacking three times each; listed damage is each shadow's total across three hits. Walls stop shadows and each strike checks nearby enemies. Event lightning chains to three targets at 100%, 50%, then 25% damage. The ward deals damage once per intruder and halves incoming damage while you remain inside. Recovery instantly restores 35% HP on cast; its anchor also catches a hit taking HP to 25% or below to return you and restore another 35% HP (requires a clear landing spot).</p>
-      <p data-i18n="manual.magicCooldownNote">Cooldown is shared across arts, so switching cannot bypass it. Obstacles block attacks. Fields stay where cast; moving away does not move them. Travel, account changes and death remove fields, clones and recovery anchors. These are fictional AWS-inspired combat metaphors, not actual AWS service capabilities.</p>
-      <div class="manual-table"><table><caption data-i18n="manual.spellsCaption">Cloud arts, situations and tradeoffs</caption><thead><tr><th scope="col" data-i18n="manual.colArt">Art</th><th scope="col" data-i18n="manual.colDamage">Damage</th><th scope="col" data-i18n="manual.colRange">Range</th><th scope="col" data-i18n="manual.colMpCd">MP / shared cooldown</th><th scope="col" data-i18n="manual.colEffect">Effect</th><th scope="col" data-i18n="manual.colBestFor">Best situation</th></tr></thead><tbody id="manual-spells"></tbody></table></div>
-      <h3 data-i18n="manual.combos">Anime &times; AWS Awakening Combo Arts</h3>
-      <p data-i18n="manual.combosIntro">The Ready and Combos tabs unlock any Awakening Combo directly with 1 click using its cheapest valid MP recipe below (you can also toggle the matching keys manually with 3-7). Each cast shows a 2-line English + Chinese banner and speaks only the Awakening Combo Art name in Cantonese:</p>
-      <div class="manual-table"><table><caption data-i18n="manual.combosCaption">Awakening Combo Arts (cheapest 1-click MP &amp; manual keys)</caption><thead><tr><th scope="col" data-i18n="manual.colComboArt">Combo Art</th><th scope="col" data-i18n="manual.colCheapestKeys">Cheapest MP &amp; Keys</th><th scope="col" data-i18n="manual.colAwsTheme">AWS Theme</th><th scope="col" data-i18n="manual.colEffect">Effect</th></tr></thead><tbody id="manual-combos">
-        <tr><th scope="row">Fargate Blade Barrage / 千刃・容器萬解</th><td>27 MP &middot; [3]+[4] / [4]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="ecs"><img src="./v2/assets/aws/ecs.png" alt="" width="16" height="16"> AWS Fargate / ECS</button></td><td data-i18n="manual.combo.fargate">Opens 5 golden container portals behind you and fires 18 glowing blades up to 75 units ahead across 3 volleys (2.2x Power per volley).</td></tr>
-        <tr><th scope="row">Dynamo Singularity / 赫式・毫秒爆裂</th><td>32 MP &middot; [3]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="dynamodb"><img src="./v2/assets/aws/dynamodb.png" alt="" width="16" height="16"> Amazon DynamoDB</button></td><td data-i18n="manual.combo.dynamo">Fuses Blue (蒼) and Red (赫) orbs in front of the Warrior and shoots a giant 18-unit Hollow Purple (茈) singularity sphere 115 units across the map (3.4x Power x 4 waves + knockback, plus Cold-Start Surge lightning).</td></tr>
-        <tr><th scope="row">ALB Almighty Push / 神羅・負載天征</th><td>27 MP &middot; [3]+[6] / [4]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="elb"><img src="./v2/assets/aws/elb.png" alt="" width="16" height="16"> Elastic Load Balancing</button></td><td data-i18n="manual.combo.alb">The Warrior flies up into the sky while a 360&deg; gravity sphere and 16 radial spikes expand outward from his body across 32 units (3.0x Power + knockback per wave) alongside VPC Peered Fleet shadow clones.</td></tr>
-        <tr><th scope="row">CloudWatch Omniscience / 天照・全知之眼</th><td>35 MP &middot; [5]+[6] / [6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudwatch"><img src="./v2/assets/aws/cloudwatch.png" alt="" width="16" height="16"> Amazon CloudWatch &amp; X-Ray</button></td><td data-i18n="manual.combo.cloudwatch">Erupts 24 pitch-black Amaterasu flame pillars and a 28-unit Sharingan mandala with a sweeping X-Ray beam that pulses 6 times over 7s (1.8x Power + slow).</td></tr>
-        <tr><th scope="row">CloudFront Edge Flash / 炎呼吸・邊緣瞬閃</th><td>37 MP &middot; [3]+[7] / [4]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudfront"><img src="./v2/assets/aws/cloudfront.png" alt="" width="16" height="16"> Amazon CloudFront</button></td><td data-i18n="manual.combo.cloudfront">Unleashes twin spiraling flame-and-thunder dragon helices and 8 Edge-PoP fire pillars along a 65-unit corridor for 3 rapid slashes (3.2x Power each).</td></tr>
-        <tr><th scope="row">Bedrock Titan Meteor / 天礙震星・基岩星隕</th><td>45 MP &middot; [5]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-bedrock"><img src="./v2/assets/aws/bedrock.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon Bedrock</button></td><td data-i18n="manual.combo.bedrock">Summons twin colossal rocky meteors dropping straight down from a sky portal 22 units ahead after 1.2s, dealing 9.0x Power AoE damage across a 26-unit radius.</td></tr>
-        <tr><th scope="row">EKS Susanoo Mecha / 須佐能乎・容器魔神</th><td>42 MP &middot; [3]+[4]+[6] (+[5]/[7])</td><td><button type="button" class="manual-service-link" data-aws-service="eks"><img src="./v2/assets/aws/eks.png" alt="" width="16" height="16"> Amazon EKS</button></td><td data-i18n="manual.combo.eks">Manifests a 3.8x glowing cyan spectral colossus of your active hero with Susanoo armor &amp; ribcage, cleaving 4 times with twin energy katanas across a 42-unit radius (4.2x Power + knockback per cleave).</td></tr>
-        <tr><th scope="row">Step Functions Malevolent Shrine / 伏魔御廚子・無伺服器斬界</th><td>47 MP &middot; [3]+[5]+[6] / [4]+[5]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="aws-step-functions"><img src="./v2/assets/aws/stepfunctions.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Step Functions</button></td><td data-i18n="manual.combo.stepfunctions">Summons a dark-crimson torii shrine and unleashes 8 rapid omnidirectional Cleave &amp; Dismantle slash waves across a 38-unit radius over 4.5s (2.8x Power + slow per wave).</td></tr>
-        <tr><th scope="row">Lake Formation Planetary Devastation / 地爆天星・資料湖封印</th><td>52 MP &middot; [3]+[6]+[7] ([3/4]+[5]+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aws-lake-formation"><img src="./v2/assets/aws/lakeformation.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Lake Formation</button></td><td data-i18n="manual.combo.lakeformation">Launches a black gravity core into the sky 22 units ahead that rips 18 earthen boulders upward into a floating planetoid, pulling enemies inward 3 times before an 8.5x Power AoE crush.</td></tr>
-        <tr><th scope="row">EBS Snapshot Time Rewind / 時空回溯・快照結界</th><td>55 MP &middot; [4]+[6]+[7] / [5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-elastic-block-store"><img src="./v2/assets/aws/ebs.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon EBS Snapshots</button></td><td data-i18n="manual.combo.ebs">Projects a 34-unit golden celestial clockwork astrolabe with counter-rotating hands that freezes/heavily slows enemies and pulses 4 golden time-shockwaves (3.4x Power each).</td></tr>
-        <tr><th scope="row">Aurora Excalibur / 誓約勝利・極光聖劍</th><td>62 MP &middot; [3]+[4]+[5]+[6] (+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aurora"><img src="./v2/assets/aws/aurora.png" alt="" width="16" height="16"> Amazon Aurora</button></td><td data-i18n="manual.combo.aurora">First points a 92-unit towering light beam to the sky gathering photon rings, then cuts down from the heavens with a colossal holy sword into a 110-unit blinding golden-cyan Excalibur beam (4 devastating ticks of 4.8x Power each).</td></tr>
-        <tr><th scope="row">SageMaker Infinite Void / 無量空處・全知星圖</th><td>72 MP &middot; [3]+[5]+[6]+[7] / [4]+[5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-sagemaker"><img src="./v2/assets/aws/sagemaker.png" alt="" width="16" height="16" onerror="this.hidden=true"> Amazon SageMaker</button></td><td data-i18n="manual.combo.sagemaker">Encloses a 44-unit radius in a deep-space cosmic black dome with an event-horizon ring and 24 orbiting stars, heavily slowing enemies for 6s across 6 neural-overload bursts.</td></tr>
-      </tbody></table></div>
-      <h3 data-i18n="manual.ultimates">Ultimate Super Attacks (All 5 selected arts) / 終極全域奧義</h3>
-      <p data-i18n="manual.ultimatesIntro">Selecting all five Cloud Arts ([3]+[4]+[5]+[6]+[7]) unlocks the Ultimate cast costing 87 MP (60-second shared cooldown). Each cast alternates between two cataclysmic 128-unit execution formations that defeat all regular monsters and bosses upon wave contact:</p>
-      <div class="manual-table"><table><caption data-i18n="manual.ultimatesCaption">Ultimate Super Attacks (5 selected arts, 87 MP, alternates each cast)</caption><thead><tr><th scope="col" data-i18n="manual.colSuperAttack">Super Attack</th><th scope="col" data-i18n="manual.colTriggerRotation">Trigger &amp; Rotation</th><th scope="col" data-i18n="manual.colAwsTheme">AWS Theme</th><th scope="col" data-i18n="manual.colEffect">Effect</th></tr></thead><tbody id="manual-ultimates">
-        <tr><th scope="row">Global Deployment / 全域部署</th><td data-i18n="manual.ult.rotOdd">All 5 Arts: [3]+[4]+[5]+[6]+[7] (1st, 3rd, 5th… cast)</td><td><button type="button" class="manual-service-link" data-aws-service="globalaccelerator"><img src="./v2/assets/aws/globalaccelerator.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Global Infrastructure</button></td><td data-i18n="manual.ult.global">Summons four giant Cloud Avatars (6x player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone. Unleashes three expanding execution waves that defeat ordinary monsters and bosses on contact.</td></tr>
-        <tr><th scope="row">Hyperscale Rumbling / 地鳴・超大規模踏境</th><td data-i18n="manual.ult.rotEven">All 5 Arts: [3]+[4]+[5]+[6]+[7] (2nd, 4th, 6th… cast)</td><td><button type="button" class="manual-service-link" data-aws-service="ec2"><img src="./v2/assets/aws/ec2.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Hyperscale Infrastructure</button></td><td data-i18n="manual.ult.rumbling">Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a ring of 7.5x crimson Colossal Titans marching outward across the 128-unit radius in clouds of scalding steam and molten footsteps. Unleashes three expanding execution waves that defeat all enemies on contact.</td></tr>
-      </tbody></table></div>
-      <p data-i18n="manual.mpSources">MP comes from passed voice activities (60-74 earns 5 MP, 75-89 earns 10 MP, and 90-100 earns 15 MP) and passed AWS missions (+20 MP once per mission), credited up to the 100 MP capacity. Each activity or mission rewards MP once. Reading, repeated passes, kills, and waiting never replenish MP. Dialogs, loading, travel and death block casting.</p>
-      <h3 data-i18n="manual.shields">Shields &amp; Perfect Parry</h3>
-      <p id="manual-shields"></p>
-      <h3 data-i18n="manual.world">World regions, dynamic events &amp; bestiary</h3>
-      <p data-i18n="manual.worldBody">Explore four interconnected regions: Cloudlands Village, Frostpeak Highlands (Tailwind: +20% movement speed in northern highlands), Sunspire Desert (Sunspire Oasis: +4 HP/s regeneration), and the nine-room Forgotten Vault (Compute Overclock: +20% melee attack speed in the central chamber). Across the four maps you will encounter 16 distinct creature types including Whispering Treants, Mirrorwater Crabs, Cloud Hornets, Crimson Demons, Sunspire Wyverns, Void Stalkers, Vault Sentinels, Highland Stags, and Bamboo Guardians.</p>
-      <h3 data-i18n="manual.superMonsters">Super monsters</h3>
-      <p data-i18n="manual.superMonstersBody">Look for the orange SUPER MONSTER nameplate across all 6 expedition realms: Frostpeak Titan (Glacial Shockwave &amp; chill), Sunspire Overlord (3-way Spike Volley), Vault Nightlord (Shadow Step ambush), Citadel Warden (Explicit-Deny frontal reflector), Foundry Colossus (3-point Artillery Barrage), and Archipelago Kraken (Abyssal Vortex pull). They are larger, tougher and hit harder. They respawn normally and give no extra reading badges or mission marks.</p>
-      <div id="manual-anime-arts"></div>
+  <dialog id="combat-manual" class="v2-ui task-dialog combat-manual-dialog" closedby="any" aria-labelledby="manual-title">
+    <div class="manual-dialog-header">
+      <div class="manual-dialog-heading">
+        <span class="eyebrow" data-i18n="manual.eyebrow">WARRIOR FIELD GUIDE</span>
+        <div class="manual-title-row">
+          <h2 id="manual-title" data-i18n="manual.heading">Combat Guide</h2>
+          <span class="manual-pause-pill" data-i18n="manual.pausedBadge">Paused while open</span>
+        </div>
+      </div>
+      <button id="manual-close-x" type="button" class="dialog-close-x" aria-label="Close Combat Guide">&times;</button>
     </div>
-    <div class="dialog-actions"><button id="manual-close" type="button" data-i18n="common.backToGame">Back to game</button></div>
+    <div class="manual-tablist" role="tablist" aria-label="Combat guide sections">
+      <button type="button" id="manual-tab-controls" role="tab" data-manual-tab="controls" aria-controls="manual-panel-controls" aria-selected="true" data-i18n="manual.tabControls">Controls</button>
+      <button type="button" id="manual-tab-combat" role="tab" data-manual-tab="combat" aria-controls="manual-panel-combat" aria-selected="false" tabindex="-1" data-i18n="manual.tabCombat">Combat &amp; 3D</button>
+      <button type="button" id="manual-tab-arts" role="tab" data-manual-tab="arts" aria-controls="manual-panel-arts" aria-selected="false" tabindex="-1" data-i18n="manual.tabArts">Cloud Arts &amp; MP</button>
+      <button type="button" id="manual-tab-world" role="tab" data-manual-tab="world" aria-controls="manual-panel-world" aria-selected="false" tabindex="-1" data-i18n="manual.tabWorld">World &amp; Co-op</button>
+    </div>
+    <div id="manual-content" class="combat-manual-content" tabindex="0" role="region" aria-label="Combat instructions and power tables">
+      <section id="manual-panel-controls" class="manual-panel" data-manual-panel="controls" role="tabpanel" aria-labelledby="manual-tab-controls">
+        <div class="manual-controls-grid">
+          <article class="manual-card is-left-hand">
+            <header class="manual-card-head">
+              <h3 data-i18n="manual.leftHandTitle">Left Hand &middot; Move &amp; Explore</h3>
+              <span class="manual-card-sub" data-i18n="manual.leftHandSub">Movement, jumping &amp; world actions</span>
+            </header>
+            <dl class="manual-key-list">
+              <div class="manual-key-row"><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd data-i18n="manual.keyMove">Move &amp; turn</dd></div>
+              <div class="manual-key-row"><dt><kbd>Shift</kbd></dt><dd data-i18n="manual.keySprint">Hold to sprint</dd></div>
+              <div class="manual-key-row"><dt><kbd>Space</kbd></dt><dd data-i18n="manual.keyJump">Jump — climb ramps, hop onto platforms, crates &amp; stalls</dd></div>
+              <div class="manual-key-row"><dt><kbd>G</kbd></dt><dd data-i18n="manual.keyGuide">Talk to a Guide or accept an AWS Lab Task</dd></div>
+              <div class="manual-key-row"><dt><kbd>T</kbd></dt><dd data-i18n="manual.keyPortal">Enter nearby Realm Portal (or walk into the glowing ring)</dd></div>
+              <div class="manual-key-row"><dt><kbd>E</kbd></dt><dd data-i18n="manual.keyCamera">Cycle camera view (Shift+E reverse)</dd></div>
+            </dl>
+          </article>
+          <article class="manual-card is-right-hand">
+            <header class="manual-card-head">
+              <h3 data-i18n="manual.rightHandTitle">Right Hand &middot; Combat &amp; Camera</h3>
+              <span class="manual-card-sub" data-i18n="manual.rightHandSub">Mouse OR J/K/L/U/I/O/P keys</span>
+            </header>
+            <dl class="manual-key-list">
+              <div class="manual-key-row"><dt><kbd class="kbd-mouse">LMB</kbd> <span class="kbd-sep">/</span> <kbd>J</kbd></dt><dd data-i18n="manual.keyAttack">Melee attack — also smashes small props</dd></div>
+              <div class="manual-key-row"><dt><kbd class="kbd-mouse">RMB</kbd> <span class="kbd-sep">/</span> <kbd>K</kbd></dt><dd data-i18n="manual.keyCast">Cast your armed Cloud Art</dd></div>
+              <div class="manual-key-row"><dt><kbd>L</kbd></dt><dd data-i18n="manual.keyBlock">Hold to Block &middot; tap just before impact for Perfect Parry</dd></div>
+              <div class="manual-key-row"><dt><kbd>U</kbd></dt><dd data-i18n="manual.keyDodge">Dodge roll — brief invulnerability</dd></div>
+              <div class="manual-key-row"><dt><kbd>I</kbd> <span class="kbd-sep">/</span> <kbd>[</kbd><kbd>]</kbd></dt><dd data-i18n="manual.keySwitchArt">Switch Cloud Art (3–7 toggle Base runes manually)</dd></div>
+              <div class="manual-key-row"><dt><kbd>O</kbd> <span class="kbd-sep">/</span> <kbd>P</kbd></dt><dd data-i18n="manual.keySwitchGear">Switch Weapon / Shield (1 Sword &middot; 2 Axe &middot; 0 Unarmed)</dd></div>
+              <div class="manual-key-row"><dt><kbd class="kbd-mouse">Drag</kbd> <kbd class="kbd-mouse">Scroll</kbd> <kbd class="kbd-mouse">MMB</kbd></dt><dd data-i18n="manual.keyOrbit">Orbit &middot; Zoom &middot; Middle-Click resets camera</dd></div>
+            </dl>
+          </article>
+        </div>
+        <div class="manual-loop-strip">
+          <span class="manual-strip-label" data-i18n="manual.loopHeading">Core Adventure Loop</span>
+          <div class="manual-loop-grid">
+            <div class="manual-loop-step"><span class="manual-step-num">1</span><div><strong data-i18n="manual.loopStep1Title">Meet a Golden Guide</strong><p data-i18n="manual.loopStep1Body">Press G near any golden-marked guide across the 7 realms to accept an AWS Lab.</p></div></div>
+            <div class="manual-loop-step"><span class="manual-step-num">2</span><div><strong data-i18n="manual.loopStep2Title">Build in AWS</strong><p data-i18n="manual.loopStep2Body">Create the requested resources in your AWS Academy or Free Plan sandbox account.</p></div></div>
+            <div class="manual-loop-step"><span class="manual-step-num">3</span><div><strong data-i18n="manual.loopStep3Title">Defeat Any Monster</strong><p data-i18n="manual.loopStep3Body">Melee or magic kills auto-grade your lab — earning +20 MP, +20 Max HP, +5 Power, +100 XP &amp; restoring a village building.</p></div></div>
+          </div>
+        </div>
+        <p class="manual-tip-row" data-i18n="manual.heroesVoiceTip">6 Playable Heroes (我的刀盾, Shiba Inu, Husky, Fox, Robot Mecha, Cloud Knight) &amp; color tints can be changed anytime in Settings &rarr; Edit Character. Optional hands-free 🎤 Voice Cast listens for spoken spell/action commands using normal MP &amp; cooldowns.</p>
+      </section>
+
+      <section id="manual-panel-combat" class="manual-panel" data-manual-panel="combat" role="tabpanel" aria-labelledby="manual-tab-combat" hidden>
+        <div class="manual-tactics-grid">
+          <article class="manual-card">
+            <h3 data-i18n="manual.shields">Shields &amp; Perfect Parry</h3>
+            <p id="manual-shields"></p>
+          </article>
+          <article class="manual-card">
+            <h3 data-i18n="manual.platformingTitle">3D Platforming &amp; Slopes</h3>
+            <p data-i18n="manual.platformingBody">Climb ramps, leap across elevated decks &amp; jumpable props (crates, benches, carts, stalls, rocks), and walk beneath floating Bedrock Foundry pods. Zero fall damage. Monsters also climb slopes and jump after you — knock them off ledges!</p>
+          </article>
+          <article class="manual-card">
+            <h3 data-i18n="manual.destructiblesTitle">Destructibles &amp; Auto-Recovery</h3>
+            <p data-i18n="manual.destructiblesBody">Melee (LMB / J) smashes small props (crates, fences, stalls, carts, bushes, small rocks). Cloud Arts shatter larger structures. Broken objects automatically recover once clear of players and monsters. Portal gates, AWS plaques, and outer walls are indestructible.</p>
+          </article>
+        </div>
+        <div class="manual-callout">
+          <strong data-i18n="manual.dodgeTitle">Dodge Roll (U)</strong>
+          <span data-i18n="manual.dodgeBody">Brief invulnerability window with a short cooldown — ideal for sidestepping boss AoE, spikes, and heavy swings.</span>
+        </div>
+        <div class="manual-section-block">
+          <h3 data-i18n="manual.allWeapons">Weapons &amp; Live Damage</h3>
+          <p id="manual-strength"></p>
+          <p class="manual-note" data-i18n="manual.unarmedNote">Unarmed uses your full Power because no weapon is equipped; weapon multipliers apply only to equipped items.</p>
+          <div class="manual-table"><table><caption data-i18n="manual.weaponsCaption">Melee damage per landed hit</caption><thead><tr><th scope="col" data-i18n="manual.colWeapon">Weapon</th><th scope="col" data-i18n="manual.colDamage">Damage</th><th scope="col" data-i18n="manual.colMultiplier">Power multiplier</th><th scope="col" data-i18n="manual.colSpeed">Speed</th><th scope="col" data-i18n="manual.colReach">Reach</th><th scope="col" data-i18n="manual.colStyle">Style</th></tr></thead><tbody id="manual-weapons"></tbody></table></div>
+        </div>
+      </section>
+
+      <section id="manual-panel-arts" class="manual-panel" data-manual-panel="arts" role="tabpanel" aria-labelledby="manual-tab-arts" hidden>
+        <div class="manual-flow-steps">
+          <div class="manual-flow-card">
+            <span class="manual-step-num">1</span>
+            <div>
+              <strong data-i18n="manual.artsStep1Title">Earn MP</strong>
+              <p data-i18n="manual.artsStep1Body">Pass AWS Labs (+20 MP) or graded Voice Practice (5–30 MP) up to 100 MP. Reading plaques never grants MP.</p>
+            </div>
+          </div>
+          <div class="manual-flow-arrow" aria-hidden="true">&rarr;</div>
+          <div class="manual-flow-card">
+            <span class="manual-step-num">2</span>
+            <div>
+              <strong data-i18n="manual.artsStep2Title">Select an Art</strong>
+              <p data-i18n="manual.artsStep2Body">Pick any affordable Art in the left Cloud Arts panel (Ready / Base / Combos / Ult), or press I / [ ] to cycle.</p>
+            </div>
+          </div>
+          <div class="manual-flow-arrow" aria-hidden="true">&rarr;</div>
+          <div class="manual-flow-card">
+            <span class="manual-step-num">3</span>
+            <div>
+              <strong data-i18n="manual.artsStep3Title">Cast in Combat</strong>
+              <p data-i18n="manual.artsStep3Body">Right-Click (RMB) or press K to unleash it (or click an already-armed Art again). Misses and shared cooldowns still apply.</p>
+            </div>
+          </div>
+        </div>
+        <div class="manual-status-box">
+          <p id="manual-mode"></p>
+          <p id="manual-cast-status" class="manual-cast-status" role="status"></p>
+        </div>
+        <div class="manual-section-block">
+          <h3 data-i18n="manual.baseArtsHeading">Base Cloud Arts (5 Runes &middot; Keys 3–7)</h3>
+          <div class="manual-table"><table><caption data-i18n="manual.spellsCaption">Cloud arts, situations and tradeoffs</caption><thead><tr><th scope="col" data-i18n="manual.colArt">Art</th><th scope="col" data-i18n="manual.colDamage">Damage</th><th scope="col" data-i18n="manual.colRange">Range</th><th scope="col" data-i18n="manual.colMpCd">MP / shared cooldown</th><th scope="col" data-i18n="manual.colEffect">Effect</th><th scope="col" data-i18n="manual.colBestFor">Best situation</th></tr></thead><tbody id="manual-spells"></tbody></table></div>
+          <p class="manual-note" data-i18n="manual.magicMechanics">Damage scales with Power. Storage's listed damage is the total of six pulses plus its final burst. Army summons five shadows of your character, advancing forward and attacking three times each; listed damage is each shadow's total across three hits. Event lightning chains to three targets at 100%, 50%, then 25% damage. The ward deals damage once per intruder and halves incoming damage while you remain inside. Recovery instantly restores 35% HP on cast and places an anchor that catches hits below 25% HP to restore another 35% HP.</p>
+          <p class="manual-note" data-i18n="manual.magicCooldownNote">Cooldown is shared across arts, so switching cannot bypass it. Obstacles block attacks. Fields stay where cast. Travel, account changes, and death remove active fields, clones, and recovery anchors. These are fictional AWS-inspired combat metaphors, not actual AWS service capabilities.</p>
+        </div>
+        <div class="manual-section-block">
+          <h3 data-i18n="manual.combos">Awakening Combo Arts (12 Combos)</h3>
+          <p class="manual-note" data-i18n="manual.combosIntro">Combine Base Arts manually with keys 3–7, or arm any affordable Combo in 1 click from the Ready / Combos HUD tabs using its cheapest MP recipe below:</p>
+          <div class="manual-table"><table><caption data-i18n="manual.combosCaption">Awakening Combo Arts (cheapest 1-click MP &amp; manual keys)</caption><thead><tr><th scope="col" data-i18n="manual.colComboArt">Combo Art</th><th scope="col" data-i18n="manual.colCheapestKeys">Cheapest MP &amp; Keys</th><th scope="col" data-i18n="manual.colAwsTheme">AWS Theme</th><th scope="col" data-i18n="manual.colEffect">Effect</th></tr></thead><tbody id="manual-combos">
+            <tr><th scope="row">Fargate Blade Barrage / 千刃・容器萬解</th><td>27 MP &middot; [3]+[4] / [4]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="ecs"><img src="./v2/assets/aws/ecs.png" alt="" width="16" height="16"> AWS Fargate / ECS</button></td><td data-i18n="manual.combo.fargate">Opens 5 golden container portals behind you and fires 18 glowing blades up to 75 units ahead across 3 volleys (2.2x Power per volley).</td></tr>
+            <tr><th scope="row">Dynamo Singularity / 赫式・毫秒爆裂</th><td>32 MP &middot; [3]+[5]</td><td><button type="button" class="manual-service-link" data-aws-service="dynamodb"><img src="./v2/assets/aws/dynamodb.png" alt="" width="16" height="16"> Amazon DynamoDB</button></td><td data-i18n="manual.combo.dynamo">Fuses Blue (蒼) and Red (赫) orbs in front of the Warrior and shoots a giant 18-unit Hollow Purple (茈) singularity sphere 115 units across the map (3.4x Power x 4 waves + knockback, plus Cold-Start Surge lightning).</td></tr>
+            <tr><th scope="row">ALB Almighty Push / 神羅・負載天征</th><td>27 MP &middot; [3]+[6] / [4]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="elb"><img src="./v2/assets/aws/elb.png" alt="" width="16" height="16"> Elastic Load Balancing</button></td><td data-i18n="manual.combo.alb">The Warrior flies up into the sky while a 360&deg; gravity sphere and 16 radial spikes expand outward from his body across 32 units (3.0x Power + knockback per wave) alongside VPC Peered Fleet shadow clones.</td></tr>
+            <tr><th scope="row">CloudWatch Omniscience / 天照・全知之眼</th><td>35 MP &middot; [5]+[6] / [6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudwatch"><img src="./v2/assets/aws/cloudwatch.png" alt="" width="16" height="16"> Amazon CloudWatch &amp; X-Ray</button></td><td data-i18n="manual.combo.cloudwatch">Erupts 24 pitch-black Amaterasu flame pillars and a 28-unit Sharingan mandala with a sweeping X-Ray beam that pulses 6 times over 7s (1.8x Power + slow).</td></tr>
+            <tr><th scope="row">CloudFront Edge Flash / 炎呼吸・邊緣瞬閃</th><td>37 MP &middot; [3]+[7] / [4]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="cloudfront"><img src="./v2/assets/aws/cloudfront.png" alt="" width="16" height="16"> Amazon CloudFront</button></td><td data-i18n="manual.combo.cloudfront">Unleashes twin spiraling flame-and-thunder dragon helices and 8 Edge-PoP fire pillars along a 65-unit corridor for 3 rapid slashes (3.2x Power each).</td></tr>
+            <tr><th scope="row">Bedrock Titan Meteor / 天礙震星・基岩星隕</th><td>45 MP &middot; [5]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-bedrock"><img src="./v2/assets/aws/services/amazon-bedrock.png" alt="" width="16" height="16"> Amazon Bedrock</button></td><td data-i18n="manual.combo.bedrock">Summons twin colossal rocky meteors dropping straight down from a sky portal 22 units ahead after 1.2s, dealing 9.0x Power AoE damage across a 26-unit radius.</td></tr>
+            <tr><th scope="row">EKS Susanoo Mecha / 須佐能乎・容器魔神</th><td>42 MP &middot; [3]+[4]+[6] (+[5]/[7])</td><td><button type="button" class="manual-service-link" data-aws-service="eks"><img src="./v2/assets/aws/eks.png" alt="" width="16" height="16"> Amazon EKS</button></td><td data-i18n="manual.combo.eks">Manifests a 3.8x glowing cyan spectral colossus of your active hero with Susanoo armor &amp; ribcage, cleaving 4 times with twin energy katanas across a 42-unit radius (4.2x Power + knockback per cleave).</td></tr>
+            <tr><th scope="row">Step Functions Malevolent Shrine / 伏魔御廚子・無伺服器斬界</th><td>47 MP &middot; [3]+[5]+[6] / [4]+[5]+[6]</td><td><button type="button" class="manual-service-link" data-aws-service="aws-step-functions"><img src="./v2/assets/aws/services/aws-step-functions.png" alt="" width="16" height="16"> AWS Step Functions</button></td><td data-i18n="manual.combo.stepfunctions">Summons a dark-crimson torii shrine and unleashes 8 rapid omnidirectional Cleave &amp; Dismantle slash waves across a 38-unit radius over 4.5s (2.8x Power + slow per wave).</td></tr>
+            <tr><th scope="row">Lake Formation Planetary Devastation / 地爆天星・資料湖封印</th><td>52 MP &middot; [3]+[6]+[7] ([3/4]+[5]+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aws-lake-formation"><img src="./v2/assets/aws/services/aws-lake-formation.png" alt="" width="16" height="16"> AWS Lake Formation</button></td><td data-i18n="manual.combo.lakeformation">Launches a black gravity core into the sky 22 units ahead that rips 18 earthen boulders upward into a floating planetoid, pulling enemies inward 3 times before an 8.5x Power AoE crush.</td></tr>
+            <tr><th scope="row">EBS Snapshot Time Rewind / 時空回溯・快照結界</th><td>55 MP &middot; [4]+[6]+[7] / [5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-elastic-block-store"><img src="./v2/assets/aws/services/amazon-elastic-block-store.png" alt="" width="16" height="16"> Amazon EBS Snapshots</button></td><td data-i18n="manual.combo.ebs">Projects a 34-unit golden celestial clockwork astrolabe with counter-rotating hands that freezes/heavily slows enemies and pulses 4 golden time-shockwaves (3.4x Power each).</td></tr>
+            <tr><th scope="row">Aurora Excalibur / 誓約勝利・極光聖劍</th><td>62 MP &middot; [3]+[4]+[5]+[6] (+[7])</td><td><button type="button" class="manual-service-link" data-aws-service="aurora"><img src="./v2/assets/aws/aurora.png" alt="" width="16" height="16"> Amazon Aurora</button></td><td data-i18n="manual.combo.aurora">First points a 92-unit towering light beam to the sky gathering photon rings, then cuts down from the heavens with a colossal holy sword into a 110-unit blinding golden-cyan Excalibur beam (4 devastating ticks of 4.8x Power each).</td></tr>
+            <tr><th scope="row">SageMaker Infinite Void / 無量空處・全知星圖</th><td>72 MP &middot; [3]+[5]+[6]+[7] / [4]+[5]+[6]+[7]</td><td><button type="button" class="manual-service-link" data-aws-service="amazon-sagemaker"><img src="./v2/assets/aws/services/amazon-sagemaker.png" alt="" width="16" height="16"> Amazon SageMaker</button></td><td data-i18n="manual.combo.sagemaker">Encloses a 44-unit radius in a deep-space cosmic black dome with an event-horizon ring and 24 orbiting stars, heavily slowing enemies for 6s across 6 neural-overload bursts.</td></tr>
+          </tbody></table></div>
+        </div>
+        <div class="manual-section-block">
+          <h3 data-i18n="manual.ultimates">Ultimate Super Attacks (All 5 Arts &middot; 87 MP)</h3>
+          <p class="manual-note" data-i18n="manual.ultimatesIntro">Arming all 5 Base Arts ([3]+[4]+[5]+[6]+[7]) or picking Ult in the HUD unlocks the 87 MP Ultimate (60s shared cooldown). Ultimates pierce monster armor and defeat regular monsters and bosses across a 128-unit zone, alternating each cast:</p>
+          <div class="manual-table"><table><caption data-i18n="manual.ultimatesCaption">Ultimate Super Attacks (5 selected arts, 87 MP, alternates each cast)</caption><thead><tr><th scope="col" data-i18n="manual.colSuperAttack">Super Attack</th><th scope="col" data-i18n="manual.colTriggerRotation">Trigger &amp; Rotation</th><th scope="col" data-i18n="manual.colAwsTheme">AWS Theme</th><th scope="col" data-i18n="manual.colEffect">Effect</th></tr></thead><tbody id="manual-ultimates">
+            <tr><th scope="row">Global Deployment / 全域部署</th><td data-i18n="manual.ult.rotOdd">All 5 Arts: [3]+[4]+[5]+[6]+[7] (1st, 3rd, 5th&hellip; cast)</td><td><button type="button" class="manual-service-link" data-aws-service="globalaccelerator"><img src="./v2/assets/aws/globalaccelerator.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Global Infrastructure</button></td><td data-i18n="manual.ult.global">Summons four giant Cloud Avatars (6x player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone. Unleashes three expanding execution waves that pierce armor and defeat ordinary monsters and bosses on contact.</td></tr>
+            <tr><th scope="row">Hyperscale Rumbling / 地鳴・超大規模踏境</th><td data-i18n="manual.ult.rotEven">All 5 Arts: [3]+[4]+[5]+[6]+[7] (2nd, 4th, 6th&hellip; cast)</td><td><button type="button" class="manual-service-link" data-aws-service="ec2"><img src="./v2/assets/aws/ec2.png" alt="" width="16" height="16" onerror="this.hidden=true"> AWS Hyperscale Infrastructure</button></td><td data-i18n="manual.ult.rumbling">Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a ring of 7.5x crimson Colossal Titans marching outward across the 128-unit radius in clouds of scalding steam and molten footsteps. Unleashes three expanding execution waves that pierce armor and defeat all enemies on contact.</td></tr>
+          </tbody></table></div>
+          <p class="manual-note" data-i18n="manual.mpSources">MP comes from passed Voice Practice (5–15 MP read-aloud, 10–30 MP Q&amp;A) and passed AWS missions (+20 MP once per mission), up to 100 MP capacity. Each activity rewards MP once. Reading, repeated passes, kills, and waiting never replenish MP.</p>
+        </div>
+      </section>
+
+      <section id="manual-panel-world" class="manual-panel" data-manual-panel="world" role="tabpanel" aria-labelledby="manual-tab-world" hidden>
+        <div class="manual-section-block">
+          <h3 data-i18n="manual.realmsHeading">7 Interconnected Realms &amp; Super Monsters</h3>
+          <p class="manual-note" data-i18n="manual.realmsIntro">Travel between Cloudhaven Village and 6 expedition realms via glowing road-end portals (walk in or press T). Watch for orange SUPER MONSTER nameplates and shared Boss HP bars.</p>
+          <div class="manual-realms-grid">
+            <article class="manual-realm-card is-hub"><strong data-i18n="location.village">Cloudhaven Village</strong><p data-i18n="manual.realmVillageDesc">Central hub with 6 restorable buildings, starter guides, AWS plaques, and portals to all 6 expedition realms.</p></article>
+            <article class="manual-realm-card"><strong data-i18n="location.frostpeak">Frostpeak Highlands</strong><p data-i18n="manual.realmFrostpeakDesc">Glacial Tailwind (+20% speed in north) &middot; Boss: Frostpeak Titan (Glacial Shockwave &amp; chill).</p></article>
+            <article class="manual-realm-card"><strong data-i18n="location.sunspire">Sunspire Desert</strong><p data-i18n="manual.realmSunspireDesc">Sunspire Oasis (+4 HP/s regen) &middot; Boss: Sunspire Overlord (3-way Spike Volley).</p></article>
+            <article class="manual-realm-card"><strong data-i18n="location.forgottenVault">Forgotten Vault</strong><p data-i18n="manual.realmVaultDesc">9-room labyrinth, Vault Overclock (+20% melee haste) &middot; Boss: Vault Nightlord (Shadow Step ambush).</p></article>
+            <article class="manual-realm-card"><strong data-i18n="location.citadel">IAM Citadel</strong><p data-i18n="manual.realmCitadelDesc">Security &amp; Identity fortress &middot; Boss: Citadel Warden (Explicit-Deny frontal reflector).</p></article>
+            <article class="manual-realm-card"><strong data-i18n="location.foundry">Bedrock Foundry</strong><p data-i18n="manual.realmFoundryDesc">GenAI foundry with floating walkable-under pods &middot; Boss: Foundry Colossus (3-point Artillery Barrage).</p></article>
+            <article class="manual-realm-card"><strong data-i18n="location.archipelago">Edge Archipelago</strong><p data-i18n="manual.realmArchipelagoDesc">Harbor piers &amp; sea stacks &middot; Boss: Archipelago Kraken (Abyssal Vortex pull).</p></article>
+          </div>
+        </div>
+        <div class="manual-world-cards">
+          <article class="manual-card">
+            <h3 data-i18n="manual.plaquesHeading">AWS Service Plaques &amp; Guides (G)</h3>
+            <p data-i18n="manual.plaquesBody">Click any AWS Service plaque in the world to read its summary and launch graded Voice Practice — clicking plaques never triggers a melee swing. Golden guide markers have new AWS tasks; emerald markers are completed. Optional local Gemma 4 NPC chat can be checked in Settings.</p>
+          </article>
+          <article class="manual-card">
+            <h3 data-i18n="manual.coopHeading">Co-op Multiplayer &amp; Private Teams</h3>
+            <p data-i18n="manual.coopBody">Join classmates in a shared 3D room with synced monsters, Boss HP bars, Cloud Arts, and destructible terrain, or open the Team pill to form a 4-player private cross-map team chat. Switch between Co-op and Solo anytime from the top bar.</p>
+          </article>
+        </div>
+      </section>
+    </div>
+    <div class="dialog-actions manual-dialog-actions"><button id="manual-close" type="button" class="primary-close-btn" data-i18n="common.backToGame">Back to game</button></div>
   </dialog>
   <dialog id="settings-dialog" class="v2-ui settings-dialog" closedby="any" aria-labelledby="settings-title">
     <div class="marks-dialog-header">
