@@ -547,3 +547,82 @@ test('mountains use elliptical cone collision and archipelago footprints match t
   assert.equal(isMapWalkable(MAPS.archipelago, arch.x, arch.z), false);
   assert.equal(isMapWalkable(MAPS.archipelago, arch.x + 12, arch.z), true);
 });
+
+test('solid static props block movement until destroyed, recover safely, and keep soft/opening props pass-through', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE, { map: MAPS.village });
+
+  // Solid object prop (stall) blocks until destroyed, defers recovery while player stands inside
+  const stallObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('stall', stallObj, {
+    x: -15, z: 10, radius: 3.5, collidable: true, collisionRadius: 2.4,
+  });
+  assert.equal(world.canWalk(-15, 10), false);
+  assert.equal(world.canWalk(-15, 13.0), false);
+  assert.equal(world.canWalk(-15, 14.5), true);
+
+  // Solid instanced box prop (fence segment) blocks along its length without fat X padding
+  const fenceMesh = new THREE.InstancedMesh({}, {}, 1);
+  world.registerDestructibles('fence', [{ x: -59, z: 20, scale: 6 }], [fenceMesh], {
+    collidable: true, radius: 2.2, halfW: 0.6, halfD: 3.0,
+  });
+  assert.equal(world.canWalk(-59, 20), false);
+  assert.equal(world.canWalk(-59, 23.5), false);
+  assert.equal(world.canWalk(-57.0, 20), true);
+
+  // Arch side piers block while center archway remains walkable, and destroying arch opens both piers
+  const archObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('arch', archObj, { x: 79, z: -85, radius: 5 });
+  const archEntry = world.destructibles[world.destructibles.length - 1];
+  world.registerSolidProp({ x: 79, z: -89.6, halfW: 0.9, halfD: 1.2, parentEntry: archEntry, kind: 'arch-pier' });
+  world.registerSolidProp({ x: 79, z: -80.4, halfW: 0.9, halfD: 1.2, parentEntry: archEntry, kind: 'arch-pier' });
+  assert.equal(world.canWalk(79, -85), true);
+  assert.equal(world.canWalk(79, -89.6), false);
+  assert.equal(world.canWalk(79, -80.4), false);
+
+  // Transition gate stone pillars block while portal center stays wide open
+  world.registerSolidProp({ x: -4.3, z: 150, halfW: 0.6, halfD: 0.7, kind: 'gate-pillar' });
+  world.registerSolidProp({ x: 4.3, z: 150, halfW: 0.6, halfD: 0.7, kind: 'gate-pillar' });
+  assert.equal(world.canWalk(0, 150), true);
+  assert.equal(world.canWalk(-4.3, 150), false);
+  assert.equal(world.canWalk(4.3, 150), false);
+
+  // Soft decorative props (bush, aws-sign) remain pass-through
+  const bushMesh = new THREE.InstancedMesh({}, {}, 1);
+  world.registerDestructibles('bush', [{ x: 5, z: 25, scale: 1 }], [bushMesh], { radius: 1.4 });
+  world.registerDestructibleObject('aws-sign', { visible: true, userData: {} }, { x: 8, z: 25, radius: 2.5 });
+  assert.equal(world.canWalk(5, 25), true);
+  assert.equal(world.canWalk(8, 25), true);
+
+  // Blast stall + arch: both open immediately
+  assert.equal(world.destroyInRadius(-15, 10, 4, { power: 1 }), 1);
+  assert.equal(world.canWalk(-15, 10), true);
+  assert.equal(world.destroyInRadius(79, -85, 6, { power: 2 }), 1);
+  assert.equal(world.canWalk(79, -89.6), true);
+
+  // Standing on stall footprint defers stall recovery after 20s; moving away lets it recover and re-block
+  assert.equal(world._updateDestructibleRecovery(20, { x: -15, z: 10 }), 1); // arch recovers, stall deferred
+  assert.equal(world.canWalk(-15, 10), true);
+  assert.equal(world.canWalk(79, -89.6), false);
+  assert.equal(world._updateDestructibleRecovery(0.1, { x: 0, z: 0 }), 1); // stall recovers
+  assert.equal(world.canWalk(-15, 10), false);
+});
+
+test('two-handed hybrid controls map Space to Jump, LMB/J to Attack, RMB/K to Magic, and L/U/I/O/P to combat actions', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const reader = readFileSync(new URL('../v2/aws-service-reader.js', import.meta.url), 'utf8');
+  assert.match(main, /event\.code === "Space"[\s\S]*?tryJump/);
+  assert.match(main, /event\.code === "KeyJ"[\s\S]*?_keys\.space = true/);
+  assert.match(main, /event\.code === "KeyK"/);
+  assert.match(main, /event\.code === "KeyL"/);
+  assert.match(main, /"KeyU"/);
+  assert.match(main, /"KeyI"/);
+  assert.match(main, /"KeyO",\s*"KeyP"/);
+  assert.match(main, /drag\.button === 0[\s\S]*?_pickServicePlaque[\s\S]*?triggerControlAction\("attack"\)/);
+  assert.match(main, /drag\.button === 2[\s\S]*?triggerControlAction\("magic"\)/);
+  assert.match(reader, /game\._pickServicePlaque = pickHit/);
+  assert.match(html, /<kbd>Space<\/kbd>.*Jump/);
+  assert.match(html, /<kbd>LMB\/J<\/kbd>.*Attack/);
+  assert.match(html, /<kbd>RMB\/K<\/kbd>.*Magic/);
+});

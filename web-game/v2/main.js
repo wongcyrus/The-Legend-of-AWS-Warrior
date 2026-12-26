@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-99";
+import { World } from "./world.js?v=20261226-100";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -73,7 +73,7 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages } from "./aws-world.js?v=20261226-97";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261226-97";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261226-100";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261226-97";
 import { MagicEffects } from "./magic-effects.js?v=20261226-97";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
@@ -471,19 +471,26 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
     if (event.target?.closest?.("input, textarea, select, dialog[open]")) return;
     const game = this._params.game;
     if (game?.player && !game.player.GetComponent("HealthComponent")?.IsAlive?.()) {
-      if (!event.repeat && ["Space", "Enter", "KeyR", "KeyH"].includes(event.code)) {
+      if (!event.repeat && ["Space", "Enter", "KeyJ", "KeyR", "KeyH"].includes(event.code)) {
         event.preventDefault();
         game.returnHome();
         return;
       }
     }
     const noMods = !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (event.code === "KeyX" || (noMods && event.key?.toLowerCase() === "x")) {
+    if (noMods && event.code === "KeyJ") {
+      event.preventDefault();
+      this._keys.space = true;
+      return;
+    }
+    if (event.code === "KeyX" || (noMods && event.key?.toLowerCase() === "x") ||
+        (noMods && event.code === "KeyK")) {
       event.preventDefault();
       if (!event.repeat) this._params.game.castMagic();
       return;
     }
-    if (event.code === "KeyR" || event.key?.toLowerCase() === "r") {
+    if (event.code === "KeyR" || event.key?.toLowerCase() === "r" ||
+        (noMods && event.code === "KeyL")) {
       event.preventDefault();
       if (!event.repeat) this._params.game.startBlock();
       return;
@@ -509,11 +516,11 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._params.game.tryJump?.();
       return;
     }
-    if (!event.repeat && ["KeyQ", "Digit1", "Digit2", "Digit0"].includes(event.code)) {
+    if (!event.repeat && ["KeyQ", "KeyU", "Digit1", "Digit2", "Digit0"].includes(event.code)) {
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
-      if (event.code === "KeyQ") game.tryDodge();
+      if (event.code === "KeyQ" || event.code === "KeyU") game.tryDodge();
       else game.selectWeapon({ Digit1: "Sword", Digit2: "Axe", Digit0: "Unarmed" }[event.code]);
       return;
     }
@@ -523,22 +530,22 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (!this._params.game.progressChanging) this._params.game.toggleSpell?.(spellSlots[event.code]);
       return;
     }
-    if (!event.repeat && (event.code === "KeyC" || event.code === "KeyV") &&
+    if (!event.repeat && ["KeyC", "KeyV", "KeyO", "KeyP"].includes(event.code) &&
         !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
       const step = event.shiftKey ? -1 : 1;
-      if (event.code === "KeyC") game.cycleWeapon?.(step);
+      if (event.code === "KeyC" || event.code === "KeyO") game.cycleWeapon?.(step);
       else game.cycleShield?.(step);
       return;
     }
-    if (!event.repeat && ["KeyZ", "BracketLeft", "BracketRight"].includes(event.code) &&
+    if (!event.repeat && ["KeyZ", "KeyI", "BracketLeft", "BracketRight"].includes(event.code) &&
         !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
-      const step = event.code === "BracketLeft" || (event.code === "KeyZ" && event.shiftKey) ? -1 : 1;
+      const step = event.code === "BracketLeft" || ((event.code === "KeyZ" || event.code === "KeyI") && event.shiftKey) ? -1 : 1;
       game.cycleCloudArt?.(step);
       return;
     }
@@ -549,7 +556,12 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       return;
     }
     if (event.target?.closest?.("button, a, summary")) return;
-    if (["Space", "KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) event.preventDefault();
+    if (event.code === "Space") {
+      event.preventDefault();
+      if (!event.repeat) this._params.game.tryJump?.();
+      return;
+    }
+    if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) event.preventDefault();
     super._onKeyDown(event);
   }
 
@@ -558,7 +570,8 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
   }
 
   _onKeyUp(event) {
-    if (event.code === "KeyR" || event.key?.toLowerCase() === "r") this._params.game.guard.release();
+    if (event.code === "KeyR" || event.key?.toLowerCase() === "r" || event.code === "KeyL") this._params.game.guard.release();
+    if (event.code === "KeyJ") this._keys.space = false;
     super._onKeyUp(event);
   }
 }
@@ -4148,9 +4161,22 @@ class Game {
     window.addEventListener("wheel", event => this.scrollEquipment(event), { passive: false });
     const viewport = document.getElementById("container");
     viewport?.addEventListener("pointerdown", event => {
-      if (event.button !== 0 && event.button !== 2) return;
       if (document.querySelector("dialog[open]")) return;
-      this.cameraDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      if (event.button === 1) {
+        event.preventDefault();
+        this.resetCameraViewport();
+        return;
+      }
+      if (event.button !== 0 && event.button !== 2) return;
+      this.cameraDrag = {
+        id: event.pointerId,
+        button: event.button,
+        startX: event.clientX,
+        startY: event.clientY,
+        x: event.clientX,
+        y: event.clientY,
+        moved: false,
+      };
       try { viewport.setPointerCapture?.(event.pointerId); } catch {}
     });
     viewport?.addEventListener("pointermove", event => {
@@ -4158,19 +4184,30 @@ class Game {
       const dx = event.clientX - this.cameraDrag.x, dy = event.clientY - this.cameraDrag.y;
       this.cameraDrag.x = event.clientX;
       this.cameraDrag.y = event.clientY;
+      if (!this.cameraDrag.moved &&
+          Math.hypot(event.clientX - this.cameraDrag.startX, event.clientY - this.cameraDrag.startY) > 6) {
+        this.cameraDrag.moved = true;
+      }
+      if (!this.cameraDrag.moved) return;
       this.cameraYaw = (this.cameraYaw || 0) - dx * 0.007;
       this.cameraPitch = THREE.MathUtils.clamp((this.cameraPitch ?? 0.65) + dy * 0.005, 0.12, 1.35);
       this.cameraViewportCustom = true;
       this.syncCameraViewportUI();
     });
-    const endDrag = event => {
-      if (this.cameraDrag && (!event?.pointerId || this.cameraDrag.id === event.pointerId)) this.cameraDrag = null;
+    const endDrag = (event, cancelled = false) => {
+      const drag = this.cameraDrag;
+      if (!drag || (event?.pointerId && drag.id !== event.pointerId)) return;
+      this.cameraDrag = null;
+      if (cancelled || drag.moved || !event || document.querySelector("dialog[open]") || !this.ready || this.traveling) return;
+      if (drag.button === 0) {
+        if (this._pickServicePlaque?.(event)?.object?.userData?.awsService) return;
+        this.triggerControlAction("attack");
+      } else if (drag.button === 2) {
+        this.triggerControlAction("magic");
+      }
     };
-    viewport?.addEventListener("pointerup", endDrag);
-    viewport?.addEventListener("pointercancel", endDrag);
-    viewport?.addEventListener("dblclick", () => {
-      this.resetCameraViewport();
-    });
+    viewport?.addEventListener("pointerup", event => endDrag(event, false));
+    viewport?.addEventListener("pointercancel", event => endDrag(event, true));
     viewport?.addEventListener("contextmenu", event => event.preventDefault());
     this.showQuest();
   }

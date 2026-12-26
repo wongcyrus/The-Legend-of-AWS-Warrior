@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable } from "./maps.js?v=20261226-97";
-import { buildExpedition, buildGates } from "./map-world.js?v=20261226-99";
+import { buildExpedition, buildGates } from "./map-world.js?v=20261226-100";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -31,6 +31,7 @@ export class World {
     this._low = typeof low === "function" ? low : () => Boolean(low);
     this._onStructureDestroyed = typeof onStructureDestroyed === "function" ? onStructureDestroyed : null;
     this.destructibles = [];
+    this.solidProps = [];
     this._destroyedCount = 0;
     this.fountainDestroyed = false;
     BUILDINGS.forEach(b => { b.destroyed = false; });
@@ -43,6 +44,13 @@ export class World {
     for (const kind of Object.keys(this.scenery)) {
       this.scenery[kind] = this.scenery[kind].filter(point =>
         !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9));
+    }
+    if (map.id === "village" && Array.isArray(map.enemies)) {
+      for (const kind of ["trees", "rocks"]) {
+        if (!Array.isArray(this.scenery[kind])) continue;
+        this.scenery[kind] = this.scenery[kind].filter(point =>
+          !map.enemies.some(([ex, ez]) => Math.hypot(point.x - ex, point.z - ez) < 5));
+      }
     }
     this.animated = [];
     this.restorations = [];
@@ -191,20 +199,20 @@ export class World {
     const fountain = this.model("fountain-round-detail", 0, 0, -7, 4.2);
     this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5, syncId: "fountain" });
     const stallRed = this.model("stall-red", -15, 0, 10, 5, Math.PI / 2);
-    this.registerDestructibleObject("stall", stallRed, { x: -15, z: 10, radius: 3.5 });
+    this.registerDestructibleObject("stall", stallRed, { x: -15, z: 10, radius: 3.5, collidable: true, collisionRadius: 2.4 });
     const stallGreen = this.model("stall-green", 17, 0, 13, 5, -Math.PI / 2);
-    this.registerDestructibleObject("stall", stallGreen, { x: 17, z: 13, radius: 3.5 });
+    this.registerDestructibleObject("stall", stallGreen, { x: 17, z: 13, radius: 3.5, collidable: true, collisionRadius: 2.4 });
     const stallBench = this.model("stall-bench", -13, 0, 17, 4, Math.PI / 2);
-    this.registerDestructibleObject("stall", stallBench, { x: -13, z: 17, radius: 2.5 });
+    this.registerDestructibleObject("stall", stallBench, { x: -13, z: 17, radius: 2.5, collidable: true, collisionRadius: 1.5 });
     const cart = this.model("cart", 37, 0, -11, 4.5, -0.4);
-    this.registerDestructibleObject("cart", cart, { x: 37, z: -11, radius: 3.5 });
+    this.registerDestructibleObject("cart", cart, { x: 37, z: -11, radius: 3.5, collidable: true, collisionRadius: 2.0 });
     for (const x of [-59, 59]) {
       const fences = [];
       for (let z = -32; z <= 32; z += 6) {
         if (Math.abs(z) > 9) fences.push({ x, z, scale: 6 });
       }
       const fenceMeshes = instances(this.scene, this.models.fence, fences);
-      this.registerDestructibles("fence", fences, fenceMeshes, { radius: 2.2 });
+      this.registerDestructibles("fence", fences, fenceMeshes, { collidable: true, radius: 2.2, halfW: 0.6, halfD: 3.0 });
     }
     for (const [x, z] of [[-11, 23], [12, -22], [-60, -40], [50, 25], [57, -61]]) {
       const lamp = new THREE.Group();
@@ -216,7 +224,7 @@ export class World {
       const glow = this.mesh(new THREE.SphereGeometry(0.25, 8, 6),
         new THREE.MeshBasicMaterial({ color: 0xffce78 }), x, 6.8, z, lamp);
       this.animated.push({ object: glow, type: "glow", base: 0.25 });
-      this.registerDestructibleObject("lantern", lamp, { x, z, radius: 2.0 });
+      this.registerDestructibleObject("lantern", lamp, { x, z, radius: 2.0, collidable: true, collisionRadius: 0.45 });
     }
     for (const [x, z, text] of [[-57, -40, "WHISPERING FOREST"], [46, 25, "MIRRORWATER"],
       [57, -61, "CRYSTAL RUINS"]]) this.sign(x, z, text);
@@ -297,9 +305,13 @@ export class World {
     }
     const arch = this.model("wall-arch", 79, 0, -85, 12, Math.PI / 2);
     this.registerDestructibleObject("arch", arch, { x: 79, z: -85, radius: 5 });
+    const archEntry = this.destructibles[this.destructibles.length - 1];
+    for (const dz of [-4.6, 4.6]) {
+      this.registerSolidProp({ x: 79, z: -85 + dz, halfW: 0.9, halfD: 1.2, parentEntry: archEntry, kind: "arch-pier" });
+    }
     for (const [x, z] of [[83, -68], [104, -105], [112, -65]]) {
       const pillar = this.model("pillar-stone", x, 0, z, 8);
-      this.registerDestructibleObject("pillar", pillar, { x, z, radius: 2.5 });
+      this.registerDestructibleObject("pillar", pillar, { x, z, radius: 2.5, collidable: true, collisionRadius: 1.5 });
     }
     for (let i = 0; i < 5; i++) {
       const angle = i * Math.PI * 2 / 5;
@@ -309,10 +321,10 @@ export class World {
           metalness: 0.25, roughness: 0.3 }), cx, 4, cz);
       crystal.scale.y = 1.8;
       this.animated.push({ object: crystal, type: "crystal", offset: i });
-      this.registerDestructibleObject("crystal", crystal, { x: cx, z: cz, y: 2, radius: 2.5 });
+      this.registerDestructibleObject("crystal", crystal, { x: cx, z: cz, y: 2, radius: 2.5, collidable: true, collisionRadius: 1.8 });
     }
     const brokenFence = this.model("fence-broken", 113, 0, -58, 7, Math.PI / 2);
-    this.registerDestructibleObject("fence", brokenFence, { x: 113, z: -58, radius: 3 });
+    this.registerDestructibleObject("fence", brokenFence, { x: 113, z: -58, radius: 3, collidable: true, halfW: 3.2, halfD: 0.7 });
   }
 
   buildScenery() {
@@ -324,7 +336,11 @@ export class World {
       this.registerDestructibles("tree", placements, meshes, { collidable: true, radius: 1.6 });
     });
     const rockMeshes = instances(this.scene, normalized(this.models["rock-large"], 3), scenery.rocks);
-    this.registerDestructibles("rock", scenery.rocks, rockMeshes, { radius: 1.8 });
+    this.registerDestructibles("rock", scenery.rocks, rockMeshes, {
+      collidable: true,
+      radius: 1.8,
+      collisionRadius: p => 0.9 + (p.scale || 1) * 0.7,
+    });
     const bushMeshes = instances(this.scene, normalized(this.models.Bush_1, 2.5), scenery.bushes);
     this.registerDestructibles("bush", scenery.bushes, bushMeshes, { radius: 1.4 });
     const grassMeshes = instances(this.detail, normalized(this.models.Grass, 1.1), scenery.grass, false);
@@ -463,17 +479,45 @@ export class World {
     return matrix;
   }
 
-  registerDestructibles(kind, placements, meshes, { collidable = false, radius = null, recoverAfter = null } = {}) {
+  registerSolidProp({ x, z, radius = 1.5, collisionRadius = null, halfW = null, halfD = null, parentEntry = null, kind = "solid" } = {}) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    if (!this.solidProps) this.solidProps = [];
+    const prop = {
+      x,
+      z,
+      kind,
+      radius,
+      collisionRadius: Number.isFinite(collisionRadius) ? collisionRadius : radius,
+      halfW: Number.isFinite(halfW) ? halfW : null,
+      halfD: Number.isFinite(halfD) ? halfD : null,
+      parentEntry: parentEntry || null,
+      destroyed: false,
+    };
+    this.solidProps.push(prop);
+    return prop;
+  }
+
+  registerDestructibles(kind, placements, meshes, {
+    collidable = false, radius = null, collisionRadius = null, halfW = null, halfD = null, recoverAfter = null,
+  } = {}) {
     if (!placements?.length || !meshes?.length) return 0;
+    if (collidable && !this.solidProps) this.solidProps = [];
     let count = 0;
     for (let index = 0; index < placements.length; index++) {
       const p = placements[index];
+      const baseRadius = radius ?? ((p.scale || 1) * (collidable ? 1.5 : 1.0));
+      const resolvedCollisionRadius = typeof collisionRadius === "function"
+        ? collisionRadius(p)
+        : (Number.isFinite(collisionRadius) ? collisionRadius : baseRadius);
       const entry = {
         x: p.x,
         z: p.z,
         y: p.y || 0,
         kind,
-        radius: radius ?? ((p.scale || 1) * (collidable ? 1.5 : 1.0)),
+        radius: baseRadius,
+        collisionRadius: resolvedCollisionRadius,
+        halfW: Number.isFinite(halfW) ? halfW : null,
+        halfD: Number.isFinite(halfD) ? halfD : null,
         collidable,
         destroyed: false,
         destroyedAge: 0,
@@ -482,22 +526,29 @@ export class World {
         meshRefs: meshes.map(mesh => ({ mesh, index, matrix: this._captureInstanceMatrix(mesh, index, p) })),
       };
       this.destructibles.push(entry);
+      if (collidable && kind !== "tree" && kind !== "palm") {
+        this.solidProps.push(entry);
+      }
       count++;
     }
     return count;
   }
 
   registerDestructibleObject(kind, object, {
-    x, z, y = 0, radius = 4, source = null, collidable = false, syncId = null, plaque = null, recoverAfter = null,
+    x, z, y = 0, radius = 4, collisionRadius = null, halfW = null, halfD = null,
+    source = null, collidable = false, syncId = null, plaque = null, recoverAfter = null,
   } = {}) {
     const objects = Array.isArray(object) ? object.filter(Boolean) : (object ? [object] : []);
     if (!objects.length) return 0;
-    this.destructibles.push({
+    const entry = {
       x,
       z,
       y,
       kind,
       radius,
+      collisionRadius: Number.isFinite(collisionRadius) ? collisionRadius : radius,
+      halfW: Number.isFinite(halfW) ? halfW : null,
+      halfD: Number.isFinite(halfD) ? halfD : null,
       collidable,
       destroyed: false,
       destroyedAge: 0,
@@ -507,7 +558,12 @@ export class World {
       plaque: plaque || null,
       object: objects.length === 1 ? objects[0] : null,
       objects,
-    });
+    };
+    this.destructibles.push(entry);
+    if (collidable && !["building", "wall", "fountain", "obstacle", "tower"].includes(kind)) {
+      if (!this.solidProps) this.solidProps = [];
+      this.solidProps.push(entry);
+    }
     return 1;
   }
 
@@ -741,7 +797,7 @@ export class World {
       const recoverAfter = Number.isFinite(entry.recoverAfter) ? entry.recoverAfter : DESTRUCTIBLE_RECOVER_SECONDS;
       if (entry.destroyedAge < recoverAfter) continue;
       const blocksWalk = entry.collidable || entry.kind === "building" || entry.kind === "wall" ||
-        entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower";
+        entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower" || entry.kind === "arch";
       if (blocksWalk && hasPlayer) {
         const clearance = (entry.radius || 2) + 3;
         if (Math.hypot(player.x - entry.x, player.z - entry.z) < clearance) continue;
@@ -831,7 +887,20 @@ export class World {
     if (player) this.detail.visible = Math.abs(player.x) < this.map.limit && Math.abs(player.z) < this.map.limit;
   }
 
+  _blocksSolidProp(x, z, margin = 1.0) {
+    if (!this.solidProps?.length) return false;
+    return this.solidProps.some(p => {
+      if (p.destroyed || p.parentEntry?.destroyed) return false;
+      if (Number.isFinite(p.halfW) && Number.isFinite(p.halfD)) {
+        return Math.abs(x - p.x) < p.halfW + margin && Math.abs(z - p.z) < p.halfD + margin;
+      }
+      const r = Number.isFinite(p.collisionRadius) ? p.collisionRadius : (p.radius || 1.5);
+      return Math.hypot(x - p.x, z - p.z) < r + margin;
+    });
+  }
+
   canWalk(x, z) {
+    if (this._blocksSolidProp(x, z)) return false;
     if (this.map.id !== "village") return isMapWalkable(this.map, x, z) &&
       !this.scenery.trees.some(tree => !tree.destroyed && Math.hypot(x - tree.x, z - tree.z) < 1.1 + (tree.scale || 0.6) * 0.9);
     return isWalkable(x, z, 1.5, this.scenery.trees, { skipFountain: this.fountainDestroyed }) &&
