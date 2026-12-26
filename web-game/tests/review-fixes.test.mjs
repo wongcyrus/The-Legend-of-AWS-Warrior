@@ -138,13 +138,14 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const twoHandStaticTag = '20261226-100';
   const cleanControlsMeleeTag = '20261226-101';
   const rapierMainTag = '20261226-102';
+  const soundFixTag = '20261226-103';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${rapierMainTag}`, `v2/main.js?v=${rapierMainTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${soundFixTag}`, `v2/main.js?v=${soundFixTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${deltaTag}`, `./remote-players.js?v=${htmlTag2}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${htmlTag2}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${polishFixTag}`, `./magic-effects.js?v=${polishFixTag}`, `./world.js?v=${cleanControlsMeleeTag}`, `./physics.js?v=${rapierMainTag}`, `./maps.js?v=${polishFixTag}`, `./aws-world.js?v=${polishFixTag}`, `./aws-service-reader.js?v=${twoHandStaticTag}`, `./monsters.js?v=${monsterTag}`, `./monster-models.js?v=${monsterTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${deltaTag}`, `./remote-players.js?v=${htmlTag2}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${polishFixTag}`, `./magic-effects.js?v=${polishFixTag}`, `./world.js?v=${cleanControlsMeleeTag}`, `./physics.js?v=${rapierMainTag}`, `./maps.js?v=${polishFixTag}`, `./aws-world.js?v=${polishFixTag}`, `./aws-service-reader.js?v=${twoHandStaticTag}`, `./monsters.js?v=${monsterTag}`, `./monster-models.js?v=${monsterTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
     ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
     ['../v2/magic-effects.js', [`./magic.js?v=${polishFixTag}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
     ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
@@ -158,7 +159,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261226-102/);
+  assert.match(sw, /aws-warrior-assets-v20261226-103/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

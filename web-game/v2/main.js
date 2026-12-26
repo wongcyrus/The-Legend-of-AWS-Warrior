@@ -61,8 +61,8 @@ import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261027-equipment-1";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-32";
-import { SoundEffects } from "./audio.js?v=20261224-90";
-import { BackgroundMusic } from "./bgm.js?v=20261222-58";
+import { SoundEffects } from "./audio.js?v=20261226-103";
+import { BackgroundMusic } from "./bgm.js?v=20261226-103";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
@@ -1892,7 +1892,9 @@ class Game {
     });
     this.sound = new SoundEffects();
     this.bgm = new BackgroundMusic();
-    this.bgm.setMasterMuted(this.sound.muted);
+    if (this.bgm.read?.("master-muted") === null) {
+      this.bgm.setMasterMuted(this.sound.muted);
+    }
     this.progress = new AdventureProgress();
     this.guideRotation = new GuideRotation({ storage: localStorage, maps: MAPS });
     this.activeGuideInfo = null;
@@ -3679,10 +3681,9 @@ class Game {
     this.sound.synthesis?.addEventListener("voiceschanged", updateVoices);
     updateVoices();
     const updateSound = () => {
-      const anyAudioOn = Boolean(
-        (this.sound.available && !this.sound.muted) ||
-        (this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted),
-      );
+      const sfxAudible = Boolean(this.sound.available && !this.sound.muted && this.sound.volume > 0);
+      const bgmAudible = Boolean(this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted && this.bgm.volume > 0);
+      const anyAudioOn = sfxAudible || bgmAudible;
       const anyAudioAvailable = Boolean(this.sound.available || this.bgm?.available);
       soundButton.textContent = anyAudioAvailable
         ? anyAudioOn
@@ -3714,12 +3715,18 @@ class Game {
     };
     this._updateSoundUI = updateSound;
     const unlockSound = () => {
-      if (this.bgm?.enabled && !this.bgm.masterMuted) this.bgm.unlock();
-      return this.sound.unlock().then(updateSound);
+      if (this.bgm?.enabled && !this.bgm.masterMuted && this.bgm.volume > 0) this.bgm.unlock();
+      if (!this.sound.muted && this.sound.volume > 0) return this.sound.unlock().then(updateSound);
+      return Promise.resolve(false);
+    };
+    const unlockSoundFromGesture = event => {
+      if (event?.target?.closest?.("#sound-button, #settings-sound-toggle, #settings-bgm-toggle")) return;
+      unlockSound();
     };
     if (settingsBgmToggle && this.bgm) {
       settingsBgmToggle.onchange = () => {
         if (settingsBgmToggle.checked) {
+          if (this.bgm.volume <= 0) this.bgm.setVolume(0.55);
           this.bgm.setMasterMuted(false);
           this.bgm.setEnabled(true);
           this.bgm.unlock();
@@ -3735,6 +3742,7 @@ class Game {
         this.bgm.setVolume(pct / 100);
         if (bgmVolumeValue) bgmVolumeValue.textContent = `${Math.round(pct)}%`;
         if (pct > 0 && this.bgm.enabled && !this.bgm.masterMuted) this.bgm.unlock();
+        updateSound();
       };
       bgmVolume.onchange = () => {
         bgmVolume.blur?.();
@@ -3746,21 +3754,29 @@ class Game {
       };
     }
     soundButton.onclick = () => {
-      const anyAudioOn = Boolean(
-        (this.sound.available && !this.sound.muted) ||
-        (this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted),
-      );
-      const nextMuted = anyAudioOn;
+      const sfxAudible = Boolean(this.sound.available && !this.sound.muted && this.sound.volume > 0);
+      const bgmAudible = Boolean(this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted && this.bgm.volume > 0);
+      const nextMuted = sfxAudible || bgmAudible;
       this.sound.setMuted(nextMuted);
       this.bgm?.setMasterMuted?.(nextMuted);
-      if (!nextMuted) unlockSound();
+      if (!nextMuted) {
+        if (this.sound.available && this.sound.volume <= 0) this.sound.setVolume(0.45);
+        if (this.bgm?.available && !this.sound.available && !this.bgm.enabled) this.bgm.setEnabled(true);
+        if (this.bgm?.available && this.bgm.enabled && this.bgm.volume <= 0) this.bgm.setVolume(0.55);
+        unlockSound();
+      }
       updateSound();
-      this.renderer?.domElement.focus();
+      soundButton.blur?.();
+      this.renderer?.domElement?.focus?.();
     };
     if (settingsSoundToggle) {
       settingsSoundToggle.onchange = () => {
-        this.sound.setMuted(!settingsSoundToggle.checked);
-        unlockSound();
+        const enabled = Boolean(settingsSoundToggle.checked);
+        this.sound.setMuted(!enabled);
+        if (enabled) {
+          if (this.sound.volume <= 0) this.sound.setVolume(0.45);
+          this.sound.unlock().then(updateSound);
+        }
         updateSound();
       };
     }
@@ -3768,7 +3784,8 @@ class Game {
       const pct = Number(soundVolume.value);
       this.sound.setVolume(pct / 100);
       if (soundVolumeValue) soundVolumeValue.textContent = `${Math.round(pct)}%`;
-      unlockSound();
+      if (pct > 0 && !this.sound.muted) this.sound.unlock().then(updateSound);
+      updateSound();
     };
     soundVolume.onchange = () => {
       soundVolume.blur?.();
@@ -3809,11 +3826,11 @@ class Game {
         settingsDialog.addEventListener("pointerup", e => { if (pressedOutside && outside(e)) closeSettings(); });
       }
     }
-    document.addEventListener("pointerdown", unlockSound, { passive: true });
-    document.addEventListener("touchstart", unlockSound, { passive: true });
-    document.addEventListener("touchend", unlockSound, { passive: true });
-    document.addEventListener("click", unlockSound, { passive: true });
-    document.addEventListener("keydown", unlockSound);
+    document.addEventListener("pointerdown", unlockSoundFromGesture, { passive: true });
+    document.addEventListener("touchstart", unlockSoundFromGesture, { passive: true });
+    document.addEventListener("touchend", unlockSoundFromGesture, { passive: true });
+    document.addEventListener("click", unlockSoundFromGesture, { passive: true });
+    document.addEventListener("keydown", unlockSoundFromGesture);
     window.addEventListener("keydown", event => this.toggleInfinitiveMagic(event), true);
     for (const targetEl of [
       document.getElementById("mp-value"),

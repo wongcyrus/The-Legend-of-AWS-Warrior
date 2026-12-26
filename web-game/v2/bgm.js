@@ -99,7 +99,8 @@ export class BackgroundMusic {
     this.volume = Number.isFinite(parsedVol) ? Math.max(0, Math.min(1, parsedVol)) : 0.55;
 
     this.paused = false;
-    this.masterMuted = false;
+    const savedMasterMuted = this.read("master-muted");
+    this.masterMuted = savedMasterMuted === "true";
     this.voiceDucked = false;
     this.scene = "village";
     this.bossActive = false;
@@ -196,10 +197,11 @@ export class BackgroundMusic {
       }
       if (this.context.state === "running") {
         this.updateMasterGain(0.08);
-        if (!this.paused && !this.voiceDucked) {
+        if (this.isAudible) {
           void this._ensureDesiredTrack();
+          return true;
         }
-        return true;
+        return false;
       }
       return false;
     } catch {
@@ -209,6 +211,7 @@ export class BackgroundMusic {
 
   setMasterMuted(muted) {
     const next = Boolean(muted);
+    this.save("master-muted", next);
     if (this.masterMuted === next) return;
     this.masterMuted = next;
     if (next) {
@@ -245,8 +248,7 @@ export class BackgroundMusic {
     this.volume = Math.max(0, Math.min(1, volume));
     this.save("volume", this.volume);
     this.updateMasterGain(0.05);
-    if (this.volume > 0 && this.enabled && !this.paused && !this.voiceDucked &&
-        this.context?.state === "running" && !this.current) {
+    if (this.isAudible && this.context?.state === "running" && !this.current) {
       void this._ensureDesiredTrack();
     }
   }

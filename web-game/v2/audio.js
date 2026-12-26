@@ -172,12 +172,14 @@ export class SoundEffects {
         if (!this.resuming) {
           this.resuming = this.context.resume().then(() => {
             const pending = this.pending.splice(0);
+            if (this.muted || this.paused || this.volume === 0) return;
             for (const [effect, distance] of pending) this.play(effect, distance);
           }).finally(() => { this.resuming = null; });
         }
         await this.resuming;
       }
       if (this.context.state === "running") {
+        if (this.muted || this.paused || this.volume === 0) return false;
         this.preloadSamples();
         return true;
       }

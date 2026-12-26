@@ -269,3 +269,56 @@ test('game-v2.html exposes independent Music toggle and volume slider inside Set
   assert.match(html, /data-i18n="settings\.enableBgm"/);
   assert.match(html, /data-i18n="settings\.bgmVolume"/);
 });
+
+test('BackgroundMusic persists masterMuted, ignores setVolume while muted, and aborts track start if muted mid-unlock', async () => {
+  const storage = makeStorage();
+  let resolveResume;
+  const fakeCtx = makeFakeAudioContext();
+  fakeCtx.state = 'suspended';
+  fakeCtx.resume = () => new Promise(resolve => {
+    resolveResume = () => { fakeCtx.state = 'running'; resolve(); };
+  });
+
+  const bgm = new BackgroundMusic({
+    storage,
+    createContext: () => fakeCtx,
+    fetcher: async () => ({ ok: true, async arrayBuffer() { return new ArrayBuffer(32); } }),
+    crossfadeSeconds: 0,
+  });
+
+  // Start unlock (suspended -> resuming), then user immediately clicks Sound: Off before resume settles
+  const unlockPromise = bgm.unlock();
+  bgm.setMasterMuted(true);
+  assert.equal(storage.getItem('aws-warrior:v2:bgm-master-muted'), 'true');
+  resolveResume();
+  const unlocked = await unlockPromise;
+  assert.equal(unlocked, false);
+  await new Promise(r => setImmediate(r));
+  assert.equal(bgm.current, null, 'Muting mid-unlock must NOT start BGM playback');
+
+  // Changing volume while master-muted must NOT start playback either
+  bgm.setVolume(0.8);
+  await new Promise(r => setImmediate(r));
+  assert.equal(bgm.current, null);
+
+  // Fresh instance after reload preserves masterMuted independently of SFX mute
+  const reloaded = new BackgroundMusic({
+    storage,
+    createContext: () => fakeCtx,
+    fetcher: async () => ({ ok: true, async arrayBuffer() { return new ArrayBuffer(32); } }),
+    crossfadeSeconds: 0,
+  });
+  assert.equal(reloaded.masterMuted, true);
+  assert.equal(reloaded.isAudible, false);
+  assert.equal(await reloaded.unlock(), false);
+
+  bgm.dispose();
+  reloaded.dispose();
+});
+
+test('main.js guards Sound On/Off button against gesture-unlock races and Space focus traps', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(main, /unlockSoundFromGesture[\s\S]*?#sound-button/);
+  assert.match(main, /soundButton\.blur\?\.\(\)/);
+  assert.match(main, /this\.bgm\.read\?\.\("master-muted"\) === null/);
+});
