@@ -167,7 +167,7 @@ export class RemotePlayerManager {
     if (entry.nameplate) return entry.nameplate;
     const profile = getHeroProfile(entry.heroId);
     entry.nameplate = makeNameplateSprite(entry.name, profile.shortLabel);
-    entry.nameplate.position.set(entry.x, 7.6, entry.z);
+    entry.nameplate.position.set(entry.x, (entry.y || 0) + 7.6, entry.z);
     this.scene.add(entry.nameplate);
     return entry.nameplate;
   }
@@ -557,7 +557,7 @@ export class RemotePlayerManager {
       const fx = Math.sin(entry.yaw);
       const fz = Math.cos(entry.yaw);
       const px = entry.x + fx * dist + fz * side;
-      const py = guardY;
+      const py = (entry.y || 0) + guardY;
       const pz = entry.z + fz * dist - fx * side;
       entry.model.updateMatrixWorld?.(true);
       hand.updateWorldMatrix?.(true, false);
@@ -663,7 +663,7 @@ export class RemotePlayerManager {
           }
         });
 
-        model.position.set(entry.x, profile.yOffset || 0, entry.z);
+        model.position.set(entry.x, (entry.y || 0) + (profile.yOffset || 0), entry.z);
         model.rotation.set(0, entry.yaw, 0);
         model.visible = !entry._culled;
         this.scene.add(model);
@@ -749,9 +749,11 @@ export class RemotePlayerManager {
         shield: nextShield,
         finish: nextFinish,
         x: Number(data.x) || 0,
+        y: Number(data.y) || 0,
         z: Number(data.z) || 0,
         yaw: Number(data.yaw) || 0,
         targetX: Number(data.x) || 0,
+        targetY: Number(data.y) || 0,
         targetZ: Number(data.z) || 0,
         targetYaw: Number(data.yaw) || 0,
         targetState: data.state || "idle",
@@ -828,6 +830,7 @@ export class RemotePlayerManager {
     }
 
     if (Number.isFinite(Number(data.x))) entry.targetX = Number(data.x);
+    if (data.y !== undefined && data.y !== null && Number.isFinite(Number(data.y))) entry.targetY = Number(data.y);
     if (Number.isFinite(Number(data.z))) entry.targetZ = Number(data.z);
     if (Number.isFinite(Number(data.yaw))) entry.targetYaw = Number(data.yaw);
     if (data.state) entry.targetState = data.state;
@@ -875,7 +878,7 @@ export class RemotePlayerManager {
       entry.emoteSprite.material?.dispose?.();
     }
     entry.emoteSprite = makeEmoteSprite(text);
-    entry.emoteSprite.position.set(entry.x, 9.8, entry.z);
+    entry.emoteSprite.position.set(entry.x, (entry.y || 0) + 9.8, entry.z);
     entry.emoteRemaining = 3.5;
     this.scene.add(entry.emoteSprite);
   }
@@ -891,6 +894,9 @@ export class RemotePlayerManager {
   } = {}) {
     const entry = playerId ? this.players.get(playerId) : null;
     const ox = Number.isFinite(Number(origin?.x)) ? Number(origin.x) : (entry?.x ?? 0);
+    const oy = origin?.y !== undefined && origin?.y !== null && Number.isFinite(Number(origin.y))
+      ? Number(origin.y)
+      : (entry?.y ?? 0);
     const oz = Number.isFinite(Number(origin?.z)) ? Number(origin.z) : (entry?.z ?? 0);
     const facingYaw = Number.isFinite(Number(yaw)) ? Number(yaw) : (entry?.yaw ?? 0);
     if (entry) {
@@ -906,7 +912,7 @@ export class RemotePlayerManager {
 
     // 5-Art Ultimate: Global Deployment or Hyperscale Rumbling
     if (ids.length >= 5) {
-      const release = { x: ox, z: oz, age: 0, strikes: 0, heading: facingYaw };
+      const release = { x: ox, y: oy, z: oz, age: 0, strikes: 0, heading: facingYaw };
       this.magicEffects.spawn(
         "release-boundary",
         release,
@@ -927,6 +933,7 @@ export class RemotePlayerManager {
       this._pendingWaves.push({
         age: 0,
         x: ox,
+        y: oy,
         z: oz,
         heading: facingYaw,
         ownerId,
@@ -942,9 +949,9 @@ export class RemotePlayerManager {
       const comboDef = COMBO_ARTS.find(c => c.id === comboId);
       const color = comboDef?.color || SPELLS[ids[0]]?.color || 0x5cf2ff;
       const center = spec.offset
-        ? { x: ox + forward.x * spec.offset, z: oz + forward.z * spec.offset }
-        : { x: ox, z: oz };
-      this.magicEffects.spawn("cast", { x: ox, z: oz }, { color, ownerId }, safeLevel);
+        ? { x: ox + forward.x * spec.offset, y: oy, z: oz + forward.z * spec.offset }
+        : { x: ox, y: oy, z: oz };
+      this.magicEffects.spawn("cast", { x: ox, y: oy, z: oz }, { color, ownerId }, safeLevel);
       this.magicEffects.spawn(
         comboId,
         center,
@@ -973,6 +980,7 @@ export class RemotePlayerManager {
           this._onImpact({
             shape: "circle",
             x: center.x,
+            y: center.y,
             z: center.z,
             radius: spec.range,
             spell: comboId,
@@ -986,14 +994,15 @@ export class RemotePlayerManager {
     // Single Base Spell
     const spellId = Object.hasOwn(SPELLS, ids[0]) ? ids[0] : "lightning";
     const spell = SPELLS[spellId];
-    this.magicEffects.spawn("cast", { x: ox, z: oz }, { color: spell.color, ownerId }, safeLevel);
+    this.magicEffects.spawn("cast", { x: ox, y: oy, z: oz }, { color: spell.color, ownerId }, safeLevel);
 
     if (spellId === "lightning") {
       this.magicEffects.spawn(
         "lightning",
-        { x: ox, z: oz },
+        { x: ox, y: oy, z: oz },
         {
           x: ox + forward.x * spell.range,
+          y: oy,
           z: oz + forward.z * spell.range,
           color: spell.color,
           ownerId,
@@ -1003,6 +1012,7 @@ export class RemotePlayerManager {
       this._onImpact?.({
         shape: "circle",
         x: ox + forward.x * spell.range,
+        y: oy,
         z: oz + forward.z * spell.range,
         radius: 4,
         spell: "lightning",
@@ -1012,6 +1022,7 @@ export class RemotePlayerManager {
       for (const side of [-3, 3]) {
         const cloneOrigin = {
           x: ox + forward.z * side,
+          y: oy,
           z: oz - forward.x * side,
           dx: forward.x,
           dz: forward.z,
@@ -1020,13 +1031,14 @@ export class RemotePlayerManager {
       }
       this.magicEffects.spawn(
         "seal",
-        { x: ox + forward.x * 6, z: oz + forward.z * 6 },
+        { x: ox + forward.x * 6, y: oy, z: oz + forward.z * 6 },
         { range: Math.min(18, spell.range), color: spell.color, ownerId },
         safeLevel,
       );
       this._onImpact?.({
         shape: "circle",
         x: ox + forward.x * 6,
+        y: oy,
         z: oz + forward.z * 6,
         radius: Math.min(18, spell.range),
         spell: "fireball",
@@ -1035,13 +1047,14 @@ export class RemotePlayerManager {
     } else if (spellId === "frost") {
       this.magicEffects.spawn(
         "domain",
-        { x: ox, z: oz },
+        { x: ox, y: oy, z: oz },
         { range: spell.range, duration: 6, color: spell.color, ownerId },
         1,
       );
       this._onImpact?.({
         shape: "circle",
         x: ox,
+        y: oy,
         z: oz,
         radius: spell.range,
         spell: "frost",
@@ -1050,20 +1063,20 @@ export class RemotePlayerManager {
     } else if (spellId === "storm") {
       this.magicEffects.spawn(
         "ward",
-        { x: ox, z: oz },
+        { x: ox, y: oy, z: oz },
         { range: spell.range, duration: 8, color: spell.color, ownerId },
         1,
       );
     } else if (spellId === "shockwave") {
       this.magicEffects.spawn(
         "anchor",
-        { x: ox, z: oz },
+        { x: ox, y: oy, z: oz },
         { range: 3, duration: 13, color: spell.color, ownerId },
         1,
       );
       this.magicEffects.spawn(
         "recall",
-        { x: ox, z: oz },
+        { x: ox, y: oy, z: oz },
         { range: 6, color: spell.color, ownerId },
         1,
       );
@@ -1073,6 +1086,7 @@ export class RemotePlayerManager {
   update(dt, viewerPos = null) {
     const safeDt = Math.max(0, Number(dt) || 0);
     const blend = 1 - Math.exp(-12 * safeDt);
+    const blendY = 1 - Math.exp(-16 * safeDt);
     const maxVisible = this._maxVisiblePeers ?? (this._low() ? 12 : 20);
     const cullDistSq = this._cullDistance * this._cullDistance;
     const nameplateDistSq = 75 * 75;
@@ -1086,6 +1100,13 @@ export class RemotePlayerManager {
     for (const entry of this.players.values()) {
       entry.x += (entry.targetX - entry.x) * blend;
       entry.z += (entry.targetZ - entry.z) * blend;
+      const curY = Number(entry.y) || 0;
+      const tgtY = Number(entry.targetY) || 0;
+      if (Math.abs(tgtY - curY) > 15) {
+        entry.y = tgtY;
+      } else {
+        entry.y = curY + (tgtY - curY) * blendY;
+      }
       entry.yaw = shortestAngleLerp(entry.yaw, entry.targetYaw, blend);
       if (entry.attackRemaining > 0) {
         entry.attackRemaining = Math.max(0, entry.attackRemaining - safeDt);
@@ -1121,8 +1142,15 @@ export class RemotePlayerManager {
       if (entry.model) {
         entry.model.visible = isVisible;
         if (isVisible) {
-          entry.model.position.x = entry.x;
-          entry.model.position.z = entry.z;
+          const profile = getHeroProfile(entry.heroId);
+          const modelY = (entry.y || 0) + (profile.yOffset || 0);
+          if (typeof entry.model.position?.set === "function") {
+            entry.model.position.set(entry.x, modelY, entry.z);
+          } else {
+            entry.model.position.x = entry.x;
+            entry.model.position.y = modelY;
+            entry.model.position.z = entry.z;
+          }
           entry.model.rotation.y = entry.yaw;
 
           const desired = entry.attackRemaining > 0 ? "attack" : (entry.targetState || "idle");
@@ -1144,7 +1172,6 @@ export class RemotePlayerManager {
             entry.activeState = animKey;
           }
           entry.mixer?.update?.(safeDt);
-          const profile = getHeroProfile(entry.heroId);
           this._applySlashMotion(entry, profile);
           this._applyShieldGuard(entry, profile);
         }
@@ -1154,7 +1181,7 @@ export class RemotePlayerManager {
         const showNameplate = isVisible && (!hasViewer || distSq <= nameplateDistSq);
         entry.nameplate.visible = showNameplate;
         if (showNameplate) {
-          entry.nameplate.position.set(entry.x, 7.6, entry.z);
+          entry.nameplate.position.set(entry.x, (entry.y || 0) + 7.6, entry.z);
         }
       }
       if (entry.emoteSprite) {
@@ -1167,7 +1194,7 @@ export class RemotePlayerManager {
         } else {
           entry.emoteSprite.visible = isVisible;
           if (isVisible) {
-            entry.emoteSprite.position.set(entry.x, 9.8, entry.z);
+            entry.emoteSprite.position.set(entry.x, (entry.y || 0) + 9.8, entry.z);
             entry.emoteSprite.material.opacity = Math.min(1, entry.emoteRemaining);
           }
         }
@@ -1195,12 +1222,13 @@ export class RemotePlayerManager {
       const seq = this._pendingWaves[i];
       seq.age += safeDt;
       while (seq.fired < 3 && seq.age >= 0.7 + seq.fired * 1.6) {
-        const wave = { x: seq.x, z: seq.z, age: 0, radius: 0 };
+        const wave = { x: seq.x, y: seq.y || 0, z: seq.z, age: 0, radius: 0 };
         seq.activeWaves.push(wave);
         seq.fired += 1;
         this._onImpact?.({
           shape: "circle",
           x: wave.x,
+          y: wave.y,
           z: wave.z,
           radius: FULL_RELEASE_RANGE,
           spell: "release-wave",
