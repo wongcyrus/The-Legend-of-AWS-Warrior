@@ -706,6 +706,12 @@ test("MultiplayerServer syncs structural destruction across players, updates can
     wsC.send(JSON.stringify({ type: "map_change", mapId: "village", x: 0, z: 20 }));
     const vSync = await vSyncP;
     assert.deepEqual([...vSync.destroyed].sort(), ["b:0", "fountain"]);
+
+    // Verify destroyed structures auto-recover on server after 20s and restore walkability
+    for (let i = 0; i < 42; i += 1) srv.sim.step(0.5);
+    assert.deepEqual(srv.sim.getDestroyedIds("village"), []);
+    assert.equal(srv.sim.canWalk("village", BUILDINGS[0].x, BUILDINGS[0].z), false);
+    assert.equal(srv.sim.canWalk("village", 0, -7), false);
   } finally {
     try { wsA?.close(); } catch {}
     try { wsB?.close(); } catch {}

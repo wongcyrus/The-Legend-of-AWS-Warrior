@@ -123,8 +123,8 @@ export const MAPS = {
     ],
     gates: [{ x: 0, z: 196, to: "village", label: "RETURN TO CLOUDLANDS", color: 0xffd381 }],
     obstacles: [
-      wall(-95, 85, 38, 38, 20), wall(100, 75, 36, 36, 18),
-      wall(-105, -80, 42, 42, 22), wall(100, -85, 40, 40, 22),
+      wall(-95, 85, 11, 11, 20), wall(100, 75, 22, 22, 18),
+      wall(-105, -80, 12, 12, 22), wall(100, -85, 26, 26, 22),
     ],
     enemies: [[-48, 130], [48, 130], [-135, 25], [135, 25], [-38, -25], [38, -25],
       [-135, -135], [135, -135], [-55, -110], [55, -110], [-75, 145], [85, -155],
@@ -133,10 +133,18 @@ export const MAPS = {
 };
 
 export function isMapWalkable(map, x, z, margin = 1.5) {
-  return Number.isFinite(x) && Number.isFinite(z) &&
-    Math.abs(x) <= map.limit - margin && Math.abs(z) <= map.limit - margin &&
-    !map.obstacles.some(b => !b.destroyed && Math.abs(x - b.x) < b.width / 2 + margin &&
-      Math.abs(z - b.z) < b.depth / 2 + margin);
+  if (!Number.isFinite(x) || !Number.isFinite(z) ||
+      Math.abs(x) > map.limit - margin || Math.abs(z) > map.limit - margin) return false;
+  const circular = map.id === "mountains";
+  return !map.obstacles.some(b => {
+    if (b.destroyed) return false;
+    const rx = b.width / 2 + margin;
+    const rz = b.depth / 2 + margin;
+    if (circular) {
+      return ((x - b.x) / rx) ** 2 + ((z - b.z) / rz) ** 2 < 1;
+    }
+    return Math.abs(x - b.x) < rx && Math.abs(z - b.z) < rz;
+  });
 }
 
 export function isSafePosition(map, x, z) {
@@ -154,6 +162,7 @@ export function isMagicWaveClear(map, from, to) {
     ...wall, width: wall.rotation === 0 ? 10 : 1.6, depth: wall.rotation === 0 ? 1.6 : 10,
   }))] : map.obstacles;
   return !obstacles.some(obstacle => {
+    if (obstacle.destroyed) return false;
     let enter = 0, exit = 1;
     for (const [axis, size] of [["x", "width"], ["z", "depth"]]) {
       const delta = to[axis] - from[axis];

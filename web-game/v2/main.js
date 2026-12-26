@@ -48,8 +48,8 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-96";
-import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261222-62";
+import { World } from "./world.js?v=20261226-97";
+import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
@@ -72,17 +72,17 @@ import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261225-
 import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
-import { loadServiceImages } from "./aws-world.js?v=20261222-58";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261217-cognito-29";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261226-95";
-import { MagicEffects } from "./magic-effects.js?v=20261226-95";
+import { loadServiceImages } from "./aws-world.js?v=20261226-97";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261226-97";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261226-97";
+import { MagicEffects } from "./magic-effects.js?v=20261226-97";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261224-90";
+import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261226-97";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -727,7 +727,11 @@ class NPCController extends npc_entity.NPCController {
     } : elite ? superMonsterProfile(name, this._params.game.map.id) : MONSTERS[name];
     this._target = model;
     this._target.scale.setScalar(this.profile.scale);
-    this.labelHeight = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y + 3;
+    this._target.position.set(0, this.profile.hover || 0, 0);
+    this._target.updateMatrixWorld?.(true);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const topY = Number.isFinite(bounds.max?.y) ? bounds.max.y : (bounds.getSize(new THREE.Vector3()).y + (this.profile.hover || 0));
+    this.labelHeight = Math.max(8, Math.min(20, topY + 2.5));
     applyMonsterTint(model, this.profile);
     if (elite) model.traverse(object => {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
@@ -961,7 +965,11 @@ class EnemyAttackController extends entity.Component {
   }
 
   updateSuperLabel(controller, health) {
-    const visible = Boolean(controller.elite && controller._target?.visible && health.IsAlive());
+    const isBoss = Boolean(controller.elite || controller._params?.boss || this.boss);
+    const nearPlayer = !this.game?.player?._position || !this._parent?._position ||
+      typeof this._parent._position.distanceTo !== "function" ||
+      this._parent._position.distanceTo(this.game.player._position) <= 95;
+    const visible = Boolean(isBoss && nearPlayer && controller._target?.visible && health.IsAlive());
     if (!visible) {
       if (this.superLabel) this.superLabel.visible = false;
       return;
@@ -972,31 +980,33 @@ class EnemyAttackController extends entity.Component {
       const texture = new THREE.CanvasTexture(canvas);
       texture.encoding = THREE.sRGBEncoding;
       this.superLabel = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: texture, transparent: true, depthWrite: false, fog: false,
+        map: texture, transparent: true, depthWrite: false, depthTest: false, fog: false,
       }));
+      this.superLabel.renderOrder = 20;
       this.superLabel.scale.set(16, 5, 1);
       this.game.scene.add(this.superLabel);
     }
     this.superLabel.visible = true;
     this.superLabel.position.copy(this._parent._position);
-    this.superLabel.position.y += controller.labelHeight ?? 24;
-    const title = `${controller.profile.label}: ${Math.ceil(health._health)} / ${health._maxHealth} HP`;
+    this.superLabel.position.y += controller.labelHeight ?? 16;
+    const badge = controller.elite ? "SUPER MONSTER" : "REGION BOSS";
+    const title = `${badge}|${controller.profile.label}: ${Math.ceil(health._health)} / ${health._maxHealth} HP`;
     if (this.superLabel.userData.title === title) return;
     this.superLabel.userData.title = title;
     const canvas = this.superLabel.material.map.image, ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#161e2df2";
     ctx.fillRect(0, 0, 512, 160);
-    ctx.strokeStyle = "#ff9900"; ctx.lineWidth = 6;
+    ctx.strokeStyle = controller.elite ? "#ff9900" : "#c084fc"; ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, 506, 154);
     ctx.textAlign = "center";
-    ctx.fillStyle = "#ffb454"; ctx.font = "bold 28px sans-serif";
-    ctx.fillText("SUPER MONSTER", 256, 38);
+    ctx.fillStyle = controller.elite ? "#ffb454" : "#e9d5ff"; ctx.font = "bold 28px sans-serif";
+    ctx.fillText(badge, 256, 38);
     ctx.fillStyle = "#ffffff"; ctx.font = "bold 32px sans-serif";
     ctx.fillText(controller.profile.label, 256, 78);
     ctx.fillStyle = "#3c4350"; ctx.fillRect(24, 92, 464, 18);
-    ctx.fillStyle = "#ff684f";
-    ctx.fillRect(24, 92, 464 * health._health / health._maxHealth, 18);
+    ctx.fillStyle = controller.elite ? "#ff684f" : "#c084fc";
+    ctx.fillRect(24, 92, 464 * Math.max(0, Math.min(1, health._health / Math.max(1, health._maxHealth))), 18);
     ctx.fillStyle = "#ffffff"; ctx.font = "22px sans-serif";
     ctx.fillText(`${Math.ceil(health._health)} / ${health._maxHealth} HP`, 256, 140);
     this.superLabel.material.map.needsUpdate = true;
@@ -4153,9 +4163,13 @@ class Game {
       onStructureDestroyed: ids => this.multiplayer?.sendDestroy?.(ids),
     });
     this.refreshVoiceAvailability?.();
-    this.cameraBoxes = BUILDINGS.map(b => new THREE.Box3(
-      new THREE.Vector3(b.x - 8.5, 0, b.z - 8.5),
-      new THREE.Vector3(b.x + 8.5, 16, b.z + 8.5)));
+    this.cameraBoxes = BUILDINGS.map(b => ({
+      source: b,
+      box: new THREE.Box3(
+        new THREE.Vector3(b.x - 8.5, 0, b.z - 8.5),
+        new THREE.Vector3(b.x + 8.5, 16, b.z + 8.5),
+      ),
+    }));
     this.spawnPlayer();
     this.spawnGuides();
     this.spawnEnemies();
@@ -4617,9 +4631,13 @@ class Game {
     const effects = this.manager.Get("level-up-spawner").GetComponent("LevelUpComponentSpawner");
     effects._params.scene = root;
     effects._params.world = world;
-    this.cameraBoxes = map.obstacles.map(b => new THREE.Box3(
-      new THREE.Vector3(b.x - b.width / 2, 0, b.z - b.depth / 2),
-      new THREE.Vector3(b.x + b.width / 2, b.height, b.z + b.depth / 2)));
+    this.cameraBoxes = map.obstacles.map(b => ({
+      source: b,
+      box: new THREE.Box3(
+        new THREE.Vector3(b.x - b.width / 2, 0, b.z - b.depth / 2),
+        new THREE.Vector3(b.x + b.width / 2, b.height, b.z + b.depth / 2),
+      ),
+    }));
     disposeMap(previous, this.shared);
     this.renderer.renderLists.dispose();
     this.world.detail.visible = this.quality !== "low";
@@ -7406,7 +7424,9 @@ class Game {
       let distance = direction.length();
       const ray = (this._cameraRay ??= new THREE.Ray()).set(target, direction.normalize());
       const hit = (this._cameraHit ??= new THREE.Vector3());
-      for (const box of this.cameraBoxes) {
+      for (const entry of this.cameraBoxes) {
+        if (entry?.source?.destroyed) continue;
+        const box = entry?.box || entry;
         const intersection = ray.intersectBox(box, hit);
         if (intersection && intersection.distanceTo(target) < distance) {
           distance = Math.max(0.5, intersection.distanceTo(target) - 0.8);
@@ -7655,6 +7675,41 @@ class Game {
             actor._position.distanceTo(position) < eliteRange;
         });
         this.bgm.setBossActive(bossNear || eliteNear);
+      }
+    }
+    const bossHudEl = typeof document !== "undefined" ? document.getElementById("boss-hud") : null;
+    if (bossHudEl) {
+      let activeBoss = null;
+      let activeBossDist = 55;
+      for (const actor of this.enemies) {
+        const ctrl = actor.GetComponent?.("NPCController");
+        const hp = actor.GetComponent?.("HealthComponent");
+        if (!ctrl || !hp?.IsAlive?.() || !ctrl._target?.visible) continue;
+        const isRegionBoss = Boolean(ctrl._params?.boss);
+        const isElite = Boolean(ctrl.elite);
+        if (!isRegionBoss && !isElite) continue;
+        const d = actor._position.distanceTo(position);
+        if (d < activeBossDist) {
+          activeBossDist = d;
+          activeBoss = { ctrl, hp, isElite };
+        }
+      }
+      if (activeBoss) {
+        const cur = Math.max(0, Math.ceil(activeBoss.hp._health));
+        const max = Math.max(1, Math.ceil(activeBoss.hp._maxHealth));
+        const pct = Math.max(0, Math.min(100, (activeBoss.hp._health / max) * 100));
+        bossHudEl.hidden = false;
+        bossHudEl.classList.toggle("is-region-boss", !activeBoss.isElite);
+        const badgeEl = document.getElementById("boss-hud-badge");
+        const nameEl = document.getElementById("boss-hud-name");
+        const hpEl = document.getElementById("boss-hud-hp");
+        const fillEl = document.getElementById("boss-hud-fill");
+        if (badgeEl) badgeEl.textContent = activeBoss.isElite ? "SUPER MONSTER" : "REGION BOSS";
+        if (nameEl) nameEl.textContent = activeBoss.ctrl.profile?.label || BOSS.name;
+        if (hpEl) hpEl.textContent = `${cur} / ${max} HP`;
+        if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+      } else {
+        bossHudEl.hidden = true;
       }
     }
     const nearbyEnemy = this.enemies.filter(actor => actor.GetComponent("NPCController")._target?.visible &&

@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
-import { mapScenery } from "./maps.js?v=20261222-62";
+import { mapScenery } from "./maps.js?v=20261226-97";
 import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 
 function gateBanner(world, gate) {
@@ -274,7 +274,9 @@ function buildFoundry(world) {
   const computers = scenery.filter((_, i) => i % 5 === 1);
   const computerMeshes = instances(world.scene, normalized(world.models["station:computer-system"], 4.5), computers);
   world.registerDestructibles?.("computer", computers, computerMeshes, { radius: 1.8 });
-  instances(world.scene, normalized(world.models["station:rocks"], 3), scenery.filter((_, i) => i % 5 === 2), false);
+  const foundryRocks = scenery.filter((_, i) => i % 5 === 2);
+  const foundryRockMeshes = instances(world.scene, normalized(world.models["station:rocks"], 3), foundryRocks, false);
+  world.registerDestructibles?.("rock", foundryRocks, foundryRockMeshes, { radius: 1.6 });
   world.sign(-12, map.spawn[1] - 25, "ENTER THE BEDROCK FOUNDRY");
 }
 
@@ -297,10 +299,11 @@ function buildArchipelago(world) {
     tower.position.set(b.x, 0, b.z);
     world.scene.add(tower);
     world.registerDestructibleObject?.("tower", tower, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
+    const rockOff = idx % 2 === 0 ? 5.5 : 10;
     const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], b.height * 0.45);
-    rock.position.set(b.x + 8, 0, b.z + 8);
+    rock.position.set(b.x + rockOff, 0, b.z + rockOff);
     world.scene.add(rock);
-    world.registerDestructibleObject?.("rock", rock, { x: b.x + 8, z: b.z + 8, radius: 4 });
+    world.registerDestructibleObject?.("rock", rock, { x: b.x + rockOff, z: b.z + rockOff, radius: 4 });
   }
 
   // Harbor ships moored just offshore (zero collision cost, huge visual drama!)

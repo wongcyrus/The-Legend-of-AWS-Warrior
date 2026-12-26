@@ -182,7 +182,8 @@ export function bindServiceReader(game, THREE, { bindVoice = bindVoicePractice }
       game.camera.updateMatrixWorld?.();
       ray.setFromCamera(point, game.camera);
     }
-    const plaques = game.world.servicePlaques.filter(object => object.visible);
+    const plaques = game.world.servicePlaques.filter(object =>
+      object.visible && !object.userData?.destroyed && object.parent?.visible !== false);
     for (const p of plaques) p.updateMatrixWorld?.();
     const hits = ray.intersectObjects(plaques, false);
     for (const hit of hits) {

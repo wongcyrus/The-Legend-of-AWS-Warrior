@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261226-95";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261226-97";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261224-90";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261226-97";
 
 export class MagicEffects {
   constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40 } = {}) {

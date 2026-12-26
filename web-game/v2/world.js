@@ -1,9 +1,9 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
-import { MAPS, isMapWalkable } from "./maps.js?v=20261222-62";
-import { buildExpedition, buildGates } from "./map-world.js?v=20261226-96";
-import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261222-58";
+import { MAPS, isMapWalkable } from "./maps.js?v=20261226-97";
+import { buildExpedition, buildGates } from "./map-world.js?v=20261226-97";
+import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
 
@@ -15,6 +15,11 @@ function getZeroMatrix() {
 const DEBRIS_CAPACITY = 200;
 const SCORCH_CAPACITY = 40;
 const DEBRIS_GRAVITY = 24;
+const DESTRUCTIBLE_RECOVER_SECONDS = 20;
+const AWS_SIGN_RECOVER_SECONDS = 15;
+const HEAVY_DESTRUCTIBLE_KINDS = new Set([
+  "building", "tower", "ship", "wall", "obstacle", "fountain", "arch", "holo", "pylon",
+]);
 
 export class World {
   constructor(scene, models, map = MAPS.village, readServices = new Set(), serviceVoiceSummary = null, { low = () => false, onStructureDestroyed = null } = {}) {
@@ -26,6 +31,7 @@ export class World {
     this._low = typeof low === "function" ? low : () => Boolean(low);
     this._onStructureDestroyed = typeof onStructureDestroyed === "function" ? onStructureDestroyed : null;
     this.destructibles = [];
+    this._destroyedCount = 0;
     this.fountainDestroyed = false;
     BUILDINGS.forEach(b => { b.destroyed = false; });
     RUIN_WALLS.forEach(w => { w.destroyed = false; });
@@ -178,7 +184,9 @@ export class World {
         0.2, 1.18, 1.09, house);
       plaque.userData.frame = frame;
       this.restorations.push({ boards, restored, plaque, frame });
-      this.registerDestructibleObject("building", house, { x: building.x, z: building.z, radius: 9, source: building, syncId: `b:${index}` });
+      this.registerDestructibleObject("building", house, {
+        x: building.x, z: building.z, radius: 9, source: building, syncId: `b:${index}`, plaque,
+      });
     }
     const fountain = this.model("fountain-round-detail", 0, 0, -7, 4.2);
     this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5, syncId: "fountain" });
@@ -424,7 +432,37 @@ export class World {
     this._onStructureDestroyed = typeof fn === "function" ? fn : null;
   }
 
-  registerDestructibles(kind, placements, meshes, { collidable = false, radius = null } = {}) {
+  _captureInstanceMatrix(mesh, index, p) {
+    if (typeof THREE?.Matrix4 !== "function") return null;
+    const matrix = new THREE.Matrix4();
+    if (typeof mesh?.getMatrixAt === "function") {
+      mesh.getMatrixAt(index, matrix);
+      return matrix;
+    }
+    if (mesh?.instanceMatrix?.array && mesh.instanceMatrix.array.length >= (index + 1) * 16) {
+      if (typeof matrix.fromArray === "function") {
+        matrix.fromArray(mesh.instanceMatrix.array, index * 16);
+      } else {
+        matrix.elements = Array.from(mesh.instanceMatrix.array.slice(index * 16, index * 16 + 16));
+      }
+      return matrix;
+    }
+    if (Array.isArray(mesh?.matrices?.[index])) {
+      matrix.elements = [...mesh.matrices[index]];
+      return matrix;
+    }
+    const dummy = this._vfxDummy;
+    if (dummy) {
+      dummy.position.set(p.x, p.y || 0, p.z);
+      dummy.rotation.set(0, p.rotation || 0, 0);
+      dummy.scale.setScalar(p.scale || 1);
+      dummy.updateMatrix();
+      return matrix.copy(dummy.matrix);
+    }
+    return matrix;
+  }
+
+  registerDestructibles(kind, placements, meshes, { collidable = false, radius = null, recoverAfter = null } = {}) {
     if (!placements?.length || !meshes?.length) return 0;
     let count = 0;
     for (let index = 0; index < placements.length; index++) {
@@ -437,8 +475,10 @@ export class World {
         radius: radius ?? ((p.scale || 1) * (collidable ? 1.5 : 1.0)),
         collidable,
         destroyed: false,
+        destroyedAge: 0,
+        recoverAfter: recoverAfter ?? DESTRUCTIBLE_RECOVER_SECONDS,
         source: p,
-        meshRefs: meshes.map(mesh => ({ mesh, index })),
+        meshRefs: meshes.map(mesh => ({ mesh, index, matrix: this._captureInstanceMatrix(mesh, index, p) })),
       };
       this.destructibles.push(entry);
       count++;
@@ -446,8 +486,11 @@ export class World {
     return count;
   }
 
-  registerDestructibleObject(kind, object, { x, z, y = 0, radius = 4, source = null, collidable = false, syncId = null } = {}) {
-    if (!object) return 0;
+  registerDestructibleObject(kind, object, {
+    x, z, y = 0, radius = 4, source = null, collidable = false, syncId = null, plaque = null, recoverAfter = null,
+  } = {}) {
+    const objects = Array.isArray(object) ? object.filter(Boolean) : (object ? [object] : []);
+    if (!objects.length) return 0;
     this.destructibles.push({
       x,
       z,
@@ -456,9 +499,13 @@ export class World {
       radius,
       collidable,
       destroyed: false,
+      destroyedAge: 0,
+      recoverAfter: recoverAfter ?? (kind === "aws-sign" ? AWS_SIGN_RECOVER_SECONDS : DESTRUCTIBLE_RECOVER_SECONDS),
       source,
       syncId: syncId || null,
-      object,
+      plaque: plaque || null,
+      object: objects.length === 1 ? objects[0] : null,
+      objects,
     });
     return 1;
   }
@@ -511,9 +558,10 @@ export class World {
     this.scorchPool.instanceMatrix.needsUpdate = true;
   }
 
-  _destroyMatching(predicate, { scorch = true, scorchX = 0, scorchZ = 0, scorchRadius = 4, emitSync = true } = {}) {
+  _destroyMatching(predicate, { scorch = true, scorchX = 0, scorchZ = 0, scorchRadius = 4, emitSync = true, power = 3 } = {}) {
     if (!this.destructibles.length) return 0;
     const isLow = Boolean(this._low());
+    const destroyPower = Number.isFinite(Number(power)) ? Number(power) : 3;
     const dirtyMeshes = new Set();
     const syncIds = new Set();
     let count = 0;
@@ -524,18 +572,33 @@ export class World {
     const zeroMatrix = getZeroMatrix();
     for (let i = 0; i < this.destructibles.length; i++) {
       const entry = this.destructibles[i];
-      if (entry.destroyed || !predicate(entry)) continue;
+      if (entry.destroyed) continue;
+      if (destroyPower < 2 && HEAVY_DESTRUCTIBLE_KINDS.has(entry.kind)) continue;
+      if (!predicate(entry)) continue;
       entry.destroyed = true;
+      entry.destroyedAge = 0;
+      this._destroyedCount = (this._destroyedCount || 0) + 1;
       if (entry.source) entry.source.destroyed = true;
       if (entry.kind === "fountain") this.fountainDestroyed = true;
       if (entry.syncId) syncIds.add(entry.syncId);
-      if (entry.object) {
-        entry.object.visible = false;
+      const targets = entry.objects || (entry.object ? [entry.object] : []);
+      if (targets.length) {
+        for (const obj of targets) {
+          obj.visible = false;
+          if (obj.userData) obj.userData.destroyed = true;
+        }
       } else if (entry.meshRefs) {
         for (const ref of entry.meshRefs) {
           if (!ref.mesh?.setMatrixAt) continue;
           ref.mesh.setMatrixAt(ref.index, zeroMatrix);
           dirtyMeshes.add(ref.mesh);
+        }
+      }
+      if (entry.plaque) {
+        entry.plaque.visible = false;
+        if (entry.plaque.userData) {
+          entry.plaque.userData.destroyed = true;
+          if (entry.plaque.userData.frame) entry.plaque.userData.frame.visible = false;
         }
       }
       count++;
@@ -545,9 +608,7 @@ export class World {
           foliageDebrisBudget--;
         }
       } else if (debrisBudget > 0) {
-        const isBig = entry.kind === "building" || entry.kind === "tower" || entry.kind === "ship" ||
-          entry.kind === "wall" || entry.kind === "obstacle" || entry.kind === "fountain" ||
-          entry.kind === "arch" || entry.kind === "holo" || entry.kind === "pylon";
+        const isBig = HEAVY_DESTRUCTIBLE_KINDS.has(entry.kind);
         const chunks = Math.min(isBig ? perBig : perProp, debrisBudget);
         this._spawnDebris(entry.x, entry.y + (isBig ? 2.8 : 1.2), entry.z, chunks);
         debrisBudget -= chunks;
@@ -576,7 +637,7 @@ export class World {
   destroyInRadius(x, z, radius, opts = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || radius <= 0) return 0;
     return this._destroyMatching(
-      entry => Math.hypot(entry.x - x, entry.z - z) <= radius + (entry.radius || 0) * 0.5,
+      entry => Math.hypot(entry.x - x, entry.z - z) <= radius + Math.min(entry.radius || 0, 4) * 0.5,
       { scorchX: x, scorchZ: z, scorchRadius: radius, ...opts },
     );
   }
@@ -595,7 +656,7 @@ export class World {
       const dz = entry.z - oz;
       const along = dx * fx + dz * fz;
       const lateral = Math.abs(dx * fz - dz * fx);
-      return along >= -2 && along <= range && lateral <= halfWidth + (entry.radius || 0) * 0.5;
+      return along >= -1 && along <= range && lateral <= halfWidth + Math.min(entry.radius || 0, 4) * 0.5;
     }, { scorchX, scorchZ, scorchRadius: halfWidth, ...opts });
   }
 
@@ -667,14 +728,68 @@ export class World {
     }
   }
 
+  _updateDestructibleRecovery(dt, player = null) {
+    if (!dt || !this._destroyedCount || !this.destructibles?.length) return 0;
+    const dirtyMeshes = new Set();
+    let recovered = 0;
+    const hasPlayer = Boolean(player && Number.isFinite(player.x) && Number.isFinite(player.z));
+    for (let i = 0; i < this.destructibles.length; i++) {
+      const entry = this.destructibles[i];
+      if (!entry.destroyed) continue;
+      entry.destroyedAge = (entry.destroyedAge || 0) + dt;
+      const recoverAfter = Number.isFinite(entry.recoverAfter) ? entry.recoverAfter : DESTRUCTIBLE_RECOVER_SECONDS;
+      if (entry.destroyedAge < recoverAfter) continue;
+      const blocksWalk = entry.collidable || entry.kind === "building" || entry.kind === "wall" ||
+        entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower";
+      if (blocksWalk && hasPlayer) {
+        const clearance = (entry.radius || 2) + 3;
+        if (Math.hypot(player.x - entry.x, player.z - entry.z) < clearance) continue;
+      }
+      entry.destroyed = false;
+      entry.destroyedAge = 0;
+      this._destroyedCount = Math.max(0, (this._destroyedCount || 1) - 1);
+      if (entry.source && !this.destructibles.some(other => other !== entry && other.source === entry.source && other.destroyed)) {
+        entry.source.destroyed = false;
+      }
+      if (entry.kind === "fountain") this.fountainDestroyed = false;
+      const targets = entry.objects || (entry.object ? [entry.object] : []);
+      if (targets.length) {
+        for (const obj of targets) {
+          obj.visible = true;
+          if (obj.userData) obj.userData.destroyed = false;
+        }
+      } else if (entry.meshRefs) {
+        for (const ref of entry.meshRefs) {
+          if (!ref.mesh?.setMatrixAt || !ref.matrix) continue;
+          ref.mesh.setMatrixAt(ref.index, ref.matrix);
+          dirtyMeshes.add(ref.mesh);
+        }
+      }
+      if (entry.plaque) {
+        if (entry.plaque.userData) entry.plaque.userData.destroyed = false;
+        entry.plaque.visible = true;
+        if (entry.plaque.userData?.frame) entry.plaque.userData.frame.visible = true;
+      }
+      recovered++;
+    }
+    for (const mesh of dirtyMeshes) mesh.instanceMatrix.needsUpdate = true;
+    return recovered;
+  }
+
   update(time, player, camera, dt = 0) {
     const stepDt = dt > 0 ? Math.min(0.1, dt) :
       (this._lastTime !== undefined && Number.isFinite(time) ? Math.min(0.1, Math.max(0, time - this._lastTime)) : 0);
     if (Number.isFinite(time)) this._lastTime = time;
     this._updateDestructiblePools?.(stepDt);
+    this._updateDestructibleRecovery?.(stepDt, player);
     if (camera && player) {
       const cullSq = Math.pow(Math.min(this.map.fogFar || 220, 140), 2);
       for (const plaque of this.servicePlaques) {
+        if (plaque.userData?.destroyed || (plaque.parent && plaque.parent.visible === false)) {
+          plaque.visible = false;
+          if (plaque.userData?.frame) plaque.userData.frame.visible = false;
+          continue;
+        }
         plaque.getWorldPosition(this.plaquePoint);
         const dx = this.plaquePoint.x - player.x;
         const dz = this.plaquePoint.z - player.z;
@@ -710,7 +825,7 @@ export class World {
 
   canWalk(x, z) {
     if (this.map.id !== "village") return isMapWalkable(this.map, x, z) &&
-      !this.scenery.trees.some(tree => !tree.destroyed && Math.hypot(x - tree.x, z - tree.z) < 2.5);
+      !this.scenery.trees.some(tree => !tree.destroyed && Math.hypot(x - tree.x, z - tree.z) < 1.1 + (tree.scale || 0.6) * 0.9);
     return isWalkable(x, z, 1.5, this.scenery.trees, { skipFountain: this.fountainDestroyed }) &&
       !this.chests.some(chest => Math.hypot(x - chest.x, z - chest.z) < 2);
   }

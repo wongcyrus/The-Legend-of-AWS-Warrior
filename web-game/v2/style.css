@@ -49,6 +49,42 @@ nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex
 nav > a { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 6px; border: 1px solid #c9ae7944; background: #162c30cc; color: #f6deb0; font-weight: 600; transition: background 0.15s ease, border-color 0.15s ease; }
 nav > a:hover { background: #2c4a50; border-color: #f0d295aa; text-decoration: none; }
 .location { top: 96px; left: 24px; pointer-events: none; text-shadow: 0 2px 12px #0b1e20; }
+.boss-hud {
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100vw - 680px));
+  min-width: 240px;
+  padding: 8px 14px 10px;
+  background: linear-gradient(145deg, #1b283ae8, #111926eb);
+  border: 1px solid #ff990088;
+  border-top: 2.5px solid #ff9900;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px #071019aa;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 4;
+}
+.boss-hud.is-region-boss { border-color: #c084fc88; border-top-color: #c084fc; }
+.boss-hud-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.boss-hud-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ff99002e;
+  border: 1px solid #ff990088;
+  color: #ffb454;
+  white-space: nowrap;
+}
+.boss-hud.is-region-boss .boss-hud-badge { background: #c084fc2e; border-color: #c084fc88; color: #e9d5ff; }
+#boss-hud-name { color: #ffffff; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.boss-hud-hp { margin-left: auto; font-size: 11.5px; font-weight: 700; color: #f7eed9; white-space: nowrap; }
+.boss-hud-track { width: 100%; height: 10px; border-radius: 999px; background: #2c3544; overflow: hidden; border: 1px solid #ffffff1a; }
+.boss-hud-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff563f, #ff9900); transition: width 0.12s ease-out; }
+.boss-hud.is-region-boss .boss-hud-fill { background: linear-gradient(90deg, #9333ea, #e879f9); }
+body.magic-cinematic .boss-hud { opacity: 0; pointer-events: none; }
 .location h2 { font-family: Georgia, serif; font-size: 27px; margin: 4px 0; font-weight: normal; }
 .location p { font-size: 11px; color: #ffe0a0; margin: 3px 0; }
 #combat-feedback { position: fixed; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }

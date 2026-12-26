@@ -76,7 +76,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     duration: 2.5,
     radius: 68,
     shape: "corridor",
-    halfWidth: 10,
+    halfWidth: 6,
     damage: 95,
     effectKey: "radiant-beam",
   }),
@@ -267,30 +267,33 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   }
 
   if (key === "tidal-surge") {
-    const arcGeo = track(resources, new T.TorusBufferGeometry(r * 0.72, 0.32, 8, 36, Math.PI * 1.3));
-    const waveGeo = track(resources, new T.RingBufferGeometry(r * 0.45, r * 0.78, 32));
+    const arcR = Math.min(12, r * 0.36);
+    const arcGeo = track(resources, new T.TorusBufferGeometry(arcR, 0.42, 8, 36, Math.PI * 1.15));
+    const waveGeo = track(resources, new T.RingBufferGeometry(arcR * 0.55, arcR * 1.05, 32));
     const arcMat = makeMat(T, resources, fxColor);
     const waveMat = makeMat(T, resources, 0x06b6d4, { opacity: 0.78 });
     const arcs = [];
     for (let i = 0; i < 3; i++) {
       const mesh = new T.Mesh(arcGeo, arcMat);
-      mesh.position.y = 1.6 + i * 0.85;
+      mesh.position.set(0, 1.6 + i * 0.85, 2 + i * 3.5);
       mesh.rotation.x = Math.PI / 2 - 0.25 + i * 0.2;
-      mesh.rotation.z = i * 2.1;
+      mesh.rotation.z = -Math.PI * 0.58;
       group.add(mesh);
       arcs.push(mesh);
     }
     const wave = new T.Mesh(waveGeo, waveMat);
     wave.rotation.x = -Math.PI / 2;
-    wave.position.y = 0.12;
+    wave.position.set(0, 0.14, 4);
     group.add(wave);
     return makeEffect(T, resources, group, dur, (p, fade, elapsed, step) => {
       arcMat.opacity = fade * 0.9;
       waveMat.opacity = fade * 0.75;
-      wave.scale?.setScalar?.(0.45 + p * 1.15);
+      wave.position.z = 4 + p * (r * 0.78);
+      wave.scale?.setScalar?.(0.75 + p * 0.55);
       for (let i = 0; i < arcs.length; i++) {
-        arcs[i].rotation.z += step * (5.2 + i * 1.1);
-        arcs[i].scale?.setScalar?.(0.8 + Math.sin(p * Math.PI) * 0.45);
+        arcs[i].position.z = Math.max(0, p * r - i * 4.5);
+        arcs[i].rotation.z += step * (2.6 + i * 0.6);
+        arcs[i].scale?.setScalar?.(0.85 + Math.sin(p * Math.PI) * 0.35);
       }
     });
   }
@@ -337,9 +340,9 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
 
   if (key === "radiant-beam") {
     const beamLen = Math.max(24, r);
-    const coreGeo = track(resources, new T.CylinderBufferGeometry(1.1, 1.8, beamLen, 12));
-    const outerGeo = track(resources, new T.CylinderBufferGeometry(2.6, 3.6, beamLen, 12));
-    const spiralGeo = track(resources, new T.TorusBufferGeometry(4.2, 0.28, 6, 24));
+    const coreGeo = track(resources, new T.CylinderBufferGeometry(1.4, 2.2, beamLen, 12));
+    const outerGeo = track(resources, new T.CylinderBufferGeometry(3.6, 4.6, beamLen, 12));
+    const spiralGeo = track(resources, new T.TorusBufferGeometry(5.2, 0.32, 6, 24));
     const coreMat = makeMat(T, resources, 0xe879f9);
     const outerMat = makeMat(T, resources, fxColor, { opacity: 0.72 });
     const spiralMat = makeMat(T, resources, 0xc084fc, { opacity: 0.88 });

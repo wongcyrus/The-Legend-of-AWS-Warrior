@@ -974,6 +974,16 @@ test('super monster nameplates show name and health, reuse textures and hide for
   controller.elite = false;
   attack.updateSuperLabel(controller, health);
   assert.equal(attack.superLabel.visible, false);
+
+  // Village Region Boss (controller._params.boss = true, elite = false) also shows a floating life bar
+  controller._params = { boss: true };
+  controller.profile.label = 'Crystal Warden';
+  health._health = 480; health._maxHealth = 480;
+  attack.updateSuperLabel(controller, health);
+  assert.equal(attack.superLabel.visible, true);
+  assert.ok(text.includes('REGION BOSS'));
+  assert.ok(text.includes('Crystal Warden'));
+  assert.ok(text.includes('480 / 480 HP'));
 });
 
 test('setupMagic recovery rejects occupied anchors and castMagic reports empty spell selection', async () => {

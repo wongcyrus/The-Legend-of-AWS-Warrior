@@ -149,6 +149,8 @@ export function sanitizeHeroColor(value) {
   return HERO_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
+const STRUCTURE_RECOVER_SECONDS = 20;
+
 export class CoopWorldSim {
   constructor({ random = Math.random, maxPlayers = MAX_PLAYERS_PER_ROOM } = {}) {
     this.random = random;
@@ -156,6 +158,7 @@ export class CoopWorldSim {
     this.players = new Map();
     this.maps = new Map();
     this.destroyed = new Map();
+    this._destroyedTimers = new Map();
     this.teams = new Map();
     this.teamCodes = new Map();
     this.lastTeamChatAt = new Map();
@@ -279,12 +282,18 @@ export class CoopWorldSim {
       set = new Set();
       this.destroyed.set(mapId, set);
     }
+    let timers = this._destroyedTimers.get(mapId);
+    if (!timers) {
+      timers = new Map();
+      this._destroyedTimers.set(mapId, timers);
+    }
     const newly = [];
     const limit = Math.min(ids.length, MAX_DESTROY_IDS_PER_CALL);
     for (let i = 0; i < limit; i += 1) {
       const id = ids[i];
       if (!this._isValidStructureId(mapId, id) || set.has(id)) continue;
       set.add(id);
+      timers.set(id, STRUCTURE_RECOVER_SECONDS);
       newly.push(id);
     }
     return newly;
@@ -338,11 +347,15 @@ export class CoopWorldSim {
       return isMapWalkable(map, x, z, margin);
     }
     if (Math.abs(x) > map.limit - margin || Math.abs(z) > map.limit - margin) return false;
+    const circular = mapId === "mountains";
     for (let i = 0; i < map.obstacles.length; i += 1) {
       const b = map.obstacles[i];
-      if (!b.destroyed && !destroyedSet.has(`o:${i}`) &&
-          Math.abs(x - b.x) < b.width / 2 + margin &&
-          Math.abs(z - b.z) < b.depth / 2 + margin) {
+      if (b.destroyed || destroyedSet.has(`o:${i}`)) continue;
+      const rx = b.width / 2 + margin;
+      const rz = b.depth / 2 + margin;
+      if (circular) {
+        if (((x - b.x) / rx) ** 2 + ((z - b.z) / rz) ** 2 < 1) return false;
+      } else if (Math.abs(x - b.x) < rx && Math.abs(z - b.z) < rz) {
         return false;
       }
     }
@@ -1094,6 +1107,21 @@ export class CoopWorldSim {
 
   step(dt, nowMs = Date.now()) {
     const clampedDt = Math.max(0, Math.min(0.5, Number(dt) || 0));
+    if (clampedDt > 0 && this._destroyedTimers.size > 0) {
+      for (const [mapId, timers] of this._destroyedTimers.entries()) {
+        const set = this.destroyed.get(mapId);
+        for (const [id, remaining] of timers.entries()) {
+          const next = remaining - clampedDt;
+          if (next <= 0) {
+            timers.delete(id);
+            set?.delete(id);
+          } else {
+            timers.set(id, next);
+          }
+        }
+        if (timers.size === 0) this._destroyedTimers.delete(mapId);
+      }
+    }
     const attacks = [];
     const respawns = [];
     const playersByMap = new Map();

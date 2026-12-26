@@ -253,11 +253,13 @@ test('MagicCombat fires optional destroy callbacks on lightning, fireball, frost
   combat.update(6.1);
   assert.ok(calls.some(c => c.spell === 'frost' && c.r === SPELLS.frost.range));
 
-  // Release wave
+  // Release wave expands progressively with wave.radius instead of popping 128u at t=0
   calls.length = 0;
   combat.cooldown = 0;
   combat.castCombination(Object.keys(SPELLS), 1, { x: 0, z: 0 }, { x: 0, z: 1 }, () => true);
   combat.update(0.8);
+  assert.ok(calls.some(c => c.spell === 'release-wave' && c.r > 0 && c.r < FULL_RELEASE_RANGE));
+  combat.update(1.2);
   assert.ok(calls.some(c => c.spell === 'release-wave' && c.r === FULL_RELEASE_RANGE));
 });
 
@@ -426,4 +428,122 @@ test('syncId emits onStructureDestroyed once and applyDestroyedIds clears withou
     house.destroyed = false;
     wall.destroyed = false;
   }
+});
+
+test('AWS service landmark signs can be destroyed, stay hidden during world.update, and auto-recover', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE, { map: MAPS.village });
+  world.servicePlaques = [];
+  world.plaquePoint = { x: 0, y: 0, z: 0 };
+  world.animated = [];
+  world.detail = { visible: true };
+  const postMesh = { visible: true, userData: {} };
+  const signMesh = {
+    visible: true,
+    parent: world.scene,
+    rotation: { y: 0 },
+    userData: { awsLandmark: 's3', awsService: 's3', awsWidth: 6 },
+    getWorldPosition(p) { Object.assign(p, { x: 10, y: 4.6, z: 10 }); },
+    matrixWorld: { getMaxScaleOnAxis: () => 1 },
+  };
+  world.servicePlaques.push(signMesh);
+  world.registerDestructibleObject('aws-sign', [postMesh, signMesh], { x: 10, z: 10, radius: 2.5 });
+
+  // Light spell (power 1) destroys AWS service sign
+  assert.equal(world.destroyInRadius(10, 10, 4, { spell: 'lightning', power: 1 }), 1);
+  assert.equal(postMesh.visible, false);
+  assert.equal(signMesh.visible, false);
+  assert.equal(signMesh.userData.destroyed, true);
+
+  // world.update must NOT flip destroyed sign back to visible before recovery
+  world.update(1.0, { x: 0, z: 0 }, { position: { x: 0, y: 20, z: 20 } }, 0.05);
+  assert.equal(signMesh.visible, false);
+  assert.equal(postMesh.visible, false);
+
+  // Before 15s, still destroyed; at 15s, both post and sign recover cleanly
+  assert.equal(world._updateDestructibleRecovery(14, { x: 0, z: 0 }), 0);
+  assert.equal(signMesh.visible, false);
+  assert.equal(world._updateDestructibleRecovery(1.5, { x: 0, z: 0 }), 1);
+  assert.equal(postMesh.visible, true);
+  assert.equal(signMesh.visible, true);
+  assert.equal(signMesh.userData.destroyed, false);
+
+  world.update(16.5, { x: 0, z: 0 }, { position: { x: 0, y: 20, z: 20 } }, 0.05);
+  assert.equal(signMesh.visible, true);
+});
+
+test('all destroyed props and buildings auto-recover and defer solid recovery while player occupies footprint', () => {
+  const THREE = makeThreeMock();
+  const house = BUILDINGS[0];
+  try {
+    const world = makeFakeWorld(THREE, { map: MAPS.village });
+    world.fountainDestroyed = false;
+    const houseObj = { visible: true, userData: {} };
+    const plaque = { visible: true, parent: houseObj, userData: { frame: { visible: true } } };
+    const tree = { x: 0, z: 30, scale: 1 };
+    world.scenery.trees = [tree];
+    const treeMesh = new THREE.InstancedMesh({}, {}, 1);
+    world.registerDestructibleObject('building', houseObj, { x: house.x, z: house.z, radius: 9, source: house, plaque });
+    world.registerDestructibles('tree', world.scenery.trees, [treeMesh], { collidable: true, radius: 1.6 });
+
+    assert.equal(world.destroyInRadius(house.x, house.z, 10), 1);
+    assert.equal(world.destroyInRadius(0, 30, 4), 1);
+    assert.equal(houseObj.visible, false);
+    assert.equal(plaque.visible, false);
+    assert.equal(plaque.userData.destroyed, true);
+    assert.equal(world.canWalk(house.x, house.z), true);
+    assert.equal(world.canWalk(0, 30), true);
+
+    // Player standing right on house footprint defers building recovery, while clear tree recovers at 20s
+    assert.equal(world._updateDestructibleRecovery(20, { x: house.x, z: house.z }), 1);
+    assert.equal(tree.destroyed, false);
+    assert.equal(world.canWalk(0, 30), false);
+    assert.notDeepEqual(treeMesh.matrices[0], [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1]);
+    assert.equal(houseObj.visible, false);
+    assert.equal(house.destroyed, true);
+
+    // Once player walks away, house and its AWS service plaque recover
+    assert.equal(world._updateDestructibleRecovery(0.1, { x: 0, z: 0 }), 1);
+    assert.equal(houseObj.visible, true);
+    assert.equal(plaque.visible, true);
+    assert.equal(plaque.userData.destroyed, false);
+    assert.equal(house.destroyed, false);
+    assert.equal(world.canWalk(house.x, house.z), false);
+  } finally {
+    house.destroyed = false;
+  }
+});
+
+test('magic destruction power tiers and footprint caps match spell scale', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE);
+  const houseObj = { visible: true, userData: {} };
+  const distantMtn = { visible: true, userData: {} };
+  const signObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('building', houseObj, { x: 0, z: 4, radius: 9 });
+  world.registerDestructibleObject('obstacle', distantMtn, { x: 0, z: 22, radius: 30 });
+  world.registerDestructibleObject('aws-sign', signObj, { x: 0, z: 4, radius: 2.5 });
+
+  // Light power (1) shatters sign but leaves heavy building & distant mountain intact
+  assert.equal(world.destroyInRadius(0, 0, 5, { spell: 'lightning', power: 1 }), 1);
+  assert.equal(signObj.visible, false);
+  assert.equal(houseObj.visible, true);
+  assert.equal(distantMtn.visible, true);
+
+  // Heavy power (2) with small radius (5) destroys nearby building at z=4, NOT mountain at z=22 (capped margin)
+  assert.equal(world.destroyInRadius(0, 0, 5, { spell: 'titan-meteor', power: 2 }), 1);
+  assert.equal(houseObj.visible, false);
+  assert.equal(distantMtn.visible, true);
+});
+
+test('mountains use elliptical cone collision and archipelago footprints match towers', () => {
+  // Mountains cone corner is outside ellipse (walkable) while center is blocked
+  const mtn = MAPS.mountains.obstacles[0]; // x=-80, z=100, w=40, d=60 -> rx=20, rz=30
+  assert.equal(isMapWalkable(MAPS.mountains, mtn.x, mtn.z), false);
+  assert.equal(isMapWalkable(MAPS.mountains, mtn.x + 19, mtn.z + 28), true);
+
+  // Archipelago lighthouse has tight 11x11 footprint instead of giant 38x38 invisible wall
+  const arch = MAPS.archipelago.obstacles[0]; // x=-95, z=85, w=11, d=11
+  assert.equal(isMapWalkable(MAPS.archipelago, arch.x, arch.z), false);
+  assert.equal(isMapWalkable(MAPS.archipelago, arch.x + 12, arch.z), true);
 });
