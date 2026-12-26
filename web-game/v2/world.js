@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
-import { MAPS, isMapWalkable } from "./maps.js?v=20261226-104";
-import { buildExpedition, buildGates } from "./map-world.js?v=20261226-104";
+import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-104";
+import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261226-104";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -23,6 +23,12 @@ const HEAVY_DESTRUCTIBLE_KINDS = new Set([
 const MELEE_DESTRUCTIBLE_KINDS = new Set([
   "grass", "flower", "bush", "crate", "fence", "stall", "cart", "lantern", "sign", "aws-sign",
 ]);
+const DESTRUCTIBLE_HEIGHTS = {
+  building: 16, tower: 24, obstacle: 26, wall: 13, arch: 13,
+  tree: 12, palm: 12, pillar: 8, holo: 10, fountain: 5,
+  stall: 4.5, cart: 4.5, container: 4.5, computer: 4.5,
+  fence: 3.5, crate: 3.5, rock: 3.5, crystal: 3.5, lantern: 3.5,
+};
 
 export class World {
   constructor(scene, models, map = MAPS.village, readServices = new Set(), serviceVoiceSummary = null, { low = () => false, onStructureDestroyed = null } = {}) {
@@ -46,7 +52,8 @@ export class World {
     this.scenery = map.id === "village" ? createScenery() : { trees: [] };
     for (const kind of Object.keys(this.scenery)) {
       this.scenery[kind] = this.scenery[kind].filter(point =>
-        !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9));
+        !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9) &&
+        !isInsidePlatformOrRampFootprint(map, point.x, point.z, 3));
     }
     if (map.id === "village" && Array.isArray(map.enemies)) {
       for (const kind of ["trees", "rocks"]) {
@@ -73,6 +80,7 @@ export class World {
     this.buildVillage();
     this.buildLake();
     this.buildRuins();
+    this.buildPlatformsAndRamps(map);
     this.buildScenery();
     this.buildAdventure();
     this.buildHorizon();
@@ -397,6 +405,20 @@ export class World {
     this.sign(BOSS.x - 8, BOSS.z + 14, "OPTIONAL: CRYSTAL WARDEN");
   }
 
+  buildPlatformsAndRamps(map = this.map) {
+    return buildPlatformsAndRamps(this, map);
+  }
+
+  getSurfaceHeight(x, z, fromY = 0) {
+    return evaluateSurfaceHeight(this.map, x, z, fromY);
+  }
+
+  getChestElevation(chest) {
+    if (!chest) return 0;
+    if (Number.isFinite(chest.y)) return chest.y;
+    return evaluateSurfaceHeight(this.map, chest.x, chest.z, 20).y;
+  }
+
   setAdventure(data) {
     this.restorations.forEach(({ boards, restored, frame }, index) => {
       boards.visible = index >= data.passed.length;
@@ -405,6 +427,7 @@ export class World {
     });
     this.chests.forEach(chest => {
       const opened = data.chests.includes(chest.id);
+      if (chest.group?.position) chest.group.position.y = this.getChestElevation(chest);
       chest.lid.rotation.x = opened ? -1.15 : 0;
       chest.glow.visible = !opened;
     });
@@ -796,16 +819,24 @@ export class World {
     }
   }
 
-  _updateDestructibleRecovery(dt, player = null, extraPlayers = null) {
+  _updateDestructibleRecovery(dt, player = null, extraPlayers = null, liveActors = null) {
     if (!dt || !this._destroyedCount || !this.destructibles?.length) return 0;
     const dirtyMeshes = new Set();
     let recovered = 0;
     const occupants = [];
-    if (player && Number.isFinite(player.x) && Number.isFinite(player.z)) occupants.push(player);
+    const pushOccupant = actor => {
+      if (!actor) return;
+      if (actor.alive === false || (Number.isFinite(actor.hp) && actor.hp <= 0)) return;
+      const pos = actor._position || actor.position || actor;
+      if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.z)) return;
+      occupants.push({ x: pos.x, z: pos.z, y: Number.isFinite(pos.y) ? pos.y : null });
+    };
+    pushOccupant(player);
     if (extraPlayers) {
-      for (const p of extraPlayers) {
-        if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) occupants.push(p);
-      }
+      for (const p of extraPlayers) pushOccupant(p);
+    }
+    if (liveActors) {
+      for (const a of liveActors) pushOccupant(a);
     }
     for (let i = 0; i < this.destructibles.length; i++) {
       const entry = this.destructibles[i];
@@ -821,7 +852,17 @@ export class World {
           entry.collisionRadius || 0,
           Math.hypot(entry.halfW || 0, entry.halfD || 0),
         ) + 4;
-        if (occupants.some(occ => Math.hypot(occ.x - entry.x, occ.z - entry.z) < clearance)) continue;
+        const baseY = Number.isFinite(entry.y) ? entry.y : 0;
+        const height = Number.isFinite(entry.height)
+          ? entry.height
+          : (Number.isFinite(entry.source?.height) ? entry.source.height : (DESTRUCTIBLE_HEIGHTS[entry.kind] ?? 5));
+        if (occupants.some(occ => {
+          if (Math.hypot(occ.x - entry.x, occ.z - entry.z) >= clearance) return false;
+          if (occ.y !== null) {
+            return occ.y < baseY + height + 1.0 && occ.y + 4.0 > baseY - 0.5;
+          }
+          return true;
+        })) continue;
       }
       entry.destroyed = false;
       entry.destroyedAge = 0;
@@ -854,12 +895,12 @@ export class World {
     return recovered;
   }
 
-  update(time, player, camera, dt = 0, extraPlayers = null) {
+  update(time, player, camera, dt = 0, extraPlayers = null, liveActors = null) {
     const stepDt = dt > 0 ? Math.min(0.1, dt) :
       (this._lastTime !== undefined && Number.isFinite(time) ? Math.min(0.1, Math.max(0, time - this._lastTime)) : 0);
     if (Number.isFinite(time)) this._lastTime = time;
     this._updateDestructiblePools?.(stepDt);
-    this._updateDestructibleRecovery?.(stepDt, player, extraPlayers);
+    this._updateDestructibleRecovery?.(stepDt, player, extraPlayers, liveActors);
     if (camera && player) {
       const cullSq = Math.pow(Math.min(this.map.fogFar || 220, 140), 2);
       for (const plaque of this.servicePlaques) {

@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
-import { mapScenery } from "./maps.js?v=20261226-104";
+import { mapScenery, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-104";
 import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 
 function gateBanner(world, gate) {
@@ -29,20 +29,218 @@ function gateBanner(world, gate) {
   world.animated?.push({ object: banner, type: "billboard" });
 }
 
+const PLATFORM_PALETTES = {
+  timber: { deck: 0xa47a4c, plinth: 0x6f5134, trim: 0x523a24, accent: 0xe6b86e, roughness: 0.86, metalness: 0.04, emissiveIntensity: 0.22 },
+  stone: { deck: 0x8f9489, plinth: 0x676b63, trim: 0xadb3a6, accent: 0x73d8d4, roughness: 0.9, metalness: 0.06, emissiveIntensity: 0.35 },
+  ice: { deck: 0x9fc2d4, plinth: 0x647d8c, trim: 0xe2f0f7, accent: 0x88d9ff, roughness: 0.55, metalness: 0.14, emissiveIntensity: 0.4 },
+  sandstone: { deck: 0xd4ad6a, plinth: 0xa67c42, trim: 0xe8cc96, accent: 0xffc475, roughness: 0.88, metalness: 0.04, emissiveIntensity: 0.25 },
+  vault: { deck: 0x525c70, plinth: 0x353c4c, trim: 0x737f99, accent: 0x9e8cff, roughness: 0.78, metalness: 0.18, emissiveIntensity: 0.45 },
+  citadel: { deck: 0x7e8894, plinth: 0x4f5864, trim: 0xa7b2bf, accent: 0xf4a261, roughness: 0.76, metalness: 0.22, emissiveIntensity: 0.32 },
+  foundry: { deck: 0x3b4863, plinth: 0x242c3f, trim: 0x607399, accent: 0x72efdd, emissiveAccent: 0x168aad, roughness: 0.48, metalness: 0.45, emissiveIntensity: 0.75 },
+  pier: { deck: 0xb08658, plinth: 0x6e5135, trim: 0xd4b483, accent: 0x56cfe1, roughness: 0.84, metalness: 0.05, emissiveIntensity: 0.3 },
+};
+
+function buildRampWedgeGeometry(width, length, yStart, yEnd) {
+  const hw = width / 2;
+  const hl = length / 2;
+  const y0 = Math.max(0, Number(yStart) || 0);
+  const y1 = Math.max(y0, Number(yEnd) || 0);
+
+  const bl0 = [-hw, 0, -hl];
+  const br0 = [hw, 0, -hl];
+  const tl0 = [-hw, y0, -hl];
+  const tr0 = [hw, y0, -hl];
+  const bl1 = [-hw, 0, hl];
+  const br1 = [hw, 0, hl];
+  const tl1 = [-hw, y1, hl];
+  const tr1 = [hw, y1, hl];
+
+  const verts = [];
+  const pushTri = (a, b, c) => { verts.push(...a, ...b, ...c); };
+
+  // 1. Sloped top deck (first 6 vertices -> materialIndex 0: deck)
+  pushTri(tl0, tl1, tr1);
+  pushTri(tl0, tr1, tr0);
+
+  // 2. Solid sides, back, optional front, and watertight bottom (-> materialIndex 1: plinth)
+  // Back face (+Z)
+  pushTri(bl1, br1, tr1);
+  pushTri(bl1, tr1, tl1);
+
+  // Left side skirt (-X)
+  pushTri(bl0, bl1, tl1);
+  if (y0 > 1e-4) pushTri(bl0, tl1, tl0);
+
+  // Right side skirt (+X)
+  pushTri(br0, tr1, br1);
+  if (y0 > 1e-4) pushTri(br0, tr0, tr1);
+
+  // Front face (-Z) when elevated start (e.g. switchback second-tier ramp)
+  if (y0 > 1e-4) {
+    pushTri(bl0, tl0, tr0);
+    pushTri(bl0, tr0, br0);
+  }
+
+  // Bottom face (-Y) for watertight closure
+  pushTri(bl0, br0, br1);
+  pushTri(bl0, br1, bl1);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(verts), 3));
+  const totalVerts = verts.length / 3;
+  if (typeof geometry.addGroup === "function") {
+    geometry.addGroup(0, 6, 0);
+    geometry.addGroup(6, totalVerts - 6, 1);
+  }
+  geometry.computeVertexNormals?.();
+  return geometry;
+}
+
+export function buildPlatformsAndRamps(world, map = world?.map) {
+  if (!world?.scene || !map) return null;
+  const platforms = Array.isArray(map.platforms) ? map.platforms : [];
+  const ramps = Array.isArray(map.ramps) ? map.ramps : [];
+  if (!platforms.length && !ramps.length) return null;
+
+  const root = new THREE.Group();
+  root.name = "platforms-and-ramps";
+  root.userData = { structural: true, destructible: false };
+  world.scene.add(root);
+
+  const paletteCache = new Map();
+  const getMats = style => {
+    const key = PLATFORM_PALETTES[style] ? style : "stone";
+    if (!paletteCache.has(key)) {
+      const p = PLATFORM_PALETTES[key];
+      paletteCache.set(key, {
+        deck: world.material(p.deck, { roughness: p.roughness, metalness: p.metalness }),
+        plinth: world.material(p.plinth, { roughness: Math.min(1, p.roughness + 0.08), metalness: p.metalness * 0.8 }),
+        trim: world.material(p.trim, { roughness: Math.max(0.3, p.roughness - 0.1), metalness: Math.min(0.6, p.metalness + 0.1) }),
+        accent: world.material(p.accent, {
+          roughness: 0.35,
+          metalness: 0.25,
+          emissive: p.emissiveAccent ?? p.accent,
+          emissiveIntensity: p.emissiveIntensity ?? 0.35,
+        }),
+      });
+    }
+    return paletteCache.get(key);
+  };
+
+  const addBox = (w, h, d, mat, x, y, z, parent, cast = true) => {
+    const m = world.mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z, parent);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  const builtPlatforms = [];
+  for (const p of platforms) {
+    const mats = getMats(p.style);
+    const pGroup = new THREE.Group();
+    pGroup.position.set(p.x, 0, p.z);
+    pGroup.userData = { platformId: p.id, structural: true, destructible: false, solid: p.solid !== false };
+    root.add(pGroup);
+
+    const thickness = Number.isFinite(p.thickness) ? p.thickness : 0.8;
+    if (p.solid !== false) {
+      const deckH = Math.min(0.4, p.y);
+      addBox(p.width, deckH, p.depth, mats.deck, 0, p.y - deckH / 2, 0, pGroup, true);
+      if (p.y > deckH) {
+        const plinthH = p.y - deckH;
+        addBox(Math.max(0.5, p.width - 0.3), plinthH, Math.max(0.5, p.depth - 0.3), mats.plinth, 0, plinthH / 2, 0, pGroup, true);
+      }
+      // Contrasting bevel/trim curb framing the top deck
+      addBox(p.width + 0.16, 0.22, 0.28, mats.trim, 0, p.y - 0.08, p.depth / 2, pGroup, true);
+      addBox(p.width + 0.16, 0.22, 0.28, mats.trim, 0, p.y - 0.08, -p.depth / 2, pGroup, true);
+      addBox(0.28, 0.22, p.depth + 0.16, mats.trim, p.width / 2, p.y - 0.08, 0, pGroup, true);
+      addBox(0.28, 0.22, p.depth + 0.16, mats.trim, -p.width / 2, p.y - 0.08, 0, pGroup, true);
+      // Crisp edge lighting/accent strip under lip
+      addBox(p.width + 0.06, 0.1, 0.12, mats.accent, 0, p.y - 0.28, p.depth / 2 - 0.04, pGroup, false);
+      addBox(p.width + 0.06, 0.1, 0.12, mats.accent, 0, p.y - 0.28, -(p.depth / 2 - 0.04), pGroup, false);
+      addBox(0.12, 0.1, p.depth + 0.06, mats.accent, p.width / 2 - 0.04, p.y - 0.28, 0, pGroup, false);
+      addBox(0.12, 0.1, p.depth + 0.06, mats.accent, -(p.width / 2 - 0.04), p.y - 0.28, 0, pGroup, false);
+    } else {
+      // Floating / walkable-underneath overpass deck slab + underside glow + 4 thin corner pillars
+      addBox(p.width, thickness, p.depth, mats.deck, 0, p.y - thickness / 2, 0, pGroup, true);
+      addBox(p.width + 0.16, 0.22, 0.28, mats.trim, 0, p.y - 0.08, p.depth / 2, pGroup, true);
+      addBox(p.width + 0.16, 0.22, 0.28, mats.trim, 0, p.y - 0.08, -p.depth / 2, pGroup, true);
+      addBox(0.28, 0.22, p.depth + 0.16, mats.trim, p.width / 2, p.y - 0.08, 0, pGroup, true);
+      addBox(0.28, 0.22, p.depth + 0.16, mats.trim, -p.width / 2, p.y - 0.08, 0, pGroup, true);
+      // Underside glow/trim panel signaling pass-under clearance
+      addBox(Math.max(0.5, p.width - 0.7), 0.14, Math.max(0.5, p.depth - 0.7), mats.accent, 0, p.y - thickness - 0.04, 0, pGroup, false);
+      const pillarH = Math.max(0.2, p.y - thickness);
+      const px = Math.max(0.4, p.width / 2 - 0.5);
+      const pz = Math.max(0.4, p.depth / 2 - 0.5);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(0.55, pillarH, 0.55, mats.trim, sx * px, pillarH / 2, sz * pz, pGroup, true);
+          addBox(0.85, 0.3, 0.85, mats.plinth, sx * px, 0.15, sz * pz, pGroup, false);
+        }
+      }
+    }
+    builtPlatforms.push(pGroup);
+  }
+
+  const builtRamps = [];
+  for (const r of ramps) {
+    const mats = getMats(r.style);
+    const rGroup = new THREE.Group();
+    rGroup.position.set(r.x, 0, r.z);
+    rGroup.rotation.y = r.dir === "S" ? 0 : r.dir === "N" ? Math.PI : r.dir === "E" ? Math.PI / 2 : -Math.PI / 2;
+    rGroup.userData = { rampId: r.id, structural: true, destructible: false };
+    root.add(rGroup);
+
+    const wedgeGeo = buildRampWedgeGeometry(r.width, r.length, r.yStart, r.yEnd);
+    const wedgeMat = typeof wedgeGeo.addGroup === "function" ? [mats.deck, mats.plinth] : mats.deck;
+    const wedge = world.mesh(wedgeGeo, wedgeMat, 0, 0, 0, rGroup);
+    wedge.castShadow = true;
+    wedge.receiveShadow = true;
+
+    // Side curb rails + accent edge lighting strips along sloped edges
+    const dy = r.yEnd - r.yStart;
+    const slopeLen = Math.hypot(r.length, dy);
+    const pitch = Math.atan2(dy, r.length);
+    const midY = (r.yStart + r.yEnd) / 2;
+    const railX = Math.max(0.3, r.width / 2 - 0.16);
+    for (const side of [-1, 1]) {
+      const rail = addBox(0.32, 0.34, slopeLen, mats.trim, side * railX, midY + 0.12, 0, rGroup, true);
+      rail.rotation.x = -pitch;
+      const strip = addBox(0.14, 0.08, slopeLen, mats.accent, side * railX, midY + 0.3, 0, rGroup, false);
+      strip.rotation.x = -pitch;
+    }
+
+    // Subtle horizontal tread strips across the ramp slope for instant visual readability
+    const treadCount = Math.max(3, Math.floor(r.length / 2));
+    for (let i = 1; i < treadCount; i++) {
+      const t = i / treadCount;
+      const tz = -r.length / 2 + t * r.length;
+      const ty = r.yStart + t * dy + 0.025;
+      const tread = addBox(Math.max(1, r.width - 0.9), 0.05, 0.22, mats.trim, 0, ty, tz, rGroup, false);
+      tread.rotation.x = -pitch;
+    }
+
+    builtRamps.push(rGroup);
+  }
+
+  return { group: root, platforms: builtPlatforms, ramps: builtRamps };
+}
+
 export function buildGates(world) {
   for (const gate of world.map.gates) {
+    const baseY = Number.isFinite(gate.y) ? gate.y : evaluateSurfaceHeight(world.map, gate.x, gate.z, 20).y;
     const stone = world.material(0x5f686a);
     for (const side of [-4.3, 4.3]) {
-      world.mesh(new THREE.BoxGeometry(1.2, 10, 1.4), stone, gate.x + side, 5, gate.z).castShadow = true;
-      world.registerSolidProp?.({ x: gate.x + side, z: gate.z, halfW: 0.6, halfD: 0.7, kind: "gate-pillar" });
+      world.mesh(new THREE.BoxGeometry(1.2, 10, 1.4), stone, gate.x + side, baseY + 5, gate.z).castShadow = true;
+      world.registerSolidProp?.({ x: gate.x + side, z: gate.z, y: baseY, halfW: 0.6, halfD: 0.7, kind: "gate-pillar" });
     }
-    world.mesh(new THREE.BoxGeometry(10, 1.2, 1.4), stone, gate.x, 10, gate.z);
+    world.mesh(new THREE.BoxGeometry(10, 1.2, 1.4), stone, gate.x, baseY + 10, gate.z);
     const portal = world.mesh(new THREE.TorusGeometry(3.2, 0.18, 8, 32),
-      new THREE.MeshBasicMaterial({ color: gate.color }), gate.x, 4.6, gate.z);
+      new THREE.MeshBasicMaterial({ color: gate.color }), gate.x, baseY + 4.6, gate.z);
     world.animated.push({ object: portal, type: "glow" });
     const circle = world.mesh(new THREE.RingGeometry(3, 4, 32),
       new THREE.MeshBasicMaterial({ color: gate.color, transparent: true, opacity: 0.55,
-        side: THREE.DoubleSide, depthWrite: false }), gate.x, 0.08, gate.z);
+        side: THREE.DoubleSide, depthWrite: false }), gate.x, baseY + 0.08, gate.z);
     circle.rotation.x = -Math.PI / 2;
     world.sign(gate.x - 7, gate.z - 4, gate.label, false);
     gateBanner(world, gate);
@@ -54,6 +252,7 @@ export function buildExpedition(world) {
   const ground = world.mesh(new THREE.PlaneGeometry(map.limit * 2 + 40, map.limit * 2 + 40),
     world.material(map.ground), 0, -0.08, 0);
   ground.rotation.x = -Math.PI / 2;
+  buildPlatformsAndRamps(world, map);
   if (map.id === "dungeon") {
     const floor = new THREE.Mesh(new THREE.BoxGeometry(9.7, 0.12, 9.7), world.material(0x586171));
     const tiles = [];
@@ -125,7 +324,8 @@ export function buildExpedition(world) {
     }
   }
   const scenery = mapScenery(map).filter(point =>
-    !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9));
+    !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9) &&
+    !isInsidePlatformOrRampFootprint(map, point.x, point.z, 3));
   world.scenery.trees = map.id === "mountains" ? scenery.filter((_, i) => i % 3 === 0) : [];
   const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.2 : 2), scenery);
   world.registerDestructibles?.("rock", scenery, rockMeshes, { radius: map.id === "desert" ? 1.4 : 1.5 });
@@ -201,7 +401,8 @@ function buildCitadel(world) {
 
   // Scenery (trees, rocks, banners) — single instanced pass each
   const scenery = mapScenery(map).filter(pt =>
-    !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9));
+    !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
+    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
   world.scenery.trees = scenery.filter((_, i) => i % 4 === 0);
   const treeMeshes = instances(world.scene, normalized(world.models["castle:tree-large"], 12), world.scenery.trees);
   world.registerDestructibles?.("tree", world.scenery.trees, treeMeshes, { collidable: true, radius: 2.0 });
@@ -271,7 +472,8 @@ function buildFoundry(world) {
   }
 
   const scenery = mapScenery(map).filter(pt =>
-    !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9));
+    !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
+    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
   world.scenery.trees = [];
   const containers = scenery.filter((_, i) => i % 5 === 0);
   const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 5.5), containers);
@@ -328,7 +530,8 @@ function buildArchipelago(world) {
 
   // Instanced palm trees, coastal rocks, docks & supply crates
   const scenery = mapScenery(map).filter(pt =>
-    !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9));
+    !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
+    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
   world.scenery.trees = scenery.filter((_, i) => i % 3 === 0);
   const palmsStraight = world.scenery.trees.filter((_, i) => i % 2 === 0);
   const palmsStraightMeshes = instances(world.scene, normalized(world.models["pirate:palm-detailed-straight"], 13), palmsStraight);

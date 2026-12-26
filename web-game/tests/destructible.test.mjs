@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { isWalkable, createScenery, BUILDINGS, RUIN_WALLS } from '../v2/layout.js';
-import { MAPS, isMapWalkable } from '../v2/maps.js';
+import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from '../v2/maps.js';
 import { MagicCombat, SPELLS, FULL_RELEASE_RANGE } from '../v2/magic.js';
 
 function makeThreeMock() {
@@ -73,8 +73,9 @@ function loadWorldClass(THREE) {
     .replace('export class World', 'class World');
   return runInNewContext(src + '\nWorld;', {
     THREE, MAPS, isMapWalkable, isWalkable, createScenery,
+    evaluateSurfaceHeight, isInsidePlatformOrRampFootprint,
     instances: () => [], normalized: m => m,
-    buildExpedition: () => {}, buildGates: () => {}, buildServiceLandmarks: () => {},
+    buildExpedition: () => {}, buildGates: () => {}, buildPlatformsAndRamps: () => {}, buildServiceLandmarks: () => {},
     servicePlaque: () => ({ userData: {} }),
     BUILDING_SERVICES: [], AWS_LANDMARKS: { village: [] }, plaqueObscuresPlayer: () => false,
     BUILDINGS: [], LAKE: { x: 78, z: 56, rx: 29, rz: 22 }, RUIN_WALLS: [], CHESTS: [], BOSS: { x: 132, z: -120 },
@@ -732,4 +733,31 @@ test('solid recovery defers when a remote co-op teammate occupies the destroyed 
   assert.equal(world._updateDestructibleRecovery(0.1, { x: 0, z: 20 }, [{ x: 10, z: 20 }]), 1);
   assert.equal(stallObj.visible, true);
   assert.equal(world.canWalk(-15, 10), false);
+});
+
+test('solid recovery respects 3D Y overlap and optional liveActors/enemies while platforms stay indestructible', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE, { map: MAPS.foundry });
+  const stallObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('stall', stallObj, { x: -14, z: 9, y: 0, radius: 3.5, collidable: true, collisionRadius: 2.4 });
+  assert.equal(world.destroyInRadius(-14, 9, 4, { power: 1 }), 1);
+
+  // Live enemy standing on ground (y=0) inside footprint defers recovery
+  const liveEnemy = { _position: { x: -14, y: 0, z: 9 }, alive: true };
+  assert.equal(world._updateDestructibleRecovery(25, { x: 0, z: 170, y: 0 }, null, [liveEnemy]), 0);
+  assert.equal(stallObj.visible, false);
+
+  // Dead enemy does not block recovery, nor does a player standing high overhead on fnd-core-pod-w (y=7.0 > 4.5 + 1.0)
+  const deadEnemy = { _position: { x: -14, y: 0, z: 9 }, alive: false };
+  const playerOverhead = { x: -14, y: 7.0, z: 9 };
+  assert.equal(world._updateDestructibleRecovery(0.1, playerOverhead, null, [deadEnemy]), 1);
+  assert.equal(stallObj.visible, true);
+
+  // Structural platforms & ramps are never destructible even under max-power map-wide blasts
+  for (const map of Object.values(MAPS)) {
+    for (const p of map.platforms) assert.equal(p.destructible, false);
+    for (const r of map.ramps) assert.equal(r.destructible, false);
+  }
+  assert.equal(world.getChestElevation({ x: -1, z: 9 }), 4.5);
+  assert.equal(world.getChestElevation({ x: -1, z: 9, y: 8.2 }), 8.2);
 });
