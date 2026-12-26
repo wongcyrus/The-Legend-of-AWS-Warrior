@@ -907,3 +907,74 @@ test("Rapier3D static-item audit: Village bench/cart/fence/no-phantom-chests, Du
     cit.dispose();
   }
 });
+
+test("Rapier3D variable-height jump (short hop vs full hold) and consumeLandingDrop tracking", async () => {
+  const RAPIER = await loadRapier();
+  const map = {
+    id: "test-varjump",
+    limit: 120,
+    obstacles: [],
+    platforms: [
+      { id: "drop-deck", x: 0, z: 0, width: 8, depth: 8, y: 4.5, solid: true, destructible: false },
+    ],
+    ramps: [],
+  };
+  const physics = new WorldPhysics(RAPIER, map, { spawn: [20, 20] });
+  try {
+    // 1. Holding Space (setJumpHeld(true)) reaches full jump apex >= 6.6u and reports drop height on landing
+    physics.setJumpHeld(true);
+    assert.equal(physics.startJump(), true);
+    let holdMaxY = 0;
+    let res = null;
+    for (let i = 0; i < 90; i++) {
+      res = physics.movePlayer(0, 0, 0.02);
+      if (res.y > holdMaxY) holdMaxY = res.y;
+    }
+    assert.equal(res.grounded, true, "hero should land back on ground after full jump");
+    assert.ok(holdMaxY >= 6.6, `expected full-hold jump apex >= 6.6u, got ${holdMaxY.toFixed(3)}`);
+    const holdDrop = physics.consumeLandingDrop();
+    assert.ok(Math.abs(holdDrop - holdMaxY) < 0.2, `expected consumeLandingDrop() ~${holdMaxY.toFixed(2)}, got ${holdDrop.toFixed(2)}`);
+    assert.equal(physics.consumeLandingDrop(), 0, "consumeLandingDrop() must reset to 0 after consumption");
+
+    // 2. Releasing Space early (setJumpHeld(false)) produces a crisp short hop (3.0u <= maxY <= 4.8u)
+    physics.setJumpHeld(false);
+    assert.equal(physics.startJump(), true);
+    let tapMaxY = 0;
+    for (let i = 0; i < 70; i++) {
+      res = physics.movePlayer(0, 0, 0.02);
+      if (res.y > tapMaxY) tapMaxY = res.y;
+    }
+    assert.equal(res.grounded, true, "hero should land back on ground after short hop");
+    assert.ok(tapMaxY >= 3.0 && tapMaxY <= 4.8, `expected short-hop apex in [3.0, 4.8], got ${tapMaxY.toFixed(3)}`);
+    const tapDrop = physics.consumeLandingDrop();
+    assert.ok(Math.abs(tapDrop - tapMaxY) < 0.2, `expected short-hop landing drop ~${tapMaxY.toFixed(2)}, got ${tapDrop.toFixed(2)}`);
+    assert.equal(physics.consumeLandingDrop(), 0);
+
+    // 3. Per-call opts ({ jumpHeld: false }) cuts jump height without overriding setJumpHeld(true)
+    physics.setJumpHeld(true);
+    assert.equal(physics.startJump(), true);
+    let optsTapMaxY = 0;
+    for (let i = 0; i < 70; i++) {
+      // Hold for 2 frames (40ms tap), then release via opts
+      res = physics.movePlayer(0, 0, 0.02, null, { jumpHeld: i < 2 });
+      if (res.y > optsTapMaxY) optsTapMaxY = res.y;
+    }
+    assert.ok(optsTapMaxY >= 3.0 && optsTapMaxY <= 4.8, `expected 40ms tap via opts in [3.0, 4.8], got ${optsTapMaxY.toFixed(3)}`);
+    physics.consumeLandingDrop();
+
+    // 4. Walking off a 4.5u elevated platform records ~4.5u landing drop on touchdown
+    physics.setPlayerFeetPosition(0, 4.5, 3.6);
+    physics.resetJump();
+    assert.equal(physics.grounded, true);
+    for (let i = 0; i < 65; i++) {
+      res = physics.movePlayer(0, i < 10 ? 0.35 : 0, 0.02);
+    }
+    assert.equal(res.grounded, true);
+    assert.ok(res.y < 0.1);
+    const ledgeDrop = physics.consumeLandingDrop();
+    assert.ok(ledgeDrop >= 4.2 && ledgeDrop <= 4.8, `expected ledge walk-off drop ~4.5u, got ${ledgeDrop.toFixed(2)}`);
+    assert.equal(physics.consumeLandingDrop(), 0);
+  } finally {
+    physics.dispose();
+  }
+});

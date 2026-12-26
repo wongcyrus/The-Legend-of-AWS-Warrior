@@ -16,6 +16,7 @@ const MIN_SLIDE_ANGLE_RAD = (40 * Math.PI) / 180;
 const MIN_WALKABLE_NY = Math.cos(MAX_CLIMB_ANGLE_RAD);
 export const RAPIER_JUMP_VELOCITY = 28;
 export const RAPIER_GRAVITY = 56;
+export const RAPIER_JUMP_CUT_GRAVITY_MULT = 1.85;
 
 export function buildRampHullVertices(ramp) {
   const hw = (Number(ramp.width) || 0) / 2;
@@ -173,6 +174,11 @@ export class WorldPhysics {
     this._coyoteTimer = COYOTE_TIME;
     this._jumpBufferTimer = 0;
     this._jumpBufferVelocity = RAPIER_JUMP_VELOCITY;
+    this._jumpHeld = true;
+    this._airPeakY = 0;
+    this._ledgeHighY = 0;
+    this._rollOffTimer = 0;
+    this._lastLandingDrop = 0;
     this._steepSlideNormal = null;
     this.world.step();
   }
@@ -592,6 +598,7 @@ export class WorldPhysics {
       if (disabledNearPlayer && this.feetPosition.y > 0.05) {
         this.grounded = false;
         this._coyoteTimer = 0;
+        this._airPeakY = this.feetPosition.y;
       }
     }
   }
@@ -604,8 +611,21 @@ export class WorldPhysics {
     this.feetPosition.x = fx;
     this.feetPosition.y = fy;
     this.feetPosition.z = fz;
+    this._airPeakY = fy;
+    this._ledgeHighY = fy;
+    this._rollOffTimer = 0;
     this.playerBody.setTranslation({ x: fx, y: fy + PLAYER_CENTER_Y_OFFSET, z: fz }, true);
     this.world.step();
+  }
+
+  setJumpHeld(held) {
+    this._jumpHeld = Boolean(held);
+  }
+
+  consumeLandingDrop() {
+    const drop = this._lastLandingDrop;
+    this._lastLandingDrop = 0;
+    return drop;
   }
 
   startJump(velocity = RAPIER_JUMP_VELOCITY) {
@@ -615,6 +635,9 @@ export class WorldPhysics {
       this.grounded = false;
       this._coyoteTimer = 0;
       this._jumpBufferTimer = 0;
+      this._airPeakY = this.feetPosition.y;
+      this._ledgeHighY = this.feetPosition.y;
+      this._rollOffTimer = 0;
       return true;
     }
     this._jumpBufferTimer = JUMP_BUFFER_TIME;
@@ -634,12 +657,21 @@ export class WorldPhysics {
     const onSurface = this.feetPosition.y <= 0.05 ||
       (surf.hit && surf.ny >= MIN_WALKABLE_NY && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
     this.grounded = onSurface;
+    this._airPeakY = this.feetPosition.y;
+    this._ledgeHighY = this.feetPosition.y;
+    this._rollOffTimer = 0;
+    this._lastLandingDrop = 0;
     if (onSurface) this._coyoteTimer = COYOTE_TIME;
   }
 
-  movePlayer(dx, dz, dt, world = null) {
+  movePlayer(dx, dz, dt, world = null, opts = null) {
     this.syncDestructibles(world);
     const stepDt = Math.max(0, Math.min(0.05, Number(dt) || 0));
+    const wasGrounded = this.grounded;
+    const startY = this.feetPosition.y;
+    const jumpHeld = typeof opts === "boolean"
+      ? opts
+      : (opts && typeof opts.jumpHeld === "boolean" ? opts.jumpHeld : this._jumpHeld);
 
     if (stepDt > 0) {
       if (this._jumpBufferTimer > 0) {
@@ -655,6 +687,7 @@ export class WorldPhysics {
       this.grounded = false;
       this._coyoteTimer = 0;
       this._jumpBufferTimer = 0;
+      this._airPeakY = this.feetPosition.y;
     }
 
     if (stepDt > 0) {
@@ -662,7 +695,8 @@ export class WorldPhysics {
         // Gentle downward bias keeps ground-snap & slopes locked cleanly
         this.vy = -2.0;
       } else {
-        this.vy -= RAPIER_GRAVITY * stepDt;
+        const gravityMult = this.vy > 0 && !jumpHeld ? RAPIER_JUMP_CUT_GRAVITY_MULT : 1;
+        this.vy -= RAPIER_GRAVITY * gravityMult * stepDt;
       }
     }
 
@@ -732,6 +766,12 @@ export class WorldPhysics {
       const safeY = Math.max(0, safe.hit ? safe.y : 0);
       this.playerBody.setTranslation({ x: finalT.x, y: safeY + PLAYER_CENTER_Y_OFFSET, z: finalT.z }, true);
       this.world.step();
+      if (!wasGrounded) {
+        this._lastLandingDrop = Math.max(0, Math.max(this._airPeakY, startY) - safeY);
+      }
+      this._airPeakY = safeY;
+      this._ledgeHighY = safeY;
+      this._rollOffTimer = 0;
       this.vy = 0;
       this.grounded = true;
       this._coyoteTimer = COYOTE_TIME;
@@ -748,12 +788,26 @@ export class WorldPhysics {
       };
     }
 
+    const landedY = Math.max(0, finalT.y - PLAYER_CENTER_Y_OFFSET);
     const atGroundPlane = this.vy <= 0 && finalT.y <= PLAYER_CENTER_Y_OFFSET + 0.05;
     const rawGrounded = Boolean(this.controller.computedGrounded());
     const onSteepOnly = this.vy <= 0 && rawGrounded && !atGroundPlane && !hasWalkableContact && Boolean(steepNormal);
     const grounded = atGroundPlane || (rawGrounded && !onSteepOnly);
     this._steepSlideNormal = onSteepOnly ? steepNormal : null;
     if (grounded && this.vy <= 0) {
+      if (!wasGrounded) {
+        this._lastLandingDrop = Math.max(0, Math.max(this._airPeakY, startY) - landedY);
+      }
+      this._airPeakY = landedY;
+      if (wasGrounded && landedY < startY - 0.05) {
+        this._rollOffTimer += stepDt;
+        if (this._rollOffTimer >= 0.15) {
+          this._ledgeHighY = landedY;
+        }
+      } else {
+        this._ledgeHighY = landedY;
+        this._rollOffTimer = 0;
+      }
       this.vy = 0;
       this.grounded = true;
       this._coyoteTimer = COYOTE_TIME;
@@ -762,6 +816,9 @@ export class WorldPhysics {
         this.grounded = false;
         this._coyoteTimer = 0;
         this._jumpBufferTimer = 0;
+        this._airPeakY = landedY;
+        this._ledgeHighY = landedY;
+        this._rollOffTimer = 0;
       }
     } else {
       if (onSteepOnly) {
@@ -772,10 +829,23 @@ export class WorldPhysics {
         this.vy = 0;
       }
       this.grounded = grounded;
+      if (!this.grounded) {
+        this._airPeakY = wasGrounded
+          ? Math.max(this._ledgeHighY, startY, landedY)
+          : Math.max(this._airPeakY, startY, landedY);
+        this._rollOffTimer = 0;
+      } else {
+        if (!wasGrounded) {
+          this._lastLandingDrop = Math.max(0, Math.max(this._airPeakY, startY) - landedY);
+        }
+        this._airPeakY = landedY;
+        this._ledgeHighY = landedY;
+        this._rollOffTimer = 0;
+      }
     }
 
     this.feetPosition.x = finalT.x;
-    this.feetPosition.y = Math.max(0, finalT.y - PLAYER_CENTER_Y_OFFSET);
+    this.feetPosition.y = landedY;
     this.feetPosition.z = finalT.z;
 
     return {
