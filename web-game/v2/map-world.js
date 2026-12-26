@@ -1,8 +1,31 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261222-58";
 import { mapScenery } from "./maps.js?v=20261222-62";
-import { servicePlaque } from "./aws-world.js?v=20261222-58";
-import { CLOUD_REGIONS, AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
+import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
+
+function gateBanner(world, gate) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  const accent = `#${(gate.color ?? 0x38bdf8).toString(16).padStart(6, "0")}`;
+  ctx.fillStyle = "#141f2d";
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 504, 120);
+  ctx.textAlign = "center";
+  ctx.fillStyle = accent;
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText("REALM PORTAL · WALK THROUGH", 256, 38, 480);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 36px sans-serif";
+  ctx.fillText(gate.label || gate.to.toUpperCase(), 256, 92, 480);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.encoding = THREE.sRGBEncoding;
+  const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+  world.mesh(new THREE.PlaneGeometry(9.6, 2.4), material, gate.x, 12.0, gate.z);
+}
 
 export function buildGates(world) {
   for (const gate of world.map.gates) {
@@ -19,9 +42,7 @@ export function buildGates(world) {
         side: THREE.DoubleSide, depthWrite: false }), gate.x, 0.08, gate.z);
     circle.rotation.x = -Math.PI / 2;
     world.sign(gate.x - 7, gate.z - 4, gate.label, false);
-    const theme = CLOUD_REGIONS[gate.to];
-    servicePlaque(world, world.scene, theme.service,
-      { x: gate.x, y: 12.2, z: gate.z, width: 9, subtitle: theme.subtitle });
+    gateBanner(world, gate);
   }
 }
 

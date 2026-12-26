@@ -238,6 +238,12 @@ test('foreground service signs hide when they would obstruct the player, not whe
   assert.equal(plaqueObscuresPlayer({ x: 0, y: 7, z: 10 }, 9, { x: 0, y: 4, z: 0 }, player), false);
 });
 
+test('transition gates display realm portal banners without AWS service plaques', () => {
+  const mapWorldSrc = readFileSync(new URL('../v2/map-world.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(mapWorldSrc, /servicePlaque\(/, 'buildGates must not place AWS service plaques on transition gates');
+  assert.match(mapWorldSrc, /REALM PORTAL/);
+});
+
 test('AWS plaques fall back to text on image errors, remain map-owned, and release canvas textures on travel', async () => {
   const source = readFileSync(new URL('../v2/aws-world.js', import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '').replace(/export /g, '');
