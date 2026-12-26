@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { instances, normalized } from "./assets.js?v=20261222-58";
-import { mapScenery, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-104";
+import { instances, normalized } from "./assets.js?v=20261226-106";
+import { mapScenery, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-106";
 import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 
 function gateBanner(world, gate) {
@@ -325,7 +325,7 @@ export function buildExpedition(world) {
   }
   const scenery = mapScenery(map).filter(point =>
     !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9) &&
-    !isInsidePlatformOrRampFootprint(map, point.x, point.z, 3));
+    !isInsidePlatformOrRampFootprint(map, point.x, point.z, 4.5));
   world.scenery.trees = map.id === "mountains" ? scenery.filter((_, i) => i % 3 === 0) : [];
   const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.2 : 2), scenery);
   world.registerDestructibles?.("rock", scenery, rockMeshes, { radius: map.id === "desert" ? 1.4 : 1.5 });
@@ -345,7 +345,8 @@ export function buildExpedition(world) {
     peaks.push({ x: s * ring, z: c * ring,
       scale: 1 + i % 3 * 0.3, rotation: angle });
   }
-  const peakMeshes = instances(world.scene, new THREE.Mesh(new THREE.ConeGeometry(30, 80, 5), obstacleMaterial), peaks, false);
+  const peakMaterial = world.material(map.id === "desert" ? 0xb7894e : 0x657680);
+  const peakMeshes = instances(world.scene, new THREE.Mesh(new THREE.ConeGeometry(30, 80, 5), peakMaterial), peaks, false);
   world.registerDestructibles?.("obstacle", peaks, peakMeshes, { radius: 18 });
   world.sign(-12, map.spawn[1] - 25, map.id === "mountains" ? "FOLLOW THE FROSTPEAK TRAIL" : "EXPLORE THE SUNSPIRE TOMBS");
 }
@@ -402,7 +403,7 @@ function buildCitadel(world) {
   // Scenery (trees, rocks, banners) — single instanced pass each
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
-    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
+    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = scenery.filter((_, i) => i % 4 === 0);
   const treeMeshes = instances(world.scene, normalized(world.models["castle:tree-large"], 12), world.scenery.trees);
   world.registerDestructibles?.("tree", world.scenery.trees, treeMeshes, { collidable: true, radius: 2.0 });
@@ -473,7 +474,7 @@ function buildFoundry(world) {
 
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
-    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
+    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = [];
   const containers = scenery.filter((_, i) => i % 5 === 0);
   const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 5.5), containers);
@@ -531,7 +532,7 @@ function buildArchipelago(world) {
   // Instanced palm trees, coastal rocks, docks & supply crates
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
-    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
+    !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = scenery.filter((_, i) => i % 3 === 0);
   const palmsStraight = world.scenery.trees.filter((_, i) => i % 2 === 0);
   const palmsStraightMeshes = instances(world.scene, normalized(world.models["pirate:palm-detailed-straight"], 13), palmsStraight);

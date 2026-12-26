@@ -447,3 +447,158 @@ test('buildPlatformsAndRamps builds meshes for all 7 maps with watertight wedges
     }
   }
 });
+
+test('instances() clones material(s) and buildExpedition never shares a material between Mesh and InstancedMesh (Three r118)', () => {
+  const assetsSrc = readFileSync(new URL('../v2/assets.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\n/gm, '')
+    .replace(/export class /g, 'class ')
+    .replace(/export const /g, 'const ')
+    .replace(/export function /g, 'function ');
+
+  class Mat {
+    constructor(color) { this.color = color; }
+    clone() { return new Mat(this.color); }
+  }
+  class Object3D {
+    constructor() {
+      this.position = { set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.rotation = { set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.scale = { setScalar(s) { this.s = s; } };
+      this.matrix = {};
+      this.matrixWorld = {};
+    }
+    updateMatrix() {}
+    updateMatrixWorld() {}
+  }
+  class Matrix4 { multiplyMatrices() {} }
+  class BufferGeometry {
+    constructor() { this.isBufferGeometry = true; this.attrs = {}; }
+    clone() { return new BufferGeometry(); }
+    fromGeometry() { return this; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+  }
+  class InstancedMesh {
+    constructor(geometry, material, count) {
+      this.geometry = geometry;
+      this.material = material;
+      this.count = count;
+      this.isInstancedMesh = true;
+      this.instanceMatrix = { needsUpdate: false };
+    }
+    setMatrixAt() {}
+  }
+  const { instances } = runInNewContext(assetsSrc + '\n({ instances });', {
+    THREE: { Object3D, Matrix4, BufferGeometry, InstancedMesh },
+  });
+
+  // 1. Single material and multi-material array are always cloned for InstancedMesh
+  const sharedSingle = new Mat(0xb7894e);
+  const sharedArr = [new Mat(0x111111), new Mat(0x222222)];
+  const parent = { children: [], add(c) { this.children.push(c); } };
+  const makeTemplate = mat => ({
+    updateMatrixWorld() {},
+    traverse(fn) { fn({ isMesh: true, geometry: new BufferGeometry(), material: mat, matrixWorld: {} }); },
+  });
+  const [instSingle] = instances(parent, makeTemplate(sharedSingle), [{ x: 1, z: 2 }]);
+  assert.notEqual(instSingle.material, sharedSingle, 'InstancedMesh must not share single material reference');
+  assert.equal(instSingle.material.color, sharedSingle.color);
+
+  const [instArr] = instances(parent, makeTemplate(sharedArr), [{ x: 1, z: 2 }]);
+  assert.ok(Array.isArray(instArr.material));
+  assert.notEqual(instArr.material[0], sharedArr[0], 'InstancedMesh must clone material array elements');
+  assert.notEqual(instArr.material[1], sharedArr[1]);
+
+  // 2. buildExpedition on desert and mountains never shares obstacleMaterial with peakMeshes
+  const mapWorldSrc = readFileSync(new URL('../v2/map-world.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\n/gm, '')
+    .replace(/export function /g, 'function ');
+  class Group {
+    constructor() {
+      this.children = [];
+      this.position = { set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.rotation = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.userData = {};
+    }
+    add(c) { this.children.push(c); }
+  }
+  class Geom {
+    constructor() { this.isBufferGeometry = true; this.boundingBox = { min: { x: -1, z: -1 }, max: { x: 1, z: 1 } }; }
+    rotateY() {}
+    computeBoundingBox() {}
+    translate() {}
+    clone() { return new Geom(); }
+    setAttribute() {}
+    addGroup() {}
+    computeVertexNormals() {}
+  }
+  class Mesh {
+    constructor(geometry, material) {
+      this.isMesh = true;
+      this.geometry = geometry;
+      this.material = material;
+      this.position = { set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.rotation = { x: 0, y: 0, z: 0 };
+      this.scale = { set() {} };
+      this.userData = {};
+      this.matrixWorld = {};
+    }
+    updateMatrixWorld() {}
+    traverse(fn) { fn(this); }
+  }
+  class BufferAttribute { constructor(a, n) { this.array = a; this.itemSize = n; } }
+  const { buildExpedition } = runInNewContext(mapWorldSrc + '\n({ buildExpedition });', {
+    THREE: {
+      Group, Mesh, InstancedMesh, Object3D, Matrix4, BufferAttribute,
+      BufferGeometry: Geom, BoxGeometry: Geom, PlaneGeometry: Geom, ConeGeometry: Geom,
+    },
+    instances,
+    normalized: () => new Mesh(new Geom(), new Mat(0xcccccc)),
+    mapScenery: () => [],
+    evaluateSurfaceHeight,
+    isInsidePlatformOrRampFootprint,
+    AWS_LANDMARKS,
+  });
+
+  for (const mapId of ['desert', 'mountains']) {
+    const regularMaterials = new Set();
+    const instancedMaterials = new Set();
+    const scene = new Group();
+    const detail = new Group();
+    const world = {
+      scene,
+      detail,
+      map: MAPS[mapId],
+      scenery: { trees: [] },
+      models: { 'rock-small': {}, 'tree-high': {}, Bush_1: {} },
+      material: color => new Mat(color),
+      mesh(geo, mat, x, y, z, parentNode = scene) {
+        const m = new Mesh(geo, mat);
+        m.position.set(x, y, z);
+        parentNode.add(m);
+        for (const mm of (Array.isArray(mat) ? mat : [mat])) regularMaterials.add(mm);
+        return m;
+      },
+      sign() {},
+      registerDestructibleObject() {},
+      registerDestructibles() {},
+    };
+    buildExpedition(world);
+    for (const child of [...scene.children, ...detail.children]) {
+      if (child.isInstancedMesh) {
+        for (const mm of (Array.isArray(child.material) ? child.material : [child.material])) {
+          instancedMaterials.add(mm);
+        }
+      }
+    }
+    assert.ok(instancedMaterials.size > 0, `${mapId} should build instanced peakMeshes`);
+    for (const mat of instancedMaterials) {
+      assert.equal(regularMaterials.has(mat), false, `${mapId} must not share a material between Mesh and InstancedMesh`);
+    }
+  }
+
+  // 3. Procedural scenery clearance around vil-forest-ramp uses >= 4.5u margin
+  const worldSrc = readFileSync(new URL('../v2/world.js', import.meta.url), 'utf8');
+  assert.match(worldSrc, /isInsidePlatformOrRampFootprint\(map, point\.x, point\.z, 4\.5\)/);
+  assert.equal(isInsidePlatformOrRampFootprint(MAPS.village, -75.5, -71.9, 4.5), true);
+  assert.equal(isInsidePlatformOrRampFootprint(MAPS.village, -74.5, -84.8, 4.5), true);
+});

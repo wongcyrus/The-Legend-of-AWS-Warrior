@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { instances, normalized } from "./assets.js?v=20261222-58";
+import { instances, normalized } from "./assets.js?v=20261226-106";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
-import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-104";
-import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261226-104";
+import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-106";
+import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261226-106";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -53,7 +53,7 @@ export class World {
     for (const kind of Object.keys(this.scenery)) {
       this.scenery[kind] = this.scenery[kind].filter(point =>
         !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9) &&
-        !isInsidePlatformOrRampFootprint(map, point.x, point.z, 3));
+        !isInsidePlatformOrRampFootprint(map, point.x, point.z, 4.5));
     }
     if (map.id === "village" && Array.isArray(map.enemies)) {
       for (const kind of ["trees", "rocks"]) {
@@ -152,8 +152,11 @@ export class World {
     for (let i = 0; i < 150; i++) {
       const angle = random() * Math.PI * 2;
       const radius = 23 + random() * 4;
-      stones.push({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius,
-        scale: 0.15 + random() * 0.18, rotation: angle });
+      const sx = Math.cos(angle) * radius;
+      const sz = Math.sin(angle) * radius;
+      const scale = 0.15 + random() * 0.18;
+      if (isInsidePlatformOrRampFootprint(this.map, sx, sz, 1.5)) continue;
+      stones.push({ x: sx, z: sz, scale, rotation: angle });
     }
     const stoneMeshes = instances(this.scene, normalized(this.models["rock-small"], 2), stones, false);
     this.registerDestructibles("rock", stones, stoneMeshes, { radius: 1.0 });
