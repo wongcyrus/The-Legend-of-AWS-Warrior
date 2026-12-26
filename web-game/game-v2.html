@@ -59,6 +59,7 @@
   </div>
   <section class="v2-ui location"><span id="cloud-region" class="eyebrow" data-i18n="location.hub">AWS Learning Hub</span><h2 id="region" data-i18n="location.village">Cloudhaven Village</h2><p id="village-progress">AWS missions: 0 | Village: 0 / 6 restored</p><p id="game-save-status" role="status" data-i18n="save.guest">Local play - sign in to save</p><button id="game-save-retry" type="button" hidden data-i18n="save.retry">Retry save</button></section>
   <div id="combat-feedback" aria-hidden="true"></div>
+  <div id="hit-confirm" class="hit-confirm" aria-hidden="true"></div>
   <div id="npc-bubbles" aria-hidden="true"></div>
   <div id="mp-toasts" class="mp-toasts" role="region" aria-label="Co-op notifications" aria-live="polite"></div>
   <section id="rpg-dialogue" class="v2-ui rpg-dialogue" aria-label="Guide dialogue" aria-live="polite" hidden>
@@ -123,10 +124,25 @@
     <div class="health-track mp-track" role="meter" aria-label="Magic points" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mp-bar"></div></div>
     <div class="player-stats"><span><span data-i18n="hud.xp">XP</span> <b id="stats-experience">0</b></span><span><span data-i18n="hud.power">Power</span> <b id="stats-strength">50</b></span><span><span data-i18n="hud.monsters">Monsters</span> <b id="defeated">0</b></span></div>
     <div hidden><span id="stats-wisdomness"></span><span id="stats-benchpress"></span><span id="stats-curl"></span></div>
-    <div class="equipment-heading" data-i18n="hud.weapons">Weapons</div>
-    <div id="weapon-bar" class="equipment-bar" role="group" aria-label="Equip a weapon"></div>
-    <div class="equipment-heading" data-i18n="hud.shields">Shields</div>
-    <div id="shield-bar" class="equipment-bar shield-bar" role="group" aria-label="Equip a shield"></div>
+    <div id="hud-gear-drawer" class="hud-gear-drawer">
+      <button id="hud-gear-toggle" class="hud-gear-toggle" type="button" aria-expanded="false" aria-controls="hud-gear-body" data-i18n-title="hud.gearToggleTitle" title="Show or hide Weapons and Shields">
+        <span class="hud-gear-label">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></svg>
+          <span data-i18n="hud.gear">Gear</span>
+        </span>
+        <span id="hud-gear-summary" class="hud-gear-summary">
+          <span id="hud-gear-weapon" class="hud-gear-chip">Sword</span>
+          <span id="hud-gear-shield" class="hud-gear-chip">Shield</span>
+        </span>
+        <span class="hud-gear-chevron" aria-hidden="true">&#9662;</span>
+      </button>
+      <div id="hud-gear-body" class="hud-gear-body is-collapsed">
+        <div class="equipment-heading" data-i18n="hud.weapons">Weapons</div>
+        <div id="weapon-bar" class="equipment-bar" role="group" aria-label="Equip a weapon"></div>
+        <div class="equipment-heading" data-i18n="hud.shields">Shields</div>
+        <div id="shield-bar" class="equipment-bar shield-bar" role="group" aria-label="Equip a shield"></div>
+      </div>
+    </div>
     <p id="shield-state" role="status" hidden></p>
     <p id="dodge-state" hidden></p>
     <button id="home-button" type="button" data-i18n="hud.returnVillage">Return to village</button>
@@ -146,6 +162,92 @@
     <p id="explore-hint" hidden></p>
   </div>
   <footer class="v2-ui controls"><span title="Left hand: W A S D to move and turn"><kbd>WASD</kbd> <span data-i18n="controls.move">Move</span></span><span title="Left hand: Hold Shift to run"><kbd>Shift</kbd> <span data-i18n="controls.run">Run</span></span><span data-control-action="jump" role="button" tabindex="0" title="Left hand: Press Space to jump"><kbd>Space</kbd> <span data-i18n="controls.jump">Jump</span></span><span data-control-action="attack" role="button" tabindex="0" title="Right hand: Left-Click canvas or press J to melee attack (smashes small items too)"><kbd>LMB/J</kbd> <span data-i18n="controls.attack">Attack</span></span><span data-control-action="magic" role="button" tabindex="0" title="Right hand: Right-Click canvas or press K to cast Cloud Arts"><kbd>RMB/K</kbd> <span data-i18n="controls.magic">Magic</span></span><span title="Right hand: Hold L to block · Tap on impact to Perfect Parry"><kbd>L</kbd> <span data-i18n="controls.block">Block</span></span><span data-control-action="dodge" role="button" tabindex="0" title="Right hand: Press U to dodge"><kbd>U</kbd> <span data-i18n="controls.dodge">Dodge</span></span><span data-control-action="cycle-art" role="button" tabindex="0" title="Right hand: Press I (or [ ]) to cycle available Cloud Arts (3-7 manual toggle)"><kbd>I</kbd> <span data-i18n="controls.cycleArt">Arts</span></span><span data-control-action="weapon" role="button" tabindex="0" title="Right hand: Press O / P to cycle weapons and shields"><kbd>O/P</kbd> <span data-i18n="controls.cycleGear">Gear</span></span><button type="button" data-control-action="task" title="Press G near a guide to get a task"><kbd>G</kbd> <span data-i18n="controls.getTask">Get task</span></button><span data-control-action="camera" role="button" tabindex="0" title="Press E (Shift+E reverse) or Middle-Click to switch/reset camera views"><kbd>E</kbd> <span id="camera-view-label">View: Default</span></span><span title="Drag canvas to Orbit · Scroll to Zoom · Middle-Click or E to Reset"><kbd>Drag</kbd> <span data-i18n="controls.cameraHint">Orbit</span></span></footer>
+  <div id="action-dock" class="v2-ui action-dock" role="toolbar" aria-label="Quick Combat Actions" data-i18n-aria-label="dock.ariaLabel">
+    <button id="dock-attack-btn" class="dock-btn dock-btn-attack" type="button" data-dock-action="attack" data-i18n-title="dock.attackTitle" title="Melee Attack (LMB / J)">
+      <kbd class="dock-key">LMB / J</kbd>
+      <span class="dock-circle">
+        <svg class="dock-ring-svg" viewBox="0 0 52 52" aria-hidden="true" focusable="false">
+          <circle class="dock-ring-track" cx="26" cy="26" r="23"></circle>
+          <circle class="dock-ring-progress" cx="26" cy="26" r="23" pathLength="100"></circle>
+        </svg>
+        <svg class="dock-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M14.5 17.5 3 6V3h3l11.5 11.5"/>
+          <path d="m13 19 6-6"/>
+          <path d="m16 16 4 4"/>
+          <path d="m19 21 2-2"/>
+        </svg>
+        <span class="dock-cd-text" aria-hidden="true"></span>
+      </span>
+      <span class="dock-label" data-i18n="dock.attack">斬 · Attack</span>
+    </button>
+    <button id="dock-magic-btn" class="dock-btn dock-btn-magic" type="button" data-dock-action="magic" data-i18n-title="dock.magicTitle" title="Cast Armed Cloud Art (RMB / K)">
+      <kbd class="dock-key">RMB / K</kbd>
+      <span class="dock-circle">
+        <svg class="dock-ring-svg" viewBox="0 0 52 52" aria-hidden="true" focusable="false">
+          <circle class="dock-ring-track" cx="26" cy="26" r="23"></circle>
+          <circle class="dock-ring-progress" cx="26" cy="26" r="23" pathLength="100"></circle>
+        </svg>
+        <svg class="dock-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/>
+        </svg>
+        <span id="dock-art-cost" class="dock-art-cost"></span>
+        <span class="dock-cd-text" aria-hidden="true"></span>
+      </span>
+      <span id="dock-art-name" class="dock-label dock-art-name" data-i18n="dock.magic">雲術 · Art</span>
+    </button>
+    <button id="dock-block-btn" class="dock-btn dock-btn-block" type="button" data-dock-action="block" data-i18n-title="dock.blockTitle" title="Hold to Block · Tap on impact to Perfect Parry (L)">
+      <kbd class="dock-key">L</kbd>
+      <span class="dock-circle">
+        <svg class="dock-ring-svg" viewBox="0 0 52 52" aria-hidden="true" focusable="false">
+          <circle class="dock-ring-track" cx="26" cy="26" r="23"></circle>
+          <circle class="dock-ring-progress" cx="26" cy="26" r="23" pathLength="100"></circle>
+        </svg>
+        <svg class="dock-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M12 3 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-3Z"/>
+        </svg>
+        <span class="dock-cd-text" aria-hidden="true"></span>
+      </span>
+      <span class="dock-label" data-i18n="dock.block">盾 · Parry</span>
+    </button>
+    <button id="dock-dodge-btn" class="dock-btn dock-btn-dodge" type="button" data-dock-action="dodge" data-i18n-title="dock.dodgeTitle" title="Dodge Roll — Brief Invulnerability (U)">
+      <kbd class="dock-key">U</kbd>
+      <span class="dock-circle">
+        <svg class="dock-ring-svg" viewBox="0 0 52 52" aria-hidden="true" focusable="false">
+          <circle class="dock-ring-track" cx="26" cy="26" r="23"></circle>
+          <circle class="dock-ring-progress" cx="26" cy="26" r="23" pathLength="100"></circle>
+        </svg>
+        <svg class="dock-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M4 12h11a3 3 0 1 0-3-3"/>
+          <path d="M3 16h14a2.5 2.5 0 1 1-2.5 2.5"/>
+          <path d="M6 8h6"/>
+        </svg>
+        <span class="dock-cd-text" aria-hidden="true"></span>
+      </span>
+      <span class="dock-label" data-i18n="dock.dodge">閃 · Dodge</span>
+    </button>
+    <div class="dock-move-cluster">
+      <button id="dock-jump-btn" class="dock-btn dock-btn-jump" type="button" data-dock-action="jump" data-i18n-title="dock.jumpTitle" title="Jump — Tap for short hop, hold for high leap (Space)">
+        <kbd class="dock-key">Space</kbd>
+        <span class="dock-circle">
+          <svg class="dock-ring-svg" viewBox="0 0 52 52" aria-hidden="true" focusable="false">
+            <circle class="dock-ring-track" cx="26" cy="26" r="23"></circle>
+            <circle class="dock-ring-progress" cx="26" cy="26" r="23" pathLength="100"></circle>
+          </svg>
+          <svg class="dock-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M12 19V5"/>
+            <path d="m6 11 6-6 6 6"/>
+          </svg>
+          <span class="dock-cd-text" aria-hidden="true"></span>
+        </span>
+        <span class="dock-label" data-i18n="dock.jump">躍 · Jump</span>
+      </button>
+      <div id="dock-sprint-indicator" class="dock-sprint-indicator" data-i18n-title="dock.sprintTitle" title="Hold Shift to Sprint">
+        <kbd class="dock-key">Shift</kbd>
+        <span class="dock-sprint-dot" aria-hidden="true"></span>
+        <span class="dock-sprint-label" data-i18n="dock.sprint">疾 · Run</span>
+      </div>
+    </div>
+  </div>
   <div class="v2-ui credits" data-i18n-html="credits.barHtml">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" data-in-game-doc="1" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json" data-in-game-doc="1">Sources</a></div>
   <section id="loading" class="loading" aria-label="Loading the enhanced world">
     <div class="brand-logos loading-logos">

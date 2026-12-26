@@ -856,3 +856,37 @@ test('redesigned Combat Guide uses 4 accessible tabs, removes legacy Cast button
   assert.equal(content.scrollTop, 0);
   assert.equal(g.selectManualTab('bogus'), false);
 });
+
+test('Shibuya HUD declutter adds collapsible gear drawer, circular action dock, hit-confirm reticle, and hero-occluded bubble CSS without breaking existing IDs', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
+
+  // Collapsible gear drawer wrapping existing weapon-bar and shield-bar
+  assert.match(html, /id="hud-gear-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="hud-gear-body"/);
+  assert.match(html, /id="hud-gear-body"[^>]*class="hud-gear-body is-collapsed"/);
+  assert.match(html, /id="hud-gear-weapon"/);
+  assert.match(html, /id="hud-gear-shield"/);
+  assert.match(html, /id="weapon-bar"/);
+  assert.match(html, /id="shield-bar"/);
+  assert.match(css, /\.player-hud\.is-compact/);
+  assert.match(css, /\.hud-gear-body\.is-collapsed/);
+
+  // Circular bilingual action dock & all Wave 2 wiring hooks
+  assert.match(html, /<div id="action-dock" class="v2-ui action-dock"[^>]*aria-label="Quick Combat Actions"/);
+  for (const action of ['attack', 'magic', 'block', 'dodge', 'jump']) {
+    assert.match(html, new RegExp(`data-dock-action="${action}"`), `Missing data-dock-action="${action}"`);
+  }
+  assert.match(html, /id="dock-magic-btn"[\s\S]*?class="dock-ring-progress"[\s\S]*?class="dock-art-cost"[\s\S]*?class="dock-label dock-art-name"/);
+  assert.match(html, /id="dock-sprint-indicator"/);
+  assert.match(css, /body\.magic-cinematic #action-dock/);
+
+  // 2D hit-confirm reticle, damage emphasis, and NPC bubble hero-occlusion styles
+  assert.match(html, /<div id="hit-confirm" class="hit-confirm" aria-hidden="true"><\/div>/);
+  for (const cls of ['.hit-confirm.is-strike', '.hit-confirm.is-parry', '.hit-confirm.is-break', '.hit-confirm.is-ko']) {
+    assert.ok(css.includes(cls), `Missing ${cls} in style.css`);
+  }
+  for (const cls of ['.damage-float.is-crit', '.damage-float.is-art', '.damage-float.is-parry', '.damage-number.is-crit', '.damage-number.is-art', '.damage-number.is-parry']) {
+    assert.ok(css.includes(cls), `Missing ${cls} in style.css`);
+  }
+  assert.match(css, /\.npc-bubble\.is-hero-occluded\s*\{\s*opacity:\s*0\.32;\s*transition:\s*opacity 140ms ease;/);
+});
