@@ -4,8 +4,47 @@ const PLAYER_RADIUS = 1.3;
 const PLAYER_HALF_HEIGHT = 1.2;
 const PLAYER_CENTER_Y_OFFSET = PLAYER_HALF_HEIGHT + PLAYER_RADIUS; // 2.5u from feet to capsule center
 const SKIN_WIDTH = 0.08;
+const COYOTE_TIME = 0.10;
+const JUMP_BUFFER_TIME = 0.10;
+const MAX_CLIMB_ANGLE_RAD = (38 * Math.PI) / 180;
+const MIN_SLIDE_ANGLE_RAD = (40 * Math.PI) / 180;
+const MIN_WALKABLE_NY = Math.cos(MAX_CLIMB_ANGLE_RAD);
 export const RAPIER_JUMP_VELOCITY = 28;
 export const RAPIER_GRAVITY = 56;
+
+export function buildRampHullVertices(ramp) {
+  const hw = (Number(ramp.width) || 0) / 2;
+  const hl = (Number(ramp.length) || 0) / 2;
+  const y0 = Number(ramp.yStart) || 0;
+  const y1 = Number(ramp.yEnd) || 0;
+  const yBase = Math.min(0, y0, y1);
+  if (hw <= 0 || hl <= 0 || (y0 <= yBase + 1e-4 && y1 <= yBase + 1e-4)) return null;
+
+  // dir = climb direction: N=-Z, S=+Z, E=+X, W=-X; width perpendicular, length along dir
+  let fx = 0, fz = -1, rx = 1, rz = 0;
+  if (ramp.dir === "S") { fx = 0; fz = 1; rx = 1; rz = 0; }
+  else if (ramp.dir === "E") { fx = 1; fz = 0; rx = 0; rz = 1; }
+  else if (ramp.dir === "W") { fx = -1; fz = 0; rx = 0; rz = 1; }
+
+  const sLx = -fx * hl - rx * hw, sLz = -fz * hl - rz * hw;
+  const sRx = -fx * hl + rx * hw, sRz = -fz * hl + rz * hw;
+  const eLx = fx * hl - rx * hw, eLz = fz * hl - rz * hw;
+  const eRx = fx * hl + rx * hw, eRz = fz * hl + rz * hw;
+
+  const pts = [
+    sLx, yBase, sLz,
+    sRx, yBase, sRz,
+    eLx, yBase, eLz,
+    eRx, yBase, eRz,
+  ];
+  if (y0 > yBase + 1e-4) {
+    pts.push(sLx, y0, sLz, sRx, y0, sRz);
+  }
+  if (y1 > yBase + 1e-4) {
+    pts.push(eLx, y1, eLz, eRx, y1, eRz);
+  }
+  return new Float32Array(pts);
+}
 
 export function buildConeHullVertices(width, height, depth, segments = 7, rotateY = 0) {
   const base = [];
@@ -60,10 +99,10 @@ export class WorldPhysics {
     this.world = new RAPIER.World({ x: 0, y: -RAPIER_GRAVITY, z: 0 });
     this.controller = this.world.createCharacterController(SKIN_WIDTH);
     this.controller.enableAutostep(1.6, 0.6, true);
-    this.controller.enableSnapToGround(0.5);
+    this.controller.enableSnapToGround(0.8);
     this.controller.setSlideEnabled(true);
-    this.controller.setMaxSlopeClimbAngle((35 * Math.PI) / 180);
-    this.controller.setMinSlopeSlideAngle((38 * Math.PI) / 180);
+    this.controller.setMaxSlopeClimbAngle(MAX_CLIMB_ANGLE_RAD);
+    this.controller.setMinSlopeSlideAngle(MIN_SLIDE_ANGLE_RAD);
 
     this._tracked = [];
     this._fountainDestroyed = false;
@@ -80,6 +119,10 @@ export class WorldPhysics {
     this.feetPosition = { x: sx, y: 0, z: sz };
     this.grounded = true;
     this.vy = 0;
+    this._coyoteTimer = COYOTE_TIME;
+    this._jumpBufferTimer = 0;
+    this._jumpBufferVelocity = RAPIER_JUMP_VELOCITY;
+    this.world.step();
   }
 
   _addStaticCollider(desc, isDestroyed = null) {
@@ -152,10 +195,11 @@ export class WorldPhysics {
         );
       }
 
-      // Treasure chests (walkable top at y = 1.8)
+      // Treasure chests (walkable top at baseY + 1.8)
       for (const chest of CHESTS) {
+        const baseY = Number(chest.y) || 0;
         this._addStaticCollider(
-          RAPIER.ColliderDesc.cuboid(1.4, 0.9, 1.4).setTranslation(chest.x, 0.9, chest.z),
+          RAPIER.ColliderDesc.cuboid(1.4, 0.9, 1.4).setTranslation(chest.x, baseY + 0.9, chest.z),
         );
       }
 
@@ -199,6 +243,57 @@ export class WorldPhysics {
       );
     }
 
+    // Platforms (solid plinths or elevated pass-under slabs with 4 thin corner pillars)
+    for (const p of map?.platforms || []) {
+      const topY = Number(p.y) || 0;
+      const w = Number(p.width) || 0;
+      const d = Number(p.depth) || 0;
+      if (topY <= 0 || w <= 0 || d <= 0) continue;
+      const isDestroyed = p.destructible === true ? () => Boolean(p.destroyed) : null;
+      if (p.solid !== false) {
+        this._addStaticCollider(
+          RAPIER.ColliderDesc.cuboid(w / 2, topY / 2, d / 2).setTranslation(p.x, topY / 2, p.z),
+          isDestroyed,
+        );
+      } else {
+        const thickness = Math.min(topY, Math.max(0.2, Number(p.thickness) || 0.8));
+        this._addStaticCollider(
+          RAPIER.ColliderDesc.cuboid(w / 2, thickness / 2, d / 2).setTranslation(p.x, topY - thickness / 2, p.z),
+          isDestroyed,
+        );
+        const pillarH = topY - thickness;
+        if (pillarH > 0.1) {
+          const pillarHalfH = pillarH / 2;
+          const pillarHalfW = 0.35;
+          const ox = Math.max(0, w / 2 - 0.5);
+          const oz = Math.max(0, d / 2 - 0.5);
+          const corners = [
+            [p.x - ox, p.z - oz],
+            [p.x + ox, p.z - oz],
+            [p.x - ox, p.z + oz],
+            [p.x + ox, p.z + oz],
+          ];
+          for (const [cx, cz] of corners) {
+            this._addStaticCollider(
+              RAPIER.ColliderDesc.cuboid(pillarHalfW, pillarHalfH, pillarHalfW).setTranslation(cx, pillarHalfH, cz),
+              isDestroyed,
+            );
+          }
+        }
+      }
+    }
+
+    // Ramps (watertight 6-vertex wedge or 8-vertex solid wedge plinth via convexHull)
+    for (const ramp of map?.ramps || []) {
+      const verts = buildRampHullVertices(ramp);
+      if (!verts || typeof RAPIER.ColliderDesc.convexHull !== "function") continue;
+      const desc = RAPIER.ColliderDesc.convexHull(verts);
+      if (!desc) continue;
+      desc.setTranslation(ramp.x, 0, ramp.z);
+      const isDestroyed = ramp.destructible === true ? () => Boolean(ramp.destroyed) : null;
+      this._addStaticCollider(desc, isDestroyed);
+    }
+
     // Solid static props across all maps (skip village stalls/bench/cart already built with custom heights above)
     const customHeights = {
       fence: 1.5, lantern: 3.5, pillar: 4.0, crystal: 3.0, rock: 1.4,
@@ -208,9 +303,10 @@ export class WorldPhysics {
     for (const prop of solidProps || []) {
       if (map?.id === "village" && (prop.kind === "stall" || prop.kind === "cart")) continue;
       const halfH = customHeights[prop.kind] ?? 2.0;
+      const baseY = Number(prop.y) || 0;
       const desc = Number.isFinite(prop.halfW) && Number.isFinite(prop.halfD)
-        ? RAPIER.ColliderDesc.cuboid(prop.halfW, halfH, prop.halfD).setTranslation(prop.x, halfH, prop.z)
-        : RAPIER.ColliderDesc.cylinder(halfH, Math.max(0.4, Number(prop.collisionRadius ?? prop.radius) || 1.2)).setTranslation(prop.x, halfH, prop.z);
+        ? RAPIER.ColliderDesc.cuboid(prop.halfW, halfH, prop.halfD).setTranslation(prop.x, baseY + halfH, prop.z)
+        : RAPIER.ColliderDesc.cylinder(halfH, Math.max(0.4, Number(prop.collisionRadius ?? prop.radius) || 1.2)).setTranslation(prop.x, baseY + halfH, prop.z);
       const trackDestructible = prop.kind !== "gate-pillar";
       this._addStaticCollider(
         desc,
@@ -219,9 +315,122 @@ export class WorldPhysics {
     }
   }
 
+  _staticQueryFlags() {
+    const Q = this.RAPIER?.QueryFilterFlags;
+    if (!Q) return undefined;
+    return (Q.EXCLUDE_SENSORS ?? 0) | (Q.EXCLUDE_KINEMATIC ?? 0);
+  }
+
+  _castDown(x, z, originY, maxDist = 48) {
+    if (!this.world || !this.RAPIER) {
+      return { y: 0, ny: 1, nx: 0, nz: 0, hit: false, insideSolid: false };
+    }
+    const ray = new this.RAPIER.Ray(
+      { x: Number(x) || 0, y: originY, z: Number(z) || 0 },
+      { x: 0, y: -1, z: 0 },
+    );
+    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, this._staticQueryFlags());
+    if (!hit) {
+      return { y: 0, ny: 1, nx: 0, nz: 0, hit: false, insideSolid: false };
+    }
+    const toi = hit.timeOfImpact ?? hit.toi ?? 0;
+    const nx = hit.normal?.x ?? 0;
+    const ny = hit.normal?.y ?? 0;
+    const nz = hit.normal?.z ?? 0;
+    const insideSolid = toi <= 1e-5 && Math.hypot(nx, ny, nz) < 0.01;
+    const rawY = originY - toi;
+    const y = Math.abs(rawY) < 1e-4 ? 0 : rawY;
+    return { y, ny, nx, nz, hit: true, insideSolid };
+  }
+
+  querySurface(x, z, fromY = 0, maxDist = 48) {
+    const originY = (Number(fromY) || 0) + 3.2;
+    const res = this._castDown(x, z, originY, maxDist);
+    return { y: res.y, ny: res.ny, nx: res.nx, nz: res.nz, hit: res.hit };
+  }
+
+  probeStep(from, to, maxStepUp = 1.6, maxJumpH = 6.5) {
+    const fx = Number(from?.x) || 0;
+    const fromY = Number(from?.y) || 0;
+    const fz = Number(from?.z) || 0;
+    const tx = Number(to?.x) || 0;
+    const tz = Number(to?.z) || 0;
+
+    const isHorizontalBlocked = checkY => {
+      if (!this.world || !this.RAPIER) return false;
+      const dx = tx - fx;
+      const dz = tz - fz;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 1e-4) return false;
+      const ray = new this.RAPIER.Ray(
+        { x: fx, y: checkY, z: fz },
+        { x: dx / dist, y: 0, z: dz / dist },
+      );
+      const hit = this.world.castRay(ray, dist, true, this._staticQueryFlags());
+      if (!hit) return false;
+      const toi = hit.timeOfImpact ?? hit.toi ?? 0;
+      return toi < dist - 0.05;
+    };
+
+    const walk = this._castDown(tx, tz, fromY + 3.2, 48);
+    if (walk.insideSolid || (walk.hit && walk.ny < 0.01)) {
+      // Target is inside a solid at walking height; probe from above maxJumpH to see if it's a jumpable ledge
+      const jump = this._castDown(tx, tz, fromY + maxJumpH + 0.8, maxJumpH + 4);
+      if (jump.hit && !jump.insideSolid && jump.ny >= MIN_WALKABLE_NY) {
+        const dy = jump.y - fromY;
+        if (dy > maxStepUp && dy <= maxJumpH && !isHorizontalBlocked(jump.y + 1.0)) {
+          return { status: "jumpable", y: jump.y, dy, ny: jump.ny };
+        }
+        if (dy >= -1.2 && dy <= maxStepUp && !isHorizontalBlocked(Math.max(fromY, jump.y) + 1.0)) {
+          return { status: "walkable", y: jump.y, dy, ny: jump.ny };
+        }
+      }
+      return { status: "blocked", y: fromY, dy: 0, ny: 0 };
+    }
+
+    if (walk.hit && walk.ny < MIN_WALKABLE_NY) {
+      return { status: "blocked", y: walk.y, dy: walk.y - fromY, ny: walk.ny };
+    }
+
+    const targetY = walk.hit ? walk.y : 0;
+    const dy = targetY - fromY;
+    const ny = walk.hit ? walk.ny : 1;
+
+    if (isHorizontalBlocked(Math.max(fromY, targetY) + 1.0)) {
+      return { status: "blocked", y: targetY, dy, ny };
+    }
+
+    if (dy < -1.2) return { status: "drop", y: targetY, dy, ny };
+    if (dy <= maxStepUp) return { status: "walkable", y: targetY, dy, ny };
+    if (dy <= maxJumpH) return { status: "jumpable", y: targetY, dy, ny };
+    return { status: "blocked", y: targetY, dy, ny };
+  }
+
+  castCameraRay(origin, target) {
+    if (!this.world || !this.RAPIER || !origin || !target) return null;
+    const ox = Number(origin.x) || 0;
+    const oy = Number(origin.y) || 0;
+    const oz = Number(origin.z) || 0;
+    const dx = (Number(target.x) || 0) - ox;
+    const dy = (Number(target.y) || 0) - oy;
+    const dz = (Number(target.z) || 0) - oz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= 1e-4) return null;
+    const ray = new this.RAPIER.Ray(
+      { x: ox, y: oy, z: oz },
+      { x: dx / dist, y: dy / dist, z: dz / dist },
+    );
+    const hit = this.world.castRay(ray, dist, true, this._staticQueryFlags());
+    if (!hit) return null;
+    const toi = hit.timeOfImpact ?? hit.toi;
+    if (!Number.isFinite(toi) || toi > dist) return null;
+    return Math.max(0, Math.min(1, toi / dist));
+  }
+
   syncDestructibles(world = null) {
     if (world) this._fountainDestroyed = Boolean(world.fountainDestroyed);
     let changed = false;
+    let disabledNearPlayer = false;
     for (let i = 0; i < this._tracked.length; i++) {
       const item = this._tracked[i];
       const shouldEnable = !item.isDestroyed();
@@ -230,14 +439,28 @@ export class WorldPhysics {
         item.collider.setEnabled(shouldEnable);
         item.collider.setSensor(!shouldEnable);
         changed = true;
+        if (!shouldEnable) {
+          const t = item.collider.translation?.();
+          if (!t || (Math.hypot(t.x - this.feetPosition.x, t.z - this.feetPosition.z) <= 25 &&
+              t.y <= this.feetPosition.y + 4)) {
+            disabledNearPlayer = true;
+          }
+        }
       }
     }
-    if (changed) this.world.step();
+    if (changed) {
+      this.world.step();
+      if (disabledNearPlayer && this.feetPosition.y > 0.05) {
+        this.grounded = false;
+        this._coyoteTimer = 0;
+      }
+    }
   }
 
   setPlayerFeetPosition(x, y = 0, z = 0) {
     const fx = Number(x) || 0;
-    const fy = Math.max(0, Number(y) || 0);
+    const rawY = Number(y) || 0;
+    const fy = rawY < -5 ? 0 : Math.max(0, rawY);
     const fz = Number(z) || 0;
     this.feetPosition.x = fx;
     this.feetPosition.y = fy;
@@ -247,20 +470,52 @@ export class WorldPhysics {
   }
 
   startJump(velocity = RAPIER_JUMP_VELOCITY) {
-    if (!this.grounded) return false;
-    this.vy = velocity;
-    this.grounded = false;
-    return true;
+    const v = Number(velocity) || RAPIER_JUMP_VELOCITY;
+    if (this.grounded || this._coyoteTimer > 0) {
+      this.vy = v;
+      this.grounded = false;
+      this._coyoteTimer = 0;
+      this._jumpBufferTimer = 0;
+      return true;
+    }
+    this._jumpBufferTimer = JUMP_BUFFER_TIME;
+    this._jumpBufferVelocity = v;
+    return false;
   }
 
-  resetJump() {
+  resetJump(y = undefined) {
     this.vy = 0;
-    this.grounded = this.feetPosition.y <= 0.05;
+    this._coyoteTimer = 0;
+    this._jumpBufferTimer = 0;
+    if (y !== undefined && Number.isFinite(Number(y))) {
+      this.setPlayerFeetPosition(this.feetPosition.x, Number(y), this.feetPosition.z);
+    }
+    const surf = this.querySurface(this.feetPosition.x, this.feetPosition.z, this.feetPosition.y, 48);
+    const onSurface = this.feetPosition.y <= 0.05 || (surf.hit && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
+    this.grounded = onSurface;
+    if (onSurface) this._coyoteTimer = COYOTE_TIME;
   }
 
   movePlayer(dx, dz, dt, world = null) {
     this.syncDestructibles(world);
     const stepDt = Math.max(0, Math.min(0.05, Number(dt) || 0));
+
+    if (stepDt > 0) {
+      if (this._jumpBufferTimer > 0) {
+        this._jumpBufferTimer = Math.max(0, this._jumpBufferTimer - stepDt);
+      }
+      if (!this.grounded && this._coyoteTimer > 0) {
+        this._coyoteTimer = Math.max(0, this._coyoteTimer - stepDt);
+      }
+    }
+
+    if (this.grounded && this._jumpBufferTimer > 0) {
+      this.vy = this._jumpBufferVelocity;
+      this.grounded = false;
+      this._coyoteTimer = 0;
+      this._jumpBufferTimer = 0;
+    }
+
     if (stepDt > 0) {
       if (this.grounded && this.vy <= 0) {
         // Gentle downward bias keeps ground-snap & slopes locked cleanly
@@ -269,6 +524,16 @@ export class WorldPhysics {
         this.vy -= RAPIER_GRAVITY * stepDt;
       }
     }
+
+    // Disable ground-snap during upward jump takeoff; enable (0.8) when descending/grounded/coyote
+    if (this.vy > 0) {
+      this.controller.disableSnapToGround();
+    } else if (this.grounded || this._coyoteTimer > 0) {
+      this.controller.enableSnapToGround(0.8);
+    } else {
+      this.controller.disableSnapToGround();
+    }
+
     const desired = {
       x: Number(dx) || 0,
       y: stepDt > 0 ? this.vy * stepDt : 0,
@@ -280,17 +545,52 @@ export class WorldPhysics {
     const moved = this.controller.computedMovement();
     const cur = this.playerBody.translation();
     const nextX = cur.x + moved.x;
-    const nextY = Math.max(PLAYER_CENTER_Y_OFFSET, cur.y + moved.y);
+    const rawNextY = cur.y + moved.y;
     const nextZ = cur.z + moved.z;
+
+    let nextY = Math.max(PLAYER_CENTER_Y_OFFSET, rawNextY);
+    if (rawNextY - PLAYER_CENTER_Y_OFFSET < -5) {
+      const safe = this.querySurface(nextX, nextZ, 20, 64);
+      nextY = Math.max(0, safe.hit ? safe.y : 0) + PLAYER_CENTER_Y_OFFSET;
+      this.vy = 0;
+    }
 
     this.playerBody.setNextKinematicTranslation({ x: nextX, y: nextY, z: nextZ });
     this.world.step();
 
     const finalT = this.playerBody.translation();
-    const grounded = Boolean(this.controller.computedGrounded()) || finalT.y <= PLAYER_CENTER_Y_OFFSET + 0.05;
+    if (finalT.y - PLAYER_CENTER_Y_OFFSET < -5) {
+      const safe = this.querySurface(finalT.x, finalT.z, 20, 64);
+      const safeY = Math.max(0, safe.hit ? safe.y : 0);
+      this.playerBody.setTranslation({ x: finalT.x, y: safeY + PLAYER_CENTER_Y_OFFSET, z: finalT.z }, true);
+      this.world.step();
+      this.vy = 0;
+      this.grounded = true;
+      this._coyoteTimer = COYOTE_TIME;
+      this.feetPosition.x = finalT.x;
+      this.feetPosition.y = safeY;
+      this.feetPosition.z = finalT.z;
+      return {
+        x: this.feetPosition.x,
+        y: this.feetPosition.y,
+        z: this.feetPosition.z,
+        grounded: this.grounded,
+        vy: this.vy,
+      };
+    }
+
+    const grounded = Boolean(this.controller.computedGrounded()) ||
+      (this.vy <= 0 && finalT.y <= PLAYER_CENTER_Y_OFFSET + 0.05);
     if (grounded && this.vy <= 0) {
       this.vy = 0;
       this.grounded = true;
+      this._coyoteTimer = COYOTE_TIME;
+      if (this._jumpBufferTimer > 0) {
+        this.vy = this._jumpBufferVelocity;
+        this.grounded = false;
+        this._coyoteTimer = 0;
+        this._jumpBufferTimer = 0;
+      }
     } else {
       if (!grounded && desired.y > 0 && moved.y < desired.y * 0.25) {
         // Hit a ceiling/overhang while rising

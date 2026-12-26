@@ -221,13 +221,42 @@ export class SpikeShots {
   }
 
   fire(from, target, damage, attacker) {
-    const length = Math.hypot(target.x - from.x, target.z - from.z);
-    if (!length || this.active.length >= 24) return false;
-    const dx = (target.x - from.x) / length, dz = (target.z - from.z) / length;
-    const shot = { x: from.x + dx * 2, z: from.z + dz * 2,
-      vx: dx * 24, vz: dz * 24, remaining: 2, damage, attacker };
+    const horizLength = Math.hypot(target.x - from.x, target.z - from.z);
+    if (!horizLength || this.active.length >= 24) return false;
+    const startY = (Number(from.y) || 0) + 2.5;
+    const targetY = (Number(target.y) || 0) + 2.2;
+    const rx = target.x - from.x;
+    const ry = targetY - startY;
+    const rz = target.z - from.z;
+    const length3d = Math.hypot(rx, ry, rz) || horizLength;
+    const dx = rx / length3d;
+    const dy = ry / length3d;
+    const dz = rz / length3d;
+    const speed = 24;
+    const vx = dx * speed;
+    const vy = dy * speed;
+    const vz = dz * speed;
+    const shot = {
+      x: from.x + dx * 2,
+      y: startY + dy * 2,
+      z: from.z + dz * 2,
+      vx, vy, vz,
+      yaw: Math.atan2(vx, vz),
+      pitch: -Math.atan2(vy, Math.hypot(vx, vz)),
+      remaining: 2,
+      damage,
+      attacker,
+    };
     this.active.push(shot);
     this.spawn(shot);
+    if (shot.mesh) {
+      if (shot.mesh.position?.set) shot.mesh.position.set(shot.x, shot.y, shot.z);
+      if (shot.mesh.rotation) {
+        shot.mesh.rotation.order = "YXZ";
+        shot.mesh.rotation.y = shot.yaw;
+        shot.mesh.rotation.x = shot.pitch;
+      }
+    }
     return true;
   }
 
@@ -238,22 +267,36 @@ export class SpikeShots {
     let fired = false;
     for (const offset of angles) {
       const angle = baseAngle + offset;
-      const aim = { x: from.x + Math.sin(angle) * length, z: from.z + Math.cos(angle) * length };
+      const aim = {
+        x: from.x + Math.sin(angle) * length,
+        y: target.y,
+        z: from.z + Math.cos(angle) * length,
+      };
       if (this.fire(from, aim, damage, attacker)) fired = true;
     }
     return fired;
   }
 
-  update(dt, { player, canWalk, isSafe, hit }) {
+  update(dt, { player, canWalk, isSafe, hit, isBlocked = null }) {
+    const playerY = Number(player?.y) || 0;
     for (const shot of [...this.active]) {
       let alive = true;
       const time = Math.min(Math.max(dt, 0), shot.remaining);
-      const steps = Math.max(1, Math.ceil(time * 24 / 0.4));
+      const speed = Math.hypot(shot.vx, shot.vy || 0, shot.vz) || 24;
+      const steps = Math.max(1, Math.ceil(time * speed / 0.4));
       for (let i = 0; i < steps; i++) {
         shot.x += shot.vx * time / steps;
+        shot.y = (shot.y ?? 2.5) + (shot.vy || 0) * time / steps;
         shot.z += shot.vz * time / steps;
-        if (!canWalk(shot.x, shot.z) || isSafe(shot.x, shot.z)) { alive = false; break; }
-        if (Math.hypot(shot.x - player.x, shot.z - player.z) < 1.8) {
+        if (shot.y <= 0.1 ||
+            (typeof isBlocked === "function" && isBlocked(shot.x, shot.y, shot.z)) ||
+            !canWalk(shot.x, shot.z, shot.y) ||
+            isSafe(shot.x, shot.z)) {
+          alive = false;
+          break;
+        }
+        if (Math.hypot(shot.x - player.x, shot.z - player.z) < 1.8 &&
+            Math.abs(shot.y - (playerY + 2.0)) < 2.2) {
           hit(shot);
           alive = false;
           break;
@@ -263,6 +306,13 @@ export class SpikeShots {
       if (!alive || shot.remaining <= 0) {
         this.active.splice(this.active.indexOf(shot), 1);
         this.remove(shot);
+      } else if (shot.mesh) {
+        if (shot.mesh.position?.set) shot.mesh.position.set(shot.x, shot.y, shot.z);
+        if (shot.mesh.rotation) {
+          shot.mesh.rotation.order = "YXZ";
+          shot.mesh.rotation.y = shot.yaw ?? Math.atan2(shot.vx, shot.vz);
+          shot.mesh.rotation.x = shot.pitch ?? -Math.atan2(shot.vy || 0, Math.hypot(shot.vx, shot.vz));
+        }
       }
     }
   }
@@ -281,15 +331,16 @@ export class HazardZones {
     this.maxZones = maxZones;
   }
 
-  add({ x, z, radius = 5, duration = 4, damage = 5, tickInterval = 0.85,
+  add({ x, y = 0, z, radius = 5, duration = 4, damage = 5, tickInterval = 0.85,
     color = 0x52b788, element = "poison", attacker = null } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || radius <= 0 || duration <= 0) return false;
+    const zy = Number.isFinite(Number(y)) ? Number(y) : 0;
     while (this.active.length >= this.maxZones) {
       const oldest = this.active.shift();
       this.remove(oldest);
     }
     const zone = {
-      x, z, radius, duration, remaining: duration,
+      x, y: zy, z, radius, duration, remaining: duration,
       damage: Math.max(1, Math.round(damage)),
       tickInterval: Math.max(0.2, tickInterval),
       tickCooldown: 0.15,
@@ -297,6 +348,9 @@ export class HazardZones {
     };
     this.active.push(zone);
     this.spawn(zone);
+    if (zone.mesh?.position?.set) {
+      zone.mesh.position.set(zone.x, zone.y + 0.14, zone.z);
+    }
     return true;
   }
 
@@ -311,7 +365,9 @@ export class HazardZones {
         continue;
       }
       zone.tickCooldown = Math.max(0, zone.tickCooldown - step);
+      const relY = (Number(player?.y) || 0) - (zone.y || 0);
       if (player && zone.tickCooldown <= 0 && !isSafe(player.x, player.z) &&
+          relY >= -1.0 && relY < 1.4 &&
           Math.hypot(player.x - zone.x, player.z - zone.z) <= zone.radius) {
         zone.tickCooldown = zone.tickInterval;
         hit(zone);
