@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadRapier, WorldPhysics, buildConeHullVertices } from "../v2/physics.js";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { loadRapier, WorldPhysics, buildConeHullVertices, buildRampHullVertices } from "../v2/physics.js";
 import { BUILDINGS } from "../v2/layout.js";
 import { MAPS } from "../v2/maps.js";
+import { findMovementBlockers, findMeleeTargets } from "../v2/combat.js";
+import { SpikeShots, HazardZones } from "../v2/monsters.js";
+import { MagicCombat, SPELLS, inCorridor } from "../v2/magic.js";
+import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 
 test("Rapier3D loads from vendored module and provides smooth diagonal wall sliding", async () => {
   const RAPIER = await loadRapier();
@@ -179,4 +185,393 @@ test("Rapier3D builds 3D cone colliders for Mountains and jumpable altar for Dun
   } finally {
     dungeon.dispose();
   }
+});
+
+test("Rapier3D walks up/down single ramp, jumps mid-slope, and lands on elevated stepping-stone platform", async () => {
+  const RAPIER = await loadRapier();
+  const fixtureMap = {
+    id: "test-plaza",
+    limit: 165,
+    obstacles: [],
+    platforms: [
+      { id: "vil-plaza-deck", x: 24, z: -6, width: 10, depth: 8, y: 3.5, solid: true, style: "timber", destructible: false },
+      { id: "vil-plaza-step", x: 24, z: 5, width: 6, depth: 6, y: 6.0, solid: true, style: "stone", destructible: false },
+    ],
+    ramps: [
+      { id: "vil-plaza-ramp", x: 15, z: -6, width: 6, length: 8, yStart: 0, yEnd: 3.5, dir: "E", style: "timber", destructible: false },
+    ],
+  };
+
+  assert.equal(buildRampHullVertices(fixtureMap.ramps[0]).length, 6 * 3, "ground ramp uses 6-vertex wedge hull");
+
+  const physics = new WorldPhysics(RAPIER, fixtureMap, { spawn: [8, -6] });
+  try {
+    // 1. Walk east (+X) up vil-plaza-ramp (x=11..19, 0->3.5) onto vil-plaza-deck (x=19..29, y=3.5)
+    let res = null;
+    for (let i = 0; i < 68; i++) {
+      res = physics.movePlayer(0.25, 0, 0.02);
+      assert.equal(res.grounded, true, `step ${i}: should remain grounded walking up ramp (x=${res.x.toFixed(2)}, y=${res.y.toFixed(2)})`);
+    }
+    assert.ok(res.x >= 21 && res.x <= 26, `expected hero on deck X, got x=${res.x}`);
+    assert.ok(Math.abs(res.y - 3.5) < 0.2, `expected hero on deck y=3.5, got y=${res.y}`);
+
+    // 2. Run downhill (-X) down vil-plaza-ramp staying glued cleanly via snapToGround(0.8)
+    for (let i = 0; i < 62; i++) {
+      res = physics.movePlayer(-0.28, 0, 0.02);
+      assert.equal(res.grounded, true, `downhill step ${i}: should remain grounded running down ramp (x=${res.x.toFixed(2)}, y=${res.y.toFixed(2)})`);
+    }
+    assert.ok(res.x < 10.5, `expected hero back at foot of ramp, got x=${res.x}`);
+    assert.ok(res.y < 0.15, `expected hero back at ground y=0, got y=${res.y}`);
+
+    // 3. Jump mid-slope (disableSnapToGround fix ensures clean upward takeoff!)
+    physics.setPlayerFeetPosition(15, 1.75, -6);
+    physics.resetJump();
+    assert.equal(physics.grounded, true, "hero standing mid-ramp should be grounded");
+    assert.equal(physics.startJump(), true, "jump takeoff mid-slope must succeed");
+    const takeoff = physics.movePlayer(0.2, 0, 0.02);
+    assert.equal(takeoff.grounded, false, "takeoff frame must not be snapped back onto ramp");
+    assert.ok(takeoff.y > 2.1, `mid-slope jump must lift hero cleanly above ramp, got y=${takeoff.y}`);
+    assert.ok(takeoff.vy > 20, `upward velocity should stay strong after takeoff, got vy=${takeoff.vy}`);
+
+    // 4. Jump from vil-plaza-deck (y=3.5, z=-2) across gap to vil-plaza-step (y=6.0, z=2..8)
+    physics.setPlayerFeetPosition(24, 3.5, -2.5);
+    physics.resetJump();
+    assert.equal(physics.startJump(), true);
+    for (let i = 0; i < 65; i++) {
+      const dz = physics.feetPosition.z < 5.0 ? 0.18 : 0;
+      res = physics.movePlayer(0, dz, 0.02);
+    }
+    assert.equal(res.grounded, true, "hero should land cleanly on upper stepping-stone platform");
+    assert.ok(Math.abs(res.y - 6.0) < 0.25, `expected hero on vil-plaza-step (y=6.0), got y=${res.y}`);
+  } finally {
+    physics.dispose();
+  }
+});
+
+test("Rapier3D walks smoothly up and down 2-tier switchback ramps (0 -> 4.5 -> 8.5)", async () => {
+  const RAPIER = await loadRapier();
+  const switchbackMap = {
+    id: "test-mountains",
+    limit: 220,
+    obstacles: [],
+    platforms: [
+      { id: "mtn-mid-tier1", x: 0, z: 15, width: 12, depth: 12, y: 4.5, solid: true, style: "ice", destructible: false },
+      { id: "mtn-mid-tier2", x: -19, z: 15, width: 10, depth: 10, y: 8.5, solid: true, style: "ice", destructible: false },
+    ],
+    ramps: [
+      { id: "mtn-mid-ramp1", x: 0, z: 26, width: 8, length: 10, yStart: 0, yEnd: 4.5, dir: "N", style: "ice", destructible: false },
+      { id: "mtn-mid-ramp2", x: -10, z: 15, width: 6, length: 8, yStart: 4.5, yEnd: 8.5, dir: "W", style: "ice", destructible: false },
+    ],
+  };
+
+  assert.equal(buildRampHullVertices(switchbackMap.ramps[1]).length, 8 * 3, "elevated ramp uses solid 8-vertex wedge plinth");
+
+  const physics = new WorldPhysics(RAPIER, switchbackMap, { spawn: [0, 34] });
+  try {
+    // 1. Walk North (-Z) up mtn-mid-ramp1 (z=31..21, 0->4.5) onto mtn-mid-tier1 (z=9..21, y=4.5)
+    let res = null;
+    for (let i = 0; i < 80; i++) {
+      res = physics.movePlayer(0, -0.25, 0.02);
+      assert.equal(res.grounded, true, `tier1 climb step ${i}: grounded=false at z=${res.z.toFixed(2)}, y=${res.y.toFixed(2)}`);
+    }
+    assert.ok(Math.abs(res.y - 4.5) < 0.25, `expected tier 1 height ~4.5, got y=${res.y}`);
+
+    // 2. Turn West (-X) and climb mtn-mid-ramp2 (x=-6..-14, 4.5->8.5) onto mtn-mid-tier2 (x=-24..-14, y=8.5)
+    for (let i = 0; i < 80; i++) {
+      res = physics.movePlayer(-0.25, 0, 0.02);
+      assert.equal(res.grounded, true, `tier2 climb step ${i}: grounded=false at x=${res.x.toFixed(2)}, y=${res.y.toFixed(2)}`);
+    }
+    assert.ok(res.x <= -14.5, `expected hero on tier 2 deck X, got x=${res.x}`);
+    assert.ok(Math.abs(res.y - 8.5) < 0.25, `expected tier 2 height ~8.5, got y=${res.y}`);
+
+    // 3. Run back down tier 2 ramp (+X) staying grounded
+    for (let i = 0; i < 75; i++) {
+      res = physics.movePlayer(0.25, 0, 0.02);
+      assert.equal(res.grounded, true, `tier2 descend step ${i}: grounded=false at x=${res.x.toFixed(2)}, y=${res.y.toFixed(2)}`);
+    }
+    assert.ok(Math.abs(res.y - 4.5) < 0.25, `expected back on tier 1 height ~4.5, got y=${res.y}`);
+  } finally {
+    physics.dispose();
+  }
+});
+
+test("Rapier3D solid:false pass-under pod, querySurface, probeStep, and castCameraRay", async () => {
+  const RAPIER = await loadRapier();
+  const foundryMap = {
+    id: "test-foundry",
+    limit: 210,
+    obstacles: [
+      { x: 30, z: 0, width: 10, depth: 10, height: 14 }, // tall wall -> blocked
+    ],
+    platforms: [
+      { id: "fnd-core-deck", x: -1, z: 9, width: 12, depth: 10, y: 4.5, solid: true, style: "foundry", destructible: false },
+      { id: "fnd-core-pod-w", x: -14, z: 9, width: 6, depth: 6, y: 7.0, thickness: 0.8, solid: false, style: "foundry", destructible: false },
+    ],
+    ramps: [
+      { id: "fnd-core-ramp", x: -1, z: 19, width: 8, length: 10, yStart: 0, yEnd: 4.5, dir: "N", style: "foundry", destructible: false },
+    ],
+  };
+
+  const physics = new WorldPhysics(RAPIER, foundryMap, { spawn: [-14, 16] });
+  try {
+    // 1. Walk cleanly UNDER solid:false pod (-14, 9, 6x6, y=7.0) at y=0
+    let res = null;
+    for (let i = 0; i < 65; i++) {
+      res = physics.movePlayer(0, -0.25, 0.02);
+      assert.equal(res.grounded, true);
+      assert.ok(res.y < 0.15, `walking under pod must stay at y=0, got y=${res.y}`);
+    }
+    assert.ok(res.z < 4, `hero must pass completely under solid:false pod, got z=${res.z}`);
+
+    // 2. Stand ON TOP of solid:false pod at y=7.0
+    physics.setPlayerFeetPosition(-14, 7.0, 9);
+    physics.resetJump();
+    res = physics.movePlayer(0.1, 0, 0.02);
+    assert.equal(res.grounded, true, "hero standing on top of pod must be grounded");
+    assert.ok(Math.abs(res.y - 7.0) < 0.2, `expected y=7.0 on top of pod, got y=${res.y}`);
+
+    // 3. querySurface respects fromY + 3.2 under overpass (NEVER snaps to roof at y=7.0 from y=0)
+    const under = physics.querySurface(-14, 9, 0);
+    assert.equal(under.hit, true);
+    assert.ok(Math.abs(under.y - 0) < 0.1, `querySurface under pod should return y=0, got y=${under.y}`);
+    assert.ok(under.ny > 0.99);
+
+    const onTop = physics.querySurface(-14, 9, 7.0);
+    assert.equal(onTop.hit, true);
+    assert.ok(Math.abs(onTop.y - 7.0) < 0.1, `querySurface on top of pod should return y=7.0, got y=${onTop.y}`);
+
+    const onRamp = physics.querySurface(-1, 19, 2.25);
+    assert.equal(onRamp.hit, true);
+    assert.ok(Math.abs(onRamp.y - 2.25) < 0.15, `querySurface mid-ramp expected ~2.25, got y=${onRamp.y}`);
+    assert.ok(onRamp.ny > 0.85 && onRamp.ny < 0.96, `ramp normal ny expected ~0.91, got ${onRamp.ny}`);
+
+    // 4. probeStep accurately classifies walkable, jumpable, drop, blocked
+    const stepWalk = physics.probeStep({ x: -1, y: 0, z: 25 }, { x: -1, z: 23 });
+    assert.equal(stepWalk.status, "walkable", `ramp approach should be walkable, got ${JSON.stringify(stepWalk)}`);
+
+    const stepUnder = physics.probeStep({ x: -14, y: 0, z: 13 }, { x: -14, z: 9 });
+    assert.equal(stepUnder.status, "walkable", `under solid:false pod should be walkable, got ${JSON.stringify(stepUnder)}`);
+
+    const stepJump = physics.probeStep({ x: -7, y: 4.5, z: 9 }, { x: -13, z: 9 });
+    assert.equal(stepJump.status, "jumpable", `deck (4.5) -> pod (7.0) should be jumpable, got ${JSON.stringify(stepJump)}`);
+    assert.ok(Math.abs(stepJump.y - 7.0) < 0.2);
+
+    const stepJumpFromGround = physics.probeStep({ x: 6, y: 0, z: 9 }, { x: 2, z: 9 });
+    assert.equal(stepJumpFromGround.status, "jumpable", `ground (0) -> solid deck (4.5) should be jumpable, got ${JSON.stringify(stepJumpFromGround)}`);
+
+    const stepDrop = physics.probeStep({ x: -1, y: 4.5, z: 4.5 }, { x: -1, z: 2 });
+    assert.equal(stepDrop.status, "drop", `stepping off deck edge should be drop, got ${JSON.stringify(stepDrop)}`);
+
+    const stepBlocked = physics.probeStep({ x: 24, y: 0, z: 0 }, { x: 30, z: 0 });
+    assert.equal(stepBlocked.status, "blocked", `tall obstacle (h=14) should be blocked, got ${JSON.stringify(stepBlocked)}`);
+
+    // 5. castCameraRay detects occlusion and returns null when unobstructed
+    const occluded = physics.castCameraRay({ x: 20, y: 5, z: 0 }, { x: 40, y: 5, z: 0 });
+    assert.ok(occluded !== null && occluded > 0.1 && occluded < 0.5, `expected hit fraction through wall, got ${occluded}`);
+    const clear = physics.castCameraRay({ x: 0, y: 12, z: -20 }, { x: 0, y: 18, z: -40 });
+    assert.equal(clear, null, "unobstructed elevated camera ray should return null");
+  } finally {
+    physics.dispose();
+  }
+});
+
+test("Rapier3D coyote time, jump buffer, and destructible floor drop work cleanly", async () => {
+  const RAPIER = await loadRapier();
+  const destructiblePlatform = {
+    id: "break-deck", x: 0, z: 0, width: 8, depth: 8, y: 4.0, solid: true, destructible: true, destroyed: false,
+  };
+  const map = { id: "test-coyote", limit: 120, obstacles: [], platforms: [destructiblePlatform], ramps: [] };
+  const physics = new WorldPhysics(RAPIER, map, { spawn: [0, 0] });
+  try {
+    // 1. Coyote time: step off ledge (z=3.8 -> 5.2), wait 0.04s (< 0.10s), jump still succeeds!
+    physics.setPlayerFeetPosition(0, 4.0, 3.8);
+    physics.resetJump();
+    let res = physics.movePlayer(0, 2.0, 0.02); // steps off ledge
+    assert.equal(res.grounded, false, "should be airborne off ledge");
+    res = physics.movePlayer(0, 0.2, 0.02); // still within 0.10s coyote window
+    assert.equal(physics.startJump(), true, "coyote time should allow jumping briefly after leaving ledge");
+    assert.ok(physics.vy > 20);
+
+    // 2. Jump buffer: press jump 0.04s before landing -> fires automatically on touchdown
+    physics.setPlayerFeetPosition(20, 0.4, 20);
+    physics.grounded = false;
+    physics._coyoteTimer = 0;
+    physics.vy = -12;
+    assert.equal(physics.startJump(), false, "airborne jump buffers and returns false");
+    let bounced = false;
+    for (let i = 0; i < 6; i++) {
+      res = physics.movePlayer(0, 0, 0.02);
+      if (res.vy > 15) { bounced = true; break; }
+    }
+    assert.equal(bounced, true, "buffered jump should trigger automatically on landing");
+
+    // 3. Destroying platform under player clears grounded immediately so hero falls to y=0
+    physics.setPlayerFeetPosition(0, 4.0, 0);
+    physics.resetJump();
+    assert.equal(physics.grounded, true);
+    destructiblePlatform.destroyed = true;
+    physics.syncDestructibles();
+    assert.equal(physics.grounded, false, "destroying floor collider must immediately unground player");
+    for (let i = 0; i < 40; i++) res = physics.movePlayer(0, 0, 0.02);
+    assert.equal(res.grounded, true);
+    assert.ok(res.y < 0.1, `player should fall cleanly to ground after platform breaks, got y=${res.y}`);
+  } finally {
+    physics.dispose();
+  }
+});
+
+test("3D vertical checks in combat, SpikeShots, HazardZones, MagicCombat, and MagicEffects", () => {
+  // 1. findMovementBlockers & findMeleeTargets vertical separation
+  const grid = new spatial_hash_grid.SpatialHashGrid([[-200, -200], [200, 200]], [80, 80]);
+  const player = { _position: { x: 0, y: 0, z: 0 } };
+  const groundEnemy = { _position: { x: 0, y: 0, z: 3.5 }, GetComponent: () => ({ IsAlive: () => true }) };
+  const deckEnemy = { _position: { x: 0, y: 4.5, z: 3.5 }, GetComponent: () => ({ IsAlive: () => true }) };
+  for (const a of [player, groundEnemy, deckEnemy]) {
+    grid.NewClient([a._position.x, a._position.z], [1, 1]).entity = a;
+  }
+  assert.deepEqual(findMovementBlockers(grid, player, { x: 0, y: 0, z: 0.5 }), [groundEnemy]);
+  assert.deepEqual(findMovementBlockers(grid, player, { x: 0, y: 4.5, z: 0.5 }), [deckEnemy]);
+  assert.deepEqual(findMeleeTargets(grid, player, 5).map(c => c.entity), [groundEnemy]);
+
+  // 2. SpikeShots 3D aim, pitch, hit/miss on elevation, and height-aware wall check
+  const spikeHits = [];
+  const spikes = new SpikeShots({
+    spawn: shot => {
+      shot.mesh = {
+        position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
+        rotation: { x: 0, y: 0, z: 0, order: "XYZ" },
+      };
+    },
+  });
+  assert.equal(spikes.fire({ x: 0, y: 0, z: 0 }, { x: 15, y: 6.0, z: 0 }, 12, { id: "cactus" }), true);
+  assert.ok(spikes.active[0].vy > 5, "spike aimed uphill should have positive vy");
+  assert.ok(spikes.active[0].mesh.rotation.x < -0.1, "spike mesh should pitch upward along 3D velocity");
+  // Player stays on y=6 -> hit!
+  spikes.update(1.0, {
+    player: { x: 15, y: 6.0, z: 0 },
+    canWalk: (x, z, y) => !(x > 7 && x < 9 && y < 3), // low wall at y<3 does NOT block high shot
+    isSafe: () => false,
+    hit: s => spikeHits.push(s),
+  });
+  assert.equal(spikeHits.length, 1, "3D spike should clear low wall and hit elevated player");
+  // Player drops to y=0 while shot is aimed at y=6 -> miss!
+  spikes.fire({ x: 0, y: 0, z: 0 }, { x: 15, y: 6.0, z: 0 }, 12, { id: "cactus" });
+  spikes.update(1.0, {
+    player: { x: 15, y: 0, z: 0 },
+    canWalk: () => true,
+    isSafe: () => false,
+    hit: s => spikeHits.push(s),
+  });
+  assert.equal(spikeHits.length, 1, "elevated spike must miss player standing far below");
+
+  // 3. HazardZones stores zone.y, positions mesh at zone.y + 0.14, and checks relative height
+  const hazardHits = [];
+  const zones = new HazardZones({
+    spawn: z => {
+      z.mesh = { position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } };
+    },
+  });
+  zones.add({ x: 10, y: 4.5, z: 10, radius: 5, duration: 4, damage: 7 });
+  assert.equal(zones.active[0].y, 4.5);
+  assert.ok(Math.abs(zones.active[0].mesh.position.y - 4.64) < 1e-6);
+  zones.update(0.2, { player: { x: 10, y: 0, z: 10 }, hit: z => hazardHits.push(z) });
+  assert.equal(hazardHits.length, 0, "ground player below elevated hazard must not take damage");
+  zones.update(0.2, { player: { x: 10, y: 6.2, z: 10 }, hit: z => hazardHits.push(z) });
+  assert.equal(hazardHits.length, 0, "player jumping >= 1.4u above elevated hazard must not take damage");
+  zones.update(0.2, { player: { x: 10, y: 4.5, z: 10 }, hit: z => hazardHits.push(z) });
+  assert.equal(hazardHits.length, 1, "player standing on elevated hazard should take damage");
+
+  // 4. MagicCombat 3D y preservation, vertical bounds, clone querySurface tracking, and anchor.y recovery
+  assert.equal(inCorridor({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, { x: 0, y: 12, z: 10 }), false);
+  assert.equal(inCorridor({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, { x: 0, y: 8, z: 10 }), true);
+
+  const magicHits = [];
+  let recoveredAnchor = null;
+  const targets = [
+    { id: "same", x: 0, y: 4.0, z: 8 },
+    { id: "high", x: 0, y: 12.0, z: 8 }, // dy = 8 (> 5 for clones, <= 10 for domain, <= 14 for meteor)
+    { id: "sky", x: 0, y: 20.0, z: 8 },  // dy = 16 (> 14 for meteor, <= 30 for release-wave)
+  ];
+  const magic = new MagicCombat({
+    targets: () => targets,
+    canWalk: () => true,
+    clear: () => true,
+    damage: (t, v) => magicHits.push({ id: t.id, v }),
+    slow: () => {},
+    push: () => {},
+    effect: () => {},
+    recover: anchor => { recoveredAnchor = anchor; return true; },
+    querySurface: (x, z) => ({ y: Math.min(4.0, Math.max(0, z * 0.4)), ny: 0.92, hit: true }),
+  });
+  // Clones follow querySurface up a ramp and enforce |dy| <= 5
+  magic.cast("fireball", 1, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+  magic.update(2.0);
+  assert.ok(magic.clones.every(c => c.y >= 3.5), "all V-formation clones should climb ramp via querySurface");
+  assert.ok(magicHits.some(h => h.id === "same"), "clones hit enemy within |dy| <= 5");
+  assert.ok(!magicHits.some(h => h.id === "high"), "clones skip enemy with |dy| > 5");
+
+  // Anchor preserves y and passes anchor.y back to recover
+  magic.cooldown = 0;
+  magic.cast("shockwave", 1, { x: 5, y: 6.5, z: 5 }, { x: 0, z: 1 }, () => true);
+  assert.equal(magic.anchor.y, 6.5);
+  magic.update(1.1);
+  assert.equal(magic.incomingDamage(90, { x: 5, y: 6.5, z: 5 }, 100, 100), 0);
+  assert.equal(recoveredAnchor.y, 6.5, "recover must receive anchor.y");
+
+  // Release-wave reaches up to |dy| <= 30
+  const defeated = [];
+  magic.defeat = t => defeated.push(t.id);
+  magic.cooldown = 0;
+  magic.castCombination(Object.keys(SPELLS), 1, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, () => true);
+  assert.equal(magic.release.y, 0);
+  magic.update(1.0);
+  assert.ok(defeated.includes("sky"), "release-wave reaches targets with |dy| <= 30");
+
+  // 5. MagicEffects 3D placement, lightning interpolation from from.y+3 to to.y+3, and almighty-push flyY offset
+  class Resource {
+    constructor(options) { Object.assign(this, options); }
+    dispose() {}
+    clone() { return new Resource({ ...this }); }
+  }
+  class Object3D {
+    constructor(geometry, material) {
+      Object.assign(this, {
+        geometry, material, rotation: {},
+        position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
+        scale: { setScalar() {}, set() {} },
+      });
+      this.children = [];
+    }
+    add(item) { this.children.push(item); }
+    traverse(fn) { fn(this); this.children.forEach(item => item.traverse(fn)); }
+  }
+  let capturedCurvePoints = null;
+  const THREE = {
+    MeshBasicMaterial: Resource, BufferGeometry: Resource, SphereGeometry: Resource,
+    RingGeometry: Resource, TubeGeometry: Resource, BoxGeometry: Resource, OctahedronGeometry: Resource,
+    CatmullRomCurve3: class { constructor(pts) { capturedCurvePoints = pts; } },
+    Mesh: Object3D, Group: Object3D,
+    Vector3: class { constructor(x, y, z) { this.x = x; this.y = y; this.z = z; } },
+    DoubleSide: 2,
+  };
+  const fxSource = readFileSync(new URL("../v2/magic-effects.js", import.meta.url), "utf8")
+    .replace(/^import .*$/gm, "").replace("export class", "class");
+  const MagicEffects = runInNewContext(fxSource + "\nMagicEffects;", { THREE, SPELLS });
+  const playerTarget = { position: { x: 10, y: 6.0, z: 10 } };
+  const effects = new MagicEffects({ add() {}, remove() {} }, { character: () => ({ _target: playerTarget }) });
+
+  effects.spawn("lightning", { x: 0, y: 4.0, z: 0 }, { x: 10, y: 9.0, z: 0 });
+  const bolt = effects.active[0];
+  assert.equal(bolt.object.position.y, 4.0, "lightning group placed at from.y");
+  assert.equal(capturedCurvePoints[0].y, 3.0, "lightning starts at from.y + 3 in world space");
+  assert.equal(capturedCurvePoints.at(-1).y, 8.0, "lightning ends at to.y + 3 in world space (4 + 8 = 12 = 9 + 3)");
+
+  const pushState = { x: 10, y: 6.0, z: 10 };
+  effects.spawn("almighty-push", pushState, { range: 32, duration: 2.4 });
+  effects.update(0.8);
+  assert.ok(playerTarget.position.y > 23, `almighty-push should lift character above base y=6 (got ${playerTarget.position.y})`);
+  const pushFx = effects.active.find(e => e.kind === "almighty-push");
+  assert.equal(pushFx.object.position.y, 6.0, "almighty-push VFX group stays at base y=6.0");
+  effects.remove(pushFx);
+  assert.equal(playerTarget.position.y, 6.0, "removing almighty-push restores character to base y=6.0");
 });

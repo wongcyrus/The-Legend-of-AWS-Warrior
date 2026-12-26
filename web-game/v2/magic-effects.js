@@ -44,14 +44,15 @@ export class MagicEffects {
     fx.kind = desc?.id || artIdOrKey;
     fx.age = 0;
     fx.duration = dur;
-    fx.from = origin ? { x: origin.x ?? 0, z: origin.z ?? 0 } : { x: 0, z: 0 };
+    const originY = Number(origin?.y) || 0;
+    fx.from = origin ? { x: origin.x ?? 0, y: originY, z: origin.z ?? 0 } : { x: 0, y: 0, z: 0 };
     if (opts.dx !== undefined || opts.dz !== undefined) {
       fx.source = { dx: opts.dx || 0, dz: opts.dz || 0 };
     } else if (opts.yaw !== undefined) {
       fx.source = { dx: Math.sin(opts.yaw), dz: Math.cos(opts.yaw) };
     }
     if (opts.yaw !== undefined && fx.group?.rotation) fx.group.rotation.y = opts.yaw;
-    return this.spawnProcedural(fx, origin?.x ?? 0, opts.y ?? 0.2, origin?.z ?? 0);
+    return this.spawnProcedural(fx, origin?.x ?? 0, opts.y ?? (originY + 0.2), origin?.z ?? 0);
   }
   _resolveCharacter(targetOrEffect) {
     const ch = targetOrEffect?.character;
@@ -68,10 +69,11 @@ export class MagicEffects {
       }
     }
     const angle = Math.atan2(forward.x, forward.z);
+    const originY = Number(origin?.y) || 0;
     for (let i = 0; i < 4; i++) {
       const heading = angle + i * Math.PI / 2;
       const dx = Math.sin(heading), dz = Math.cos(heading);
-      this.spawn("avatar", { x: origin.x + dx * 12, z: origin.z + dz * 12, dx, dz },
+      this.spawn("avatar", { x: origin.x + dx * 12, y: originY, z: origin.z + dz * 12, dx, dz },
         { color: SPELLS.storm.color, duration: 6, ownerId, character }, 1);
     }
   }
@@ -95,10 +97,11 @@ export class MagicEffects {
       });
     }
     const angle = Math.atan2(forward.x, forward.z);
+    const originY = Number(origin?.y) || 0;
     for (let i = 0; i < 4; i++) {
       const heading = angle + i * Math.PI / 2;
       const dx = Math.sin(heading), dz = Math.cos(heading);
-      this.spawn("titan", { x: origin.x + dx * 12, z: origin.z + dz * 12, originX: origin.x, originZ: origin.z, dx, dz },
+      this.spawn("titan", { x: origin.x + dx * 12, y: originY, z: origin.z + dz * 12, originX: origin.x, originY, originZ: origin.z, dx, dz },
         { color: 0xdc2626, range: 128, duration: 6, ownerId, character }, 1);
     }
   }
@@ -120,16 +123,18 @@ export class MagicEffects {
     if (!this.low() && typeof createThunderStrikeFx === "function" && (kind === "lightning" || kind === "bolt")) {
       try {
         const tx = to?.x ?? from?.x ?? 0;
+        const ty = Number(to?.y ?? from?.y) || 0;
         const tz = to?.z ?? from?.z ?? 0;
         const r = Math.max(3, Math.min(8, Number(to?.range) || 4));
-        this.spawnProcedural(createThunderStrikeFx({ color: to?.color || SPELLS.lightning.color, radius: r, height: 22, THREE }), tx, 0, tz);
+        this.spawnProcedural(createThunderStrikeFx({ color: to?.color || SPELLS.lightning.color, radius: r, height: 22, THREE }), tx, ty, tz);
       } catch {}
     } else if (!this.low() && typeof createPrismParryFx === "function" && (kind === "ward" || kind === "storm")) {
       try {
         const wx = from?.x ?? to?.x ?? 0;
+        const wy = Number(from?.y ?? to?.y) || 0;
         const wz = from?.z ?? to?.z ?? 0;
         const r = Math.max(2, Math.min(6, (Number(to?.range) || 5) * 0.55));
-        this.spawnProcedural(createPrismParryFx({ color: to?.color || SPELLS.storm.color, radius: r, THREE }), wx, 1.5, wz);
+        this.spawnProcedural(createPrismParryFx({ color: to?.color || SPELLS.storm.color, radius: r, THREE }), wx, wy + 1.5, wz);
       } catch {}
     }
     if (kind === "avatar" || kind === "titan") {
@@ -250,11 +255,13 @@ export class MagicEffects {
         spike.userData = { waveSpike: i };
       }
     } else if (kind === "lightning") {
+      const fromY = Number(from?.y) || 0;
+      const toY = Number(to?.y) || 0;
       const points = [];
       for (let i = 0; i <= 20; i++) {
         const t = i / 20;
         points.push(new THREE.Vector3((to.x - from.x) * t + (i && i < 20 ? Math.sin(i * 19) * 1.15 : 0),
-          (from.y || 3) * (1 - t) + 3 * t, (to.z - from.z) * t));
+          3 + (toY - fromY) * t, (to.z - from.z) * t));
       }
       mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), reduced ? 20 : 56, 0.45, 6, false));
       const core = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), reduced ? 20 : 56, 0.16, 6, false));
@@ -813,12 +820,15 @@ export class MagicEffects {
       ring(1);
       mesh(new THREE.OctahedronGeometry(1), 0, 2, 0);
     }
-    const baseY = kind === "almighty-push" ? (this._resolveCharacter(to)?._target?.position?.y ?? 0) : 0;
-    object.position.set(from.x, 0, from.z);
+    const spawnY = Number(from?.y) || 0;
+    const baseY = kind === "almighty-push"
+      ? (this._resolveCharacter(to)?._target?.position?.y ?? spawnY)
+      : spawnY;
+    object.position.set(from.x, spawnY, from.z);
     if (this.active.length >= this.maxActive) this.remove(this.active[0]);
     this.scene.add(object);
-    this.active.push({ object, material, staticMaterial, kind, from: { x: from.x, z: from.z },
-      to: to ? { x: to.x, z: to.z } : null, age: 0, duration, radius,
+    this.active.push({ object, material, staticMaterial, kind, from: { x: from.x, y: spawnY, z: from.z },
+      to: to ? { x: to.x, y: Number(to.y) || 0, z: to.z } : null, age: 0, duration, radius,
       ownerId, character: to?.character || null, baseY, rumbling: Boolean(to?.rumbling),
       reduced, level, mixer, model, attack, skins, ownedGeometries, blade, poseAge: 0, strikes: 0,
       source: ["anchor", "domain", "ward", "clone", "titan", "release-wave", "release-boundary",
@@ -916,7 +926,7 @@ export class MagicEffects {
   remove(effect) {
     if (effect.kind === "almighty-push") {
       const charTarget = this._resolveCharacter(effect)?._target;
-      if (charTarget?.position) charTarget.position.y = effect.baseY ?? 0;
+      if (charTarget?.position) charTarget.position.y = Number(effect.source?.y ?? effect.baseY) || 0;
     }
     effect.object.parent?.remove(effect.object);
     const geometries = new Set(), materials = new Set();
@@ -994,8 +1004,9 @@ export class MagicEffects {
           const march = Math.min(1, effect.age / 5.2);
           const dist = 12 + march * (effect.radius - 12);
           const stomp = Math.abs(Math.sin(effect.age * 6.5));
+          const titanBaseY = Number(effect.source.originY ?? effect.source.y ?? effect.baseY) || 0;
           effect.object.position.set((effect.source.originX ?? effect.source.x) + effect.source.dx * dist,
-            stomp * 1.6, (effect.source.originZ ?? effect.source.z) + effect.source.dz * dist);
+            titanBaseY + stomp * 1.6, (effect.source.originZ ?? effect.source.z) + effect.source.dz * dist);
           effect.object.children.forEach(item => {
             if (item.userData?.titanSteam) {
               const rise = item.userData.steamRise || 10;
@@ -1007,7 +1018,7 @@ export class MagicEffects {
             }
           });
         } else if (effect.source) {
-          effect.object.position.set(effect.source.x, 0, effect.source.z);
+          effect.object.position.set(effect.source.x, Number(effect.source.y ?? effect.baseY) || 0, effect.source.z);
         }
         const strikes = effect.kind === "avatar" ? Math.max(0, Math.min(3, Math.floor((effect.age - 0.7) / 1.6) + 1)) :
           (effect.source?.strikes || 0) + (effect.source?.hitStrikes || 0);
@@ -1080,10 +1091,13 @@ export class MagicEffects {
         const ascend = Math.min(1, effect.age / 0.4);
         const descend = effect.age > effect.duration - 0.5 ? Math.max(0, (effect.duration - effect.age) / 0.5) : 1;
         const flyY = 18 * ascend * descend + (ascend >= 1 && descend >= 1 ? Math.sin(effect.age * 6) * 0.6 : 0);
+        const pushBaseY = Number(effect.source?.y ?? effect.baseY) || 0;
         const charTarget = this._resolveCharacter(effect)?._target;
         if (charTarget?.position) {
-          charTarget.position.y = (effect.baseY ?? 0) + flyY;
-          effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
+          charTarget.position.y = pushBaseY + flyY;
+          effect.object.position?.set?.(charTarget.position.x, pushBaseY, charTarget.position.z);
+        } else {
+          effect.object.position?.set?.(effect.object.position.x, pushBaseY, effect.object.position.z);
         }
         const centerY = flyY + 3.2;
         const pulseAge = Math.max(0, effect.age - 0.35);
@@ -1142,7 +1156,10 @@ export class MagicEffects {
         });
       } else if (effect.kind === "susanoo-mecha") {
         const charTarget = this._resolveCharacter(effect)?._target;
-        if (charTarget?.position) effect.object.position?.set?.(charTarget.position.x, 0, charTarget.position.z);
+        if (charTarget?.position) {
+          const susanooY = Number(effect.source?.y ?? charTarget.position.y ?? effect.baseY) || 0;
+          effect.object.position?.set?.(charTarget.position.x, susanooY, charTarget.position.z);
+        }
         if (charTarget?.quaternion && effect.object.quaternion?.copy) effect.object.quaternion.copy(charTarget.quaternion);
         const pulseAge = effect.age - 0.4;
         const inPulse = pulseAge >= 0 && effect.age < 3.4;

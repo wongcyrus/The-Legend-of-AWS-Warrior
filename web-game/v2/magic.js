@@ -477,12 +477,14 @@ export const COMBO_COVERAGE = {
   "direct-connect-laser": { shape: "corridor", range: 68, halfWidth: 6, duration: 2.5, mult: 3.5, pulses: 3, sound: "magicBeam" },
 };
 
-export function inCorridor(origin, forward, target, { minZ = -1, maxZ = 100, halfWidth = 10 } = {}) {
+export function inCorridor(origin, forward, target, { minZ = -1, maxZ = 100, halfWidth = 10, maxDy = 10 } = {}) {
   const len = Math.hypot(forward?.x, forward?.z) || 1;
   const fx = (forward?.x ?? 0) / len;
   const fz = (forward?.z ?? 1) / len;
   const dx = (target?.x ?? 0) - (origin?.x ?? 0);
   const dz = (target?.z ?? 0) - (origin?.z ?? 0);
+  const dy = Math.abs((Number(target?.y) || 0) - (Number(origin?.y) || 0));
+  if (Number.isFinite(maxDy) && dy > maxDy) return false;
   const along = dx * fx + dz * fz;
   const lateral = Math.abs(dx * fz - dz * fx);
   return along >= minZ && along <= maxZ && lateral <= halfWidth;
@@ -688,8 +690,12 @@ export class MagicWallet {
 export class MagicCombat {
   constructor({ targets, canWalk, clear, damage, slow, push, effect, power = () => 50,
     recover = () => false, defeat = (target, batch) => damage(target, Number.MAX_SAFE_INTEGER, batch),
-    waveClear = clear, heal = () => false, playerPosition = null, sound = () => {}, destroy = null }) {
-    Object.assign(this, { targets, canWalk, clear, damage, slow, push, effect, power, recover, defeat, waveClear, heal, playerPosition, sound, destroy });
+    waveClear = clear, heal = () => false, playerPosition = null, sound = () => {}, destroy = null,
+    querySurface = null }) {
+    Object.assign(this, {
+      targets, canWalk, clear, damage, slow, push, effect, power, recover, defeat,
+      waveClear, heal, playerPosition, sound, destroy, querySurface,
+    });
     this.cooldown = 0;
     this.fields = [];
     this.clones = [];
@@ -697,16 +703,32 @@ export class MagicCombat {
     this.anchor = null;
     this.release = null;
   }
+  _sampleSurfaceY(x, z, fallbackY = 0) {
+    const baseY = Number(fallbackY) || 0;
+    if (typeof this.querySurface !== "function") return baseY;
+    const res = this.querySurface(x, z, baseY);
+    if (typeof res === "number" && Number.isFinite(res)) return res;
+    if (res && Number.isFinite(res.y)) return res.y;
+    return baseY;
+  }
   resolveOffsetCenter(origin, forward, offset) {
+    const oy = Number(origin?.y) || 0;
     for (let d = offset; d >= 0; d -= 2) {
-      const candidate = { x: origin.x + forward.x * d, z: origin.z + forward.z * d };
+      const cx = origin.x + forward.x * d;
+      const cz = origin.z + forward.z * d;
+      const cy = this._sampleSurfaceY(cx, cz, oy);
+      const candidate = { x: cx, y: cy, z: cz };
       if (this.waveClear(origin, candidate)) return candidate;
     }
-    return { x: origin.x, z: origin.z };
+    return { x: origin.x, y: oy, z: origin.z };
   }
-  enemies(from, range, clear = this.clear) {
-    return this.targets().filter(target => Math.hypot(target.x - from.x, target.z - from.z) <= range &&
-      clear(from, target)).sort((a, b) =>
+  enemies(from, range, clear = this.clear, maxDy = 10) {
+    const fromY = Number(from?.y) || 0;
+    return this.targets().filter(target => {
+      if (Math.hypot(target.x - from.x, target.z - from.z) > range) return false;
+      if (Number.isFinite(maxDy) && Math.abs((Number(target.y) || 0) - fromY) > maxDy) return false;
+      return clear(from, target);
+    }).sort((a, b) =>
       Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z));
   }
   canCast(id, level, origin, direction) {
@@ -722,6 +744,7 @@ export class MagicCombat {
     const batch = {};
     const combo = comboArtFor(ids);
     const ultimate = Object.keys(SPELLS).every(id => ids.includes(id));
+    const originY = Number(origin?.y) || 0;
     try {
       if (combo) {
         this.spawnCombo(combo, origin, direction, batch);
@@ -736,7 +759,7 @@ export class MagicCombat {
           this.release.done = true;
           this.release.waves.forEach(wave => { wave.done = true; });
         }
-        this.release = { x: origin.x, z: origin.z, age: 0, strikes: 0, batch, waves: [],
+        this.release = { x: origin.x, y: originY, z: origin.z, age: 0, strikes: 0, batch, waves: [],
           heading: Math.atan2(direction.x, direction.z) };
         this.effect("release-boundary", this.release, { range: FULL_RELEASE_RANGE, duration: 6, color: SPELLS.storm.color }, 1);
       }
@@ -748,10 +771,12 @@ export class MagicCombat {
     const forward = { x: direction.x / length, z: direction.z / length };
     const power = this.power();
     const spec = COMBO_COVERAGE[combo.id] || { shape: "circle", range: 32, duration: 3.0 };
-    const center = spec.offset ? this.resolveOffsetCenter(origin, forward, spec.offset) : { x: origin.x, z: origin.z };
+    const originY = Number(origin?.y) || 0;
+    const center = spec.offset ? this.resolveOffsetCenter(origin, forward, spec.offset) : { x: origin.x, y: originY, z: origin.z };
     const state = {
       id: combo.id,
       x: center.x,
+      y: center.y ?? originY,
       z: center.z,
       ...(spec.shape === "corridor" ? { dx: forward.x, dz: forward.z } : {}),
       age: 0,
@@ -773,13 +798,15 @@ export class MagicCombat {
     const spell = SPELLS[id], length = Math.hypot(direction.x, direction.z);
     const forward = { x: direction.x / length, z: direction.z / length };
     const range = spell.range, damage = spellDamage(id, level, this.power());
+    const originY = Number(origin?.y) || 0;
+    const castOrigin = { x: origin.x, y: originY, z: origin.z };
     this.cooldown = spell.cooldown;
-    this.effect("cast", origin, { color: spell.color }, level);
+    this.effect("cast", castOrigin, { color: spell.color }, level);
     const inFront = target => {
       const dx = target.x - origin.x, dz = target.z - origin.z, distance = Math.hypot(dx, dz);
       return distance <= 5 || (dx * forward.x + dz * forward.z) / distance >= 0.5;
     };
-    const enemies = this.enemies(origin, range);
+    const enemies = this.enemies(castOrigin, range, this.clear, id === "lightning" ? 14 : 10);
     if (id === "fireball") {
       this.destroy?.circle?.(origin.x, origin.z, 4.5, { spell: "fireball", power: 1 });
       this.clones.forEach(clone => { clone.done = true; });
@@ -788,19 +815,22 @@ export class MagicCombat {
       for (let index = 0; index < 5; index++) {
         const offset = (index - 2) * 3.4;
         const stagger = -Math.abs(index - 2) * 1.4;
+        const sx = origin.x + forward.z * offset + forward.x * stagger;
+        const sz = origin.z - forward.x * offset + forward.z * stagger;
         const spawn = {
-          x: origin.x + forward.z * offset + forward.x * stagger,
-          z: origin.z - forward.x * offset + forward.z * stagger,
+          x: sx,
+          y: this._sampleSurfaceY(sx, sz, originY),
+          z: sz,
         };
-        const position = this.canWalk(spawn.x, spawn.z) && this.clear(origin, spawn) ? spawn : origin;
-        const clone = { x: position.x, z: position.z, dx: forward.x, dz: forward.z,
+        const position = this.canWalk(spawn.x, spawn.z) && this.clear(castOrigin, spawn) ? spawn : castOrigin;
+        const clone = { x: position.x, y: position.y ?? originY, z: position.z, dx: forward.x, dz: forward.z,
           age: 0, strikes: 0, hitStrikes: 0, lastHitAge: -1, engageHold: 0,
           damage, batch, peered, slot: index };
         this.clones.push(clone);
         this.effect("clone", clone, { duration: 3.2 }, 1);
       }
     } else if (id === "lightning") {
-      let target = enemies.find(inFront), from = origin;
+      let target = enemies.find(inFront), from = castOrigin;
       const hit = new Set();
       for (let i = 0; target && i < 3; i++) {
         hit.add(target.id);
@@ -808,11 +838,11 @@ export class MagicCombat {
         this.destroy?.circle?.(target.x, target.z, 3.5, { spell: "lightning", power: 1 });
         this.damage(target, Math.round(damage * 0.5 ** i), batch);
         from = target;
-        target = this.enemies(from, 40).find(enemy => !hit.has(enemy.id));
+        target = this.enemies(from, 40, this.clear, 14).find(enemy => !hit.has(enemy.id));
       }
       const domain = this.fields.find(field => field.id === "frost" && !field.done);
       if (domain) {
-        for (const extra of this.enemies(domain, SPELLS.frost.range)) {
+        for (const extra of this.enemies(domain, SPELLS.frost.range, this.clear, 10)) {
           if (hit.has(extra.id)) continue;
           hit.add(extra.id);
           this.effect("lightning", domain, extra, level);
@@ -821,22 +851,24 @@ export class MagicCombat {
           this.slow?.(extra, extra.boss ? 0.4 : 1.5);
         }
       }
-      const endPoint = { x: origin.x + forward.x * range, z: origin.z + forward.z * range };
-      this.effect("lightning", origin, endPoint, level);
-      this.destroy?.corridor?.(origin, forward, range, 2.0, { spell: "lightning", power: 1 });
+      const ex = origin.x + forward.x * range;
+      const ez = origin.z + forward.z * range;
+      const endPoint = { x: ex, y: this._sampleSurfaceY(ex, ez, originY), z: ez };
+      this.effect("lightning", castOrigin, endPoint, level);
+      this.destroy?.corridor?.(castOrigin, forward, range, 2.0, { spell: "lightning", power: 1 });
       this.destroy?.circle?.(endPoint.x, endPoint.z, 3.5, { spell: "lightning", power: 1 });
       if (hit.size && Math.hypot(from.x - endPoint.x, from.z - endPoint.z) > 8)
         this.effect("lightning", from, endPoint, level);
     } else if (id === "shockwave") {
       if (this.anchor) this.anchor.done = true;
-      this.anchor = { x: origin.x, z: origin.z, age: 0 };
+      this.anchor = { x: origin.x, y: originY, z: origin.z, age: 0 };
       this.effect("anchor", this.anchor, { range: 3, duration: 13 }, 1);
       this.destroy?.circle?.(origin.x, origin.z, 4, { spell: "shockwave", power: 1 });
       this.heal?.(level);
     } else {
       for (const previous of this.fields.filter(field => field.id === id)) previous.done = true;
       this.fields = this.fields.filter(field => field.id !== id);
-      const field = { id, x: origin.x, z: origin.z, age: 0, pulse: 0, damage, hit: new Set(), batch };
+      const field = { id, x: origin.x, y: originY, z: origin.z, age: 0, pulse: 0, damage, hit: new Set(), batch };
       this.fields.push(field);
       this.effect(id === "frost" ? "domain" : "ward", field, { range, duration: id === "frost" ? 6 : 8 }, 1);
       this.destroy?.circle?.(origin.x, origin.z, range, { spell: id, power: 1 });
@@ -850,7 +882,7 @@ export class MagicCombat {
       const release = this.release;
       release.age += dt;
       while (release.strikes < 3 && release.age + 1e-8 >= 0.7 + release.strikes * 1.6) {
-        const wave = { x: release.x, z: release.z, startedAt: 0.7 + release.strikes * 1.6,
+        const wave = { x: release.x, y: release.y ?? 0, z: release.z, startedAt: 0.7 + release.strikes * 1.6,
           age: 0, radius: 0, hit: new Set() };
         release.waves.push(wave);
         release.strikes++;
@@ -868,7 +900,7 @@ export class MagicCombat {
           wave.destroyedRadius = wave.radius;
           this.destroy?.circle?.(wave.x, wave.z, wave.radius, { spell: "release-wave", power: 3 });
         }
-        for (const target of this.enemies(wave, wave.radius, this.waveClear)) {
+        for (const target of this.enemies(wave, wave.radius, this.waveClear, 30)) {
           if (wave.hit.has(target.id)) continue;
           wave.hit.add(target.id);
           this.defeat(target, release.batch);
@@ -895,12 +927,15 @@ export class MagicCombat {
         const holding = (clone.engageHold || 0) > 0;
         if (holding) clone.engageHold = Math.max(0, clone.engageHold - step);
         const speed = holding ? 2.5 : 12.5;
-        const next = { x: clone.x + clone.dx * step * speed, z: clone.z + clone.dz * step * speed };
+        const nx = clone.x + clone.dx * step * speed;
+        const nz = clone.z + clone.dz * step * speed;
+        const ny = this._sampleSurfaceY(nx, nz, clone.y ?? 0);
+        const next = { x: nx, y: ny, z: nz };
         if (!this.canWalk(next.x, next.z)) {
           this.destroy?.circle?.(next.x, next.z, 2.5, { spell: "fireball", power: 1 });
         }
         if (this.canWalk(next.x, next.z) && this.clear(clone, next)) {
-          clone.x = next.x; clone.z = next.z;
+          clone.x = next.x; clone.y = next.y; clone.z = next.z;
         }
         let emittedFx = false;
         if (clone.strikes < 3 && clone.age + 1e-8 >= 0.6 + clone.strikes * 0.85) {
@@ -911,7 +946,7 @@ export class MagicCombat {
           emittedFx = true;
         }
         if ((clone.hitStrikes || 0) < 3 && (clone.age - (clone.lastHitAge ?? -1)) >= 0.32 - 1e-8) {
-          const targets = this.enemies(clone, strikeReach).filter(inStrikeArc).slice(0, 4);
+          const targets = this.enemies(clone, strikeReach, this.clear, 5).filter(inStrikeArc).slice(0, 4);
           if (targets.length > 0) {
             clone.hitStrikes = (clone.hitStrikes || 0) + 1;
             clone.lastHitAge = clone.age;
@@ -934,7 +969,7 @@ export class MagicCombat {
     }
     for (const field of [...this.fields]) {
       field.age += dt;
-      const targets = this.enemies(field, SPELLS[field.id].range);
+      const targets = this.enemies(field, SPELLS[field.id].range, this.clear, 10);
       if (field.id === "frost") {
         const pulses = Math.min(6, Math.floor(field.age));
         while (field.pulse < pulses) {
@@ -975,6 +1010,7 @@ export class MagicCombat {
         if (Number.isFinite(pos?.x) && Number.isFinite(pos?.z)) {
           combo.x = pos.x;
           combo.z = pos.z;
+          if (Number.isFinite(pos?.y)) combo.y = pos.y;
         }
       }
       if (combo.id === "blade-barrage") {
@@ -986,8 +1022,8 @@ export class MagicCombat {
           const front = Math.min(range, Math.max(25, combo.age * 46));
           const forward = { x: combo.dx, z: combo.dz };
           this.destroy?.corridor?.(combo, forward, front, halfWidth, { spell: combo.id });
-          const targets = this.enemies(combo, range + 4, this.waveClear)
-            .filter(target => inCorridor(combo, forward, target, { minZ: -4, maxZ: front, halfWidth }));
+          const targets = this.enemies(combo, range + 4, this.waveClear, 10)
+            .filter(target => inCorridor(combo, forward, target, { minZ: -4, maxZ: front, halfWidth, maxDy: 10 }));
           for (const target of targets) this.damage(target, Math.round(combo.power * 2.2), combo.batch);
         }
       } else if (combo.id === "singularity") {
@@ -1000,8 +1036,8 @@ export class MagicCombat {
           const orbZ = 5 + shoot * range;
           const forward = { x: combo.dx, z: combo.dz };
           this.destroy?.corridor?.(combo, forward, Math.min(range + 5, orbZ + 10), halfWidth, { spell: combo.id });
-          for (const target of this.enemies(combo, range + 10, this.waveClear)) {
-            if (inCorridor(combo, forward, target, { minZ: -4, maxZ: Math.min(range + 5, orbZ + 10), halfWidth })) {
+          for (const target of this.enemies(combo, range + 10, this.waveClear, 10)) {
+            if (inCorridor(combo, forward, target, { minZ: -4, maxZ: Math.min(range + 5, orbZ + 10), halfWidth, maxDy: 10 })) {
               this.damage(target, Math.round(combo.power * 3.4), combo.batch);
               this.push?.(target, combo, target.boss ? 1.5 : 5);
               this.slow?.(target, target.boss ? 0.5 : 1.2);
@@ -1015,7 +1051,7 @@ export class MagicCombat {
           const fullRange = spec?.range ?? 32;
           const stepRange = combo.step === 1 ? fullRange * 0.55 : fullRange;
           this.destroy?.circle?.(combo.x, combo.z, stepRange, { spell: combo.id, power: 2 });
-          for (const target of this.enemies(combo, fullRange, this.waveClear)) {
+          for (const target of this.enemies(combo, fullRange, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 3.0), combo.batch);
             this.push?.(target, combo, target.boss ? 1.5 : 6);
           }
@@ -1025,7 +1061,7 @@ export class MagicCombat {
           combo.step++;
           if (combo.step === 1 || combo.step === 4) this.sound?.("magicDomain");
           this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 28, { spell: combo.id });
-          for (const target of this.enemies(combo, spec?.range ?? 28, this.waveClear)) {
+          for (const target of this.enemies(combo, spec?.range ?? 28, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 1.8), combo.batch);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
           }
@@ -1039,8 +1075,8 @@ export class MagicCombat {
           const front = Math.min(range, Math.max(0, combo.age / 1.2) * range);
           const forward = { x: combo.dx, z: combo.dz };
           this.destroy?.corridor?.(combo, forward, Math.min(range, front + 4), halfWidth, { spell: combo.id });
-          for (const target of this.enemies(combo, range + 4, this.waveClear)) {
-            if (inCorridor(combo, forward, target, { minZ: -4, maxZ: Math.min(range, front + 4), halfWidth }))
+          for (const target of this.enemies(combo, range + 4, this.waveClear, 10)) {
+            if (inCorridor(combo, forward, target, { minZ: -4, maxZ: Math.min(range, front + 4), halfWidth, maxDy: 10 }))
               this.damage(target, Math.round(combo.power * 3.2), combo.batch);
           }
         }
@@ -1050,7 +1086,7 @@ export class MagicCombat {
           combo.step++;
           this.sound?.("magicMeteor");
           this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id });
-          for (const target of this.enemies(combo, range, this.waveClear)) {
+          for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 5.5), combo.batch);
             this.push?.(target, combo, target.boss ? 1.5 : 3.5);
           }
@@ -1059,7 +1095,7 @@ export class MagicCombat {
           combo.step++;
           this.sound?.("magicMeteor");
           this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id });
-          for (const target of this.enemies(combo, range, this.waveClear)) {
+          for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 3.5), combo.batch);
             this.push?.(target, combo, target.boss ? 1.0 : 2.5);
           }
@@ -1071,7 +1107,7 @@ export class MagicCombat {
           const fullRange = spec?.range ?? 42;
           const stepRange = combo.step === 1 ? fullRange * 0.55 : combo.step === 2 ? fullRange * 0.8 : fullRange;
           this.destroy?.circle?.(combo.x, combo.z, stepRange, { spell: combo.id, power: 3 });
-          for (const target of this.enemies(combo, fullRange, this.waveClear)) {
+          for (const target of this.enemies(combo, fullRange, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 4.2), combo.batch);
             this.push?.(target, combo, target.boss ? 1.5 : 4);
           }
@@ -1081,7 +1117,7 @@ export class MagicCombat {
           combo.step++;
           this.sound?.("magicBarrage");
           this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 38, { spell: combo.id });
-          for (const target of this.enemies(combo, spec?.range ?? 38, this.waveClear)) {
+          for (const target of this.enemies(combo, spec?.range ?? 38, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 2.8), combo.batch);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
           }
@@ -1091,7 +1127,7 @@ export class MagicCombat {
         while (combo.step < 3 && combo.age + 1e-8 >= 0.45 + combo.step * 0.45) {
           combo.step++;
           this.sound?.("magicGravity");
-          for (const target of this.enemies(combo, range, this.waveClear)) {
+          for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.push?.(target, combo, target.boss ? -1.5 : -4.5);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
           }
@@ -1100,7 +1136,7 @@ export class MagicCombat {
           combo.step++;
           this.sound?.("magicMeteor");
           this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id });
-          for (const target of this.enemies(combo, range, this.waveClear)) {
+          for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 8.5), combo.batch);
             this.push?.(target, combo, target.boss ? 2 : 6);
           }
@@ -1110,7 +1146,7 @@ export class MagicCombat {
           combo.step++;
           this.sound?.("magicTime");
           this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 34, { spell: combo.id });
-          for (const target of this.enemies(combo, spec?.range ?? 34, this.waveClear)) {
+          for (const target of this.enemies(combo, spec?.range ?? 34, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 3.4), combo.batch);
             this.slow?.(target, target.boss ? 0.8 : 2.5);
           }
@@ -1123,8 +1159,8 @@ export class MagicCombat {
           if (combo.step === 1 || combo.step === 3) this.sound?.("magicBeam");
           const forward = { x: combo.dx, z: combo.dz };
           this.destroy?.corridor?.(combo, forward, range + 2.5, halfWidth, { spell: combo.id });
-          for (const target of this.enemies(combo, range + 5, this.waveClear)) {
-            if (inCorridor(combo, forward, target, { minZ: -4, maxZ: range + 2.5, halfWidth }))
+          for (const target of this.enemies(combo, range + 5, this.waveClear, 10)) {
+            if (inCorridor(combo, forward, target, { minZ: -4, maxZ: range + 2.5, halfWidth, maxDy: 10 }))
               this.damage(target, Math.round(combo.power * 4.8), combo.batch);
           }
         }
@@ -1134,7 +1170,7 @@ export class MagicCombat {
           if (combo.step === 1) this.sound?.("magicDomain");
           else if (combo.step === 6) this.sound?.("magicMeteor");
           this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 44, { spell: combo.id });
-          for (const target of this.enemies(combo, spec?.range ?? 44, this.waveClear)) {
+          for (const target of this.enemies(combo, spec?.range ?? 44, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * (combo.step === 6 ? 6.0 : 3.2)), combo.batch);
             this.slow?.(target, target.boss ? 1.0 : 3.0);
           }
@@ -1142,6 +1178,7 @@ export class MagicCombat {
       } else if (spec?.pulses) {
         const pulses = spec.pulses;
         const stepInterval = Math.max(0.35, (spec.duration - 0.35) / pulses);
+        const comboMaxDy = spec.sound === "magicMeteor" ? 14 : 10;
         while (combo.step < pulses && combo.age + 1e-8 >= 0.25 + combo.step * stepInterval) {
           combo.step++;
           if (combo.step === 1 && spec.sound) this.sound?.(spec.sound);
@@ -1154,15 +1191,15 @@ export class MagicCombat {
               ? Math.min(spec.range + 2, spec.range * progress + 4)
               : spec.range + 2;
             this.destroy?.corridor?.(combo, forward, destroyFront, hw, { spell: combo.id, power: 2 });
-            for (const target of this.enemies(combo, spec.range + 4, this.waveClear)) {
-              if (inCorridor(combo, forward, target, { minZ: -2, maxZ: spec.range + 2, halfWidth: hw })) {
+            for (const target of this.enemies(combo, spec.range + 4, this.waveClear, 10)) {
+              if (inCorridor(combo, forward, target, { minZ: -2, maxZ: spec.range + 2, halfWidth: hw, maxDy: 10 })) {
                 this.damage(target, dmg, combo.batch);
                 if (spec.slow) this.slow?.(target, target.boss ? 0.6 : spec.slow);
               }
             }
           } else {
             this.destroy?.circle?.(combo.x, combo.z, spec.range, { spell: combo.id, power: 2 });
-            for (const target of this.enemies(combo, spec.range, this.waveClear)) {
+            for (const target of this.enemies(combo, spec.range, this.waveClear, comboMaxDy)) {
               this.damage(target, dmg, combo.batch);
               if (spec.slow) this.slow?.(target, target.boss ? 0.6 : spec.slow);
               if (spec.push) this.push?.(target, combo, target.boss ? 1.5 : spec.push);
@@ -1177,7 +1214,9 @@ export class MagicCombat {
     }
   }
   incomingDamage(value, position, health, maxHealth) {
+    const posY = Number(position?.y) || 0;
     if (this.fields.some(field => field.id === "storm" && field.age < 8 &&
+        Math.abs(posY - (Number(field.y) || 0)) <= 10 &&
         Math.hypot(position.x - field.x, position.z - field.z) <= SPELLS.storm.range &&
         this.clear(field, position))) value = Math.ceil(value / 2);
     const anchor = this.anchor;
