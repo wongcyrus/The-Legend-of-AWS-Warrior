@@ -953,3 +953,25 @@ test("MultiplayerServer Compress-Once Shared Map Broadcast: 1 deflateRaw per map
     await srv.close();
   }
 });
+
+test("CoopWorldSim defers destroyed structure recovery while any player occupies its footprint", () => {
+  const sim = new CoopWorldSim();
+  sim.addPlayer({ playerId: "p1", displayName: "A", mapId: "village" });
+  sim.addPlayer({ playerId: "p2", displayName: "B", mapId: "village" });
+  assert.deepEqual(sim.markDestroyed("village", ["b:0", "fountain"]), ["b:0", "fountain"]);
+  sim.players.get("p2").x = -27;
+  sim.players.get("p2").z = -25; // standing inside destroyed b:0 (-27, -25)
+
+  // Advance 25s (past 20s recovery): fountain (unoccupied) recovers, b:0 (p2 inside!) stays destroyed
+  for (let i = 0; i < 50; i++) sim.step(0.5);
+  assert.deepEqual(sim.getDestroyedIds("village"), ["b:0"]);
+  assert.equal(sim.canWalk("village", -27, -25), true);
+  assert.equal(sim.canWalk("village", 0, -7), false);
+
+  // Once p2 walks clear, b:0 recovers cleanly on the next tick
+  sim.players.get("p2").x = 0;
+  sim.players.get("p2").z = 20;
+  sim.step(0.1);
+  assert.deepEqual(sim.getDestroyedIds("village"), []);
+  assert.equal(sim.canWalk("village", -27, -25), false);
+});

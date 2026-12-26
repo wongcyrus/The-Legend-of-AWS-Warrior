@@ -1105,29 +1105,58 @@ export class CoopWorldSim {
     monster.state = moved ? "walk" : "idle";
   }
 
+  _structureFootprint(mapId, id) {
+    if (mapId === "village") {
+      if (id === "fountain") return { x: 0, z: -7, clearance: 8.5 };
+      const bMatch = BUILDING_ID_RE.exec(id);
+      if (bMatch) {
+        const b = BUILDINGS[Number(bMatch[1])];
+        return b ? { x: b.x, z: b.z, clearance: 13 } : null;
+      }
+      const rMatch = RUIN_ID_RE.exec(id);
+      if (rMatch) {
+        const w = RUIN_WALLS[Number(rMatch[1])];
+        return w ? { x: w.x, z: w.z, clearance: 9 } : null;
+      }
+      return null;
+    }
+    const oMatch = OBSTACLE_ID_RE.exec(id);
+    if (!oMatch) return null;
+    const obs = MAPS[mapId]?.obstacles?.[Number(oMatch[1])];
+    return obs ? { x: obs.x, z: obs.z, clearance: Math.max(obs.width, obs.depth) * 0.5 + 4 } : null;
+  }
+
   step(dt, nowMs = Date.now()) {
     const clampedDt = Math.max(0, Math.min(0.5, Number(dt) || 0));
-    if (clampedDt > 0 && this._destroyedTimers.size > 0) {
-      for (const [mapId, timers] of this._destroyedTimers.entries()) {
-        const set = this.destroyed.get(mapId);
-        for (const [id, remaining] of timers.entries()) {
-          const next = remaining - clampedDt;
-          if (next <= 0) {
-            timers.delete(id);
-            set?.delete(id);
-          } else {
-            timers.set(id, next);
-          }
-        }
-        if (timers.size === 0) this._destroyedTimers.delete(mapId);
-      }
-    }
     const attacks = [];
     const respawns = [];
     const playersByMap = new Map();
     for (const player of this.players.values()) {
       if (!playersByMap.has(player.mapId)) playersByMap.set(player.mapId, []);
       playersByMap.get(player.mapId).push(player);
+    }
+    if (clampedDt > 0 && this._destroyedTimers.size > 0) {
+      for (const [mapId, timers] of this._destroyedTimers.entries()) {
+        const set = this.destroyed.get(mapId);
+        const mapPlayers = playersByMap.get(mapId) || [];
+        for (const [id, remaining] of timers.entries()) {
+          const next = remaining - clampedDt;
+          if (next <= 0) {
+            const fp = this._structureFootprint(mapId, id);
+            const occupied = Boolean(fp && mapPlayers.some(p =>
+              Math.hypot(p.x - fp.x, p.z - fp.z) < fp.clearance));
+            if (occupied) {
+              timers.set(id, 0);
+            } else {
+              timers.delete(id);
+              set?.delete(id);
+            }
+          } else {
+            timers.set(id, next);
+          }
+        }
+        if (timers.size === 0) this._destroyedTimers.delete(mapId);
+      }
     }
 
     for (const [mapId, monsters] of this.maps.entries()) {

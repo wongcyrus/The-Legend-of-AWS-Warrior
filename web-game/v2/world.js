@@ -796,11 +796,17 @@ export class World {
     }
   }
 
-  _updateDestructibleRecovery(dt, player = null) {
+  _updateDestructibleRecovery(dt, player = null, extraPlayers = null) {
     if (!dt || !this._destroyedCount || !this.destructibles?.length) return 0;
     const dirtyMeshes = new Set();
     let recovered = 0;
-    const hasPlayer = Boolean(player && Number.isFinite(player.x) && Number.isFinite(player.z));
+    const occupants = [];
+    if (player && Number.isFinite(player.x) && Number.isFinite(player.z)) occupants.push(player);
+    if (extraPlayers) {
+      for (const p of extraPlayers) {
+        if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) occupants.push(p);
+      }
+    }
     for (let i = 0; i < this.destructibles.length; i++) {
       const entry = this.destructibles[i];
       if (!entry.destroyed) continue;
@@ -809,13 +815,13 @@ export class World {
       if (entry.destroyedAge < recoverAfter) continue;
       const blocksWalk = entry.collidable || entry.kind === "building" || entry.kind === "wall" ||
         entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower" || entry.kind === "arch";
-      if (blocksWalk && hasPlayer) {
+      if (blocksWalk && occupants.length) {
         const clearance = Math.max(
           entry.radius || 2,
           entry.collisionRadius || 0,
           Math.hypot(entry.halfW || 0, entry.halfD || 0),
         ) + 4;
-        if (Math.hypot(player.x - entry.x, player.z - entry.z) < clearance) continue;
+        if (occupants.some(occ => Math.hypot(occ.x - entry.x, occ.z - entry.z) < clearance)) continue;
       }
       entry.destroyed = false;
       entry.destroyedAge = 0;
@@ -848,12 +854,12 @@ export class World {
     return recovered;
   }
 
-  update(time, player, camera, dt = 0) {
+  update(time, player, camera, dt = 0, extraPlayers = null) {
     const stepDt = dt > 0 ? Math.min(0.1, dt) :
       (this._lastTime !== undefined && Number.isFinite(time) ? Math.min(0.1, Math.max(0, time - this._lastTime)) : 0);
     if (Number.isFinite(time)) this._lastTime = time;
     this._updateDestructiblePools?.(stepDt);
-    this._updateDestructibleRecovery?.(stepDt, player);
+    this._updateDestructibleRecovery?.(stepDt, player, extraPlayers);
     if (camera && player) {
       const cullSq = Math.pow(Math.min(this.map.fogFar || 220, 140), 2);
       for (const plaque of this.servicePlaques) {

@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-104";
+import { World } from "./world.js?v=20261226-105";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-104";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-104";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -4372,7 +4372,20 @@ class Game {
     this.renderer.domElement.addEventListener("webglcontextlost", event => {
       event.preventDefault();
       this.failed = true;
-      this.fail(new Error("The graphics context was lost. Reload the world or try Classic."));
+      this.fail(new Error("The graphics context was lost. Waiting to recover, or click Try again to reload."));
+    });
+    this.renderer.domElement.addEventListener("webglcontextrestored", () => {
+      if (!this.failed) return;
+      this.failed = false;
+      this.applyQuality();
+      this.resize();
+      this.clock?.getDelta?.();
+      if (this.ready) {
+        const loading = document.getElementById("loading");
+        if (loading) loading.hidden = true;
+        this.status?.("Graphics context restored.");
+      }
+      this.frame();
     });
     this.renderer.outputEncoding = THREE.sRGBEncoding;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -7889,7 +7902,8 @@ class Game {
       }
     }
     this.spikes.active.forEach(shot => shot.mesh.position.set(shot.x, 3, shot.z));
-    this.world.update(time, this.player._position, this.camera, dt);
+    const peers = this.remotePlayers?.players?.size ? this.remotePlayers.players.values() : null;
+    this.world.update(time, this.player._position, this.camera, dt, peers);
     if (this.quality === "low") this.world.detail.visible = false;
     const nowMs = Date.now();
     if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {

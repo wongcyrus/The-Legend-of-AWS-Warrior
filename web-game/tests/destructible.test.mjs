@@ -707,4 +707,29 @@ test('normal melee attack (power 0) destroys small items and clears their solid 
   assert.match(main, /clear:\s*\(from,\s*to\)\s*=>\s*isMagicWaveClear\(this\.map,\s*from,\s*to\)/);
   assert.match(main, /!message\.bypassArmor && npc\?\.profile\?\.frontArmor > 0/);
   assert.match(main, /bypassArmor:\s*true/);
+  // Loading/error overlay sits above Voice Cast & Team Chat and auto-recovers on webglcontextrestored
+  const css = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
+  const loadingZ = Number(css.match(/\.loading\s*\{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
+  const voiceZ = Number(css.match(/\.voice-cast-wrap\s*\{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
+  assert.ok(loadingZ > voiceZ && loadingZ >= 50, `loading z-index (${loadingZ}) must sit above voice-cast (${voiceZ})`);
+  assert.match(main, /webglcontextrestored/);
+  assert.doesNotMatch(main, /try Classic/);
+});
+
+test('solid recovery defers when a remote co-op teammate occupies the destroyed footprint', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE, { map: MAPS.village });
+  const stallObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('stall', stallObj, { x: -15, z: 10, radius: 3.5, collidable: true, collisionRadius: 2.4 });
+  assert.equal(world.destroyInRadius(-15, 10, 4, { power: 1 }), 1);
+
+  // Local player is far away at (0, 20), but remote teammate stands at (-15, 10) -> must defer recovery!
+  assert.equal(world._updateDestructibleRecovery(25, { x: 0, z: 20 }, [{ x: -15, z: 10 }]), 0);
+  assert.equal(stallObj.visible, false);
+  assert.equal(world.canWalk(-15, 10), true);
+
+  // Once remote teammate walks clear, stall recovers cleanly
+  assert.equal(world._updateDestructibleRecovery(0.1, { x: 0, z: 20 }, [{ x: 10, z: 20 }]), 1);
+  assert.equal(stallObj.visible, true);
+  assert.equal(world.canWalk(-15, 10), false);
 });
