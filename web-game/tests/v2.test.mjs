@@ -3228,4 +3228,24 @@ test('BasicCharacterController supports faster walk/run acceleration and snappy 
   ctrl.resetJump();
   assert.equal(ctrl.jumpY, 0);
   assert.equal(ctrl.jumpGrounded, true);
+
+  // Monster jumping: agile ground monster hops while moving and lands cleanly at y=0
+  const Npc = runInNewContext(
+    main.match(/class NPCController extends[\s\S]*?(?=\nclass EnemyAttackController)/)[0] + '\nNPCController;',
+    { npc_entity: { NPCController: class {} } },
+  );
+  const npc = Object.create(Npc.prototype);
+  npc.kind = 'Frog';
+  npc.profile = { hover: 0, bob: false, behavior: 'melee' };
+  npc._target = { position: { x: 0, y: 0, z: 0 } };
+  npc.jumpY = 0;
+  npc.jumpVy = 0;
+  npc._jumpCooldown = 0;
+  let monsterPeak = 0;
+  for (let i = 0; i < 45; i++) {
+    npc._stepMonsterJump(0.02, true);
+    monsterPeak = Math.max(monsterPeak, npc._target.position.y);
+  }
+  assert.ok(monsterPeak > 2.0, `expected Frog monster jump peak > 2.0, got ${monsterPeak}`);
+  assert.equal(npc.jumpY, 0, 'monster should land cleanly on ground');
 });
