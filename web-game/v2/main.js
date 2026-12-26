@@ -56,7 +56,7 @@ import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecy
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
 import { getNpcPersona, buildContextGreeting, pickSmallTalkLine } from "./npc-dialogue.js?v=20261222-58";
-import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261211-rpg-fix-1";
+import { NpcSpeechBubbles } from "./npc-bubbles.js?v=20261226-106";
 import { WorldEvents } from "./world-events.js?v=20261211-nav-autoprompt-3";
 import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261226-106";
@@ -65,7 +65,9 @@ import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, se
 import { SoundEffects } from "./audio.js?v=20261226-103";
 import { BackgroundMusic } from "./bgm.js?v=20261226-103";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
-import { CombatFeedback } from "./feedback.js";
+import { CombatFeedback } from "./feedback.js?v=20261226-106";
+import { CombatJuice, HITSTOP_PRESETS } from "./juice.js?v=20261226-106";
+import { applyRealmMood } from "./mood.js?v=20261226-106";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js?v=20261222-62";
@@ -440,10 +442,28 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     }
     const currentState = this._stateMachine._currentState;
     const yOffset = this._heroProfile?.yOffset || 0;
+    const game = this._params?.game;
+    const jumpHeldNow = Boolean(input?._keys?.jump || game?._dockJumpHeld);
+    if (this._jumpFromInput) {
+      physics.setJumpHeld?.(jumpHeldNow);
+    }
     if (currentState.Name !== "walk" && currentState.Name !== "run" && currentState.Name !== "idle") {
+      if (this._lastSprintBankQuat && this._target?.quaternion?.multiply) {
+        this._target.quaternion.multiply(this._lastSprintBankQuat.clone().conjugate());
+        this._lastSprintBankQuat = null;
+      }
       // Still step vertical gravity if attacking mid-air
       if (!physics.grounded || physics.feetPosition.y > 0.01) {
         const res = physics.movePlayer(0, 0, dt, this._params.world);
+        if (res.grounded) {
+          this._jumpFromInput = false;
+          physics.setJumpHeld?.(true);
+        }
+        const drop = physics.consumeLandingDrop?.() || 0;
+        if (drop > 1.5) {
+          game?.juice?.triggerLandingDip?.(drop);
+          game?.juice?.spawnLandingDust?.(game.scene, res.x, res.y, res.z, Math.min(1.6, drop / 4));
+        }
         this.jumpY = res.y;
         this.jumpVy = res.vy;
         this.jumpGrounded = res.grounded;
@@ -468,6 +488,10 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     velocity.add(frameDecel);
 
     const controlObject = this._target;
+    if (this._lastSprintBankQuat && controlObject?.quaternion?.multiply) {
+      controlObject.quaternion.multiply(this._lastSprintBankQuat.clone().conjugate());
+      this._lastSprintBankQuat = null;
+    }
     const _Q = new THREE.Quaternion();
     const _A = new THREE.Vector3();
     const _R = controlObject.quaternion.clone();
@@ -488,8 +512,8 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     }
     controlObject.quaternion.copy(_R);
 
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(controlObject.quaternion).normalize();
-    const sideways = new THREE.Vector3(1, 0, 0).applyQuaternion(controlObject.quaternion).normalize();
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(_R).normalize();
+    const sideways = new THREE.Vector3(1, 0, 0).applyQuaternion(_R).normalize();
     forward.multiplyScalar(velocity.z * dt);
     sideways.multiplyScalar(velocity.x * dt);
 
@@ -511,6 +535,16 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
       }
     }
 
+    if (res.grounded) {
+      this._jumpFromInput = false;
+      physics.setJumpHeld?.(true);
+    }
+    const landingDrop = physics.consumeLandingDrop?.() || 0;
+    if (landingDrop > 1.5) {
+      game?.juice?.triggerLandingDip?.(landingDrop);
+      game?.juice?.spawnLandingDust?.(game.scene, finalX, finalY, finalZ, Math.min(1.6, landingDrop / 4));
+    }
+
     this.jumpY = finalY;
     this.jumpVy = res.vy;
     this.jumpGrounded = res.grounded;
@@ -520,15 +554,35 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     controlObject.position.set(finalX, finalY + yOffset, finalZ);
     this._position.set(finalX, finalY, finalZ);
     this._parent.SetPosition(this._position);
-    this._parent.SetQuaternion(controlObject.quaternion);
+    this._parent.SetQuaternion(_R);
+
+    const turnSign = (input._keys.left ? 1 : 0) - (input._keys.right ? 1 : 0);
+    const turnRate = turnSign * 4.0 * Math.PI * (this._acceleration?.y ?? 0.125);
+    const isSprinting = Boolean(
+      input._keys.shift &&
+      !game?.guard?.active &&
+      (input._keys.forward || Math.abs(velocity.z) > 6) &&
+      currentState.Name === "run"
+    );
+    const bank = game?.juice?.computeSprintBank?.(turnRate, isSprinting, dt);
+    if (bank && (Math.abs(bank.roll) > 1e-4 || Math.abs(bank.pitch) > 1e-4) &&
+        typeof THREE?.Euler === "function" && typeof THREE?.Quaternion === "function") {
+      const qBank = new THREE.Quaternion().setFromEuler(new THREE.Euler(bank.pitch, 0, bank.roll, "YXZ"));
+      controlObject.quaternion.copy(_R).multiply(qBank);
+      this._lastSprintBankQuat = qBank;
+    }
   }
 
-  startJump() {
+  startJump(opts = null) {
     const stateName = this._stateMachine?._currentState?.Name;
     if (stateName === "attack" || stateName === "death") return false;
     const physics = this._params?.game?.physics;
     if (physics) {
+      if (opts && opts.fromInput) {
+        physics.setJumpHeld?.(true);
+      }
       if (!physics.startJump()) return false;
+      this._jumpFromInput = Boolean(opts && opts.fromInput);
       this.jumpGrounded = false;
       this.jumpVy = physics.vy;
       return true;
@@ -547,6 +601,8 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     this._groundY = feetY;
     this.jumpVy = 0;
     this.jumpGrounded = true;
+    this._jumpFromInput = false;
+    this._params?.game?.physics?.setJumpHeld?.(true);
     this._params?.game?.physics?.resetJump?.(feetY);
     if (this._target?.position) {
       this._target.position.y = feetY + yOffset;
@@ -713,7 +769,9 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
     if (event.target?.closest?.("button, a, summary")) return;
     if (event.code === "Space") {
       event.preventDefault();
-      if (!event.repeat) this._params.game.tryJump?.();
+      this._keys.jump = true;
+      this._params.game?.physics?.setJumpHeld?.(true);
+      if (!event.repeat) this._params.game.tryJump?.({ fromInput: true });
       return;
     }
     if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) event.preventDefault();
@@ -727,6 +785,11 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
   _onKeyUp(event) {
     if (event.code === "KeyL" || event.key?.toLowerCase() === "l") this._params.game.guard.release();
     if (event.code === "KeyJ") this._keys.space = false;
+    if (event.code === "Space") {
+      this._keys.jump = false;
+      this._params.game?.physics?.setJumpHeld?.(false);
+      return;
+    }
     super._onKeyUp(event);
   }
 }
@@ -802,7 +865,18 @@ class AttackController extends attack_controller.AttackController {
       power: 0,
       spell: "melee",
     }) || 0;
-    if (smashed > 0) game?.sound?.play?.("hit");
+    if (smashed > 0) {
+      game?.sound?.play?.("hit");
+      const breakLabel = typeof t === "function" ? t("combat.hitBreak", null, "GUARD BREAK") : "GUARD BREAK";
+      game?.feedback?.showHitConfirm?.("break", breakLabel);
+      game?.juice?.triggerCameraKick?.({ amp: 0.65 });
+    }
+
+    const weaponName = equip?.Name || game?.weapon || "Sword";
+    const weaponMeta = typeof WEAPONS !== "undefined" ? WEAPONS[weaponName] : null;
+    const isHeavyWeapon = Boolean(
+      weaponMeta && (weaponMeta.style === "heavy" || weaponMeta.sound === "axe" || weaponMeta.sound === "hammer"),
+    );
 
     for (const c of nearby) {
       const target = c.entity;
@@ -820,6 +894,8 @@ class AttackController extends attack_controller.AttackController {
           topic: "health.damage",
           value: baseDamage,
           attacker: this._parent,
+          attackSource: "melee",
+          heavy: isHeavyWeapon,
         });
       }
     }
@@ -1285,6 +1361,7 @@ class NPCController extends npc_entity.NPCController {
         if ((this.elite || this._params?.boss) && dropHeight > 2.5) {
           const dist = player ? Math.hypot(curX - player._position.x, curZ - player._position.z) : 10;
           game?.sound?.play?.("slam", dist);
+          if (dist < 42) game?.juice?.triggerCameraKick?.({ amp: 0.9, pitch: 0.028 });
         }
         this._dropStartY = landY;
       }
@@ -1563,11 +1640,30 @@ class NPCController extends npc_entity.NPCController {
         Math.hypot(this._velocity?.x || 0, this._velocity?.z || 0) > 1;
       const player = this.FindEntity?.("player") || this._params?.game?.player || null;
       this._stepMonsterVertical(dt, moving, player);
+      const game = this._params?.game;
+      const flinchId = this._parent?._mpMonsterId ?? this._parent?.Name ?? this._parent;
+      if (game?.juice && this._target?.quaternion && flinchId !== undefined && flinchId !== null) {
+        const flinch = game.juice.getHitFlinch(flinchId, dt);
+        const active = Math.abs(flinch.pitch) > 1e-4 || Math.abs(flinch.roll) > 1e-4;
+        if (active && typeof THREE?.Euler === "function" && typeof THREE?.Quaternion === "function") {
+          if (this._parent?._rotation) this._target.quaternion.copy(this._parent._rotation);
+          const qFlinch = new THREE.Quaternion().setFromEuler(new THREE.Euler(flinch.pitch, 0, flinch.roll, "YXZ"));
+          this._target.quaternion.multiply(qFlinch);
+          this._flinchApplied = true;
+        } else if (this._flinchApplied) {
+          if (this._parent?._rotation) this._target.quaternion.copy(this._parent._rotation);
+          this._flinchApplied = false;
+        }
+      }
     }
   }
 
   _OnDeath() {
     if (this._stateMachine._currentState?.Name === "death") return;
+    if (this._flinchApplied && this._target?.quaternion && this._parent?._rotation) {
+      this._target.quaternion.copy(this._parent._rotation);
+    }
+    this._flinchApplied = false;
     this._deathProgress = 0;
     this._deathStartY = this._target?.position?.y ?? ((this.posY || 0) + (this.profile?.hover || 0));
     const px = this._parent?._position?.x ?? 0;
@@ -1952,7 +2048,10 @@ class EnemyAttackController extends entity.Component {
               });
             }
           }
-          if (behavior === "artillery") this.game.sound.play("slam", distance);
+          if (behavior === "artillery") {
+            this.game.sound.play("slam", distance);
+            if (distance < 42) this.game?.juice?.triggerCameraKick?.({ amp: 0.9, pitch: 0.028 });
+          }
         } else if (behavior === "hazard") {
           const onPlayer = distance <= (profile.reach || 6.5) && dy <= maxAttackDy;
           const dropX = onPlayer ? player._position.x : this._parent._position.x;
@@ -1979,6 +2078,7 @@ class EnemyAttackController extends entity.Component {
         }
         if (controller.kind === "Yeti" || controller.kind === "Cthulhu" || controller.kind === "Trex") {
           this.game.sound.play("slam", distance);
+          if (distance < 42) this.game?.juice?.triggerCameraKick?.({ amp: 0.9, pitch: 0.028 });
         }
         this.remaining = null;
         this.cooldown = profile.cooldown;
@@ -2028,7 +2128,11 @@ class HealthComponent extends health_component.HealthComponent {
         !message.direction && (attacker?.kind === "Yeti" || attacker?.elite || attacker?._params?.boss));
       if (result.blocked) {
         if (result.parried) {
-          game.feedback.show(position, "PERFECT PARRY", "#ffd978");
+          game.feedback.show(position, "PERFECT PARRY", "#ffd978", { parry: true });
+          const parryLabel = typeof t === "function" ? t("combat.hitParry", null, "PARRY!") : "PARRY!";
+          game.feedback.showHitConfirm?.("parry", parryLabel);
+          game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.parry : 50);
+          game.juice?.triggerCameraKick?.({ amp: 0.72, pitch: 0.022 });
           game.sound.play("perfectParry");
           if (typeof createPrismParryFx === "function" && game.magicEffects?.spawnProcedural) {
             try {
@@ -2049,14 +2153,21 @@ class HealthComponent extends health_component.HealthComponent {
           return;
         }
         game.feedback.show(position, result.broken ? "GUARD BROKEN" : "BLOCKED", "#a9ddff");
+        if (result.broken) {
+          const breakLabel = typeof t === "function" ? t("combat.hitBreak", null, "GUARD BREAK") : "GUARD BREAK";
+          game.feedback.showHitConfirm?.("break", breakLabel);
+          game.juice?.triggerCameraKick?.({ amp: 0.65 });
+        }
         game.sound.play(result.broken ? "guardBreak" : "block");
         if (!result.damage) return;
         message = { ...message, value: result.damage };
       }
     }
+    let wasParriedBonus = false;
     if (!this._params.updateUI) {
       const npc = this.GetComponent("NPCController");
       if (npc?.parried > 0) {
+        wasParriedBonus = true;
         message = { ...message, value: Math.round(message.value * 1.25) };
       }
       if (!message.bypassArmor && npc?.profile?.frontArmor > 0 && message.attacker?._position) {
@@ -2108,8 +2219,27 @@ class HealthComponent extends health_component.HealthComponent {
           if (!ok) return false;
           this._health = Math.max(1, this._health - dmg);
           game.sound.play("hit");
-          game.feedback.show(position, String(dmg), "#ffe0a0");
+          const isArtHit = game._mpHitKind === "magic" || game._mpHitKind === "ultimate" || Boolean(message.gradingBatch);
+          const isCritHit = wasParriedBonus || Boolean(message.crit);
+          const emphasis = isArtHit ? { art: true } : isCritHit ? { crit: true } : null;
+          const color = isArtHit ? "#7ddaff" : isCritHit ? "#ffcf5c" : "#ffe0a0";
+          game.feedback.show(position, String(dmg), color, emphasis);
           game.feedback.flash(this.GetComponent("NPCController")?._target);
+          const enemyId = this._parent?._mpMonsterId ?? this._parent?.Name ?? this._parent;
+          const dirX = ((this._parent?._position?.x ?? 0) - (message.attacker?._position?.x ?? 0)) >= 0 ? 1 : -1;
+          game.juice?.triggerHitFlinch?.(enemyId, dirX, isArtHit ? 1.35 : (message.heavy ? 1.25 : 0.95));
+          if (isArtHit) {
+            game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.art : 65);
+            game.juice?.triggerCameraKick?.({ amp: 0.85, pitch: 0.026 });
+            game.feedback?.showHitConfirm?.("strike");
+          } else {
+            const preset = (message.heavy || isCritHit)
+              ? (typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.heavy : 50)
+              : (typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.light : 35);
+            game.juice?.triggerHitstop?.(preset);
+            game.juice?.triggerCameraKick?.({ amp: 0.45 });
+            game.feedback?.showHitConfirm?.("strike");
+          }
           return true;
         }, false)
         : false;
@@ -2117,9 +2247,39 @@ class HealthComponent extends health_component.HealthComponent {
     }
     super._OnDamage(message);
     if (this._health < before) {
-      game.sound.play(this._params.updateUI ? "hurt" : "hit");
-      game.feedback.show(position, String(Math.round(message.value)), this._params.updateUI ? "#ff9c91" : "#ffe0a0");
-      game.feedback.flash(this.GetComponent(this._params.updateUI ? "BasicCharacterController" : "NPCController")._target);
+      const isPlayerDamage = Boolean(this._params.updateUI);
+      const isArtHit = !isPlayerDamage && (game._mpHitKind === "magic" || game._mpHitKind === "ultimate" || Boolean(message.gradingBatch));
+      const isCritHit = !isPlayerDamage && (wasParriedBonus || Boolean(message.crit));
+      const dmgEmphasis = isArtHit ? { art: true } : isCritHit ? { crit: true } : null;
+      const dmgColor = isPlayerDamage ? "#ff9c91" : (isArtHit ? "#7ddaff" : (isCritHit ? "#ffcf5c" : "#ffe0a0"));
+      game.sound.play(isPlayerDamage ? "hurt" : "hit");
+      game.feedback.show(position, String(Math.round(message.value)), dmgColor, dmgEmphasis);
+      game.feedback.flash(this.GetComponent(isPlayerDamage ? "BasicCharacterController" : "NPCController")._target);
+      if (!isPlayerDamage && (message.attacker === game.player || message.attackSource === "melee" || isArtHit)) {
+        const killed = !this.IsAlive();
+        const enemyId = this._parent?._mpMonsterId ?? this._parent?.Name ?? this._parent;
+        const dirX = ((this._parent?._position?.x ?? 0) - (message.attacker?._position?.x ?? 0)) >= 0 ? 1 : -1;
+        if (!killed) {
+          game.juice?.triggerHitFlinch?.(enemyId, dirX, isArtHit ? 1.35 : (message.heavy ? 1.25 : 0.95));
+        }
+        if (killed) {
+          game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.kill : 65);
+          game.juice?.triggerCameraKick?.({ amp: 0.78 });
+          const koLabel = typeof t === "function" ? t("combat.hitKo", null, "KO") : "KO";
+          game.feedback?.showHitConfirm?.("ko", koLabel);
+        } else if (isArtHit) {
+          game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.art : 65);
+          game.juice?.triggerCameraKick?.({ amp: 0.85, pitch: 0.026 });
+          game.feedback?.showHitConfirm?.("strike");
+        } else {
+          const preset = (message.heavy || isCritHit)
+            ? (typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.heavy : 50)
+            : (typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.light : 35);
+          game.juice?.triggerHitstop?.(preset);
+          game.juice?.triggerCameraKick?.({ amp: 0.45 });
+          game.feedback?.showHitConfirm?.("strike");
+        }
+      }
       if (this._params.updateUI && message.chill) {
         this.GetComponent("BasicCharacterController").frostSlow = 1.8;
         game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "CHILLED", "#7ddaff");
@@ -2485,6 +2645,20 @@ class Game {
     this.shield = "Shield_Round";
     this.feedback = new CombatFeedback(document.getElementById("combat-feedback"));
     this.npcBubbles = new NpcSpeechBubbles(document.getElementById("npc-bubbles"));
+    const prefersReducedMotion = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? Boolean(window.matchMedia("(prefers-reduced-motion: reduce)")?.matches)
+      : false;
+    this.juice = typeof CombatJuice === "function"
+      ? new CombatJuice({
+          THREE: typeof THREE !== "undefined" ? THREE : null,
+          reducedMotion: prefersReducedMotion,
+          nativeDpr: typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1,
+        })
+      : null;
+    this._lightRig = null;
+    this._dockBlockPulseTimer = null;
+    this._dockJumpHeld = false;
+    this._dockMagicMaxCd = 0;
     this.manager = new entity_manager.EntityManager();
     this.grid = new spatial_hash_grid.SpatialHashGrid([[-200, -200], [200, 200]], [80, 80]);
     this.respawns = new MonsterRespawns();
@@ -2591,6 +2765,8 @@ class Game {
     this._magicCatalogKey = "";
     this._magicCatalogListKey = "";
     this.updateMagicUI?.();
+    this.updateGearSummary?.();
+    this.updateActionDock?.();
     this.syncCameraViewportUI?.();
     this.updateKeyButtonState?.();
     this._awsConnectUi?.refreshCopy?.();
@@ -2819,6 +2995,7 @@ class Game {
         button.disabled = !this.ready || busy || Boolean(pending);
       });
       this.renderMagicCatalog?.(balance, true, !this.ready || busy || Boolean(pending));
+      this.updateActionDock?.();
       return;
     }
     const cooldown = this.magic?.cooldown ?? 0;
@@ -2839,6 +3016,7 @@ class Game {
       button.disabled = busy || checking > 0 || Boolean(pending);
     });
     this.renderMagicCatalog?.(balance, false, busy || checking > 0 || Boolean(pending));
+    this.updateActionDock?.();
   }
 
   setMagicTab(tab) {
@@ -3780,6 +3958,7 @@ class Game {
     this.player.Broadcast({ topic: "inventory.equip", value: name === "Unarmed" ? null : name });
     document.querySelectorAll("[data-weapon]").forEach(button =>
       button.setAttribute("aria-pressed", String(button.dataset.weapon === name)));
+    this.updateGearSummary?.();
     this.saveCheckpoint();
     this.syncMultiplayerEquipState?.();
     return true;
@@ -3792,10 +3971,189 @@ class Game {
     this.player.Broadcast({ topic: "inventory.shield", value: name === "None" ? null : name });
     document.querySelectorAll("[data-shield]").forEach(button =>
       button.setAttribute("aria-pressed", String(button.dataset.shield === name)));
+    this.updateGearSummary?.();
     this.sound.play("equip");
     this.saveCheckpoint();
     this.syncMultiplayerEquipState?.();
     return true;
+  }
+
+  setGearDrawerExpanded(expanded, { persist = true } = {}) {
+    const isOpen = Boolean(expanded);
+    const doc = typeof document !== "undefined" ? document : null;
+    const toggle = doc?.getElementById?.("hud-gear-toggle");
+    const body = doc?.getElementById?.("hud-gear-body");
+    if (toggle) toggle.setAttribute?.("aria-expanded", String(isOpen));
+    if (body?.classList) {
+      body.classList.toggle("is-collapsed", !isOpen);
+      body.classList.toggle("is-expanded", isOpen);
+    }
+    if (persist && typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem("aws_warrior_gear_expanded_v2", isOpen ? "1" : "0");
+      } catch {}
+    }
+    return isOpen;
+  }
+
+  updateGearSummary() {
+    const doc = typeof document !== "undefined" ? document : null;
+    if (!doc) return;
+    const weaponEl = doc.getElementById?.("hud-gear-weapon");
+    if (weaponEl) {
+      const label = (typeof WEAPONS !== "undefined" && WEAPONS[this.weapon]?.label) || this.weapon || "Sword";
+      weaponEl.textContent = label;
+    }
+    const shieldEl = doc.getElementById?.("hud-gear-shield");
+    if (shieldEl) {
+      const label = this.shield === "None"
+        ? Game.tr("hud.noShield", null, "No shield")
+        : ((typeof SHIELDS !== "undefined" && SHIELDS[this.shield]) || this.shield || "Shield");
+      shieldEl.textContent = label;
+    }
+  }
+
+  updateActionDock() {
+    const doc = typeof document !== "undefined" ? document : null;
+    if (!doc) return;
+    const dock = doc.getElementById?.("action-dock");
+    if (!dock) return;
+
+    const setRing = (btn, progress, cdText = "") => {
+      if (!btn) return;
+      const p = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
+      if (btn._lastDockProg !== p) {
+        btn.style?.setProperty?.("--dock-progress", String(p));
+        btn._lastDockProg = p;
+      }
+      const cdEl = btn._dockCdEl || (btn._dockCdEl = btn.querySelector?.(".dock-cd-text") || null);
+      if (cdEl && cdEl.textContent !== cdText) {
+        cdEl.textContent = cdText;
+      }
+    };
+
+    const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+    const keys = this.player?.GetComponent?.("BasicCharacterControllerInput")?._keys;
+    const stateName = ctrl?._stateMachine?._currentState?.Name || "idle";
+
+    // Attack button
+    const attackBtn = doc.getElementById?.("dock-attack-btn");
+    if (attackBtn) {
+      const attacking = stateName === "attack";
+      const attackAction = ctrl?._animations?.attack?.action;
+      const clipDur = attackAction?.getClip?.()?.duration || 0;
+      const prog = attacking && clipDur > 0 ? Math.min(100, ((attackAction.time || 0) / clipDur) * 100) : 100;
+      attackBtn.classList?.toggle("is-active", attacking);
+      attackBtn.classList?.toggle("is-ready", Boolean(this.ready && !attacking && !this.guard?.active && !this.dodge?.active));
+      setRing(attackBtn, prog, "");
+    }
+
+    // Magic / Cloud Art button
+    const magicBtn = doc.getElementById?.("dock-magic-btn");
+    if (magicBtn) {
+      const selected = Array.isArray(this.selectedSpells) ? this.selectedSpells : (this.spell ? [this.spell] : []);
+      const spellKeys = typeof SPELLS !== "undefined" ? Object.keys(SPELLS) : [];
+      const ultimate = spellKeys.length > 0 && spellKeys.every(id => selected.includes(id));
+      const combo = typeof comboArtFor === "function" ? comboArtFor(selected) : null;
+      const firstSpell = typeof SPELLS !== "undefined" ? SPELLS[selected[0] || this.spell] : null;
+      const cost = typeof SPELLS !== "undefined"
+        ? selected.reduce((sum, id) => sum + (SPELLS[id]?.cost ?? 0), 0)
+        : 0;
+      const balance = this.voiceWallet?.wallet?.balance ?? 0;
+      const isFree = this.infinitiveMagic === true;
+      const cd = isFree ? 0 : Math.max(0, Number(this.magic?.cooldown) || 0);
+      if (cd > 0) {
+        const selectedCd = typeof SPELLS !== "undefined" && selected.length
+          ? Math.max(...selected.map(id => SPELLS[id]?.cooldown || 0))
+          : 12;
+        this._dockMagicMaxCd = Math.max(this._dockMagicMaxCd || 0, cd, selectedCd || 12);
+      } else {
+        this._dockMagicMaxCd = 0;
+      }
+      const hasPending = Boolean(this.voiceWallet?.pending);
+      const locked = !isFree && !hasPending && (!selected.length || balance < cost);
+      const ready = Boolean(this.ready && selected.length && cd <= 0 && !locked && !this.voiceWallet?.busy);
+      magicBtn.classList?.toggle("is-ultimate", Boolean(ultimate || combo));
+      magicBtn.classList?.toggle("is-cooldown", cd > 0);
+      magicBtn.classList?.toggle("is-locked", locked && cd <= 0);
+      magicBtn.classList?.toggle("is-ready", ready);
+      const artNameEl = doc.getElementById?.("dock-art-name");
+      if (artNameEl) {
+        const nameText = ultimate
+          ? (this._nextUltimateRumbling ? "地鳴・踏境" : "全域部署")
+          : combo
+            ? combo.label
+            : firstSpell
+              ? firstSpell.label
+              : Game.tr("dock.magic", null, "雲術 · Art");
+        if (artNameEl.textContent !== nameText) artNameEl.textContent = nameText;
+      }
+      const artCostEl = doc.getElementById?.("dock-art-cost");
+      if (artCostEl) {
+        const costText = !selected.length ? "" : (isFree ? Game.tr("magic.freeBadge", null, "FREE") : `${cost} MP`);
+        if (artCostEl.textContent !== costText) artCostEl.textContent = costText;
+      }
+      if (cd > 0) {
+        const pct = (1 - cd / Math.max(0.1, this._dockMagicMaxCd || 12)) * 100;
+        const cdStr = cd >= 10 ? String(Math.ceil(cd)) : cd.toFixed(1);
+        setRing(magicBtn, pct, cdStr);
+      } else if (locked) {
+        const pct = cost > 0 ? Math.min(99, (balance / cost) * 100) : 0;
+        setRing(magicBtn, pct, "");
+      } else {
+        setRing(magicBtn, 100, "");
+      }
+    }
+
+    // Block / Parry button
+    const blockBtn = doc.getElementById?.("dock-block-btn");
+    if (blockBtn) {
+      const broken = Math.max(0, Number(this.guard?.broken) || 0);
+      const active = Boolean(this.guard?.active);
+      const parry = active && (Number(this.guard?.parryWindow) || 0) > 0;
+      const equipped = Boolean(this.guard?.equipped);
+      blockBtn.classList?.toggle("is-broken", broken > 0);
+      blockBtn.classList?.toggle("is-parry", parry);
+      blockBtn.classList?.toggle("is-active", active);
+      blockBtn.classList?.toggle("is-locked", !equipped);
+      blockBtn.classList?.toggle("is-ready", equipped && !active && broken <= 0);
+      if (broken > 0) {
+        setRing(blockBtn, (1 - broken / 1.5) * 100, broken.toFixed(1));
+      } else {
+        setRing(blockBtn, equipped ? 100 : 0, "");
+      }
+    }
+
+    // Dodge button
+    const dodgeBtn = doc.getElementById?.("dock-dodge-btn");
+    if (dodgeBtn) {
+      const active = Boolean(this.dodge?.active);
+      const cd = Math.max(0, Number(this.dodge?.cooldown) || 0);
+      dodgeBtn.classList?.toggle("is-active", active);
+      dodgeBtn.classList?.toggle("is-cooldown", !active && cd > 0);
+      dodgeBtn.classList?.toggle("is-ready", !active && cd <= 0);
+      if (!active && cd > 0) {
+        setRing(dodgeBtn, (1 - cd / 1.8) * 100, cd.toFixed(1));
+      } else {
+        setRing(dodgeBtn, 100, "");
+      }
+    }
+
+    // Jump button
+    const jumpBtn = doc.getElementById?.("dock-jump-btn");
+    if (jumpBtn) {
+      const grounded = ctrl?.jumpGrounded !== false;
+      jumpBtn.classList?.toggle("is-active", !grounded);
+      jumpBtn.classList?.toggle("is-ready", grounded);
+      setRing(jumpBtn, grounded ? 100 : 65, "");
+    }
+
+    // Sprint indicator
+    const sprintEl = doc.getElementById?.("dock-sprint-indicator");
+    if (sprintEl) {
+      const sprinting = Boolean(keys?.shift && !this.guard?.active && this.ready && !this.traveling);
+      sprintEl.classList?.toggle("is-active", sprinting);
+    }
   }
 
   selectHero(id) {
@@ -4003,15 +4361,19 @@ class Game {
     this.guard.release();
     controller._velocity.set(0, 0, 0);
     controller._stateMachine.SetState("idle");
+    const pos = this.player._position;
+    if (pos) {
+      this.juice?.spawnDashDust?.(this.scene, pos.x, pos.y || 0, pos.z, direction.x, direction.z);
+    }
     this.sound.play("dodge");
     return true;
   }
 
-  tryJump() {
+  tryJump(opts = null) {
     if (!this.ready || this.traveling || this.progressChanging || this.dodge.active || this.guard.active ||
         !this.player?.GetComponent?.("HealthComponent")?.IsAlive?.()) return false;
     const controller = this.player.GetComponent("BasicCharacterController");
-    if (!controller?.startJump?.()) return false;
+    if (!controller?.startJump?.(opts)) return false;
     this.sound?.play?.("dodge");
     return true;
   }
@@ -4203,6 +4565,96 @@ class Game {
         this.renderer?.domElement?.focus?.({ preventScroll: true });
       };
     });
+    const gearToggle = document.getElementById?.("hud-gear-toggle");
+    if (gearToggle) {
+      let savedExpanded = false;
+      try {
+        savedExpanded = typeof localStorage !== "undefined" && localStorage.getItem("aws_warrior_gear_expanded_v2") === "1";
+      } catch {}
+      this.setGearDrawerExpanded(savedExpanded, { persist: false });
+      gearToggle.onclick = () => {
+        const next = gearToggle.getAttribute("aria-expanded") !== "true";
+        this.setGearDrawerExpanded(next, { persist: true });
+        this.sound?.play?.("uiClick");
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
+      };
+    }
+    this.updateGearSummary?.();
+    document.querySelectorAll?.("[data-dock-action]")?.forEach(btn => {
+      const action = btn.dataset.dockAction;
+      if (action === "block") {
+        let downAt = 0;
+        btn.addEventListener?.("pointerdown", event => {
+          if (event.button !== undefined && event.button !== 0) return;
+          if (this._dockBlockPulseTimer) {
+            clearTimeout(this._dockBlockPulseTimer);
+            this._dockBlockPulseTimer = null;
+          }
+          downAt = performance.now();
+          this.startBlock();
+        });
+        btn.addEventListener?.("pointerup", () => {
+          const heldMs = performance.now() - downAt;
+          if (heldMs < 240 && this.guard?.active) {
+            if (this._dockBlockPulseTimer) clearTimeout(this._dockBlockPulseTimer);
+            this._dockBlockPulseTimer = setTimeout(() => {
+              this._dockBlockPulseTimer = null;
+              this.guard?.release?.();
+            }, 260);
+          } else {
+            this.guard?.release?.();
+          }
+          this.renderer?.domElement?.focus?.({ preventScroll: true });
+        });
+        const cancelBlock = () => {
+          if (!this._dockBlockPulseTimer) this.guard?.release?.();
+        };
+        btn.addEventListener?.("pointerleave", cancelBlock);
+        btn.addEventListener?.("pointercancel", cancelBlock);
+        btn.onclick = event => {
+          if (event?.detail === 0) {
+            if (this._dockBlockPulseTimer) clearTimeout(this._dockBlockPulseTimer);
+            if (this.startBlock()) {
+              this._dockBlockPulseTimer = setTimeout(() => {
+                this._dockBlockPulseTimer = null;
+                this.guard?.release?.();
+              }, 260);
+            }
+            this.renderer?.domElement?.focus?.({ preventScroll: true });
+          }
+        };
+      } else if (action === "jump") {
+        btn.addEventListener?.("pointerdown", event => {
+          if (event.button !== undefined && event.button !== 0) return;
+          this._dockJumpHeld = true;
+          this.physics?.setJumpHeld?.(true);
+          this.tryJump({ fromInput: true });
+        });
+        const releaseJump = () => {
+          if (!this._dockJumpHeld) return;
+          this._dockJumpHeld = false;
+          this.physics?.setJumpHeld?.(false);
+          this.renderer?.domElement?.focus?.({ preventScroll: true });
+        };
+        btn.addEventListener?.("pointerup", releaseJump);
+        btn.addEventListener?.("pointerleave", releaseJump);
+        btn.addEventListener?.("pointercancel", releaseJump);
+        btn.onclick = event => {
+          if (event?.detail === 0) {
+            this.tryJump();
+            this.renderer?.domElement?.focus?.({ preventScroll: true });
+          }
+        };
+      } else {
+        btn.onclick = () => {
+          if (action === "magic") this.castMagic();
+          else if (action === "dodge") this.tryDodge();
+          else this.triggerControlAction(action);
+          this.renderer?.domElement?.focus?.({ preventScroll: true });
+        };
+      }
+    });
+    this.updateActionDock?.();
     const soundButton = document.getElementById("sound-button");
     const soundVolume = document.getElementById("sound-volume");
     const soundVolumeValue = document.getElementById("sound-volume-value");
@@ -4994,13 +5446,15 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.5, 850);
     this.camera.position.set(0, 23, 52);
     this.camera.lookAt(0, 4, 0);
-    this.scene.add(new THREE.HemisphereLight(0xffefd3, 0x586c4d, 0.65));
+    this.hemi = new THREE.HemisphereLight(0xffefd3, 0x586c4d, 0.65);
+    this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffdeae, 1.1);
     this.sun.castShadow = true;
     Object.assign(this.sun.shadow.camera, { left: -65, right: 65, top: 65, bottom: -65, near: 1, far: 220 });
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.04;
     this.scene.add(this.sun, this.sun.target);
+    this._lightRig = { hemi: this.hemi, sun: this.sun, rim: null, skyDome: null };
     if (typeof RemotePlayerManager === "function" && this.multiplayer && !this.standaloneForced) {
       this.remotePlayers = new RemotePlayerManager(this.scene, {
         low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
@@ -5039,6 +5493,9 @@ class Game {
     });
     this._initPhysics(this.map, this.world, PLAYER_SPAWN);
     this._initSkyRelics?.(this.map, this.worldRoot);
+    if (typeof applyRealmMood === "function") {
+      applyRealmMood(THREE, this.scene, this.map?.id || "village", this._lightRig);
+    }
     this.refreshVoiceAvailability?.();
     this.cameraBoxes = BUILDINGS.map(b => ({
       source: b,
@@ -5537,11 +5994,17 @@ class Game {
     this.worldRoot = root;
     this.world = world;
     this.scene.add(root);
-    this.scene.background.setHex(map.sky);
-    this.scene.fog.color.setHex(map.sky);
-    this.scene.fog.near = map.fogNear;
-    this.scene.fog.far = map.fogFar;
-    this.sun.intensity = map.id === "dungeon" ? 0.6 : map.id === "foundry" ? 0.85 : 1.1;
+    if (typeof applyRealmMood === "function") {
+      this._lightRig = this._lightRig || { hemi: this.hemi || null, sun: this.sun || null, rim: null, skyDome: null };
+      applyRealmMood(THREE, this.scene, map.id, this._lightRig);
+    } else {
+      this.scene.background.setHex(map.sky);
+      this.scene.fog.color.setHex(map.sky);
+      this.scene.fog.near = map.fogNear;
+      this.scene.fog.far = map.fogFar;
+      this.sun.intensity = map.id === "dungeon" ? 0.6 : map.id === "foundry" ? 0.85 : 1.1;
+    }
+    this.juice?.reset?.();
     this.grid = new spatial_hash_grid.SpatialHashGrid(
       [[-map.limit - 20, -map.limit - 20], [map.limit + 20, map.limit + 20]], [80, 80]);
     this.respawns.pending.clear();
@@ -8283,6 +8746,11 @@ class Game {
     this.player.SetQuaternion(controller._target.quaternion);
     this.physics?.setPlayerFeetPosition?.(PLAYER_SPAWN[0], spawnY, PLAYER_SPAWN[1]);
     this._cameraSmoothY = spawnY;
+    if (typeof applyRealmMood === "function" && this.scene) {
+      this._lightRig = this._lightRig || { hemi: this.hemi || null, sun: this.sun || null, rim: null, skyDome: null };
+      applyRealmMood(THREE, this.scene, "village", this._lightRig);
+    }
+    this.juice?.reset?.();
     const recovered = this.recoverHealth(true);
     this.status(recovered
       ? "Revived in Cloudhaven with full HP! Your active quest is still saved."
@@ -8375,6 +8843,10 @@ class Game {
   }
 
   updateCamera(dt) {
+    if (this._lastCameraKickOffset && this.camera?.position?.sub) {
+      this.camera.position.sub(this._lastCameraKickOffset);
+      this._lastCameraKickOffset.set(0, 0, 0);
+    }
     const target = (this._cameraTarget ??= new THREE.Vector3()).copy(this.player._position);
     const controller = this.player.GetComponent("BasicCharacterController");
     const feetY = Number(this.player._position?.y) || 0;
@@ -8444,8 +8916,10 @@ class Game {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
-    this.scene.fog.near = fullRelease ? Math.max(this.map.fogNear, viewDistance - FULL_RELEASE_RANGE) : this.map.fogNear;
-    this.scene.fog.far = fullRelease ? Math.max(this.map.fogFar, viewDistance + FULL_RELEASE_RANGE * 2) : this.map.fogFar;
+    const baseFogNear = this._lightRig?.mood?.fogNear ?? this.map.fogNear;
+    const baseFogFar = this._lightRig?.mood?.fogFar ?? this.map.fogFar;
+    this.scene.fog.near = fullRelease ? Math.max(baseFogNear, viewDistance - FULL_RELEASE_RANGE) : baseFogNear;
+    this.scene.fog.far = fullRelease ? Math.max(baseFogFar, viewDistance + FULL_RELEASE_RANGE * 2) : baseFogFar;
     const pitch = Math.max(0.18, Math.min(1.38, (this.cameraPitch ?? 0.65) + pose.pitchOffset));
     const yaw = (this.cameraYaw || 0) + pose.yawOffset;
     const desired = (this._cameraDesired ??= new THREE.Vector3())
@@ -8485,6 +8959,27 @@ class Game {
     else if (this._cameraLookAt.distanceTo(target) > 80) this._cameraLookAt.copy(target);
     else this._cameraLookAt.lerp(target, blend);
     this.camera.lookAt(this._cameraLookAt);
+    const kick = this.juice?.sampleCameraOffset?.(dt);
+    if (kick && (Math.abs(kick.zKick) > 1e-5 || Math.abs(kick.yDip) > 1e-5 ||
+        Math.abs(kick.pitch) > 1e-5 || Math.abs(kick.yaw) > 1e-5 || Math.abs(kick.roll) > 1e-5)) {
+      const camFwd = (this._cameraKickFwd ??= new THREE.Vector3());
+      if (typeof this.camera.getWorldDirection === "function") {
+        this.camera.getWorldDirection(camFwd);
+      } else {
+        camFwd.copy(this._cameraLookAt).sub(this.camera.position).normalize();
+      }
+      const offset = (this._lastCameraKickOffset ??= new THREE.Vector3()).set(
+        -camFwd.x * kick.zKick,
+        kick.yDip - camFwd.y * kick.zKick,
+        -camFwd.z * kick.zKick,
+      );
+      this.camera.position.add(offset);
+      if (this.camera.rotation) {
+        this.camera.rotation.x += kick.pitch;
+        this.camera.rotation.y += kick.yaw;
+        this.camera.rotation.z += kick.roll;
+      }
+    }
   }
 
   drawMap() {
@@ -8550,7 +9045,11 @@ class Game {
     }
     const elapsed = this.clock.getDelta();
     const dt = Math.min(elapsed, 1 / 30);
-    this.guard.update(dt);
+    const simDt = this.juice ? this.juice.stepTime(dt) : dt;
+    if (this.ready && this.juice && this.renderer && typeof this.renderer.setPixelRatio === "function" && elapsed > 0) {
+      this.juice.recordFrame(elapsed * 1000, this.renderer);
+    }
+    this.guard.update(simDt);
     const time = this.clock.elapsedTime;
     const controller = this.player.GetComponent("BasicCharacterController");
     if (this.getAuthIdentity() !== this.progressKey || localStorage.getItem(MARKS_RESET_KEY) !== this.progressReset) {
@@ -8578,25 +9077,31 @@ class Game {
     }
     this.restoreCheckpoint();
     const beforeX = this.player._position.x, beforeZ = this.player._position.z;
-    this.manager.Update(dt);
+    this.manager.Update(simDt);
     cleanupExpiredEffects(this.manager);
+    const magicDt = this.juice?.isHitstopActive?.() ? simDt : elapsed;
     if (this.traveling || this.progressChanging || !this.player.GetComponent("HealthComponent").IsAlive()) {
       this.magic.clearProjectiles();
       this.magicEffects.clear();
-    } else this.magic.update(elapsed);
-    this.magicEffects.update(elapsed);
+    } else this.magic.update(magicDt);
+    this.magicEffects.update(magicDt);
     this.updateMagicUI();
     const prevDodgeX = this.player._position.x;
     const prevDodgeY = this.player._position.y || 0;
     const prevDodgeZ = this.player._position.z;
     const dodgeWasActive = this.dodge.active;
-    const dodge = this.dodge.update(dt, this.player._position, (x, z, from) =>
+    const dodge = this.dodge.update(simDt, this.player._position, (x, z, from) =>
       (this.physics ? true : this.world.canWalk(x, z)) &&
       findMovementBlockers(this.grid, this.player, { x, y: prevDodgeY, z }, from).length === 0);
     if (dodgeWasActive || dodge.x !== prevDodgeX || dodge.z !== prevDodgeZ) {
       const yOffset = controller._heroProfile?.yOffset || 0;
       if (this.physics) {
-        const res = this.physics.movePlayer(dodge.x - prevDodgeX, dodge.z - prevDodgeZ, dt, this.world);
+        const res = this.physics.movePlayer(dodge.x - prevDodgeX, dodge.z - prevDodgeZ, simDt, this.world);
+        const dodgeDrop = this.physics.consumeLandingDrop?.() || 0;
+        if (dodgeDrop > 1.5) {
+          this.juice?.triggerLandingDip?.(dodgeDrop);
+          this.juice?.spawnLandingDust?.(this.scene, res.x, res.y, res.z, Math.min(1.6, dodgeDrop / 4));
+        }
         controller.jumpY = res.y;
         controller.jumpVy = res.vy;
         controller.jumpGrounded = res.grounded;
@@ -8610,7 +9115,7 @@ class Game {
         controller._position?.set?.(dodge.x, prevDodgeY, dodge.z);
         controller._target.position.set(dodge.x, prevDodgeY + yOffset, dodge.z);
         this.player.SetPosition(controller._position || new THREE.Vector3(dodge.x, prevDodgeY, dodge.z));
-        controller._stepJump?.(dt);
+        controller._stepJump?.(simDt);
       }
     }
     this.sound.step(Math.hypot(this.player._position.x - beforeX, this.player._position.z - beforeZ),
@@ -8621,14 +9126,14 @@ class Game {
       if (localMpState) this.multiplayer?.sendState?.(localMpState);
     });
     if (!this.isCoopMonstersActive?.()) {
-      this.respawns.update(dt, monster => this.respawnEnemy(monster));
+      this.respawns.update(simDt, monster => this.respawnEnemy(monster));
     }
     if (this.traveling || this.progressChanging || !this.player.GetComponent("HealthComponent").IsAlive() ||
         isSafePosition(this.map, this.player._position.x, this.player._position.z)) {
       this.spikes.clear();
       this.hazards?.clear();
     } else {
-      this.spikes.update(dt, {
+      this.spikes.update(simDt, {
         player: this.player._position,
         canWalk: (x, z, y) => (Number.isFinite(y) && y > 3
           ? (typeof isMagicWaveClear === "function" ? isMagicWaveClear(this.map, { x, y, z }, { x, y, z }) : true)
@@ -8641,7 +9146,7 @@ class Game {
         hit: shot => this.player.Broadcast({ topic: "health.damage", value: shot.damage, attacker: shot.attacker,
           direction: { x: -shot.vx, z: -shot.vz } }),
       });
-      this.hazards?.update(dt, {
+      this.hazards?.update(simDt, {
         player: this.player._position,
         isSafe: (x, z) => isSafePosition(this.map, x, z),
         hit: zone => {
@@ -8662,7 +9167,7 @@ class Game {
     }
     if (this._pendingTempRemovals?.length) {
       for (let i = this._pendingTempRemovals.length - 1; i >= 0; i--) {
-        this._pendingTempRemovals[i].remaining -= dt;
+        this._pendingTempRemovals[i].remaining -= simDt;
         if (this._pendingTempRemovals[i].remaining <= 0) {
           const { actor } = this._pendingTempRemovals.splice(i, 1)[0];
           this.removeTempEnemy(actor);
@@ -8673,9 +9178,10 @@ class Game {
     const liveEnemies = this.enemies?.length
       ? this.enemies.filter(actor => actor._active !== false && actor.GetComponent?.("HealthComponent")?.IsAlive?.())
       : null;
-    this.world.update(time, this.player._position, this.camera, dt, peers, liveEnemies);
-    this.skyRelics?.update?.(dt, this.player?._position);
+    this.world.update(time, this.player._position, this.camera, simDt, peers, liveEnemies);
+    this.skyRelics?.update?.(simDt, this.player?._position);
     if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
+    this.juice?.updateDust?.(dt);
     if (this.quality === "low") this.world.detail.visible = false;
     const nowMs = Date.now();
     if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {
@@ -8697,7 +9203,7 @@ class Game {
     this.updateCamera(dt);
     const position = this.player._position;
     if (this.updateGateTravel()) return;
-    const eventStep = this.worldEvents?.update(dt, this.map.id, position);
+    const eventStep = this.worldEvents?.update(simDt, this.map.id, position);
     if (eventStep?.heal > 0) {
       const health = this.player.GetComponent("HealthComponent");
       if (health.IsAlive() && health._health < health._maxHealth) {
@@ -8706,8 +9212,17 @@ class Game {
         document.getElementById("health-value").textContent = `${health._health} / ${health._maxHealth}`;
       }
     }
-    this.sun.position.set(position.x - 55, 95, position.z + 40);
+    const sunOff = this._lightRig?.mood?.sunPosition || [-55, 95, 40];
+    this.sun.position.set(position.x + sunOff[0], sunOff[1], position.z + sunOff[2]);
     this.sun.target.position.copy(position);
+    if (this._lightRig?.rim) {
+      const rimOff = this._lightRig.mood?.rimPosition || [55, 42, -45];
+      this._lightRig.rim.position.set(position.x + rimOff[0], rimOff[1], position.z + rimOff[2]);
+      this._lightRig.rim.target?.position?.copy?.(position);
+    }
+    if (this._lightRig?.skyDome?.position) {
+      this._lightRig.skyDome.position.set(position.x, 0, position.z);
+    }
     const rawRegion = this.map.id === "village" ? regionAt(position.x, position.z) : this.map.name;
     const regionKeyMap = {
       "Cloudhaven Village": "location.village",
@@ -8855,6 +9370,15 @@ class Game {
       document.querySelector?.("dialog[open]") ||
       (rpgBox && !rpgBox.hidden)
     );
+    const heroAnchor = (this._heroScreenAnchor ??= new THREE.Vector3()).set(
+      position.x,
+      (position.y || 0) + 4.5,
+      position.z,
+    );
+    const heroPt = projectWorldToScreen(heroAnchor);
+    const heroScreenBox = heroPt && heroPt.z >= -1 && heroPt.z <= 1
+      ? { x: heroPt.x, y: heroPt.y, halfW: 54, halfH: 76 }
+      : null;
     this.npcBubbles?.update?.(dt, {
       guides: this.guideActors,
       playerPosition: position,
@@ -8862,7 +9386,9 @@ class Game {
       paused: npcPaused,
       project: projectWorldToScreen,
       guideRotation: this.guideRotation,
+      heroScreenBox,
     });
+    this.updateActionDock?.();
     this.drawMap();
     this.renderer.render(this.scene, this.camera);
   }
@@ -9902,6 +10428,9 @@ class Game {
       if (contributors.length > 1 && this.feedback?.show) {
         this.feedback.show(pos.clone().add(new THREE.Vector3(0, 9.2, 0)), "CO-OP KILL!", "#5cf2ff");
       }
+      this.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.kill : 65);
+      this.juice?.triggerCameraKick?.({ amp: 0.78 });
+      this.feedback?.showHitConfirm?.("ko", Game.tr("combat.hitKo", null, "KO"));
       this.onMonsterDefeated?.(pos);
       this.grade(health?.deathGradeBatch);
       if (evt.boss) this.rewardBoss();
