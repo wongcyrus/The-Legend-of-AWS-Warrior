@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-97";
+import { World } from "./world.js?v=20261226-99";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -797,6 +797,9 @@ class NPCController extends npc_entity.NPCController {
     this._hasDeathAnim = Boolean(animations.hasDeathClip);
     this._deathProgress = 0;
     this._deathTiltAxis = "z";
+    this.jumpY = 0;
+    this.jumpVy = 0;
+    this._jumpCooldown = 1.2 + Math.random() * 2.4;
     delete this._animations.hit;
     for (const [state, source] of Object.entries(animations)) {
       if (!source || typeof source !== "object" || typeof source.clone !== "function") continue;
@@ -812,8 +815,31 @@ class NPCController extends npc_entity.NPCController {
   _OnPosition(message) {
     super._OnPosition(message);
     if (this._target && this.profile && this._stateMachine?._currentState?.Name !== "death") {
-      this._target.position.y = this.profile.hover;
+      this._target.position.y = (this.profile.hover || 0) + (this.jumpY || 0);
     }
+  }
+
+  _stepMonsterJump(dt, moving = false) {
+    if (!this._target || !this.profile || !dt) return;
+    if (this.profile.bob || (this.profile.hover || 0) >= 0.8) return;
+    const prevY = this.jumpY || 0;
+    if (prevY > 0 || (this.jumpVy || 0) > 0) {
+      this.jumpY = Math.max(0, prevY + this.jumpVy * dt);
+      this.jumpVy -= 52 * dt;
+      if (this.jumpY <= 0 && this.jumpVy <= 0) {
+        this.jumpY = 0;
+        this.jumpVy = 0;
+      }
+      this._target.position.y = (this.profile.hover || 0) + this.jumpY;
+      return;
+    }
+    this._jumpCooldown = Math.max(0, (this._jumpCooldown ?? 2.0) - dt);
+    if (!moving || this._jumpCooldown > 0) return;
+    const agile = /^(Frog|Spider|Wolf|Velociraptor|Chicken|Penguin|Pig|Crab|Mushroom|SkeletonRogue|Deer|Panda)$/.test(this.kind || "") ||
+      this.profile.behavior === "charger" || this.profile.behavior === "assassin";
+    const jumpPower = agile ? (16 + Math.random() * 4) : (12 + Math.random() * 3.5);
+    this.jumpVy = this.elite ? jumpPower * 1.1 : jumpPower;
+    this._jumpCooldown = agile ? (1.8 + Math.random() * 1.8) : (3.5 + Math.random() * 2.8);
   }
 
   _UpdateDeathFall(dt) {
@@ -911,6 +937,8 @@ class NPCController extends npc_entity.NPCController {
     this._mixer?.update?.(dt);
     if ((this.profile?.bob || this.kind === "Bat") && this._target && health?.IsAlive()) {
       this._target.position.y = this.profile.hover + Math.sin(this._params.game.clock.elapsedTime * 7) * 0.35;
+    } else if (health?.IsAlive()) {
+      this._stepMonsterJump(dt, desired === "walk" || desired === "attack");
     }
   }
 
@@ -940,6 +968,11 @@ class NPCController extends npc_entity.NPCController {
     super.Update(dt);
     if ((this.profile?.bob || this.kind === "Bat") && this._target && this.GetComponent("HealthComponent").IsAlive()) {
       this._target.position.y = this.profile.hover + Math.sin(this._params.game.clock.elapsedTime * 7) * 0.35;
+    } else if (this.GetComponent("HealthComponent")?.IsAlive?.()) {
+      const moving = this._stateMachine?._currentState?.Name === "walk" ||
+        this._stateMachine?._currentState?.Name === "attack" ||
+        Math.hypot(this._velocity?.x || 0, this._velocity?.z || 0) > 1;
+      this._stepMonsterJump(dt, moving);
     }
   }
 
@@ -1038,7 +1071,7 @@ class EnemyAttackController extends entity.Component {
     }
     this.superLabel.visible = true;
     this.superLabel.position.copy(this._parent._position);
-    this.superLabel.position.y += controller.labelHeight ?? 16;
+    this.superLabel.position.y += (controller.jumpY || 0) + (controller.labelHeight ?? 16);
     const badge = controller.elite ? "SUPER MONSTER" : "REGION BOSS";
     const title = `${badge}|${controller.profile.label}: ${Math.ceil(health._health)} / ${health._maxHealth} HP`;
     if (this.superLabel.userData.title === title) return;
@@ -4499,6 +4532,9 @@ class Game {
     controller.magicSlow = 0;
     controller.parried = 0;
     controller._deathProgress = 0;
+    controller.jumpY = 0;
+    controller.jumpVy = 0;
+    controller._jumpCooldown = 1.2 + Math.random() * 2.2;
     monster.GetComponent("EnemyAttackController").reset();
     controller._stateMachine.SetState("idle");
     controller._animations.idle.action.reset().play();
