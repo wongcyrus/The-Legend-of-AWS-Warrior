@@ -625,4 +625,82 @@ test('two-handed hybrid controls map Space to Jump, LMB/J to Attack, RMB/K to Ma
   assert.match(html, /<kbd>Space<\/kbd>.*Jump/);
   assert.match(html, /<kbd>LMB\/J<\/kbd>.*Attack/);
   assert.match(html, /<kbd>RMB\/K<\/kbd>.*Magic/);
+
+  // Legacy left-hand combat keys (X, R, Q, F, Z, C, V) must NOT trigger actions anymore
+  const source = main.match(/class BasicCharacterControllerInput[\s\S]*?(?=\nclass SpatialGridController)/)[0];
+  const Input = runInNewContext(source + '\nBasicCharacterControllerInput;', {
+    player_input: {
+      BasicCharacterControllerInput: class {
+        constructor() { this._keys = { space: false }; }
+        _onKeyDown() {}
+        _onKeyUp() {}
+      },
+    },
+  });
+  const fired = [];
+  const input = new Input();
+  input._params = {
+    game: {
+      progressChanging: false,
+      castMagic: () => fired.push('magic'),
+      startBlock: () => fired.push('block'),
+      guard: { release: () => fired.push('unblock') },
+      tryDodge: () => fired.push('dodge'),
+      tryJump: () => fired.push('jump'),
+      cycleCloudArt: () => fired.push('art'),
+      cycleWeapon: () => fired.push('weapon'),
+      cycleShield: () => fired.push('shield'),
+    },
+  };
+  for (const [code, key] of [['KeyX', 'x'], ['KeyR', 'r'], ['KeyQ', 'q'], ['KeyF', 'f'], ['KeyZ', 'z'], ['KeyC', 'c'], ['KeyV', 'v']]) {
+    input._onKeyDown({ code, key, repeat: false, target: { closest: () => null }, preventDefault() {} });
+    input._onKeyUp({ code, key, target: { closest: () => null } });
+  }
+  assert.deepEqual(fired, []);
+});
+
+test('normal melee attack (power 0) destroys small items and clears their solid collision while leaving trees, big rocks, pillars, and buildings intact', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE, { map: MAPS.village });
+
+  // Small melee-destructible items near (4, 25)
+  const crateMesh = new THREE.InstancedMesh({}, {}, 1);
+  world.registerDestructibles('crate', [{ x: 4, z: 25, scale: 1 }], [crateMesh], { collidable: true, radius: 1.4, collisionRadius: 1.1 });
+  const bushMesh = new THREE.InstancedMesh({}, {}, 1);
+  world.registerDestructibles('bush', [{ x: 4, z: 26, scale: 1 }], [bushMesh], { radius: 1.4 });
+  const smallRockMesh = new THREE.InstancedMesh({}, {}, 1);
+  world.registerDestructibles('rock', [{ x: 4, z: 27, scale: 0.4 }], [smallRockMesh], { radius: 1.0 });
+  const stallObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('stall', stallObj, { x: 5, z: 25, radius: 3.5, collidable: true, collisionRadius: 2.0 });
+  const signObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('aws-sign', signObj, { x: 3, z: 25, radius: 2.5 });
+
+  // Larger/hard items near (4, 20) — also inside the swing radius, must NOT break on melee!
+  const bigRockMesh = new THREE.InstancedMesh({}, {}, 1);
+  world.registerDestructibles('rock', [{ x: 4, z: 18, scale: 1.2 }], [bigRockMesh], { collidable: true, radius: 1.8, collisionRadius: 1.7 });
+  const tree = { x: 2, z: 18, scale: 1 };
+  world.scenery.trees = [tree];
+  world.registerDestructibles('tree', world.scenery.trees, [new THREE.InstancedMesh({}, {}, 1)], { collidable: true, radius: 1.6 });
+  const pillarObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('pillar', pillarObj, { x: 6, z: 18, radius: 2.5, collidable: true, collisionRadius: 1.5 });
+  const houseObj = { visible: true, userData: {} };
+  world.registerDestructibleObject('building', houseObj, { x: 8, z: 18, radius: 9 });
+
+  assert.equal(world.canWalk(4, 25), false);
+  const smashed = world.destroyInRadius(4, 22, 6, { scorch: false, power: 0, spell: 'melee' });
+  assert.equal(smashed, 5);
+  assert.equal(world.canWalk(4, 25), true); // smashed crate + stall cleared collision
+  assert.equal(stallObj.visible, false);
+  assert.equal(signObj.visible, false);
+  assert.equal(world._scorchActive, 0); // melee leaves no magic scorch mark
+
+  // Trees, big rocks, stone pillars, and buildings remain intact after melee swing
+  assert.equal(tree.destroyed, undefined);
+  assert.equal(world.canWalk(4, 18), false); // big rock still solid
+  assert.equal(pillarObj.visible, true);
+  assert.equal(houseObj.visible, true);
+
+  // AttackController hooks melee destruction into world.destroyInRadius with power: 0
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(main, /game\?\.world\?\.destroyInRadius\?\.\(hitX,\s*hitZ,[\s\S]*?power:\s*0[\s\S]*?spell:\s*"melee"/);
 });

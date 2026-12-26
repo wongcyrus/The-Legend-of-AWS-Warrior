@@ -297,7 +297,7 @@ test('weapon reach expands the broadphase and does not change standard sword ran
   assert.deepEqual(findMeleeTargets(grid, attacker, WEAPONS.Dagger.reach), [near]);
 });
 
-test('R key release clears blocking even when focus has moved into an input', () => {
+test('L key release clears blocking even when focus has moved into an input', () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   const source = main.match(/class BasicCharacterControllerInput[\s\S]*?(?=\nclass SpatialGridController)/)[0];
   const Input = runInNewContext(source + '\nBasicCharacterControllerInput;', {
@@ -305,7 +305,7 @@ test('R key release clears blocking even when focus has moved into an input', ()
   });
   const input = new Input(), shield = guard();
   input._params = { game: { guard: shield } };
-  input._onKeyUp({ code: 'KeyR', target: { closest() { return true; } } });
+  input._onKeyUp({ code: 'KeyL', target: { closest() { return true; } } });
   assert.equal(shield.active, false);
 });
 
@@ -445,14 +445,14 @@ test('keyboard shortcuts 3-7 toggle cloud arts, C/V cycle gear, and control bar 
   assert.deepEqual([...game.selectedSpells], ['frost']);
   assert.equal(game.spell, 'frost');
 
-  press('KeyC');
+  press('KeyO');
   assert.equal(game.weapon, 'Axe');
-  press('KeyC', { shiftKey: true });
+  press('KeyO', { shiftKey: true });
   assert.equal(game.weapon, 'Sword');
 
-  press('KeyV');
+  press('KeyP');
   assert.equal(game.shield, 'Shield_Round_2');
-  press('KeyV', { shiftKey: true });
+  press('KeyP', { shiftKey: true });
   assert.equal(game.shield, 'Shield_Round');
 
   assert.equal(game.triggerControlAction('attack'), true);
