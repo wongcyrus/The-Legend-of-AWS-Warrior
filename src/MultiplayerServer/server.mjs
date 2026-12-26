@@ -44,6 +44,7 @@ function stateSignature(player) {
   return {
     mapId: player.mapId,
     x: player.x,
+    y: player.y || 0,
     z: player.z,
     yaw: player.yaw,
     hero: player.hero,
@@ -829,11 +830,14 @@ export function createMultiplayerServer({
 
         const mapId = MAP_IDS.includes(msg.mapId) ? msg.mapId : "village";
         const hasHelloPos = Number.isFinite(Number(msg.x)) && Number.isFinite(Number(msg.z));
+        const helloY = msg.y !== undefined && msg.y !== null && Number.isFinite(Number(msg.y))
+          ? Number(msg.y)
+          : undefined;
         const added = sim.addPlayer({
           playerId: verified.playerId,
           displayName: verified.displayName,
           mapId,
-          position: hasHelloPos ? { x: msg.x, z: msg.z } : null,
+          position: hasHelloPos ? { x: msg.x, z: msg.z, ...(helloY !== undefined ? { y: helloY } : {}) } : null,
           nowMs: now,
         });
         if (!added.ok) {
@@ -841,7 +845,7 @@ export function createMultiplayerServer({
           return;
         }
         const livePlayer = sim.players.get(verified.playerId);
-        sim.updatePlayerState(verified.playerId, { ...msg, x: undefined, z: undefined }, now);
+        sim.updatePlayerState(verified.playerId, { ...msg, x: undefined, y: undefined, z: undefined }, now);
         ws._playerId = verified.playerId;
         ws._lastActivityAt = now;
         ws._lastStateSig = livePlayer ? stateSignature(livePlayer) : null;
@@ -887,7 +891,7 @@ export function createMultiplayerServer({
           welcomePayload.minimap = welcomeMinimap;
         }
         if (added.spawnAdjusted) {
-          welcomePayload.spawnPosition = { x: serialized.x, z: serialized.z };
+          welcomePayload.spawnPosition = { x: serialized.x, y: serialized.y, z: serialized.z };
         }
         sendEncoded(ws, welcomePayload);
         broadcastToMap(
@@ -911,6 +915,7 @@ export function createMultiplayerServer({
             const prev = ws._lastStateSig;
             const moved = !prev ||
               Math.abs(updated.x - prev.x) > 0.05 ||
+              Math.abs((updated.y || 0) - (prev.y || 0)) > 0.05 ||
               Math.abs(updated.z - prev.z) > 0.05 ||
               yawDiff(updated.yaw, prev.yaw) > 0.02 ||
               updated.mapId !== prev.mapId ||
@@ -966,6 +971,9 @@ export function createMultiplayerServer({
           const level = Math.max(1, Math.min(3, rawLevel));
           const origin = {
             x: Number.isFinite(Number(msg.x)) ? Number(msg.x) : player.x,
+            y: msg.y !== undefined && msg.y !== null && Number.isFinite(Number(msg.y))
+              ? Math.max(0, Math.min(120, Number(msg.y)))
+              : (player.y || 0),
             z: Number.isFinite(Number(msg.z)) ? Number(msg.z) : player.z,
           };
           const mapCount = sim.getPlayersRawOnMap(player.mapId).length;
@@ -1023,7 +1031,15 @@ export function createMultiplayerServer({
           ws._lastActivityAt = now;
           const targetMap = typeof msg.mapId === "string" ? msg.mapId : "";
           const prevMap = player.mapId;
-          const changed = sim.changePlayerMap(playerId, targetMap, { x: msg.x, z: msg.z }, now);
+          const changeY = msg.y !== undefined && msg.y !== null && Number.isFinite(Number(msg.y))
+            ? Number(msg.y)
+            : undefined;
+          const changed = sim.changePlayerMap(
+            playerId,
+            targetMap,
+            { x: msg.x, z: msg.z, ...(changeY !== undefined ? { y: changeY } : {}) },
+            now,
+          );
           if (!changed) break;
           ws._lastStateSig = stateSignature(player);
           ws._needsFullSync = false;
@@ -1061,7 +1077,7 @@ export function createMultiplayerServer({
             mapSyncPayload.minimap = syncMinimap;
           }
           if (changed.spawnAdjusted) {
-            mapSyncPayload.spawnPosition = { x: changed.player.x, z: changed.player.z };
+            mapSyncPayload.spawnPosition = { x: changed.player.x, y: changed.player.y, z: changed.player.z };
           }
           sendEncoded(ws, mapSyncPayload);
           broadcastToMap(

@@ -8,7 +8,10 @@ import {
   MAPS,
   MONSTERS,
   createScenery,
+  evaluateSurfaceHeight,
   findMonsterSpawn,
+  getRampFootPoint,
+  isInsidePlatformOrRampFootprint,
   isMapWalkable,
   isSafePosition,
   isWalkable,
@@ -123,7 +126,8 @@ function hashString(text) {
 }
 
 function round2(value) {
-  return Math.round((Number(value) || 0) * 100) / 100;
+  const n = Math.round((Number(value) || 0) * 100) / 100;
+  return n === 0 ? 0 : n;
 }
 
 function round3(value) {
@@ -164,7 +168,9 @@ export class CoopWorldSim {
     this.lastTeamChatAt = new Map();
     this.lastTeamChatText = new Map();
     const scenery = createScenery(71829);
-    this._villageTrees = Array.isArray(scenery?.trees) ? scenery.trees : [];
+    this._villageTrees = Array.isArray(scenery?.trees)
+      ? scenery.trees.filter(t => !isInsidePlatformOrRampFootprint(MAPS.village, t.x, t.z, 3))
+      : [];
     for (const mapId of MAP_IDS) {
       this._initMapMonsters(mapId);
     }
@@ -216,6 +222,8 @@ export class CoopWorldSim {
 
   _createMonster({ id, mapId, kind, boss, elite, profile, x, z }) {
     const speed = profile.ranged ? 0 : Math.max(3, Math.min(13, (profile.acceleration || 40) / 5));
+    const map = MAPS[mapId];
+    const initY = map ? evaluateSurfaceHeight(map, x, z, 20).y : 0;
     return {
       id,
       mapId,
@@ -228,7 +236,11 @@ export class CoopWorldSim {
       profile,
       speed,
       x,
+      y: initY,
       z,
+      vy: 0,
+      grounded: true,
+      _rampSteer: null,
       yaw: this.random() * Math.PI * 2,
       state: "idle",
       alive: true,
@@ -386,11 +398,18 @@ export class CoopWorldSim {
 
   resolvePlayerSpawn(mapId, anchor = null, excludePlayerId = null) {
     const map = MAPS[mapId];
-    if (!map) return { x: 0, z: 20, adjusted: false };
+    if (!map) return { x: 0, y: 0, z: 20, adjusted: false };
     const [defX, defZ] = map.spawn || [0, 20];
     const limit = map.limit ?? 165;
     const ax = Number.isFinite(Number(anchor?.x)) ? clampCoord(anchor.x, limit) : defX;
     const az = Number.isFinite(Number(anchor?.z)) ? clampCoord(anchor.z, limit) : defZ;
+    const hasAnchorY = anchor && anchor.y !== undefined && anchor.y !== null && Number.isFinite(Number(anchor.y));
+    const resolveY = (rx, rz, adjusted) => {
+      if (!adjusted && hasAnchorY) {
+        return round2(Math.max(0, Math.min(120, Number(anchor.y))));
+      }
+      return round2(evaluateSurfaceHeight(map, rx, rz, 20).y);
+    };
 
     const others = [];
     for (const p of this.players.values()) {
@@ -407,7 +426,9 @@ export class CoopWorldSim {
     );
 
     if (isClear(ax, az, PLAYER_SPAWN_MIN_SPACING, false, nearDefaultSpawn)) {
-      return { x: round2(ax), z: round2(az), adjusted: false };
+      const rx = round2(ax);
+      const rz = round2(az);
+      return { x: rx, y: resolveY(rx, rz, false), z: rz, adjusted: false };
     }
 
     const anchorSafe = this.isSafe(mapId, ax, az);
@@ -424,12 +445,14 @@ export class CoopWorldSim {
           const cx = round2(clampCoord(ax + Math.cos(angle) * ring.r, limit));
           const cz = round2(clampCoord(az + Math.sin(angle) * ring.r, limit));
           if (isClear(cx, cz, spacing, requireSafe, true)) {
-            return { x: cx, z: cz, adjusted: true };
+            return { x: cx, y: resolveY(cx, cz, true), z: cz, adjusted: true };
           }
         }
       }
     }
-    return { x: round2(ax), z: round2(az), adjusted: false };
+    const rx = round2(ax);
+    const rz = round2(az);
+    return { x: rx, y: resolveY(rx, rz, false), z: rz, adjusted: false };
   }
 
   addPlayer({ playerId, displayName, mapId = "village", position = null, nowMs = Date.now() }) {
@@ -450,6 +473,7 @@ export class CoopWorldSim {
       finish: "plain",
       state: "idle",
       x: resolved.x,
+      y: resolved.y,
       z: resolved.z,
       yaw: Math.PI,
       hp: 100,
@@ -593,11 +617,15 @@ export class CoopWorldSim {
     }
     const limit = MAPS[player.mapId]?.limit ?? 165;
     const prevX = round2(player.x);
+    const prevY = round2(player.y);
     const prevZ = round2(player.z);
     const prevYaw = round3(player.yaw);
     const prevState = player.state;
     const prevHp = player.hp;
     if (msg.x !== undefined) player.x = clampCoord(msg.x, limit);
+    if (msg.y !== undefined && msg.y !== null && Number.isFinite(Number(msg.y))) {
+      player.y = Math.max(0, Math.min(120, Number(msg.y)));
+    }
     if (msg.z !== undefined) player.z = clampCoord(msg.z, limit);
     if (Number.isFinite(Number(msg.yaw))) {
       player.yaw = ((Number(msg.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
@@ -635,6 +663,7 @@ export class CoopWorldSim {
     if (
       metaChanged ||
       round2(player.x) !== prevX ||
+      round2(player.y) !== prevY ||
       round2(player.z) !== prevZ ||
       round3(player.yaw) !== prevYaw ||
       player.state !== prevState ||
@@ -653,6 +682,7 @@ export class CoopWorldSim {
     const resolved = this.resolvePlayerSpawn(mapId, position, playerId);
     player.mapId = mapId;
     player.x = resolved.x;
+    player.y = resolved.y;
     player.z = resolved.z;
     player.state = "idle";
     player.stateVersion = (player.stateVersion || 1) + 1;
@@ -684,6 +714,7 @@ export class CoopWorldSim {
       finish: player.finish,
       state: player.state,
       x: round2(player.x),
+      y: round2(player.y),
       z: round2(player.z),
       yaw: round3(player.yaw),
       hp: player.hp,
@@ -696,6 +727,7 @@ export class CoopWorldSim {
       id: player.id,
       state: player.state,
       x: round2(player.x),
+      y: round2(player.y),
       z: round2(player.z),
       yaw: round3(player.yaw),
       hp: player.hp,
@@ -711,6 +743,7 @@ export class CoopWorldSim {
       elite: monster.elite,
       ranged: monster.ranged,
       x: round2(monster.x),
+      y: round2(monster.y),
       z: round2(monster.z),
       yaw: round3(monster.yaw),
       hp: Math.max(0, Math.ceil(monster.hp)),
@@ -724,6 +757,7 @@ export class CoopWorldSim {
     return {
       id: monster.id,
       x: round2(monster.x),
+      y: round2(monster.y),
       z: round2(monster.z),
       yaw: round3(monster.yaw),
       hp: Math.max(0, Math.ceil(monster.hp)),
@@ -816,8 +850,10 @@ export class CoopWorldSim {
       return { ok: false, reason: "RATE_LIMITED" };
     }
     const distance = Math.hypot(monster.x - player.x, monster.z - player.z);
+    const verticalDiff = Math.abs((monster.y || 0) - (player.y || 0));
     const maxRange = kind === "melee" ? 16 : 140;
-    if (distance > maxRange) {
+    const maxVertical = kind === "ultimate" ? 30 : kind === "magic" ? 24 : 5.0;
+    if (distance > maxRange || verticalDiff > maxVertical) {
       return { ok: false, reason: "OUT_OF_RANGE" };
     }
 
@@ -850,6 +886,7 @@ export class CoopWorldSim {
     }
     const pushDistance = Number(payload.push);
     if (Number.isFinite(pushDistance) && pushDistance > 0 && !monster.ranged) {
+      const map = MAPS[monster.mapId];
       const clampedPush = Math.min(12, pushDistance);
       const fromX = Number.isFinite(Number(payload.fromX)) ? Number(payload.fromX) : player.x;
       const fromZ = Number.isFinite(Number(payload.fromZ)) ? Number(payload.fromZ) : player.z;
@@ -858,16 +895,33 @@ export class CoopWorldSim {
       const len = Math.hypot(dx, dz) || 1;
       let curX = monster.x;
       let curZ = monster.z;
+      let curY = monster.y || 0;
+      let fellOff = !monster.grounded;
       const steps = Math.max(1, Math.ceil(clampedPush / 0.5));
       for (let i = 0; i < steps; i += 1) {
         const nextX = curX + (dx / len) * 0.5;
         const nextZ = curZ + (dz / len) * 0.5;
         if (!this.canWalk(monster.mapId, nextX, nextZ) || this.isSafe(monster.mapId, nextX, nextZ)) break;
+        const nextSurf = map ? evaluateSurfaceHeight(map, nextX, nextZ, curY) : { y: 0 };
+        const stepDy = nextSurf.y - curY;
+        if (stepDy > 1.8) break;
         curX = nextX;
         curZ = nextZ;
+        if (!fellOff) {
+          if (stepDy < -1.2) {
+            fellOff = true;
+          } else {
+            curY = Math.max(0, nextSurf.y);
+          }
+        }
       }
       monster.x = curX;
       monster.z = curZ;
+      monster.y = curY;
+      if (fellOff) {
+        monster.grounded = false;
+        monster.vy = 0;
+      }
     }
 
     monster.hp = Math.max(0, monster.hp - appliedDamage);
@@ -882,6 +936,7 @@ export class CoopWorldSim {
       hp: Math.ceil(monster.hp),
       maxHp: Math.ceil(monster.maxHp),
       x: round2(monster.x),
+      y: round2(monster.y),
       z: round2(monster.z),
     };
 
@@ -915,6 +970,7 @@ export class CoopWorldSim {
       killerName: player.name,
       contributors,
       x: round2(monster.x),
+      y: round2(monster.y),
       z: round2(monster.z),
     };
     return { ok: true, damagedEvent, killedEvent };
@@ -954,7 +1010,11 @@ export class CoopWorldSim {
     monster.alive = true;
     monster.state = "idle";
     monster.x = position.x;
+    monster.y = evaluateSurfaceHeight(map, position.x, position.z, 20).y;
     monster.z = position.z;
+    monster.vy = 0;
+    monster.grounded = true;
+    monster._rampSteer = null;
     monster.yaw = this.random() * Math.PI * 2;
     monster.windupRemaining = 0;
     monster.cooldownRemaining = 0;
@@ -968,7 +1028,86 @@ export class CoopWorldSim {
     return true;
   }
 
+  _stepMonsterGravityOnly(map, monster, clampedDt) {
+    if (monster.grounded) return;
+    const subSteps = 2;
+    const subDt = clampedDt / subSteps;
+    for (let s = 0; s < subSteps; s += 1) {
+      if (monster.grounded) break;
+      monster.vy -= 56 * subDt;
+      monster.y += monster.vy * subDt;
+      if (monster.y < 0) monster.y = 0;
+      const land = map ? evaluateSurfaceHeight(map, monster.x, monster.z, monster.y) : { y: 0 };
+      if ((monster.vy <= 0 && monster.y <= land.y) || monster.y <= 0) {
+        monster.y = Math.max(0, land.y);
+        monster.vy = 0;
+        monster.grounded = true;
+      }
+    }
+  }
+
+  _findNearestRampSteer(map, monster) {
+    if (!Array.isArray(map?.ramps) || !map.ramps.length) return null;
+    let best = null;
+    let bestDist = 45;
+    for (const r of map.ramps) {
+      const foot = getRampFootPoint(r);
+      if (Math.abs(foot.y - monster.y) > 2.0) continue;
+      if ((r.yEnd ?? 0) <= monster.y + 0.5) continue;
+      const d = Math.hypot(foot.x - monster.x, foot.z - monster.z);
+      if (d <= bestDist) {
+        bestDist = d;
+        const halfLen = (r.length || 0) / 2;
+        let topX = r.x;
+        let topZ = r.z;
+        if (r.dir === "N") topZ = r.z - halfLen;
+        else if (r.dir === "S") topZ = r.z + halfLen;
+        else if (r.dir === "E") topX = r.x + halfLen;
+        else if (r.dir === "W") topX = r.x - halfLen;
+        best = {
+          rampId: r.id,
+          footX: foot.x,
+          footZ: foot.z,
+          topX,
+          topZ,
+          targetY: r.yEnd ?? 0,
+          reachedFoot: d <= 2.2,
+          ttl: 5.0,
+        };
+      }
+    }
+    return best;
+  }
+
+  _tryGroundedSlide(mapId, map, monster, candX, candZ, dirX, dirZ, wantStep) {
+    const candidates = [
+      [candX, monster.z],
+      [monster.x, candZ],
+      [monster.x - dirZ * wantStep, monster.z + dirX * wantStep],
+      [monster.x + dirZ * wantStep, monster.z - dirX * wantStep],
+    ];
+    if (monster._rampSteer) {
+      const sx = monster._rampSteer.footX;
+      const sz = monster._rampSteer.footZ;
+      candidates.sort((a, b) => Math.hypot(a[0] - sx, a[1] - sz) - Math.hypot(b[0] - sx, b[1] - sz));
+    }
+    for (const [cx, cz] of candidates) {
+      if (Math.hypot(cx - monster.x, cz - monster.z) < 0.005) continue;
+      if (!this.canWalk(mapId, cx, cz) || this.isSafe(mapId, cx, cz)) continue;
+      const surf = map ? evaluateSurfaceHeight(map, cx, cz, monster.y) : { y: 0 };
+      const dy = surf.y - monster.y;
+      if (dy <= 1.8 && dy >= -1.2) {
+        monster.x = cx;
+        monster.z = cz;
+        monster.y = Math.max(0, surf.y);
+        return true;
+      }
+    }
+    return false;
+  }
+
   _stepSingleMonster(mapId, monster, mapPlayers, activePlayers, clampedDt, nowMs, attacks, respawns) {
+    const map = MAPS[mapId];
     if (!monster.alive) {
       if (monster.respawnRemaining > 0) {
         monster.respawnRemaining = Math.max(0, monster.respawnRemaining - clampedDt);
@@ -980,6 +1119,7 @@ export class CoopWorldSim {
             mapId,
             monsterId: monster.id,
             x: round2(monster.x),
+            y: round2(monster.y),
             z: round2(monster.z),
             hp: monster.hp,
             maxHp: monster.maxHp,
@@ -995,6 +1135,8 @@ export class CoopWorldSim {
       monster.state = "idle";
       monster.windupRemaining = 0;
       monster.targetPlayerId = null;
+      monster._rampSteer = null;
+      this._stepMonsterGravityOnly(map, monster, clampedDt);
       return;
     }
 
@@ -1019,6 +1161,7 @@ export class CoopWorldSim {
     }
 
     if (monster.windupRemaining > 0) {
+      this._stepMonsterGravityOnly(map, monster, clampedDt);
       monster.windupRemaining = Math.max(0, monster.windupRemaining - clampedDt);
       monster.state = "attack";
       if (monster.windupRemaining <= 0) {
@@ -1028,10 +1171,14 @@ export class CoopWorldSim {
         const distNow = stillOnMap
           ? Math.hypot(targetPlayer.x - monster.x, targetPlayer.z - monster.z)
           : Infinity;
-        const aim = monster.aim || (stillOnMap ? { x: targetPlayer.x, z: targetPlayer.z } : null);
+        const verticalDiff = stillOnMap
+          ? Math.abs((targetPlayer.y || 0) - (monster.y || 0))
+          : Infinity;
+        const aim = monster.aim || (stillOnMap ? { x: targetPlayer.x, y: targetPlayer.y || 0, z: targetPlayer.z } : null);
         const canHit = monster.ranged
-          ? Boolean(aim && stillOnMap)
+          ? Boolean(aim && stillOnMap && verticalDiff <= 24)
           : Boolean(stillOnMap && distNow <= monster.profile.reach + 1.5 &&
+            verticalDiff <= 5.0 &&
             this.hasClearShot(mapId, monster, targetPlayer));
         if (canHit && aim) {
           attacks.push({
@@ -1043,8 +1190,8 @@ export class CoopWorldSim {
             boss: monster.boss,
             ranged: monster.ranged,
             targetPlayerId: targetPlayer.id,
-            origin: { x: round2(monster.x), z: round2(monster.z) },
-            aim: { x: round2(aim.x), z: round2(aim.z) },
+            origin: { x: round2(monster.x), y: round2(monster.y), z: round2(monster.z) },
+            aim: { x: round2(aim.x), y: round2(aim.y), z: round2(aim.z) },
             damage: monster.damage,
             ts: nowMs,
           });
@@ -1060,6 +1207,8 @@ export class CoopWorldSim {
 
     if (!nearest) {
       monster.state = "idle";
+      monster._rampSteer = null;
+      this._stepMonsterGravityOnly(map, monster, clampedDt);
       return;
     }
 
@@ -1067,41 +1216,163 @@ export class CoopWorldSim {
     const dz = nearest.z - monster.z;
     monster.yaw = Math.atan2(dx, dz);
 
-    if (nearestDist <= monster.profile.range && monster.cooldownRemaining <= 0 &&
+    const verticalToNearest = Math.abs((nearest.y || 0) - (monster.y || 0));
+    const maxAttackDy = monster.ranged ? 24 : 5.0;
+    if ((monster.ranged || monster.grounded) &&
+        nearestDist <= monster.profile.range && verticalToNearest <= maxAttackDy &&
+        monster.cooldownRemaining <= 0 &&
         this.hasClearShot(mapId, monster, nearest)) {
       monster.windupRemaining = monster.profile.windup;
       monster.targetPlayerId = nearest.id;
-      monster.aim = { x: nearest.x, z: nearest.z };
+      monster.aim = { x: nearest.x, y: nearest.y || 0, z: nearest.z };
       monster.state = "attack";
+      this._stepMonsterGravityOnly(map, monster, clampedDt);
       return;
     }
 
-    if (monster.ranged || monster.speed <= 0 || nearestDist <= 3.0) {
+    if (monster.ranged || monster.speed <= 0 || (nearestDist <= 3.0 && verticalToNearest <= 1.5 && monster.grounded)) {
       monster.state = "idle";
+      this._stepMonsterGravityOnly(map, monster, clampedDt);
       return;
     }
 
-    const stepDist = Math.min(monster.speed * effectiveDt, Math.max(0, nearestDist - 2.4));
-    if (stepDist <= 0.01) {
-      monster.state = "idle";
-      return;
-    }
-    const nx = (dx / nearestDist) * stepDist;
-    const nz = (dz / nearestDist) * stepDist;
-    const candX = monster.x + nx;
-    const candZ = monster.z + nz;
+    const subSteps = 2;
+    const subDt = clampedDt / subSteps;
+    const moveSubDt = effectiveDt / subSteps;
     let moved = false;
-    if (this.canWalk(mapId, candX, candZ) && !this.isSafe(mapId, candX, candZ)) {
-      monster.x = candX;
-      monster.z = candZ;
-      moved = true;
-    } else if (this.canWalk(mapId, candX, monster.z) && !this.isSafe(mapId, candX, monster.z)) {
-      monster.x = candX;
-      moved = true;
-    } else if (this.canWalk(mapId, monster.x, candZ) && !this.isSafe(mapId, monster.x, candZ)) {
-      monster.z = candZ;
-      moved = true;
+
+    for (let s = 0; s < subSteps; s += 1) {
+      let targetX = nearest.x;
+      let targetZ = nearest.z;
+      if (monster._rampSteer) {
+        monster._rampSteer.ttl -= subDt;
+        const steer = monster._rampSteer;
+        const targetAbove = (nearest.y || 0) > monster.y + 1.0;
+        if (steer.ttl <= 0 || !targetAbove || monster.y >= steer.targetY - 0.5) {
+          monster._rampSteer = null;
+        } else {
+          const distToFoot = Math.hypot(steer.footX - monster.x, steer.footZ - monster.z);
+          if (!steer.reachedFoot && distToFoot <= 2.2) {
+            steer.reachedFoot = true;
+          }
+          if (!steer.reachedFoot) {
+            targetX = steer.footX;
+            targetZ = steer.footZ;
+          } else {
+            targetX = steer.topX;
+            targetZ = steer.topZ;
+            if (Math.hypot(steer.topX - monster.x, steer.topZ - monster.z) <= 2.2) {
+              monster._rampSteer = null;
+            }
+          }
+        }
+      }
+
+      const tdx = targetX - monster.x;
+      const tdz = targetZ - monster.z;
+      const tDist = Math.hypot(tdx, tdz);
+      const stopDist = monster._rampSteer
+        ? 0.2
+        : (Math.abs((nearest.y || 0) - monster.y) > 1.5 ? 0.3 : 2.4);
+
+      let wantStep = 0;
+      let dirX = 0;
+      let dirZ = 0;
+      if (tDist > stopDist) {
+        const moveSpeed = !monster.grounded ? Math.max(monster.speed, 7.5) : monster.speed;
+        wantStep = Math.min(moveSpeed * moveSubDt, Math.max(0, tDist - stopDist));
+        if (wantStep > 0.005) {
+          dirX = tdx / tDist;
+          dirZ = tdz / tDist;
+          monster.yaw = Math.atan2(dirX, dirZ);
+        }
+      }
+
+      if (!monster.grounded) {
+        monster.vy -= 56 * subDt;
+        monster.y += monster.vy * subDt;
+        if (monster.y < 0) monster.y = 0;
+
+        if (wantStep > 0.005) {
+          const candX = monster.x + dirX * wantStep;
+          const candZ = monster.z + dirZ * wantStep;
+          const tryAirMove = (cx, cz) => {
+            if (!this.canWalk(mapId, cx, cz) || this.isSafe(mapId, cx, cz)) return false;
+            const surf = map ? evaluateSurfaceHeight(map, cx, cz, monster.y) : { y: 0 };
+            if (surf.y > monster.y + 0.8) return false;
+            monster.x = cx;
+            monster.z = cz;
+            return true;
+          };
+          if (tryAirMove(candX, candZ) || tryAirMove(candX, monster.z) || tryAirMove(monster.x, candZ)) {
+            moved = true;
+          }
+        }
+
+        const land = map ? evaluateSurfaceHeight(map, monster.x, monster.z, monster.y) : { y: 0 };
+        if ((monster.vy <= 0 && monster.y <= land.y) || monster.y <= 0) {
+          monster.y = Math.max(0, land.y);
+          monster.vy = 0;
+          monster.grounded = true;
+        }
+        continue;
+      }
+
+      if (wantStep <= 0.005) continue;
+      const candX = monster.x + dirX * wantStep;
+      const candZ = monster.z + dirZ * wantStep;
+
+      if (this.canWalk(mapId, candX, candZ) && !this.isSafe(mapId, candX, candZ)) {
+        const surf = map ? evaluateSurfaceHeight(map, candX, candZ, monster.y) : { y: 0 };
+        const dy = surf.y - monster.y;
+        if (dy <= 1.8 && dy >= -1.2) {
+          monster.x = candX;
+          monster.z = candZ;
+          monster.y = Math.max(0, surf.y);
+          moved = true;
+        } else if (dy < -1.2) {
+          let jumpGap = false;
+          if ((nearest.y || 0) > monster.y + 1.0 && !monster._rampSteer && map) {
+            for (const probeDist of [2.5, 4.5, 6.0]) {
+              const px = monster.x + dirX * probeDist;
+              const pz = monster.z + dirZ * probeDist;
+              const pSurf = evaluateSurfaceHeight(map, px, pz, monster.y);
+              const pDy = pSurf.y - monster.y;
+              if (pDy > 0.5 && pDy <= 5.5) {
+                jumpGap = true;
+                break;
+              }
+            }
+          }
+          monster.x = candX;
+          monster.z = candZ;
+          monster.grounded = false;
+          monster.vy = jumpGap ? 26 : 0;
+          moved = true;
+        } else if (dy > 1.8 && dy <= 5.5) {
+          if ((nearest.y || 0) > monster.y + 1.0) {
+            monster.vy = 26;
+            monster.grounded = false;
+            moved = true;
+          } else if (this._tryGroundedSlide(mapId, map, monster, candX, candZ, dirX, dirZ, wantStep)) {
+            moved = true;
+          }
+        } else {
+          if (!monster._rampSteer && (nearest.y || 0) > monster.y + 1.0) {
+            const rampSteer = this._findNearestRampSteer(map, monster);
+            if (rampSteer) {
+              monster._rampSteer = rampSteer;
+            }
+          }
+          if (this._tryGroundedSlide(mapId, map, monster, candX, candZ, dirX, dirZ, wantStep)) {
+            moved = true;
+          }
+        }
+      } else if (this._tryGroundedSlide(mapId, map, monster, candX, candZ, dirX, dirZ, wantStep)) {
+        moved = true;
+      }
     }
+
     monster.state = moved ? "walk" : "idle";
   }
 
@@ -1165,6 +1436,7 @@ export class CoopWorldSim {
 
       for (const monster of monsters) {
         const prevX = round2(monster.x);
+        const prevY = round2(monster.y);
         const prevZ = round2(monster.z);
         const prevYaw = round3(monster.yaw);
         const prevState = monster.state;
@@ -1175,6 +1447,7 @@ export class CoopWorldSim {
         if (
           (monster.stateVersion || 1) === prevVer && (
             round2(monster.x) !== prevX ||
+            round2(monster.y) !== prevY ||
             round2(monster.z) !== prevZ ||
             round3(monster.yaw) !== prevYaw ||
             monster.state !== prevState ||
