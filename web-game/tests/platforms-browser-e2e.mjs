@@ -659,6 +659,95 @@ async function run() {
     results.s1b = s1bAudit;
 
     // -------------------------------------------------------------------------
+    // S1c — Village Jumpable Props (Bench, Cart, Market Stall Canopy) & Perimeter Fence
+    // -------------------------------------------------------------------------
+    console.log("--- S1c: Village Jumpable Props & Offset Perimeter Fence ---");
+    const s1cVillage = await page.evaluate(() => {
+      const g = globalThis.__game;
+
+      const jumpOnto = (sx, sz, tx, tz, stepSpeed = 0.16, steps = 75) => {
+        g.physics.setPlayerFeetPosition(sx, 0, sz);
+        g.physics.resetJump(0);
+        g.physics.startJump();
+        let last = null;
+        for (let i = 0; i < steps; i++) {
+          const dx = tx - g.physics.feetPosition.x;
+          const dz = tz - g.physics.feetPosition.z;
+          const dist = Math.hypot(dx, dz);
+          const mx = dist > 0.15 ? (dx / dist) * Math.min(stepSpeed, dist) : 0;
+          const mz = dist > 0.15 ? (dz / dist) * Math.min(stepSpeed, dist) : 0;
+          last = g.physics.movePlayer(mx, mz, 0.02, g.world);
+        }
+        return {
+          x: Number(last.x.toFixed(2)),
+          y: Number(last.y.toFixed(2)),
+          z: Number(last.z.toFixed(2)),
+          grounded: Boolean(last.grounded),
+        };
+      };
+
+      // 1. Market Bench (-13, 17, H=0.90)
+      const bench = jumpOnto(-13, 19.2, -13, 17.0, 0.14, 60);
+      // 2. Rotated Cart (36.80, -10.84, H=2.41, rotY=-0.4)
+      const cart = jumpOnto(36.8, -6.2, 36.8, -10.84, 0.18, 65);
+      // 3. Perimeter Fence: walk east from x=56.5, z=20 -> passes x=59 (no phantom wall!) and stops at visual fence x=61.775
+      g.physics.setPlayerFeetPosition(56.5, 0, 20);
+      g.physics.resetJump(0);
+      let fenceWalk = null;
+      for (let i = 0; i < 30; i++) fenceWalk = g.physics.movePlayer(0.25, 0, 0.02, g.world);
+      const fenceJump = jumpOnto(59.6, 20, 61.775, 20, 0.12, 65);
+      // 4. Market Stall (-15, 10, canopy top H=6.18) — leave hero standing cleanly ON TOP for screenshot!
+      const stall = jumpOnto(-15, 14.5, -15, 10.0, 0.18, 80);
+
+      // Sync visual hero to stall canopy top (-15, 6.18, 10) for clear visual proof
+      const ctrl = g.player.GetComponent("BasicCharacterController");
+      const yOff = ctrl._heroProfile?.yOffset || 0;
+      ctrl._target.position.set(stall.x, stall.y + yOff, stall.z);
+      ctrl._target.rotation.set(0, 0.35, 0);
+      ctrl._target.quaternion.setFromEuler(ctrl._target.rotation);
+      ctrl._position.set(stall.x, stall.y, stall.z);
+      ctrl.jumpY = stall.y;
+      ctrl.jumpVy = 0;
+      ctrl.jumpGrounded = true;
+      ctrl._groundY = stall.y;
+      g.player.SetPosition(ctrl._position);
+      g.player.SetQuaternion(ctrl._target.quaternion);
+      g.physics.setPlayerFeetPosition(stall.x, stall.y, stall.z);
+      g.physics.resetJump(stall.y);
+
+      g.setCameraViewport("default");
+      g.cameraDistance = 24;
+      g.cameraYaw = 0.6;
+      g.cameraPitch = 0.42;
+      g.cameraViewportCustom = true;
+      g._cameraSmoothY = stall.y;
+      g.camera?.position?.set(stall.x + 14, stall.y + 12, stall.z + 18);
+      g._cameraLookAt?.set?.(stall.x, stall.y + 1.5, stall.z);
+
+      return {
+        bench,
+        cart,
+        fenceBlockX: Number(fenceWalk.x.toFixed(2)),
+        fenceJump,
+        stall,
+      };
+    });
+    console.log("S1c Village props results:", JSON.stringify(s1cVillage));
+    assert.ok(s1cVillage.bench.grounded && s1cVillage.bench.y >= 0.85 && s1cVillage.bench.y <= 1.12, `Bench jump failed: ${JSON.stringify(s1cVillage.bench)}`);
+    assert.ok(s1cVillage.cart.grounded && s1cVillage.cart.y >= 2.3 && s1cVillage.cart.y <= 2.65, `Cart jump failed: ${JSON.stringify(s1cVillage.cart)}`);
+    assert.ok(s1cVillage.fenceBlockX > 59.4 && s1cVillage.fenceBlockX < 60.5, `Fence should block at visual x=61.775 (not phantom x=59): ${JSON.stringify(s1cVillage)}`);
+    assert.ok(s1cVillage.fenceJump.grounded && s1cVillage.fenceJump.y >= 2.15 && s1cVillage.fenceJump.y <= 2.5, `Fence jump failed: ${JSON.stringify(s1cVillage.fenceJump)}`);
+    assert.ok(s1cVillage.stall.grounded && s1cVillage.stall.y >= 6.0 && s1cVillage.stall.y <= 6.45, `Market stall canopy jump failed: ${JSON.stringify(s1cVillage.stall)}`);
+    await sleep(450);
+    await capture(
+      page,
+      "12_jump_on_stall_and_props.png",
+      `S1c Village jumpable props: hero on Market Stall canopy (y=${s1cVillage.stall.y}), bench=${s1cVillage.bench.y}, cart=${s1cVillage.cart.y}, fenceBlockX=${s1cVillage.fenceBlockX}`,
+      screenshots,
+    );
+    results.s1cVillage = s1cVillage;
+
+    // -------------------------------------------------------------------------
     // S2 — Monster Elevation Chase, Combat & Ledge Knockback (Solo)
     // -------------------------------------------------------------------------
     console.log("--- S2: Monster Elevation Chase, Combat & Ledge Knockback ---");
@@ -956,6 +1045,79 @@ async function run() {
           `Expected hero ON TOP of fnd-core-pod-w to settle at y=7.0 ± 0.35, got y=${topSt.y}`,
         );
         results.s3.foundryPodPassUnder = { underY: underSt.y, underX: underSt.x, topY: topSt.y, topErr: Number(topErr.toFixed(3)) };
+
+        // S1c Foundry check: Wide Display Wall blocks + Hologram Planet Table console deck (y=3.5) jumpable!
+        const s1cFoundry = await page.evaluate(() => {
+          const g = globalThis.__game;
+          // 1. Wide Display Wall in front of bay (-90, 95, d=32 -> screen at (-90, 111.8), halfD=4.17 -> south face z=115.97)
+          g.physics.setPlayerFeetPosition(-90, 0, 118.8);
+          g.physics.resetJump(0);
+          let screenWalk = null;
+          for (let i = 0; i < 25; i++) screenWalk = g.physics.movePlayer(0, -0.35, 0.02, g.world);
+
+          // 2. Jump onto Hologram Planet Table console deck at corner (7.2, -37.8) from (10.5, 0, -37.8)
+          g.physics.setPlayerFeetPosition(10.5, 0, -37.8);
+          g.physics.resetJump(0);
+          g.physics.startJump();
+          let holoDeck = null;
+          for (let i = 0; i < 75; i++) {
+            const dx = g.physics.feetPosition.x > 7.2 ? -0.15 : 0;
+            holoDeck = g.physics.movePlayer(dx, 0, 0.02, g.world);
+          }
+
+          // 3. Verify upper holo orb (r=6.6 around (0,-45)) blocks walking from console corner toward center
+          let orbPush = holoDeck;
+          for (let i = 0; i < 20; i++) orbPush = g.physics.movePlayer(-0.22, -0.22, 0.02, g.world);
+          const orbDistFromCenter = Math.hypot(orbPush.x - 0, orbPush.z - (-45));
+
+          // Restore hero cleanly on console deck corner (7.2, 3.58, -37.8) facing the glowing hologram planet
+          const ctrl = g.player.GetComponent("BasicCharacterController");
+          const yOff = ctrl._heroProfile?.yOffset || 0;
+          ctrl._target.position.set(holoDeck.x, holoDeck.y + yOff, holoDeck.z);
+          ctrl._target.rotation.set(0, -Math.PI * 0.75, 0);
+          ctrl._target.quaternion.setFromEuler(ctrl._target.rotation);
+          ctrl._position.set(holoDeck.x, holoDeck.y, holoDeck.z);
+          ctrl.jumpY = holoDeck.y;
+          ctrl.jumpVy = 0;
+          ctrl.jumpGrounded = true;
+          ctrl._groundY = holoDeck.y;
+          g.player.SetPosition(ctrl._position);
+          g.player.SetQuaternion(ctrl._target.quaternion);
+          g.physics.setPlayerFeetPosition(holoDeck.x, holoDeck.y, holoDeck.z);
+          g.physics.resetJump(holoDeck.y);
+
+          g.setCameraViewport("default");
+          g.cameraDistance = 26;
+          g.cameraYaw = 0.65;
+          g.cameraPitch = 0.42;
+          g.cameraViewportCustom = true;
+          g._cameraSmoothY = holoDeck.y;
+          g.camera?.position?.set(holoDeck.x + 15, holoDeck.y + 13, holoDeck.z + 18);
+          g._cameraLookAt?.set?.(holoDeck.x - 4, holoDeck.y + 2.5, holoDeck.z - 4);
+
+          return {
+            displayWallStopZ: Number(screenWalk.z.toFixed(2)),
+            holoDeck: {
+              x: Number(holoDeck.x.toFixed(2)),
+              y: Number(holoDeck.y.toFixed(2)),
+              z: Number(holoDeck.z.toFixed(2)),
+              grounded: Boolean(holoDeck.grounded),
+            },
+            orbDistFromCenter: Number(orbDistFromCenter.toFixed(2)),
+          };
+        });
+        console.log("S1c Foundry results:", JSON.stringify(s1cFoundry));
+        assert.ok(s1cFoundry.displayWallStopZ >= 116.8, `Foundry wide display wall must block hero before z=115.97, got z=${s1cFoundry.displayWallStopZ}`);
+        assert.ok(s1cFoundry.holoDeck.grounded && s1cFoundry.holoDeck.y >= 3.4 && s1cFoundry.holoDeck.y <= 3.78, `Foundry holo console jump failed: ${JSON.stringify(s1cFoundry.holoDeck)}`);
+        assert.ok(s1cFoundry.orbDistFromCenter >= 7.2, `Foundry upper holo orb (r=6.6) must block walking into center, got dist=${s1cFoundry.orbDistFromCenter}`);
+        await sleep(450);
+        await capture(
+          page,
+          "13_foundry_holo_console.png",
+          `S1c Foundry Hologram Planet Table console deck (y=${s1cFoundry.holoDeck.y}) + Wide Display Wall solid (stopZ=${s1cFoundry.displayWallStopZ})`,
+          screenshots,
+        );
+        results.s1cFoundry = s1cFoundry;
       }
     }
 

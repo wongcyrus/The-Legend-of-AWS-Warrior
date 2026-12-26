@@ -1,4 +1,9 @@
-import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS } from "./layout.js?v=20261222-62";
+import { BUILDINGS, LAKE, RUIN_WALLS } from "./layout.js?v=20261222-62";
+
+function quatFromY(rotY) {
+  const half = (Number(rotY) || 0) / 2;
+  return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
+}
 
 const PLAYER_RADIUS = 1.3;
 const PLAYER_HALF_HEIGHT = 1.2;
@@ -191,13 +196,20 @@ export class WorldPhysics {
       RAPIER.ColliderDesc.cuboid(limit + 40, 1.0, limit + 40).setTranslation(0, -1.0, 0),
     );
 
-    // Outer perimeter containment walls
+    // Outer perimeter containment walls (Citadel curtain walls protrude 2.1u inside limit=195 + 4 corner towers at ±199)
     const wallH = 30;
     const wallT = 2;
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(limit + 4, wallH, wallT).setTranslation(0, wallH, -limit - wallT));
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(limit + 4, wallH, wallT).setTranslation(0, wallH, limit + wallT));
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, limit + 4).setTranslation(-limit - wallT, wallH, 0));
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, limit + 4).setTranslation(limit + wallT, wallH, 0));
+    const perimeterLimit = map?.id === "citadel" ? limit - 2.1 : limit;
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(perimeterLimit + 4, wallH, wallT).setTranslation(0, wallH, -perimeterLimit - wallT));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(perimeterLimit + 4, wallH, wallT).setTranslation(0, wallH, perimeterLimit + wallT));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, perimeterLimit + 4).setTranslation(-perimeterLimit - wallT, wallH, 0));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, perimeterLimit + 4).setTranslation(perimeterLimit + wallT, wallH, 0));
+    if (map?.id === "citadel") {
+      const cornerPos = limit + 4;
+      for (const [cx, cz] of [[-cornerPos, -cornerPos], [cornerPos, -cornerPos], [-cornerPos, cornerPos], [cornerPos, cornerPos]]) {
+        this._addStaticCollider(RAPIER.ColliderDesc.cylinder(15.0, 9.8).setTranslation(cx, 15.0, cz));
+      }
+    }
 
     if (map?.id === "village") {
       // Houses: solid walls (0..8.0) + pitched hip-and-gable roof hull (7.8..15.6, >=42° slope)
@@ -220,10 +232,16 @@ export class WorldPhysics {
         this._addStaticCollider(roofDesc, isDestroyed);
       }
 
-      // Central fountain (walkable rim at y = 1.5)
+      // Central fountain: 2-tier cylinder matching fountain-round-detail.glb (scale=4.2):
+      // outer basin rim (r=4.2, H=1.20) + center spire (r=1.62, H=2.02)
+      const isFountainDestroyed = () => Boolean(this._fountainDestroyed);
       this._addStaticCollider(
-        RAPIER.ColliderDesc.cylinder(0.75, 4.3).setTranslation(0, 0.75, -7),
-        () => Boolean(this._fountainDestroyed),
+        RAPIER.ColliderDesc.cylinder(0.60, 4.2).setTranslation(0, 0.60, -7),
+        isFountainDestroyed,
+      );
+      this._addStaticCollider(
+        RAPIER.ColliderDesc.cylinder(1.01, 1.62).setTranslation(0, 1.01, -7),
+        isFountainDestroyed,
       );
 
       // Jumpable village props: market stalls, bench, cart (linked to world.destructibles if present)
@@ -231,17 +249,18 @@ export class WorldPhysics {
         e => e.kind === kind && Math.hypot(e.x - x, e.z - z) < 2,
       );
       const villageProps = [
-        { kind: "stall", x: -15, z: 10, hx: 2.8, hy: 2.0, hz: 2.2 }, // top y = 4.0
-        { kind: "stall", x: 17, z: 13, hx: 2.8, hy: 2.0, hz: 2.2 },  // top y = 4.0
-        { kind: "stall", x: -13, z: 17, hx: 1.8, hy: 1.1, hz: 1.8 }, // bench top y = 2.2
-        { kind: "cart", x: 37, z: -11, hx: 2.4, hy: 1.5, hz: 2.0 },  // cart top y = 3.0
+        { kind: "stall", x: -15, z: 10, hx: 2.5, hy: 3.09, hz: 2.5, rotY: 0 },        // canopy top y = 6.18
+        { kind: "stall", x: 17, z: 13, hx: 2.5, hy: 3.09, hz: 2.5, rotY: 0 },         // canopy top y = 6.18
+        { kind: "stall", x: -13, z: 17, hx: 1.88, hy: 0.45, hz: 0.52, rotY: 0 },      // bench seat top y = 0.90
+        { kind: "cart", x: 36.80, z: -10.84, hx: 2.01, hy: 1.205, hz: 3.02, rotY: -0.4 }, // rotated cart top y = 2.41
       ];
       for (const prop of villageProps) {
         const entry = findDestructible(prop.kind, prop.x, prop.z);
-        this._addStaticCollider(
-          RAPIER.ColliderDesc.cuboid(prop.hx, prop.hy, prop.hz).setTranslation(prop.x, prop.hy, prop.z),
-          entry ? () => Boolean(entry.destroyed) : null,
-        );
+        const desc = RAPIER.ColliderDesc.cuboid(prop.hx, prop.hy, prop.hz).setTranslation(prop.x, prop.hy, prop.z);
+        if (Math.abs(prop.rotY || 0) > 1e-4 && typeof desc.setRotation === "function") {
+          desc.setRotation(quatFromY(prop.rotY));
+        }
+        this._addStaticCollider(desc, entry ? () => Boolean(entry.destroyed) : null);
       }
 
       // Ruin walls (walkable top at y = 10.0)
@@ -254,15 +273,8 @@ export class WorldPhysics {
         );
       }
 
-      // Treasure chests (walkable top at baseY + 1.8)
-      for (const chest of CHESTS) {
-        const baseY = Number(chest.y) || 0;
-        this._addStaticCollider(
-          RAPIER.ColliderDesc.cuboid(1.4, 0.9, 1.4).setTranslation(chest.x, baseY + 0.9, chest.z),
-        );
-      }
-
-      // Lake barrier on left & right halves of the ellipse, keeping the bridge (x = LAKE.x ± 3) completely open
+      // Lake barrier on left & right halves of the ellipse, keeping the bridge (x = LAKE.x ± 3) open,
+      // plus wooden bridge railings (x = 75 and 81, z = 30..82, H = 2.3)
       const bridgeHalfW = 3.2;
       const sideW = Math.max(2, LAKE.rx - bridgeHalfW);
       const lakeHalfZ = LAKE.rz * 0.82;
@@ -272,6 +284,11 @@ export class WorldPhysics {
       this._addStaticCollider(
         RAPIER.ColliderDesc.cuboid(sideW / 2, 6, lakeHalfZ).setTranslation(LAKE.x + bridgeHalfW + sideW / 2, 6, LAKE.z),
       );
+      for (const railSide of [-3, 3]) {
+        this._addStaticCollider(
+          RAPIER.ColliderDesc.cuboid(0.15, 1.15, 26).setTranslation(LAKE.x + railSide, 1.15, LAKE.z),
+        );
+      }
     } else if (Array.isArray(map?.obstacles)) {
       const isMountain = map.id === "mountains";
       const isPyramid = map.id === "desert";
@@ -307,7 +324,7 @@ export class WorldPhysics {
         }
         if (isFoundry) {
           // Matches normalized(station:structure, b.height * 0.7) scaled to b.width x b.depth
-          const bayH = height * 0.72;
+          const bayH = height * 0.70;
           this._addStaticCollider(
             RAPIER.ColliderDesc.cuboid(b.width / 2, bayH / 2, b.depth / 2).setTranslation(b.x, bayH / 2, b.z),
             isDestroyed,
@@ -318,8 +335,8 @@ export class WorldPhysics {
           // Matches normalized(tower-complete-large | tower-watch, b.height * 1.15)
           const towerH = height * 1.15;
           const isWatch = idx % 2 === 1;
-          const w = isWatch ? Math.max(b.width, towerH * 1.10) : b.width;
-          const d = isWatch ? Math.max(b.depth, towerH * 1.10) : b.depth;
+          const w = isWatch ? Math.max(b.width, towerH * 1.10) : towerH * 0.355;
+          const d = isWatch ? Math.max(b.depth, towerH * 1.10) : towerH * 0.355;
           this._addStaticCollider(
             RAPIER.ColliderDesc.cuboid(w / 2, towerH / 2, d / 2).setTranslation(b.x, towerH / 2, b.z),
             isDestroyed,
@@ -340,13 +357,20 @@ export class WorldPhysics {
       }
     }
 
-    // Tree trunks (destructible & recoverable; 14u tall so platform jumps never clip inside canopy/trunk)
+    // Tree trunks (destructible & recoverable; exact per-tree height/radius/bent-palm offset when supplied)
     for (const tree of trees || []) {
-      const trunkR = map?.id === "village"
-        ? Math.max(0.8, 0.6 + (tree.scale || 1) * 0.6)
-        : Math.max(0.6, 0.5 + (tree.scale || 0.6) * 0.6);
+      const trunkR = Number.isFinite(tree.colliderRadius)
+        ? tree.colliderRadius
+        : (map?.id === "village"
+          ? Math.max(0.8, 0.6 + (tree.scale || 1) * 0.6)
+          : Math.max(0.4, 0.5 + (tree.scale || 0.6) * 0.6));
+      const halfH = Number.isFinite(tree.colliderHeight) && tree.colliderHeight > 0
+        ? tree.colliderHeight / 2
+        : (map?.id === "village" ? 7.0 : Math.max(1.8, (tree.scale || 0.6) * 6.0));
+      const tx = Number.isFinite(tree.colliderX) ? tree.colliderX : tree.x;
+      const tz = Number.isFinite(tree.colliderZ) ? tree.colliderZ : tree.z;
       this._addStaticCollider(
-        RAPIER.ColliderDesc.cylinder(7.0, trunkR).setTranslation(tree.x, 7.0, tree.z),
+        RAPIER.ColliderDesc.cylinder(halfH, trunkR).setTranslation(tx, halfH, tz),
         () => Boolean(tree.destroyed),
       );
     }
@@ -404,9 +428,9 @@ export class WorldPhysics {
 
     // Solid static props across all maps (skip village stalls/bench/cart already built with custom heights above)
     const customHeights = {
-      fence: 1.5, lantern: 5.6, pillar: 4.0, crystal: 4.0, rock: 1.75,
-      "arch-pier": 6.0, "gate-pillar": 5.3, holo: 7.0, container: 2.75,
-      computer: 2.25, crate: 1.2,
+      fence: 1.14, lantern: 5.6, pillar: 4.0, crystal: 4.0, rock: 1.75,
+      "arch-pier": 6.0, "gate-pillar": 4.7, "gate-lintel": 0.6, holo: 1.75, "holo-orb": 5.25,
+      container: 2.75, computer: 2.25, crate: 1.2, banner: 5.5,
     };
     for (const prop of solidProps || []) {
       if (map?.id === "village" && (prop.kind === "stall" || prop.kind === "cart")) continue;
@@ -414,10 +438,15 @@ export class WorldPhysics {
         ? prop.height / 2
         : (customHeights[prop.kind] ?? 2.0);
       const baseY = Number(prop.y) || 0;
-      const desc = Number.isFinite(prop.halfW) && Number.isFinite(prop.halfD)
+      const isBox = Number.isFinite(prop.halfW) && Number.isFinite(prop.halfD);
+      const desc = isBox
         ? RAPIER.ColliderDesc.cuboid(prop.halfW, halfH, prop.halfD).setTranslation(prop.x, baseY + halfH, prop.z)
-        : RAPIER.ColliderDesc.cylinder(halfH, Math.max(0.4, Number(prop.collisionRadius ?? prop.radius) || 1.2)).setTranslation(prop.x, baseY + halfH, prop.z);
-      const trackDestructible = prop.kind !== "gate-pillar";
+        : RAPIER.ColliderDesc.cylinder(halfH, Math.max(0.35, Number(prop.collisionRadius ?? prop.radius) || 1.2)).setTranslation(prop.x, baseY + halfH, prop.z);
+      const rotY = Number(prop.rotationY) || 0;
+      if (isBox && Math.abs(rotY) > 1e-4 && typeof desc.setRotation === "function") {
+        desc.setRotation(quatFromY(rotY));
+      }
+      const trackDestructible = prop.kind !== "gate-pillar" && prop.kind !== "gate-lintel";
       this._addStaticCollider(
         desc,
         trackDestructible ? () => Boolean(prop.destroyed || prop.parentEntry?.destroyed) : null,

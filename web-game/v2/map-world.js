@@ -232,9 +232,10 @@ export function buildGates(world) {
     const stone = world.material(0x5f686a);
     for (const side of [-4.3, 4.3]) {
       world.mesh(new THREE.BoxGeometry(1.2, 10, 1.4), stone, gate.x + side, baseY + 5, gate.z).castShadow = true;
-      world.registerSolidProp?.({ x: gate.x + side, z: gate.z, y: baseY, halfW: 0.6, halfD: 0.7, height: 10.6, kind: "gate-pillar" });
+      world.registerSolidProp?.({ x: gate.x + side, z: gate.z, y: baseY, halfW: 0.6, halfD: 0.7, height: 9.4, kind: "gate-pillar" });
     }
     world.mesh(new THREE.BoxGeometry(10, 1.2, 1.4), stone, gate.x, baseY + 10, gate.z);
+    world.registerSolidProp?.({ x: gate.x, z: gate.z, y: baseY + 9.4, halfW: 5.0, halfD: 0.7, height: 1.2, kind: "gate-lintel" });
     const portal = world.mesh(new THREE.TorusGeometry(3.2, 0.18, 8, 32),
       new THREE.MeshBasicMaterial({ color: gate.color }), gate.x, baseY + 4.6, gate.z);
     world.animated.push({ object: portal, type: "glow" });
@@ -275,7 +276,7 @@ export function buildExpedition(world) {
         const crystal = world.mesh(new THREE.OctahedronGeometry(1.2),
           world.material(0x8b9bff, { emissive: 0x4959ac, emissiveIntensity: 0.8 }), x + 24, 5, z - 24);
         world.animated.push({ object: crystal, type: "crystal", offset: x + z });
-        world.registerDestructibleObject?.("crystal", crystal, { x: x + 24, z: z - 24, y: 3, radius: 2, collidable: true, collisionRadius: 1.3 });
+        world.registerDestructibleObject?.("crystal", crystal, { x: x + 24, z: z - 24, y: 2.8, radius: 2, collidable: true, collisionRadius: 1.2, height: 2.6 });
         const lamp = world.mesh(new THREE.SphereGeometry(0.5, 8, 6),
           new THREE.MeshBasicMaterial({ color: 0x9bddff }), x - 24, 6, z - 24);
         world.animated.push({ object: lamp, type: "glow" });
@@ -328,8 +329,20 @@ export function buildExpedition(world) {
     !isInsidePlatformOrRampFootprint(map, point.x, point.z, 4.5));
   world.scenery.trees = map.id === "mountains" ? scenery.filter((_, i) => i % 3 === 0) : [];
   const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.2 : 2), scenery);
-  world.registerDestructibles?.("rock", scenery, rockMeshes, { radius: map.id === "desert" ? 1.4 : 1.5 });
+  const rockBaseH = map.id === "desert" ? 1.2 : 2.0;
+  const rockBaseR = map.id === "desert" ? 0.58 : 0.95;
+  world.registerDestructibles?.("rock", scenery, rockMeshes, {
+    collidable: true,
+    radius: map.id === "desert" ? 1.4 : 1.5,
+    collisionRadius: p => rockBaseR * (p.scale || 1),
+    height: p => rockBaseH * (p.scale || 1),
+  });
   if (map.id === "mountains") {
+    for (const p of world.scenery.trees) {
+      const s = p.scale || 0.6;
+      p.colliderHeight = 12 * s;
+      p.colliderRadius = Math.max(0.35, 0.65 * s);
+    }
     const treeMeshes = instances(world.scene, normalized(world.models["tree-high"], 12), world.scenery.trees);
     world.registerDestructibles?.("tree", world.scenery.trees, treeMeshes, { collidable: true, radius: 2.0 });
   } else {
@@ -405,11 +418,21 @@ function buildCitadel(world) {
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
     !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = scenery.filter((_, i) => i % 4 === 0);
+  for (const p of world.scenery.trees) {
+    const s = p.scale || 0.6;
+    p.colliderHeight = 12 * s;
+    p.colliderRadius = Math.max(0.4, 1.15 * s);
+  }
   const treeMeshes = instances(world.scene, normalized(world.models["castle:tree-large"], 12), world.scenery.trees);
   world.registerDestructibles?.("tree", world.scenery.trees, treeMeshes, { collidable: true, radius: 2.0 });
   const rocks = scenery.filter((_, i) => i % 4 === 1);
   const rockMeshes = instances(world.scene, normalized(world.models["castle:rocks-small"], 2.4), rocks);
-  world.registerDestructibles?.("rock", rocks, rockMeshes, { collidable: true, radius: 1.5, collisionRadius: 1.1 });
+  world.registerDestructibles?.("rock", rocks, rockMeshes, {
+    collidable: true,
+    radius: 1.5,
+    collisionRadius: p => 2.35 * (p.scale || 1),
+    height: p => 2.4 * (p.scale || 1),
+  });
   const banners = [[-14, 155], [14, 155], [-26, 45], [26, 45], [-24, -100], [24, -100]].map(([x, z]) => ({ x, z, scale: 1 }));
   const bannerMeshes = instances(world.scene, normalized(world.models["castle:flag-banner-long"], 9), banners, false);
   world.registerDestructibles?.("banner", banners, bannerMeshes, { radius: 2 });
@@ -430,12 +453,14 @@ function buildFoundry(world) {
   const core = world.mesh(new THREE.CircleGeometry(22, 32), world.material(0x22304c), 0, 0.03, 0);
   core.rotation.x = -Math.PI / 2;
 
-  // Hologram planet display centerpiece (floating animated!)
+  // Hologram planet display centerpiece (floating animated! 2-tier: jumpable 17.5x17.5x3.5 console deck + upper holo orb 3.5..14)
   const holo = normalized(world.models["station:table-display-planet"], 14);
   holo.position.set(0, 0, -45);
   world.scene.add(holo);
   world.animated.push({ object: holo, type: "glow" });
-  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, radius: 6, collidable: true, collisionRadius: 4.2, height: 14 });
+  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, y: 0, radius: 9, collidable: true, halfW: 8.75, halfD: 8.75, height: 3.5 });
+  const holoEntry = world.destructibles?.[world.destructibles.length - 1] || null;
+  world.registerSolidProp?.({ x: 0, z: -45, y: 3.5, collisionRadius: 6.6, height: 10.5, parentEntry: holoEntry, kind: "holo-orb" });
 
   // Modular AI server bays on obstacles
   for (const [idx, b] of map.obstacles.entries()) {
@@ -449,7 +474,9 @@ function buildFoundry(world) {
     const screen = normalized(world.models["station:display-wall-wide"], 10);
     screen.position.set(b.x, 2, b.z + b.depth / 2 + 0.8);
     world.scene.add(screen);
-    world.registerDestructibleObject?.("computer", screen, { x: b.x, z: b.z + b.depth / 2 + 0.8, radius: 5 });
+    world.registerDestructibleObject?.("computer", screen, {
+      x: b.x, z: b.z + b.depth / 2 + 0.8, y: 0, radius: 6.5, collidable: true, halfW: 6.51, halfD: 4.17, height: 12.0,
+    });
   }
 
   // Horizon pylons & floating data crystals
@@ -469,7 +496,7 @@ function buildFoundry(world) {
     const crystal = world.mesh(new THREE.OctahedronGeometry(2.2, 0),
       world.material(0x72efdd, { emissive: 0x168aad, emissiveIntensity: 0.9 }), x, 6, z);
     world.animated.push({ object: crystal, type: "crystal", offset: x + z });
-    world.registerDestructibleObject?.("crystal", crystal, { x, z, y: 4, radius: 2.5, collidable: true, collisionRadius: 1.6 });
+    world.registerDestructibleObject?.("crystal", crystal, { x, z, y: 1.8, radius: 2.5, collidable: true, collisionRadius: 2.1, height: 4.4 });
   }
 
   const scenery = mapScenery(map).filter(pt =>
@@ -478,13 +505,32 @@ function buildFoundry(world) {
   world.scenery.trees = [];
   const containers = scenery.filter((_, i) => i % 5 === 0);
   const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 5.5), containers);
-  world.registerDestructibles?.("container", containers, containerMeshes, { collidable: true, radius: 2.2, collisionRadius: 2.0, height: 5.5 });
+  world.registerDestructibles?.("container", containers, containerMeshes, {
+    collidable: true,
+    radius: 2.2,
+    halfW: p => 2.36 * (p.scale || 1),
+    halfD: p => 2.36 * (p.scale || 1),
+    height: p => 5.5 * (p.scale || 1),
+    rotationY: p => p.rotation || 0,
+  });
   const computers = scenery.filter((_, i) => i % 5 === 1);
   const computerMeshes = instances(world.scene, normalized(world.models["station:computer-system"], 4.5), computers);
-  world.registerDestructibles?.("computer", computers, computerMeshes, { collidable: true, radius: 1.8, collisionRadius: 1.5, height: 4.5 });
+  world.registerDestructibles?.("computer", computers, computerMeshes, {
+    collidable: true,
+    radius: 1.8,
+    halfW: p => 3.37 * (p.scale || 1),
+    halfD: p => 2.61 * (p.scale || 1),
+    height: p => 4.5 * (p.scale || 1),
+    rotationY: p => p.rotation || 0,
+  });
   const foundryRocks = scenery.filter((_, i) => i % 5 === 2);
   const foundryRockMeshes = instances(world.scene, normalized(world.models["station:rocks"], 3), foundryRocks, false);
-  world.registerDestructibles?.("rock", foundryRocks, foundryRockMeshes, { collidable: true, radius: 1.6, collisionRadius: 1.2, height: 3.0 });
+  world.registerDestructibles?.("rock", foundryRocks, foundryRockMeshes, {
+    collidable: true,
+    radius: 1.6,
+    collisionRadius: p => 4.1 * (p.scale || 1),
+    height: p => 3.0 * (p.scale || 1),
+  });
   world.sign(-12, map.spawn[1] - 25, "ENTER THE BEDROCK FOUNDRY");
 }
 
@@ -508,10 +554,14 @@ function buildArchipelago(world) {
     world.scene.add(tower);
     world.registerDestructibleObject?.("tower", tower, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
     const rockOff = idx % 2 === 0 ? 5.5 : 10;
-    const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], b.height * 0.45);
+    const rockH = b.height * 0.45;
+    const rockR = (idx % 2 === 0 ? 0.68 : 0.56) * rockH;
+    const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], rockH);
     rock.position.set(b.x + rockOff, 0, b.z + rockOff);
     world.scene.add(rock);
-    world.registerDestructibleObject?.("rock", rock, { x: b.x + rockOff, z: b.z + rockOff, radius: 4, collidable: true, collisionRadius: 2.4, height: b.height * 0.45 });
+    world.registerDestructibleObject?.("rock", rock, {
+      x: b.x + rockOff, z: b.z + rockOff, radius: Math.max(4, rockR), collidable: true, collisionRadius: rockR, height: rockH,
+    });
   }
 
   // Harbor ships moored just offshore (zero collision cost, huge visual drama!)
@@ -535,19 +585,46 @@ function buildArchipelago(world) {
     !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = scenery.filter((_, i) => i % 3 === 0);
   const palmsStraight = world.scenery.trees.filter((_, i) => i % 2 === 0);
+  for (const p of palmsStraight) {
+    const s = p.scale || 0.6;
+    p.colliderHeight = 13 * s;
+    p.colliderRadius = Math.max(0.35, 0.95 * s);
+  }
   const palmsStraightMeshes = instances(world.scene, normalized(world.models["pirate:palm-detailed-straight"], 13), palmsStraight);
   world.registerDestructibles?.("palm", palmsStraight, palmsStraightMeshes, { collidable: true, radius: 1.8 });
   const palmsBend = world.scenery.trees.filter((_, i) => i % 2 === 1);
+  for (const p of palmsBend) {
+    const s = p.scale || 0.6;
+    const rot = p.rotation || 0;
+    p.colliderHeight = 12 * s;
+    p.colliderRadius = Math.max(0.35, 0.95 * s);
+    p.colliderX = p.x + Math.cos(rot) * 2.07 * s;
+    p.colliderZ = p.z - Math.sin(rot) * 2.07 * s;
+  }
   const palmsBendMeshes = instances(world.scene, normalized(world.models["pirate:palm-detailed-bend"], 12), palmsBend);
   world.registerDestructibles?.("palm", palmsBend, palmsBendMeshes, { collidable: true, radius: 1.8 });
   const sandRocks = scenery.filter((_, i) => i % 3 === 1);
   const sandRockMeshes = instances(world.scene, normalized(world.models["pirate:rocks-sand-a"], 3.5), sandRocks, false);
-  world.registerDestructibles?.("rock", sandRocks, sandRockMeshes, { collidable: true, radius: 1.8, collisionRadius: 1.4, height: 3.5 });
+  world.registerDestructibles?.("rock", sandRocks, sandRockMeshes, {
+    collidable: true,
+    radius: 1.8,
+    collisionRadius: p => 2.35 * (p.scale || 1),
+    height: p => 3.5 * (p.scale || 1),
+  });
   const crates = scenery.filter((_, i) => i % 9 === 2);
   const crateMeshes = instances(world.scene, normalized(world.models["pirate:crate"], 2.4), crates, false);
-  world.registerDestructibles?.("crate", crates, crateMeshes, { collidable: true, radius: 1.4, collisionRadius: 1.1 });
+  world.registerDestructibles?.("crate", crates, crateMeshes, {
+    collidable: true,
+    radius: 1.4,
+    halfW: p => 1.68 * (p.scale || 1),
+    halfD: p => 2.04 * (p.scale || 1),
+    height: p => 2.4 * (p.scale || 1),
+    rotationY: p => p.rotation || 0,
+  });
   const pennants = [[-12, 175], [12, 175], [-30, -35], [30, -35]].map(([x, z]) => ({ x, z, scale: 1 }));
   const pennantMeshes = instances(world.scene, normalized(world.models["pirate:flag-high-pennant"], 11), pennants, false);
-  world.registerDestructibles?.("banner", pennants, pennantMeshes, { radius: 2 });
+  world.registerDestructibles?.("banner", pennants, pennantMeshes, {
+    collidable: true, radius: 2, offsetX: -2.08, collisionRadius: 0.55, height: 11.0,
+  });
   world.sign(-12, map.spawn[1] - 25, "SAIL THE EDGE ARCHIPELAGO");
 }

@@ -213,20 +213,22 @@ export class World {
     const fountain = this.model("fountain-round-detail", 0, 0, -7, 4.2);
     this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5, syncId: "fountain" });
     const stallRed = this.model("stall-red", -15, 0, 10, 5, Math.PI / 2);
-    this.registerDestructibleObject("stall", stallRed, { x: -15, z: 10, radius: 3.5, collidable: true, collisionRadius: 2.4 });
+    this.registerDestructibleObject("stall", stallRed, { x: -15, z: 10, radius: 3.5, collidable: true, halfW: 2.5, halfD: 2.5, height: 6.18 });
     const stallGreen = this.model("stall-green", 17, 0, 13, 5, -Math.PI / 2);
-    this.registerDestructibleObject("stall", stallGreen, { x: 17, z: 13, radius: 3.5, collidable: true, collisionRadius: 2.4 });
+    this.registerDestructibleObject("stall", stallGreen, { x: 17, z: 13, radius: 3.5, collidable: true, halfW: 2.5, halfD: 2.5, height: 6.18 });
     const stallBench = this.model("stall-bench", -13, 0, 17, 4, Math.PI / 2);
-    this.registerDestructibleObject("stall", stallBench, { x: -13, z: 17, radius: 2.5, collidable: true, collisionRadius: 1.5 });
+    this.registerDestructibleObject("stall", stallBench, { x: -13, z: 17, radius: 2.5, collidable: true, halfW: 1.88, halfD: 0.52, height: 0.90 });
     const cart = this.model("cart", 37, 0, -11, 4.5, -0.4);
-    this.registerDestructibleObject("cart", cart, { x: 37, z: -11, radius: 3.5, collidable: true, collisionRadius: 2.0 });
+    this.registerDestructibleObject("cart", cart, { x: 36.80, z: -10.84, radius: 3.5, collidable: true, halfW: 2.01, halfD: 3.02, height: 2.41, rotationY: -0.4 });
     for (const x of [-59, 59]) {
       const fences = [];
       for (let z = -32; z <= 32; z += 6) {
         if (Math.abs(z) > 9) fences.push({ x, z, scale: 6 });
       }
       const fenceMeshes = instances(this.scene, this.models.fence, fences);
-      this.registerDestructibles("fence", fences, fenceMeshes, { collidable: true, radius: 2.2, halfW: 0.6, halfD: 3.0 });
+      this.registerDestructibles("fence", fences, fenceMeshes, {
+        collidable: true, radius: 2.2, halfW: 0.28, halfD: 3.0, height: 2.28, offsetX: 2.775,
+      });
     }
     for (const [x, z] of [[-11, 23], [12, -22], [-60, -40], [50, 25], [57, -61]]) {
       const lamp = new THREE.Group();
@@ -318,42 +320,47 @@ export class World {
       this.registerDestructibleObject("wall", model, { x: wall.x, z: wall.z, radius: 5, source: wall, syncId: `r:${index}` });
     }
     const arch = this.model("wall-arch", 79, 0, -85, 12, Math.PI / 2);
-    this.registerDestructibleObject("arch", arch, { x: 79, z: -85, radius: 5 });
+    this.registerDestructibleObject("arch", arch, { x: 83.2, z: -90.4, radius: 5 });
     const archEntry = this.destructibles[this.destructibles.length - 1];
-    for (const dz of [-4.6, 4.6]) {
-      this.registerSolidProp({ x: 79, z: -85 + dz, halfW: 0.9, halfD: 1.2, height: 12.0, parentEntry: archEntry, kind: "arch-pier" });
-    }
+    this.registerSolidProp({ x: 83.2, z: -90.4, halfW: 1.8, halfD: 0.6, height: 12.0, parentEntry: archEntry, kind: "arch-pier" });
     for (const [x, z] of [[83, -68], [104, -105], [112, -65]]) {
       const pillar = this.model("pillar-stone", x, 0, z, 8);
-      this.registerDestructibleObject("pillar", pillar, { x, z, radius: 2.5, collidable: true, collisionRadius: 1.5 });
+      this.registerDestructibleObject("pillar", pillar, { x, z, radius: 2.5, collidable: true, halfW: 0.64, halfD: 0.64, height: 8.0 });
     }
     for (let i = 0; i < 5; i++) {
       const angle = i * Math.PI * 2 / 5;
       const cx = 94 + Math.cos(angle) * 7, cz = -85 + Math.sin(angle) * 7;
-      const crystal = this.mesh(new THREE.OctahedronGeometry(2 + (i % 2), 0),
+      const r = 2 + (i % 2);
+      const crystal = this.mesh(new THREE.OctahedronGeometry(r, 0),
         this.material(0x73d8d4, { emissive: 0x176975, emissiveIntensity: 0.6,
           metalness: 0.25, roughness: 0.3 }), cx, 4, cz);
       crystal.scale.y = 1.8;
       this.animated.push({ object: crystal, type: "crystal", offset: i });
-      this.registerDestructibleObject("crystal", crystal, { x: cx, z: cz, y: 2, radius: 2.5, collidable: true, collisionRadius: 1.8, height: 8.0 });
+      this.registerDestructibleObject("crystal", crystal, { x: cx, z: cz, y: 0, radius: r + 0.5, collidable: true, collisionRadius: r, height: 4 + r * 1.8 });
     }
     const brokenFence = this.model("fence-broken", 113, 0, -58, 7, Math.PI / 2);
-    this.registerDestructibleObject("fence", brokenFence, { x: 113, z: -58, radius: 3, collidable: true, halfW: 3.2, halfD: 0.7 });
+    this.registerDestructibleObject("fence", brokenFence, { x: 113, z: -60.61, radius: 3, collidable: true, halfW: 3.5, halfD: 0.89, height: 2.66 });
   }
 
   buildScenery() {
     const scenery = this.scenery;
     const treeNames = ["tree", "tree-high", "tree-crooked", "tree-high-round"];
     treeNames.forEach((name, index) => {
+      const baseH = 15 + index * 2;
       const placements = scenery.trees.filter((_, i) => i % 4 === index);
-      const meshes = instances(this.scene, normalized(this.models[name], 15 + index * 2), placements);
+      for (const p of placements) {
+        p.colliderHeight = baseH * (p.scale || 1);
+        p.colliderRadius = Math.max(0.8, 0.6 + (p.scale || 1) * 0.6);
+      }
+      const meshes = instances(this.scene, normalized(this.models[name], baseH), placements);
       this.registerDestructibles("tree", placements, meshes, { collidable: true, radius: 1.6 });
     });
     const rockMeshes = instances(this.scene, normalized(this.models["rock-large"], 3), scenery.rocks);
     this.registerDestructibles("rock", scenery.rocks, rockMeshes, {
       collidable: true,
       radius: 1.8,
-      collisionRadius: p => 0.9 + (p.scale || 1) * 0.7,
+      collisionRadius: p => 1.95 * (p.scale || 1),
+      height: p => 3.0 * (p.scale || 1),
     });
     const bushMeshes = instances(this.scene, normalized(this.models.Bush_1, 2.5), scenery.bushes);
     this.registerDestructibles("bush", scenery.bushes, bushMeshes, { radius: 1.4 });
@@ -511,7 +518,10 @@ export class World {
     return matrix;
   }
 
-  registerSolidProp({ x, z, y = 0, radius = 1.5, collisionRadius = null, halfW = null, halfD = null, height = null, parentEntry = null, kind = "solid" } = {}) {
+  registerSolidProp({
+    x, z, y = 0, radius = 1.5, collisionRadius = null, halfW = null, halfD = null,
+    height = null, rotationY = 0, parentEntry = null, kind = "solid",
+  } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
     if (!this.solidProps) this.solidProps = [];
     const prop = {
@@ -524,6 +534,7 @@ export class World {
       halfW: Number.isFinite(halfW) ? halfW : null,
       halfD: Number.isFinite(halfD) ? halfD : null,
       height: Number.isFinite(height) && height > 0 ? height : null,
+      rotationY: Number.isFinite(rotationY) ? rotationY : 0,
       parentEntry: parentEntry || null,
       destroyed: false,
     };
@@ -532,30 +543,42 @@ export class World {
   }
 
   registerDestructibles(kind, placements, meshes, {
-    collidable = false, radius = null, collisionRadius = null, halfW = null, halfD = null, height = null, recoverAfter = null,
+    collidable = false, radius = null, collisionRadius = null, halfW = null, halfD = null,
+    height = null, rotationY = null, offsetX = 0, offsetZ = 0, recoverAfter = null,
   } = {}) {
     if (!placements?.length || !meshes?.length) return 0;
     if (collidable && !this.solidProps) this.solidProps = [];
+    const resolveNum = (val, p) => {
+      const res = typeof val === "function" ? val(p) : val;
+      return Number.isFinite(res) ? res : null;
+    };
     let count = 0;
     for (let index = 0; index < placements.length; index++) {
       const p = placements[index];
       const baseRadius = radius ?? ((p.scale || 1) * (collidable ? 1.5 : 1.0));
-      const resolvedCollisionRadius = typeof collisionRadius === "function"
-        ? collisionRadius(p)
-        : (Number.isFinite(collisionRadius) ? collisionRadius : baseRadius);
-      const resolvedHeight = typeof height === "function"
-        ? height(p)
-        : (Number.isFinite(height) && height > 0 ? height : null);
+      const resolvedCollisionRadius = resolveNum(collisionRadius, p) ?? baseRadius;
+      const resolvedHalfW = resolveNum(halfW, p);
+      const resolvedHalfD = resolveNum(halfD, p);
+      const resolvedHeight = resolveNum(height, p);
+      const resolvedRotY = resolveNum(rotationY, p) ?? 0;
+      const ox = resolveNum(offsetX, p) ?? 0;
+      const oz = resolveNum(offsetZ, p) ?? 0;
+      const pRot = Number(p.rotation) || 0;
+      const c = Math.cos(pRot);
+      const s = Math.sin(pRot);
+      const wx = p.x + ox * c + oz * s;
+      const wz = p.z - ox * s + oz * c;
       const entry = {
-        x: p.x,
-        z: p.z,
+        x: wx,
+        z: wz,
         y: p.y || 0,
         kind,
         radius: baseRadius,
         collisionRadius: resolvedCollisionRadius,
-        halfW: Number.isFinite(halfW) ? halfW : null,
-        halfD: Number.isFinite(halfD) ? halfD : null,
-        height: Number.isFinite(resolvedHeight) && resolvedHeight > 0 ? resolvedHeight : null,
+        halfW: resolvedHalfW,
+        halfD: resolvedHalfD,
+        height: resolvedHeight !== null && resolvedHeight > 0 ? resolvedHeight : null,
+        rotationY: resolvedRotY,
         collidable,
         destroyed: false,
         destroyedAge: 0,
@@ -574,7 +597,7 @@ export class World {
 
   registerDestructibleObject(kind, object, {
     x, z, y = 0, radius = 4, collisionRadius = null, halfW = null, halfD = null, height = null,
-    source = null, collidable = false, syncId = null, plaque = null, recoverAfter = null,
+    rotationY = 0, source = null, collidable = false, syncId = null, plaque = null, recoverAfter = null,
   } = {}) {
     const objects = Array.isArray(object) ? object.filter(Boolean) : (object ? [object] : []);
     if (!objects.length) return 0;
@@ -588,6 +611,7 @@ export class World {
       halfW: Number.isFinite(halfW) ? halfW : null,
       halfD: Number.isFinite(halfD) ? halfD : null,
       height: Number.isFinite(height) && height > 0 ? height : null,
+      rotationY: Number.isFinite(rotationY) ? rotationY : 0,
       collidable,
       destroyed: false,
       destroyedAge: 0,
@@ -936,7 +960,8 @@ export class World {
         if (plaque.userData.frame) plaque.userData.frame.visible = plaque.visible;
       }
     }
-    this.animated.forEach(({ object, fx, type, offset = 0 }) => {
+    this.animated.forEach(item => {
+      const { object, fx, type, offset = 0 } = item;
       if (type === "astral-gate") {
         fx?.update?.(stepDt);
       } else if (type === "billboard") {
@@ -952,7 +977,11 @@ export class World {
       } else if (type === "ripple") {
         object.scale.setScalar(1 + ((time * 0.2 + offset * 0.3) % 1) * 1.5);
       } else {
-        object.scale.setScalar(1 + Math.sin(time * 3) * 0.12);
+        if (!Number.isFinite(item._baseScale)) {
+          item._baseScale = (Number.isFinite(object?.scale?.x) && object.scale.x > 0) ? object.scale.x : 1;
+        }
+        const amp = item._baseScale > 5 ? 0.015 : 0.12;
+        object.scale.setScalar(item._baseScale * (1 + Math.sin(time * 3) * amp));
       }
     });
     if (this.motes) this.motes.position.y = Math.sin(time * 0.25) * 0.6;
@@ -963,8 +992,20 @@ export class World {
     if (!this.solidProps?.length) return false;
     return this.solidProps.some(p => {
       if (p.destroyed || p.parentEntry?.destroyed) return false;
+      // Overhead-only props (e.g. gate lintels at y >= 5.0) leave the walk-under opening pass-through in 2D
+      if (p.kind === "gate-lintel" || (Number.isFinite(p.y) && p.y >= 5.0)) return false;
       if (Number.isFinite(p.halfW) && Number.isFinite(p.halfD)) {
-        return Math.abs(x - p.x) < p.halfW + margin && Math.abs(z - p.z) < p.halfD + margin;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const rot = Number(p.rotationY) || 0;
+        if (Math.abs(rot) > 1e-4) {
+          const c = Math.cos(rot);
+          const s = Math.sin(rot);
+          const lx = dx * c - dz * s;
+          const lz = dx * s + dz * c;
+          return Math.abs(lx) < p.halfW + margin && Math.abs(lz) < p.halfD + margin;
+        }
+        return Math.abs(dx) < p.halfW + margin && Math.abs(dz) < p.halfD + margin;
       }
       const r = Number.isFinite(p.collisionRadius) ? p.collisionRadius : (p.radius || 1.5);
       return Math.hypot(x - p.x, z - p.z) < r + margin;
@@ -974,7 +1015,13 @@ export class World {
   canWalk(x, z) {
     if (this._blocksSolidProp(x, z)) return false;
     if (this.map.id !== "village") return isMapWalkable(this.map, x, z) &&
-      !this.scenery.trees.some(tree => !tree.destroyed && Math.hypot(x - tree.x, z - tree.z) < 1.1 + (tree.scale || 0.6) * 0.9);
+      !this.scenery.trees.some(tree => {
+        if (tree.destroyed) return false;
+        const tx = Number.isFinite(tree.colliderX) ? tree.colliderX : tree.x;
+        const tz = Number.isFinite(tree.colliderZ) ? tree.colliderZ : tree.z;
+        const tr = Number.isFinite(tree.colliderRadius) ? tree.colliderRadius + 0.7 : (1.1 + (tree.scale || 0.6) * 0.9);
+        return Math.hypot(x - tx, z - tz) < tr;
+      });
     return isWalkable(x, z, 1.5, this.scenery.trees, { skipFountain: this.fountainDestroyed }) &&
       !this.chests.some(chest => Math.hypot(x - chest.x, z - chest.z) < 2);
   }

@@ -33,23 +33,31 @@ test("Rapier3D loads from vendored module and provides smooth diagonal wall slid
   }
 });
 
-test("Rapier3D KinematicCharacterController jumps onto Village Fountain and Market Stall and falls off ledges", async () => {
+test("Rapier3D KinematicCharacterController jumps onto Village 2-tier Fountain and Market Stall canopy and falls off ledges", async () => {
   const RAPIER = await loadRapier();
   const physics = new WorldPhysics(RAPIER, MAPS.village, { spawn: [0, -1] });
   try {
-    // Approach fountain (center (0, -7), radius 4.3, top at y=2.0) and jump onto it
+    // 1. Approach 2-tier fountain (center (0, -7): outer rim r=4.2 H=1.20, center spire r=1.62 H=2.02)
     physics.setPlayerFeetPosition(0, 0, -1.2);
     assert.equal(physics.startJump(), true);
     assert.equal(physics.startJump(), false, "cannot double-jump mid-air");
 
     let res = null;
     for (let i = 0; i < 60; i++) {
-      // Move toward fountain center (-Z) while jumping
+      // Move toward fountain center (-Z) while jumping -> lands on center spire (y~2.02)
       const dz = physics.feetPosition.z > -7 ? -0.22 : 0;
       res = physics.movePlayer(0, dz, 0.02);
     }
-    assert.equal(res.grounded, true, "hero should land on top of the fountain");
-    assert.ok(res.y >= 1.3 && res.y <= 1.8, `expected hero standing on fountain rim (y~1.5), got y=${res.y}`);
+    assert.equal(res.grounded, true, "hero should land on top of the fountain spire");
+    assert.ok(res.y >= 1.9 && res.y <= 2.25, `expected hero standing on fountain center spire (y~2.02), got y=${res.y}`);
+
+    // Step slightly south onto the outer basin rim (z ~ -4.0 -> y~1.20)
+    for (let i = 0; i < 20; i++) {
+      const dz = physics.feetPosition.z < -4.0 ? 0.2 : 0;
+      res = physics.movePlayer(0, dz, 0.02);
+    }
+    assert.equal(res.grounded, true, "hero should stand on outer fountain rim");
+    assert.ok(res.y >= 1.1 && res.y <= 1.4, `expected hero standing on fountain rim (y~1.20), got y=${res.y}`);
 
     // Walk off the fountain back to open ground (z -> 2) and verify gravity drops hero to y=0
     for (let i = 0; i < 80; i++) {
@@ -58,15 +66,15 @@ test("Rapier3D KinematicCharacterController jumps onto Village Fountain and Mark
     assert.equal(res.grounded, true);
     assert.ok(res.y < 0.1, `expected hero back on ground y=0, got y=${res.y}`);
 
-    // Jump onto market stall at (-15, 10) with top at y=4.0
+    // 2. Jump onto market stall at (-15, 10) with exact visual canopy top at y=6.18 (no clipping inside!)
     physics.setPlayerFeetPosition(-15, 0, 14.5);
     assert.equal(physics.startJump(), true);
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 75; i++) {
       const dz = physics.feetPosition.z > 10.2 ? -0.18 : 0;
       res = physics.movePlayer(0, dz, 0.02);
     }
-    assert.equal(res.grounded, true, "hero should land on market stall roof");
-    assert.ok(res.y >= 3.8 && res.y <= 4.3, `expected hero standing on stall roof (y~4.0), got y=${res.y}`);
+    assert.equal(res.grounded, true, "hero should land cleanly on top of market stall canopy");
+    assert.ok(res.y >= 6.0 && res.y <= 6.4, `expected hero standing on stall canopy top (y~6.18), got y=${res.y}`);
   } finally {
     physics.dispose();
   }
@@ -720,29 +728,182 @@ test("Rapier3D expedition structures (Dungeon walls, Citadel spires, Foundry hol
     citadel.dispose();
   }
 
-  // 3. Foundry hologram (h=14) and Archipelago watchtower (h*1.15) match visual heights
+  // 3. Foundry 2-tier hologram (console 3.5 + orb 3.5..14), wide display wall (H=12), and rotated props
   const foundry = new WorldPhysics(RAPIER, MAPS.foundry, {
     spawn: MAPS.foundry.spawn,
-    solidProps: [{ x: 0, z: -45, kind: "holo", collisionRadius: 4.2, height: 14 }],
+    solidProps: [
+      { x: 0, z: -45, y: 0, kind: "holo", halfW: 8.75, halfD: 8.75, height: 3.5 },
+      { x: 0, z: -45, y: 3.5, kind: "holo-orb", collisionRadius: 6.6, height: 10.5 },
+      { x: -90, z: 111.8, y: 0, kind: "computer", halfW: 6.51, halfD: 4.17, height: 12.0 },
+      { x: 25, z: 40, y: 0, kind: "container", halfW: 1.42, halfD: 1.42, height: 3.3, rotationY: 0.7 },
+    ],
   });
   try {
-    const holoTop = foundry.querySurface(0, -45, 18, 48);
-    assert.ok(holoTop.y >= 13.8, `foundry hologram collider must match 14u visual height, got ${holoTop.y}`);
+    // Jump onto lower hologram console corner (7.2, -37.8) -> y ~ 3.5
+    foundry.setPlayerFeetPosition(10.5, 0, -37.8);
+    foundry.resetJump(0);
+    assert.equal(foundry.startJump(), true);
+    let holoRes = null;
+    for (let i = 0; i < 70; i++) {
+      const dx = foundry.feetPosition.x > 7.2 ? -0.14 : 0;
+      holoRes = foundry.movePlayer(dx, 0, 0.02);
+    }
+    assert.equal(holoRes.grounded, true, "hero should stand on Foundry hologram console deck");
+    assert.ok(holoRes.y >= 3.4 && holoRes.y <= 3.75, `expected hologram console deck y~3.5, got ${holoRes.y}`);
+
+    const holoOrbTop = foundry.querySurface(0, -45, 18, 48);
+    assert.ok(holoOrbTop.y >= 13.8, `foundry hologram upper orb must reach 14u visual height, got ${holoOrbTop.y}`);
+
+    // Wide display wall blocks at z = 111.8 + 4.17 = 115.97
+    foundry.setPlayerFeetPosition(-90, 0, 118.5);
+    let wallRes = null;
+    for (let i = 0; i < 20; i++) wallRes = foundry.movePlayer(0, -0.35, 0.02);
+    assert.ok(wallRes.z >= 116.8, `wide display wall must block hero outside z=115.97, got z=${wallRes.z}`);
   } finally {
     foundry.dispose();
   }
 
+  // 4. Archipelago lighthouse (0.355 * 1.15h), giant boulder (H=9.0, r=6.12), supply crate (2.4*s), bent palm
   const arch = new WorldPhysics(RAPIER, MAPS.archipelago, {
     spawn: MAPS.archipelago.spawn,
-    solidProps: [{ x: 40, z: 40, kind: "rock", collisionRadius: 2.4, height: 9.0 }],
+    trees: [{ x: 20, z: 20, scale: 0.5, rotation: 0, colliderHeight: 6.0, colliderRadius: 0.48, colliderX: 21.035, colliderZ: 20 }],
+    solidProps: [
+      { x: 40, z: 40, kind: "rock", collisionRadius: 6.12, height: 9.0 },
+      { x: -20, z: 20, kind: "crate", halfW: 1.34, halfD: 1.63, height: 1.92, rotationY: 0.5 },
+    ],
   });
   try {
     const t0 = MAPS.archipelago.obstacles[0];
     const t0Top = arch.querySurface(t0.x, t0.z, 28, 48);
     assert.ok(t0Top.y >= t0.height * 1.14, `archipelago lighthouse collider must match 1.15h (${t0.height * 1.15}), got ${t0Top.y}`);
+    // Outside tight lighthouse width (8.16/2 = 4.08) at dx=4.8 stays clear (no giant 11x11 invisible gap!)
+    const t0Outside = arch.querySurface(t0.x + 4.8, t0.z, 28, 48);
+    assert.ok(t0Outside.y < 0.1, `tight lighthouse footprint should stay open at dx=4.8, got y=${t0Outside.y}`);
+
     const boulderTop = arch.querySurface(40, 40, 12, 48);
-    assert.ok(boulderTop.y >= 8.8 && boulderTop.y <= 9.2, `archipelago tall boulder must respect explicit height=9.0, got ${boulderTop.y}`);
+    assert.ok(boulderTop.y >= 8.8 && boulderTop.y <= 9.2, `archipelago giant boulder must respect height=9.0, got ${boulderTop.y}`);
+    arch.setPlayerFeetPosition(40, 0, 48.5);
+    let bRes = null;
+    for (let i = 0; i < 20; i++) bRes = arch.movePlayer(0, -0.35, 0.02);
+    assert.ok(bRes.z >= 46.8, `archipelago giant boulder (r=6.12) must block outside radius, got z=${bRes.z}`);
+
+    // Jump onto supply crate (H = 1.92)
+    arch.setPlayerFeetPosition(-20, 0, 23.2);
+    arch.resetJump(0);
+    assert.equal(arch.startJump(), true);
+    let cRes = null;
+    for (let i = 0; i < 65; i++) {
+      const dz = arch.feetPosition.z > 20.1 ? -0.14 : 0;
+      cRes = arch.movePlayer(0, dz, 0.02);
+    }
+    assert.equal(cRes.grounded, true, "hero should land on Archipelago supply crate");
+    assert.ok(cRes.y >= 1.8 && cRes.y <= 2.15, `expected supply crate top y~1.92, got y=${cRes.y}`);
+
+    // Bent palm trunk offset collider at (21.035, 20) with exact height=6.0
+    const palmTop = arch.querySurface(21.035, 20, 10, 48);
+    assert.ok(palmTop.y >= 5.8 && palmTop.y <= 6.2, `bent palm should have exact height 6.0 at shifted trunk, got y=${palmTop.y}`);
   } finally {
     arch.dispose();
+  }
+});
+
+test("Rapier3D static-item audit: Village bench/cart/fence/no-phantom-chests, Dungeon crystal, Mountains/Desert rocks, Citadel walls, Gate lintel", async () => {
+  const RAPIER = await loadRapier();
+
+  // 1. Village: bench (0.90), rotated cart (2.41), offset perimeter fence (x=+61.775, H=2.28, NO phantom wall at x=+59), no phantom chests
+  const vil = new WorldPhysics(RAPIER, MAPS.village, {
+    spawn: [0, 20],
+    solidProps: [
+      { x: 61.775, z: 20, y: 0, kind: "fence", halfW: 0.28, halfD: 3.0, height: 2.28 },
+      { x: 83.2, z: -90.4, y: 0, kind: "arch-pier", halfW: 1.8, halfD: 0.6, height: 12.0 },
+      { x: -4.3, z: 150, y: 0, kind: "gate-pillar", halfW: 0.6, halfD: 0.7, height: 9.4 },
+      { x: 4.3, z: 150, y: 0, kind: "gate-pillar", halfW: 0.6, halfD: 0.7, height: 9.4 },
+      { x: 0, z: 150, y: 9.4, kind: "gate-lintel", halfW: 5.0, halfD: 0.7, height: 1.2 },
+    ],
+  });
+  try {
+    // Bench at (-13, 17), H=0.90: autostep or jump cleanly onto seat!
+    vil.setPlayerFeetPosition(-13, 0, 19.2);
+    vil.resetJump(0);
+    assert.equal(vil.startJump(), true);
+    let r = null;
+    for (let i = 0; i < 60; i++) r = vil.movePlayer(0, vil.feetPosition.z > 17.05 ? -0.14 : 0, 0.02);
+    assert.equal(r.grounded, true);
+    assert.ok(r.y >= 0.85 && r.y <= 1.1, `expected hero on bench seat y~0.90, got y=${r.y}`);
+
+    // Rotated Cart at (36.80, -10.84), H=2.41, rotY=-0.4
+    vil.setPlayerFeetPosition(36.80, 0, -6.2);
+    vil.resetJump(0);
+    assert.equal(vil.startJump(), true);
+    for (let i = 0; i < 65; i++) r = vil.movePlayer(0, vil.feetPosition.z > -10.8 ? -0.18 : 0, 0.02);
+    assert.equal(r.grounded, true);
+    assert.ok(r.y >= 2.3 && r.y <= 2.6, `expected hero on rotated cart top y~2.41, got y=${r.y}`);
+
+    // Perimeter fence: NO phantom wall at x=59, real visual fence blocks at x=61.775, and hero can jump ON TOP at y~2.28
+    vil.setPlayerFeetPosition(56.5, 0, 20);
+    for (let i = 0; i < 30; i++) r = vil.movePlayer(0.25, 0, 0.02);
+    assert.ok(r.x > 59.5 && r.x < 60.5, `hero must pass x=59 (no phantom wall) and stop before x=61.775, got x=${r.x}`);
+    assert.equal(vil.startJump(), true);
+    for (let i = 0; i < 65; i++) r = vil.movePlayer(vil.feetPosition.x < 61.7 ? 0.12 : 0, 0, 0.02);
+    assert.equal(r.grounded, true);
+    assert.ok(r.y >= 2.18 && r.y <= 2.48, `expected hero standing on perimeter fence top y~2.28, got y=${r.y}`);
+
+    // Gate portal center (0, 150) stays 100% pass-through at y=0, while top lintel is solid at y=9.4..10.6
+    vil.setPlayerFeetPosition(0, 0, 146);
+    for (let i = 0; i < 30; i++) r = vil.movePlayer(0, 0.3, 0.02);
+    assert.ok(r.z > 152, `gate portal opening must stay pass-through, got z=${r.z}`);
+    const lintelTop = vil.querySurface(0, 150, 12, 48);
+    assert.ok(lintelTop.y >= 10.4 && lintelTop.y <= 10.8, `gate lintel top should be at y~10.6, got y=${lintelTop.y}`);
+
+    // No phantom chest colliders at old CHESTS coords (-110, -48)
+    const chestCheck = vil.querySurface(-110, -48, 5, 48);
+    assert.ok(chestCheck.y < 0.1, `phantom chest collider must be removed, got y=${chestCheck.y}`);
+  } finally {
+    vil.dispose();
+  }
+
+  // 2. Dungeon chamber crystal (y=2.8..5.4, r=1.2) is cleanly jumpable onto top at y~5.4
+  const dng = new WorldPhysics(RAPIER, MAPS.dungeon, {
+    spawn: MAPS.dungeon.spawn,
+    solidProps: [{ x: 24, z: -24, y: 2.8, kind: "crystal", collisionRadius: 1.2, height: 2.6 }],
+  });
+  try {
+    dng.setPlayerFeetPosition(24, 0, -20.5);
+    dng.resetJump(0);
+    assert.equal(dng.startJump(), true);
+    let r = null;
+    for (let i = 0; i < 75; i++) r = dng.movePlayer(0, dng.feetPosition.z > -23.9 ? -0.15 : 0, 0.02);
+    assert.equal(r.grounded, true, "hero should land cleanly on Dungeon crystal top");
+    assert.ok(r.y >= 5.25 && r.y <= 5.65, `expected Dungeon crystal top y~5.4, got y=${r.y}`);
+  } finally {
+    dng.dispose();
+  }
+
+  // 3. Mountains & Desert scenery rocks block horizontally and are cleanly jumpable (H=2.0*s / 1.2*s)
+  const mtn = new WorldPhysics(RAPIER, MAPS.mountains, {
+    spawn: MAPS.mountains.spawn,
+    solidProps: [{ x: 20, z: 120, y: 0, kind: "rock", collisionRadius: 0.76, height: 1.6 }],
+  });
+  try {
+    mtn.setPlayerFeetPosition(20, 0, 123.5);
+    mtn.resetJump(0);
+    assert.equal(mtn.startJump(), true);
+    let r = null;
+    for (let i = 0; i < 65; i++) r = mtn.movePlayer(0, mtn.feetPosition.z > 120.1 ? -0.14 : 0, 0.02);
+    assert.equal(r.grounded, true, "hero should land on Mountains rock");
+    assert.ok(r.y >= 1.5 && r.y <= 1.85, `expected Mountains rock top y~1.6, got y=${r.y}`);
+  } finally {
+    mtn.dispose();
+  }
+
+  // 4. Citadel curtain walls block at limit - 2.1 (192.9) and corner tower blocks before ±189
+  const cit = new WorldPhysics(RAPIER, MAPS.citadel, { spawn: MAPS.citadel.spawn });
+  try {
+    cit.setPlayerFeetPosition(188, 0, 0);
+    let r = null;
+    for (let i = 0; i < 30; i++) r = cit.movePlayer(0.4, 0, 0.02);
+    assert.ok(r.x <= 192.0, `Citadel inner curtain wall must block before x=192.9, got x=${r.x}`);
+  } finally {
+    cit.dispose();
   }
 });
