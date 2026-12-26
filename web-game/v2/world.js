@@ -238,7 +238,7 @@ export class World {
       const glow = this.mesh(new THREE.SphereGeometry(0.25, 8, 6),
         new THREE.MeshBasicMaterial({ color: 0xffce78 }), x, 6.8, z, lamp);
       this.animated.push({ object: glow, type: "glow", base: 0.25 });
-      this.registerDestructibleObject("lantern", lamp, { x, z, radius: 2.0, collidable: true, collisionRadius: 0.45 });
+      this.registerDestructibleObject("lantern", lamp, { x, z, radius: 2.0, collidable: true, collisionRadius: 0.45, height: 11.2 });
     }
     for (const [x, z, text] of [[-57, -40, "WHISPERING FOREST"], [46, 25, "MIRRORWATER"],
       [57, -61, "CRYSTAL RUINS"]]) this.sign(x, z, text);
@@ -321,7 +321,7 @@ export class World {
     this.registerDestructibleObject("arch", arch, { x: 79, z: -85, radius: 5 });
     const archEntry = this.destructibles[this.destructibles.length - 1];
     for (const dz of [-4.6, 4.6]) {
-      this.registerSolidProp({ x: 79, z: -85 + dz, halfW: 0.9, halfD: 1.2, parentEntry: archEntry, kind: "arch-pier" });
+      this.registerSolidProp({ x: 79, z: -85 + dz, halfW: 0.9, halfD: 1.2, height: 12.0, parentEntry: archEntry, kind: "arch-pier" });
     }
     for (const [x, z] of [[83, -68], [104, -105], [112, -65]]) {
       const pillar = this.model("pillar-stone", x, 0, z, 8);
@@ -335,7 +335,7 @@ export class World {
           metalness: 0.25, roughness: 0.3 }), cx, 4, cz);
       crystal.scale.y = 1.8;
       this.animated.push({ object: crystal, type: "crystal", offset: i });
-      this.registerDestructibleObject("crystal", crystal, { x: cx, z: cz, y: 2, radius: 2.5, collidable: true, collisionRadius: 1.8 });
+      this.registerDestructibleObject("crystal", crystal, { x: cx, z: cz, y: 2, radius: 2.5, collidable: true, collisionRadius: 1.8, height: 8.0 });
     }
     const brokenFence = this.model("fence-broken", 113, 0, -58, 7, Math.PI / 2);
     this.registerDestructibleObject("fence", brokenFence, { x: 113, z: -58, radius: 3, collidable: true, halfW: 3.2, halfD: 0.7 });
@@ -511,17 +511,19 @@ export class World {
     return matrix;
   }
 
-  registerSolidProp({ x, z, radius = 1.5, collisionRadius = null, halfW = null, halfD = null, parentEntry = null, kind = "solid" } = {}) {
+  registerSolidProp({ x, z, y = 0, radius = 1.5, collisionRadius = null, halfW = null, halfD = null, height = null, parentEntry = null, kind = "solid" } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
     if (!this.solidProps) this.solidProps = [];
     const prop = {
       x,
       z,
+      y: Number.isFinite(y) ? y : 0,
       kind,
       radius,
       collisionRadius: Number.isFinite(collisionRadius) ? collisionRadius : radius,
       halfW: Number.isFinite(halfW) ? halfW : null,
       halfD: Number.isFinite(halfD) ? halfD : null,
+      height: Number.isFinite(height) && height > 0 ? height : null,
       parentEntry: parentEntry || null,
       destroyed: false,
     };
@@ -530,7 +532,7 @@ export class World {
   }
 
   registerDestructibles(kind, placements, meshes, {
-    collidable = false, radius = null, collisionRadius = null, halfW = null, halfD = null, recoverAfter = null,
+    collidable = false, radius = null, collisionRadius = null, halfW = null, halfD = null, height = null, recoverAfter = null,
   } = {}) {
     if (!placements?.length || !meshes?.length) return 0;
     if (collidable && !this.solidProps) this.solidProps = [];
@@ -541,6 +543,9 @@ export class World {
       const resolvedCollisionRadius = typeof collisionRadius === "function"
         ? collisionRadius(p)
         : (Number.isFinite(collisionRadius) ? collisionRadius : baseRadius);
+      const resolvedHeight = typeof height === "function"
+        ? height(p)
+        : (Number.isFinite(height) && height > 0 ? height : null);
       const entry = {
         x: p.x,
         z: p.z,
@@ -550,6 +555,7 @@ export class World {
         collisionRadius: resolvedCollisionRadius,
         halfW: Number.isFinite(halfW) ? halfW : null,
         halfD: Number.isFinite(halfD) ? halfD : null,
+        height: Number.isFinite(resolvedHeight) && resolvedHeight > 0 ? resolvedHeight : null,
         collidable,
         destroyed: false,
         destroyedAge: 0,
@@ -567,7 +573,7 @@ export class World {
   }
 
   registerDestructibleObject(kind, object, {
-    x, z, y = 0, radius = 4, collisionRadius = null, halfW = null, halfD = null,
+    x, z, y = 0, radius = 4, collisionRadius = null, halfW = null, halfD = null, height = null,
     source = null, collidable = false, syncId = null, plaque = null, recoverAfter = null,
   } = {}) {
     const objects = Array.isArray(object) ? object.filter(Boolean) : (object ? [object] : []);
@@ -581,6 +587,7 @@ export class World {
       collisionRadius: Number.isFinite(collisionRadius) ? collisionRadius : radius,
       halfW: Number.isFinite(halfW) ? halfW : null,
       halfD: Number.isFinite(halfD) ? halfD : null,
+      height: Number.isFinite(height) && height > 0 ? height : null,
       collidable,
       destroyed: false,
       destroyedAge: 0,

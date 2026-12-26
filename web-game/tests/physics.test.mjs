@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { loadRapier, WorldPhysics, buildConeHullVertices, buildRampHullVertices } from "../v2/physics.js";
+import { loadRapier, WorldPhysics, buildConeHullVertices, buildRampHullVertices, buildHouseRoofHullVertices } from "../v2/physics.js";
 import { BUILDINGS } from "../v2/layout.js";
 import { MAPS } from "../v2/maps.js";
 import { findMovementBlockers, findMeleeTargets } from "../v2/combat.js";
@@ -574,4 +574,175 @@ test("3D vertical checks in combat, SpikeShots, HazardZones, MagicCombat, and Ma
   assert.equal(pushFx.object.position.y, 6.0, "almighty-push VFX group stays at base y=6.0");
   effects.remove(pushFx);
   assert.equal(playerTarget.position.y, 6.0, "removing almighty-push restores character to base y=6.0");
+});
+
+test("Rapier3D Village house pitched roofs prevent interior clipping from ground and vil-plaza-step and slide hero off cleanly", async () => {
+  const RAPIER = await loadRapier();
+  const physics = new WorldPhysics(RAPIER, MAPS.village, { spawn: [0, 20], buildings: BUILDINGS });
+
+  // Exact visual roof height of roof-gable-end.glb at house scale 8 + roof scale (2, 1.6, 2)
+  const visualRoofY = (b, wx, wz) => {
+    const dx = wx - b.x;
+    const dz = wz - b.z;
+    const rot = b.rotation || 0;
+    const c = Math.cos(rot);
+    const s = Math.sin(rot);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    if (lx < -8.57 || lx > 8.80 || Math.abs(lz) > 8.57) return null;
+    const tZ = 1 - Math.abs(lz) / 8.57;
+    const tX = lx < 0 ? 1 - (-lx) / 8.57 : 1;
+    return 8.0 + 7.31 * Math.min(tZ, tX);
+  };
+
+  try {
+    assert.equal(buildHouseRoofHullVertices(0).length, 6 * 3, "house roof convex hull should have 6 vertices");
+
+    // 1. Jumping from ground (y=0) AND from vil-plaza-step height (y=6.0) into all 6 houses from all 4 sides
+    // must NEVER leave the hero inside the visual house/roof interior, and must settle outside the house!
+    for (let i = 0; i < BUILDINGS.length; i++) {
+      const b = BUILDINGS[i];
+      for (const [ox, oz, dx, dz] of [
+        [0, 10.5, 0, -0.32],
+        [0, -10.5, 0, 0.32],
+        [10.5, 0, -0.32, 0],
+        [-10.5, 0, 0.32, 0],
+      ]) {
+        // Ground jump (y=0)
+        physics.setPlayerFeetPosition(b.x + ox, 0, b.z + oz);
+        physics.resetJump(0);
+        assert.equal(physics.startJump(), true);
+        for (let step = 0; step < 85; step++) {
+          const r = physics.movePlayer(dx, dz, 0.02);
+          const ry = visualRoofY(b, r.x, r.z);
+          assert.ok(
+            ry === null || r.y >= ry - 0.15,
+            `ground jump clipped inside house[${i}] at step ${step}: pos=(${r.x.toFixed(2)}, ${r.y.toFixed(2)}, ${r.z.toFixed(2)}) < roofY=${ry?.toFixed(2)}`,
+          );
+        }
+
+        // Elevated jump from vil-plaza-step height (y=6.0)
+        physics.setPlayerFeetPosition(b.x + ox, 6.0, b.z + oz);
+        physics.vy = 28;
+        physics.grounded = false;
+        physics._coyoteTimer = 0;
+        let res = null;
+        for (let step = 0; step < 130; step++) {
+          res = physics.movePlayer(step < 40 ? dx : 0, step < 40 ? dz : 0, 0.02);
+          const ry = visualRoofY(b, res.x, res.z);
+          assert.ok(
+            ry === null || res.y >= ry - 0.15,
+            `y=6 jump clipped inside house[${i}] at step ${step}: pos=(${res.x.toFixed(2)}, ${res.y.toFixed(2)}, ${res.z.toFixed(2)}) < roofY=${ry?.toFixed(2)}`,
+          );
+        }
+        const insideFootprint = Math.abs(res.x - b.x) < 8.5 && Math.abs(res.z - b.z) < 8.5;
+        assert.equal(
+          insideFootprint,
+          false,
+          `hero should slide off house[${i}] roof instead of staying inside/stuck: (${res.x.toFixed(2)}, ${res.y.toFixed(2)}, ${res.z.toFixed(2)})`,
+        );
+      }
+    }
+
+    // 2. Dropping directly onto the pitched roof of BUILDINGS[4] (east of vil-plaza-step) slides hero safely outside to y=0
+    const eastHouse = BUILDINGS[4]; // (47, 4)
+    physics.setPlayerFeetPosition(eastHouse.x - 4, 14.0, eastHouse.z);
+    physics.vy = 0;
+    physics.grounded = false;
+    let settled = null;
+    for (let step = 0; step < 160; step++) settled = physics.movePlayer(0, 0, 0.02);
+    assert.equal(settled.grounded, true, "hero sliding off pitched roof should land on ground");
+    assert.ok(settled.y < 0.2, `expected hero back on ground y~0 after roof slide, got y=${settled.y}`);
+    assert.ok(settled.x <= eastHouse.x - 8.5, `hero should slide completely outside house west wall, got x=${settled.x}`);
+
+    // 3. Monster probeStep from elevated ledge onto house roof must report blocked (steep roof slope > 38°)
+    const stepOnHouse = physics.probeStep({ x: eastHouse.x - 10, y: 6.0, z: eastHouse.z }, { x: eastHouse.x - 4, z: eastHouse.z });
+    assert.equal(stepOnHouse.status, "blocked", `house roof must be blocked to monster step probes, got ${JSON.stringify(stepOnHouse)}`);
+
+    // 4. Destroying a house disables BOTH wall and roof colliders, and recovery re-enables BOTH
+    eastHouse.destroyed = true;
+    physics.syncDestructibles();
+    const destroyedSurf = physics.querySurface(eastHouse.x - 3, eastHouse.z, 16, 48);
+    assert.ok(destroyedSurf.y < 0.1, `destroyed house roof collider must disable too, got y=${destroyedSurf.y}`);
+    eastHouse.destroyed = false;
+    physics.syncDestructibles();
+    const recoveredSurf = physics.querySurface(eastHouse.x - 3, eastHouse.z, 16, 48);
+    assert.ok(recoveredSurf.y > 10.0, `recovered house roof collider must re-enable, got y=${recoveredSurf.y}`);
+  } finally {
+    BUILDINGS.forEach(b => { b.destroyed = false; });
+    physics.dispose();
+  }
+});
+
+test("Rapier3D expedition structures (Dungeon walls, Citadel spires, Foundry hologram, Archipelago towers) match visual heights without clipping", async () => {
+  const RAPIER = await loadRapier();
+
+  // 1. Dungeon maze wall (h=13): jumping from ground or y=6.5 must never enter wall interior
+  const dungeon = new WorldPhysics(RAPIER, MAPS.dungeon, { spawn: MAPS.dungeon.spawn });
+  try {
+    const divider = MAPS.dungeon.obstacles.find(o => o.width === 4 && o.depth === 39 && o.height === 13);
+    assert.ok(divider, "expected interior Dungeon divider wall");
+    dungeon.setPlayerFeetPosition(divider.x - 4.0, 6.0, divider.z);
+    dungeon.vy = 28;
+    dungeon.grounded = false;
+    for (let i = 0; i < 80; i++) {
+      const r = dungeon.movePlayer(i < 35 ? 0.28 : 0, 0, 0.02);
+      const insideXZ = Math.abs(r.x - divider.x) < divider.width / 2 - 0.1 &&
+        Math.abs(r.z - divider.z) < divider.depth / 2 - 0.1;
+      assert.ok(
+        !insideXZ || r.y >= divider.height - 0.15,
+        `clipped inside dungeon wall at (${r.x.toFixed(2)}, ${r.y.toFixed(2)}, ${r.z.toFixed(2)}) < h=${divider.height}`,
+      );
+    }
+  } finally {
+    dungeon.dispose();
+  }
+
+  // 2. Citadel castle tower (base 0..0.65h + pyramid spire 0.64h..1.12h): never clips inside tower or spire
+  const citadel = new WorldPhysics(RAPIER, MAPS.citadel, { spawn: MAPS.citadel.spawn });
+  try {
+    const tower = MAPS.citadel.obstacles[0]; // (-85, 85, 36, 36, 22) -> spire apex ~24.64
+    const peakSurf = citadel.querySurface(tower.x, tower.z, 30, 48);
+    assert.ok(peakSurf.y >= tower.height * 1.08, `citadel spire collider must reach >= 1.08h, got ${peakSurf.y}`);
+    citadel.setPlayerFeetPosition(tower.x, 7.0, tower.z + tower.depth / 2 + 2.5);
+    citadel.vy = 28;
+    citadel.grounded = false;
+    for (let i = 0; i < 80; i++) {
+      const r = citadel.movePlayer(0, i < 35 ? -0.3 : 0, 0.02);
+      const insideBase = Math.abs(r.x - tower.x) < tower.width / 2 - 0.1 &&
+        Math.abs(r.z - tower.z) < tower.depth / 2 - 0.1;
+      assert.ok(
+        !insideBase || r.y >= tower.height * 0.64,
+        `clipped inside citadel tower base at (${r.x.toFixed(2)}, ${r.y.toFixed(2)}, ${r.z.toFixed(2)})`,
+      );
+    }
+  } finally {
+    citadel.dispose();
+  }
+
+  // 3. Foundry hologram (h=14) and Archipelago watchtower (h*1.15) match visual heights
+  const foundry = new WorldPhysics(RAPIER, MAPS.foundry, {
+    spawn: MAPS.foundry.spawn,
+    solidProps: [{ x: 0, z: -45, kind: "holo", collisionRadius: 4.2, height: 14 }],
+  });
+  try {
+    const holoTop = foundry.querySurface(0, -45, 18, 48);
+    assert.ok(holoTop.y >= 13.8, `foundry hologram collider must match 14u visual height, got ${holoTop.y}`);
+  } finally {
+    foundry.dispose();
+  }
+
+  const arch = new WorldPhysics(RAPIER, MAPS.archipelago, {
+    spawn: MAPS.archipelago.spawn,
+    solidProps: [{ x: 40, z: 40, kind: "rock", collisionRadius: 2.4, height: 9.0 }],
+  });
+  try {
+    const t0 = MAPS.archipelago.obstacles[0];
+    const t0Top = arch.querySurface(t0.x, t0.z, 28, 48);
+    assert.ok(t0Top.y >= t0.height * 1.14, `archipelago lighthouse collider must match 1.15h (${t0.height * 1.15}), got ${t0Top.y}`);
+    const boulderTop = arch.querySurface(40, 40, 12, 48);
+    assert.ok(boulderTop.y >= 8.8 && boulderTop.y <= 9.2, `archipelago tall boulder must respect explicit height=9.0, got ${boulderTop.y}`);
+  } finally {
+    arch.dispose();
+  }
 });

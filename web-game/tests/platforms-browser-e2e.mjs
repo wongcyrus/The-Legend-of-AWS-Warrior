@@ -553,6 +553,112 @@ async function run() {
     results.s1 = { deck: s1Deck, step: s1Step };
 
     // -------------------------------------------------------------------------
+    // S1b — Village House Jump No-Clip Check (from vil-plaza-step y=6.0 -> East house (47, 4))
+    // -------------------------------------------------------------------------
+    console.log("--- S1b: Village House Jump No-Clip Check ---");
+    // 1. Jump directly from vil-plaza-step (24, 5, y=6.0) East (+X) toward East Village house (47, 4)
+    // 2. Also jump from elevated ledge height (y=6.0) right outside the house eaves (36.8, 6.0, 4) directly into its pitched roof!
+    const s1bAudit = await page.evaluate(() => {
+      const g = globalThis.__game;
+      const eastHouse = { x: 47, z: 4, rotation: -Math.PI / 2 }; // BUILDINGS[4]
+      const visualRoofY = (wx, wz) => {
+        const dx = wx - eastHouse.x;
+        const dz = wz - eastHouse.z;
+        const c = Math.cos(eastHouse.rotation);
+        const s = Math.sin(eastHouse.rotation);
+        const lx = dx * c - dz * s;
+        const lz = dx * s + dz * c;
+        if (lx < -8.57 || lx > 8.80 || Math.abs(lz) > 8.57) return null;
+        const tZ = 1 - Math.abs(lz) / 8.57;
+        const tX = lx < 0 ? 1 - (-lx) / 8.57 : 1;
+        return 8.0 + 7.31 * Math.min(tZ, tX);
+      };
+
+      const checkJump = (startX, startY, startZ, stepDx, moveSteps, totalSteps) => {
+        g.physics.setPlayerFeetPosition(startX, startY, startZ);
+        g.physics.vy = 28;
+        g.physics.grounded = false;
+        g.physics._coyoteTimer = 0;
+        let maxY = startY;
+        let clipped = false;
+        let clipSample = null;
+        let last = null;
+        for (let i = 0; i < totalSteps; i++) {
+          last = g.physics.movePlayer(i < moveSteps ? stepDx : 0, 0, 0.02, g.world);
+          if (last.y > maxY) maxY = last.y;
+          const ry = visualRoofY(last.x, last.z);
+          if (ry !== null && last.y < ry - 0.15) {
+            clipped = true;
+            clipSample = { step: i, x: last.x, y: last.y, z: last.z, roofY: ry };
+            break;
+          }
+        }
+        const insideFootprint = Math.abs(last.x - eastHouse.x) < 8.5 && Math.abs(last.z - eastHouse.z) < 8.5;
+        return {
+          clipped,
+          clipSample,
+          insideFootprint,
+          maxY: Number(maxY.toFixed(2)),
+          final: {
+            x: Number(last.x.toFixed(2)),
+            y: Number(last.y.toFixed(2)),
+            z: Number(last.z.toFixed(2)),
+            grounded: Boolean(last.grounded),
+          },
+        };
+      };
+
+      // Test A: Real jump from vil-plaza-step east edge (26.5, 6.0, 5) toward house (47, 4)
+      const fromStep = checkJump(26.5, 6.0, 5.0, 0.36, 45, 130);
+      // Test B: Direct elevated jump right into the pitched roof from (36.8, 6.0, 4.0)
+      const intoRoof = checkJump(36.8, 6.0, 4.0, 0.34, 38, 150);
+      // Test C: Ground jump right against west wall of house (36.8, 0, 4.0)
+      const fromGround = checkJump(36.8, 0.0, 4.0, 0.34, 40, 110);
+
+      // Sync visual hero position to the final safe position of Test B (just outside west face of East house!)
+      const ctrl = g.player.GetComponent("BasicCharacterController");
+      const yOff = ctrl._heroProfile?.yOffset || 0;
+      const fx = intoRoof.final.x;
+      const fy = intoRoof.final.y;
+      const fz = intoRoof.final.z;
+      ctrl._target.position.set(fx, fy + yOff, fz);
+      ctrl._target.rotation.set(0, Math.PI / 2, 0);
+      ctrl._target.quaternion.setFromEuler(ctrl._target.rotation);
+      ctrl._position.set(fx, fy, fz);
+      ctrl.jumpY = fy;
+      ctrl.jumpVy = 0;
+      ctrl.jumpGrounded = true;
+      ctrl._groundY = fy;
+      g.player.SetPosition(ctrl._position);
+      g.player.SetQuaternion(ctrl._target.quaternion);
+      g.physics.setPlayerFeetPosition(fx, fy, fz);
+      g.physics.resetJump(fy);
+
+      // Frame camera clearly showing hero safely outside East house & its pitched roof + vil-plaza-step in background
+      g.setCameraViewport("default");
+      g.cameraDistance = 30;
+      g.cameraYaw = -0.85;
+      g.cameraPitch = 0.45;
+      g.cameraViewportCustom = true;
+
+      return { fromStep, intoRoof, fromGround };
+    });
+    console.log("S1b House Jump No-Clip results:", JSON.stringify(s1bAudit));
+    assert.equal(s1bAudit.fromStep.clipped, false, `vil-plaza-step jump clipped inside house: ${JSON.stringify(s1bAudit.fromStep)}`);
+    assert.equal(s1bAudit.intoRoof.clipped, false, `Elevated roof jump clipped inside house: ${JSON.stringify(s1bAudit.intoRoof)}`);
+    assert.equal(s1bAudit.fromGround.clipped, false, `Ground jump clipped inside house: ${JSON.stringify(s1bAudit.fromGround)}`);
+    assert.equal(s1bAudit.intoRoof.insideFootprint, false, `Hero must slide safely outside house footprint after hitting roof: ${JSON.stringify(s1bAudit.intoRoof)}`);
+    assert.ok(s1bAudit.intoRoof.final.y < 0.25, `Hero should settle back on ground outside house, got y=${s1bAudit.intoRoof.final.y}`);
+    await sleep(450);
+    await capture(
+      page,
+      "11_house_jump_no_clip.png",
+      `S1b House jump no-clip: pitched roof deflected hero cleanly outside East house (maxY=${s1bAudit.intoRoof.maxY}, settled at x=${s1bAudit.intoRoof.final.x}, y=${s1bAudit.intoRoof.final.y})`,
+      screenshots,
+    );
+    results.s1b = s1bAudit;
+
+    // -------------------------------------------------------------------------
     // S2 — Monster Elevation Chase, Combat & Ledge Knockback (Solo)
     // -------------------------------------------------------------------------
     console.log("--- S2: Monster Elevation Chase, Combat & Ledge Knockback ---");

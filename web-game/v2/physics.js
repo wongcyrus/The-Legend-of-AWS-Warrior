@@ -46,6 +46,52 @@ export function buildRampHullVertices(ramp) {
   return new Float32Array(pts);
 }
 
+export function buildHouseRoofHullVertices(rotation = 0, {
+  baseY = 7.8,
+  ridgeY = 15.6,
+  minX = -8.6,
+  maxX = 8.8,
+  halfZ = 8.6,
+} = {}) {
+  // Matches roof-gable-end.glb at house scale 8 + roof scale (2, 1.6, 2) = world (16, 12.8, 16)
+  // Hip on -X, vertical gable wall on +X, ridge along x in [0, maxX] at z = 0; slope >= 42° (> MIN_SLIDE_ANGLE_RAD)
+  const local = [
+    [minX, baseY, -halfZ],
+    [minX, baseY, halfZ],
+    [maxX, baseY, -halfZ],
+    [maxX, baseY, halfZ],
+    [0, ridgeY, 0],
+    [maxX, ridgeY, 0],
+  ];
+  const rot = Number(rotation) || 0;
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const verts = new Float32Array(local.length * 3);
+  for (let i = 0; i < local.length; i++) {
+    const [lx, ly, lz] = local[i];
+    // Three.js rotation.y: x' = x*cos + z*sin, z' = -x*sin + z*cos
+    verts[i * 3] = lx * c + lz * s;
+    verts[i * 3 + 1] = ly;
+    verts[i * 3 + 2] = -lx * s + lz * c;
+  }
+  return verts;
+}
+
+export function buildPyramidRoofHullVertices(width, depth, baseY, apexY) {
+  const hw = (Number(width) || 0) / 2;
+  const hd = (Number(depth) || 0) / 2;
+  const y0 = Number(baseY) || 0;
+  const y1 = Number(apexY) || y0;
+  if (hw <= 0 || hd <= 0 || y1 <= y0 + 1e-4) return null;
+  return new Float32Array([
+    -hw, y0, -hd,
+    -hw, y0, hd,
+    hw, y0, -hd,
+    hw, y0, hd,
+    0, y1, 0,
+  ]);
+}
+
 export function buildConeHullVertices(width, height, depth, segments = 7, rotateY = 0) {
   const base = [];
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -122,6 +168,7 @@ export class WorldPhysics {
     this._coyoteTimer = COYOTE_TIME;
     this._jumpBufferTimer = 0;
     this._jumpBufferVelocity = RAPIER_JUMP_VELOCITY;
+    this._steepSlideNormal = null;
     this.world.step();
   }
 
@@ -153,12 +200,24 @@ export class WorldPhysics {
     this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, limit + 4).setTranslation(limit + wallT, wallH, 0));
 
     if (map?.id === "village") {
-      // Houses (walkable flat top at y = 8.0)
+      // Houses: solid walls (0..8.0) + pitched hip-and-gable roof hull (7.8..15.6, >=42° slope)
+      // Matches roof-gable-end.glb visual outer envelope so jumping onto a house slides cleanly off instead of clipping inside!
       for (const b of buildings) {
+        const isDestroyed = () => Boolean(b.destroyed);
         this._addStaticCollider(
           RAPIER.ColliderDesc.cuboid(8.0, 4.0, 8.0).setTranslation(b.x, 4.0, b.z),
-          () => Boolean(b.destroyed),
+          isDestroyed,
         );
+        let roofDesc = null;
+        if (typeof RAPIER.ColliderDesc.convexHull === "function") {
+          const verts = buildHouseRoofHullVertices(b.rotation || 0);
+          roofDesc = RAPIER.ColliderDesc.convexHull(verts);
+          if (roofDesc) roofDesc.setTranslation(b.x, 0, b.z);
+        }
+        if (!roofDesc) {
+          roofDesc = RAPIER.ColliderDesc.cuboid(8.6, 3.9, 8.6).setTranslation(b.x, 11.7, b.z);
+        }
+        this._addStaticCollider(roofDesc, isDestroyed);
       }
 
       // Central fountain (walkable rim at y = 1.5)
@@ -216,8 +275,57 @@ export class WorldPhysics {
     } else if (Array.isArray(map?.obstacles)) {
       const isMountain = map.id === "mountains";
       const isPyramid = map.id === "desert";
-      for (const b of map.obstacles) {
+      const isCitadel = map.id === "citadel";
+      const isFoundry = map.id === "foundry";
+      const isArchipelago = map.id === "archipelago";
+      for (let idx = 0; idx < map.obstacles.length; idx++) {
+        const b = map.obstacles[idx];
         const height = Math.max(3, b.height || 13);
+        const isDestroyed = () => Boolean(b.destroyed);
+        if (isCitadel) {
+          // Matches castle:tower-square-base (0..0.65h) + castle:tower-square-top-roof-high (0.65h..1.10h, 1.05x footprint)
+          const baseH = height * 0.65;
+          this._addStaticCollider(
+            RAPIER.ColliderDesc.cuboid(b.width / 2, baseH / 2, b.depth / 2).setTranslation(b.x, baseH / 2, b.z),
+            isDestroyed,
+          );
+          let spireDesc = null;
+          if (typeof RAPIER.ColliderDesc.convexHull === "function") {
+            const verts = buildPyramidRoofHullVertices(b.width * 1.05, b.depth * 1.05, baseH - 0.2, height * 1.12);
+            if (verts) {
+              spireDesc = RAPIER.ColliderDesc.convexHull(verts);
+              if (spireDesc) spireDesc.setTranslation(b.x, 0, b.z);
+            }
+          }
+          if (!spireDesc) {
+            const spireH = height * 0.47;
+            spireDesc = RAPIER.ColliderDesc.cuboid(b.width * 0.525, spireH / 2, b.depth * 0.525)
+              .setTranslation(b.x, baseH + spireH / 2, b.z);
+          }
+          this._addStaticCollider(spireDesc, isDestroyed);
+          continue;
+        }
+        if (isFoundry) {
+          // Matches normalized(station:structure, b.height * 0.7) scaled to b.width x b.depth
+          const bayH = height * 0.72;
+          this._addStaticCollider(
+            RAPIER.ColliderDesc.cuboid(b.width / 2, bayH / 2, b.depth / 2).setTranslation(b.x, bayH / 2, b.z),
+            isDestroyed,
+          );
+          continue;
+        }
+        if (isArchipelago) {
+          // Matches normalized(tower-complete-large | tower-watch, b.height * 1.15)
+          const towerH = height * 1.15;
+          const isWatch = idx % 2 === 1;
+          const w = isWatch ? Math.max(b.width, towerH * 1.10) : b.width;
+          const d = isWatch ? Math.max(b.depth, towerH * 1.10) : b.depth;
+          this._addStaticCollider(
+            RAPIER.ColliderDesc.cuboid(w / 2, towerH / 2, d / 2).setTranslation(b.x, towerH / 2, b.z),
+            isDestroyed,
+          );
+          continue;
+        }
         const halfH = height / 2;
         let desc = null;
         if ((isMountain || isPyramid) && typeof RAPIER.ColliderDesc.convexHull === "function") {
@@ -228,17 +336,17 @@ export class WorldPhysics {
         if (!desc) {
           desc = RAPIER.ColliderDesc.cuboid(b.width / 2, halfH, b.depth / 2).setTranslation(b.x, halfH, b.z);
         }
-        this._addStaticCollider(desc, () => Boolean(b.destroyed));
+        this._addStaticCollider(desc, isDestroyed);
       }
     }
 
-    // Tree trunks (destructible & recoverable)
+    // Tree trunks (destructible & recoverable; 14u tall so platform jumps never clip inside canopy/trunk)
     for (const tree of trees || []) {
       const trunkR = map?.id === "village"
         ? Math.max(0.8, 0.6 + (tree.scale || 1) * 0.6)
         : Math.max(0.6, 0.5 + (tree.scale || 0.6) * 0.6);
       this._addStaticCollider(
-        RAPIER.ColliderDesc.cylinder(5.0, trunkR).setTranslation(tree.x, 5.0, tree.z),
+        RAPIER.ColliderDesc.cylinder(7.0, trunkR).setTranslation(tree.x, 7.0, tree.z),
         () => Boolean(tree.destroyed),
       );
     }
@@ -296,13 +404,15 @@ export class WorldPhysics {
 
     // Solid static props across all maps (skip village stalls/bench/cart already built with custom heights above)
     const customHeights = {
-      fence: 1.5, lantern: 3.5, pillar: 4.0, crystal: 3.0, rock: 1.4,
-      "arch-pier": 5.0, "gate-pillar": 5.0, holo: 3.5, container: 2.5,
-      computer: 2.2, crate: 1.2,
+      fence: 1.5, lantern: 5.6, pillar: 4.0, crystal: 4.0, rock: 1.75,
+      "arch-pier": 6.0, "gate-pillar": 5.3, holo: 7.0, container: 2.75,
+      computer: 2.25, crate: 1.2,
     };
     for (const prop of solidProps || []) {
       if (map?.id === "village" && (prop.kind === "stall" || prop.kind === "cart")) continue;
-      const halfH = customHeights[prop.kind] ?? 2.0;
+      const halfH = Number.isFinite(prop.height) && prop.height > 0
+        ? prop.height / 2
+        : (customHeights[prop.kind] ?? 2.0);
       const baseY = Number(prop.y) || 0;
       const desc = Number.isFinite(prop.halfW) && Number.isFinite(prop.halfD)
         ? RAPIER.ColliderDesc.cuboid(prop.halfW, halfH, prop.halfD).setTranslation(prop.x, baseY + halfH, prop.z)
@@ -487,11 +597,13 @@ export class WorldPhysics {
     this.vy = 0;
     this._coyoteTimer = 0;
     this._jumpBufferTimer = 0;
+    this._steepSlideNormal = null;
     if (y !== undefined && Number.isFinite(Number(y))) {
       this.setPlayerFeetPosition(this.feetPosition.x, Number(y), this.feetPosition.z);
     }
     const surf = this.querySurface(this.feetPosition.x, this.feetPosition.z, this.feetPosition.y, 48);
-    const onSurface = this.feetPosition.y <= 0.05 || (surf.hit && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
+    const onSurface = this.feetPosition.y <= 0.05 ||
+      (surf.hit && surf.ny >= MIN_WALKABLE_NY && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
     this.grounded = onSurface;
     if (onSurface) this._coyoteTimer = COYOTE_TIME;
   }
@@ -525,24 +637,51 @@ export class WorldPhysics {
       }
     }
 
-    // Disable ground-snap during upward jump takeoff; enable (0.8) when descending/grounded/coyote
+    // Disable ground-snap & mid-air autostep during jumps so airborne arcs never magically step up onto tall ledges
     if (this.vy > 0) {
       this.controller.disableSnapToGround();
+      this.controller.disableAutostep();
     } else if (this.grounded || this._coyoteTimer > 0) {
       this.controller.enableSnapToGround(0.8);
+      this.controller.enableAutostep(1.6, 0.6, true);
     } else {
       this.controller.disableSnapToGround();
+      this.controller.disableAutostep();
     }
 
+    const slideX = this._steepSlideNormal && stepDt > 0 ? this._steepSlideNormal.x * 16 * stepDt : 0;
+    const slideZ = this._steepSlideNormal && stepDt > 0 ? this._steepSlideNormal.z * 16 * stepDt : 0;
     const desired = {
-      x: Number(dx) || 0,
+      x: (Number(dx) || 0) + slideX,
       y: stepDt > 0 ? this.vy * stepDt : 0,
-      z: Number(dz) || 0,
+      z: (Number(dz) || 0) + slideZ,
     };
 
     const flags = this.RAPIER?.QueryFilterFlags?.EXCLUDE_SENSORS ?? undefined;
     this.controller.computeColliderMovement(this.playerCollider, desired, flags);
     const moved = this.controller.computedMovement();
+
+    // Inspect contact normals: slopes steeper than MAX_CLIMB_ANGLE_RAD (e.g. pitched house roofs, mountains)
+    // must NOT count as walkable ground — slide cleanly downhill instead of sticking!
+    let hasWalkableContact = false;
+    let steepNormal = null;
+    const colCount = typeof this.controller.numComputedCollisions === "function"
+      ? this.controller.numComputedCollisions()
+      : 0;
+    for (let i = 0; i < colCount; i++) {
+      const col = this.controller.computedCollision(i);
+      const n = col?.normal1;
+      if (!n) continue;
+      if (n.y >= MIN_WALKABLE_NY) {
+        hasWalkableContact = true;
+      } else if (n.y >= 0.35) {
+        const horizLen = Math.hypot(n.x, n.z);
+        if (horizLen > 1e-4 && !steepNormal) {
+          steepNormal = { x: n.x / horizLen, z: n.z / horizLen };
+        }
+      }
+    }
+
     const cur = this.playerBody.translation();
     const nextX = cur.x + moved.x;
     const rawNextY = cur.y + moved.y;
@@ -567,6 +706,7 @@ export class WorldPhysics {
       this.vy = 0;
       this.grounded = true;
       this._coyoteTimer = COYOTE_TIME;
+      this._steepSlideNormal = null;
       this.feetPosition.x = finalT.x;
       this.feetPosition.y = safeY;
       this.feetPosition.z = finalT.z;
@@ -579,8 +719,11 @@ export class WorldPhysics {
       };
     }
 
-    const grounded = Boolean(this.controller.computedGrounded()) ||
-      (this.vy <= 0 && finalT.y <= PLAYER_CENTER_Y_OFFSET + 0.05);
+    const atGroundPlane = this.vy <= 0 && finalT.y <= PLAYER_CENTER_Y_OFFSET + 0.05;
+    const rawGrounded = Boolean(this.controller.computedGrounded());
+    const onSteepOnly = this.vy <= 0 && rawGrounded && !atGroundPlane && !hasWalkableContact && Boolean(steepNormal);
+    const grounded = atGroundPlane || (rawGrounded && !onSteepOnly);
+    this._steepSlideNormal = onSteepOnly ? steepNormal : null;
     if (grounded && this.vy <= 0) {
       this.vy = 0;
       this.grounded = true;
@@ -592,7 +735,10 @@ export class WorldPhysics {
         this._jumpBufferTimer = 0;
       }
     } else {
-      if (!grounded && desired.y > 0 && moved.y < desired.y * 0.25) {
+      if (onSteepOnly) {
+        this.vy = Math.min(this.vy, -8);
+        this._coyoteTimer = 0;
+      } else if (!grounded && desired.y > 0 && moved.y < desired.y * 0.25) {
         // Hit a ceiling/overhang while rising
         this.vy = 0;
       }

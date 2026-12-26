@@ -1177,9 +1177,14 @@ class NPCController extends npc_entity.NPCController {
       if (Math.abs(this._knockVx || 0) > 0.05 || Math.abs(this._knockVz || 0) > 0.05) {
         const kx = curX + (this._knockVx || 0) * dt;
         const kz = curZ + (this._knockVz || 0) * dt;
-        if (!this._isExcludedZone(kx, kz)) {
+        const clearKnock = typeof isMagicWaveClear !== "function" || !game?.map ||
+          isMagicWaveClear(game.map, { x: curX, y: (this.posY || 0) + 1.5, z: curZ }, { x: kx, y: (this.posY || 0) + 1.5, z: kz });
+        if (!this._isExcludedZone(kx, kz) && clearKnock) {
           curX = kx;
           curZ = kz;
+        } else {
+          this._knockVx = 0;
+          this._knockVz = 0;
         }
         const damp = Math.exp(-6 * dt);
         this._knockVx *= damp;

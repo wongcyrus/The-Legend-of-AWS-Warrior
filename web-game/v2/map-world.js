@@ -232,7 +232,7 @@ export function buildGates(world) {
     const stone = world.material(0x5f686a);
     for (const side of [-4.3, 4.3]) {
       world.mesh(new THREE.BoxGeometry(1.2, 10, 1.4), stone, gate.x + side, baseY + 5, gate.z).castShadow = true;
-      world.registerSolidProp?.({ x: gate.x + side, z: gate.z, y: baseY, halfW: 0.6, halfD: 0.7, kind: "gate-pillar" });
+      world.registerSolidProp?.({ x: gate.x + side, z: gate.z, y: baseY, halfW: 0.6, halfD: 0.7, height: 10.6, kind: "gate-pillar" });
     }
     world.mesh(new THREE.BoxGeometry(10, 1.2, 1.4), stone, gate.x, baseY + 10, gate.z);
     const portal = world.mesh(new THREE.TorusGeometry(3.2, 0.18, 8, 32),
@@ -435,7 +435,7 @@ function buildFoundry(world) {
   holo.position.set(0, 0, -45);
   world.scene.add(holo);
   world.animated.push({ object: holo, type: "glow" });
-  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, radius: 6, collidable: true, collisionRadius: 4.2 });
+  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, radius: 6, collidable: true, collisionRadius: 4.2, height: 14 });
 
   // Modular AI server bays on obstacles
   for (const [idx, b] of map.obstacles.entries()) {
@@ -478,13 +478,13 @@ function buildFoundry(world) {
   world.scenery.trees = [];
   const containers = scenery.filter((_, i) => i % 5 === 0);
   const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 5.5), containers);
-  world.registerDestructibles?.("container", containers, containerMeshes, { collidable: true, radius: 2.2, collisionRadius: 2.0 });
+  world.registerDestructibles?.("container", containers, containerMeshes, { collidable: true, radius: 2.2, collisionRadius: 2.0, height: 5.5 });
   const computers = scenery.filter((_, i) => i % 5 === 1);
   const computerMeshes = instances(world.scene, normalized(world.models["station:computer-system"], 4.5), computers);
-  world.registerDestructibles?.("computer", computers, computerMeshes, { collidable: true, radius: 1.8, collisionRadius: 1.5 });
+  world.registerDestructibles?.("computer", computers, computerMeshes, { collidable: true, radius: 1.8, collisionRadius: 1.5, height: 4.5 });
   const foundryRocks = scenery.filter((_, i) => i % 5 === 2);
   const foundryRockMeshes = instances(world.scene, normalized(world.models["station:rocks"], 3), foundryRocks, false);
-  world.registerDestructibles?.("rock", foundryRocks, foundryRockMeshes, { collidable: true, radius: 1.6, collisionRadius: 1.2 });
+  world.registerDestructibles?.("rock", foundryRocks, foundryRockMeshes, { collidable: true, radius: 1.6, collisionRadius: 1.2, height: 3.0 });
   world.sign(-12, map.spawn[1] - 25, "ENTER THE BEDROCK FOUNDRY");
 }
 
@@ -511,7 +511,7 @@ function buildArchipelago(world) {
     const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], b.height * 0.45);
     rock.position.set(b.x + rockOff, 0, b.z + rockOff);
     world.scene.add(rock);
-    world.registerDestructibleObject?.("rock", rock, { x: b.x + rockOff, z: b.z + rockOff, radius: 4, collidable: true, collisionRadius: 2.4 });
+    world.registerDestructibleObject?.("rock", rock, { x: b.x + rockOff, z: b.z + rockOff, radius: 4, collidable: true, collisionRadius: 2.4, height: b.height * 0.45 });
   }
 
   // Harbor ships moored just offshore (zero collision cost, huge visual drama!)
@@ -542,7 +542,7 @@ function buildArchipelago(world) {
   world.registerDestructibles?.("palm", palmsBend, palmsBendMeshes, { collidable: true, radius: 1.8 });
   const sandRocks = scenery.filter((_, i) => i % 3 === 1);
   const sandRockMeshes = instances(world.scene, normalized(world.models["pirate:rocks-sand-a"], 3.5), sandRocks, false);
-  world.registerDestructibles?.("rock", sandRocks, sandRockMeshes, { collidable: true, radius: 1.8, collisionRadius: 1.4 });
+  world.registerDestructibles?.("rock", sandRocks, sandRockMeshes, { collidable: true, radius: 1.8, collisionRadius: 1.4, height: 3.5 });
   const crates = scenery.filter((_, i) => i % 9 === 2);
   const crateMeshes = instances(world.scene, normalized(world.models["pirate:crate"], 2.4), crates, false);
   world.registerDestructibles?.("crate", crates, crateMeshes, { collidable: true, radius: 1.4, collisionRadius: 1.1 });
