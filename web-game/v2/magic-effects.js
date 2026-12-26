@@ -1,5 +1,5 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261224-90";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261226-95";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261224-90";
@@ -1010,9 +1010,13 @@ export class MagicEffects {
           effect.object.position.set(effect.source.x, 0, effect.source.z);
         }
         const strikes = effect.kind === "avatar" ? Math.max(0, Math.min(3, Math.floor((effect.age - 0.7) / 1.6) + 1)) :
-          effect.source?.strikes || 0;
+          (effect.source?.strikes || 0) + (effect.source?.hitStrikes || 0);
         if (effect.kind === "clone") {
-          const strikePulse = strikes > 0 ? Math.max(0, 1 - ((effect.age - (0.6 + (strikes - 1) * 0.85)) / 0.42)) : 0;
+          const lastStrikeTime = Math.max(
+            (effect.source?.strikes || 0) > 0 ? 0.6 + ((effect.source?.strikes || 1) - 1) * 0.85 : -1,
+            effect.source?.lastHitAge ?? -1,
+          );
+          const strikePulse = lastStrikeTime >= 0 ? Math.max(0, 1 - ((effect.age - lastStrikeTime) / 0.42)) : 0;
           effect.object.children.forEach(item => {
             if (item.userData?.cloneRing) {
               item.rotation.z = effect.age * 4.2;

@@ -794,7 +794,8 @@ export class MagicCombat {
         };
         const position = this.canWalk(spawn.x, spawn.z) && this.clear(origin, spawn) ? spawn : origin;
         const clone = { x: position.x, z: position.z, dx: forward.x, dz: forward.z,
-          age: 0, strikes: 0, damage, batch, peered, slot: index };
+          age: 0, strikes: 0, hitStrikes: 0, lastHitAge: -1, engageHold: 0,
+          damage, batch, peered, slot: index };
         this.clones.push(clone);
         this.effect("clone", clone, { duration: 3.2 }, 1);
       }
@@ -878,28 +879,49 @@ export class MagicCombat {
     }
     for (const clone of [...this.clones]) {
       let remaining = Math.min(dt, 3.2 - clone.age);
+      const sealReach = clone.peered ? 7.5 : 5.5;
+      const strikeReach = clone.peered ? 9.5 : 7.5;
+      const inStrikeArc = target => {
+        const dx = target.x - clone.x, dz = target.z - clone.z;
+        return dx * clone.dx + dz * clone.dz >= -4.5;
+      };
       while (remaining > 0) {
         const step = Math.min(remaining, 0.05);
         remaining -= step;
         clone.age += step;
-        const next = { x: clone.x + clone.dx * step * 10, z: clone.z + clone.dz * step * 10 };
+        const holding = (clone.engageHold || 0) > 0;
+        if (holding) clone.engageHold = Math.max(0, clone.engageHold - step);
+        const speed = holding ? 2.5 : 12.5;
+        const next = { x: clone.x + clone.dx * step * speed, z: clone.z + clone.dz * step * speed };
+        if (!this.canWalk(next.x, next.z)) {
+          this.destroy?.circle?.(next.x, next.z, 3.2, { spell: "fireball" });
+        }
         if (this.canWalk(next.x, next.z) && this.clear(clone, next)) {
           clone.x = next.x; clone.z = next.z;
         }
+        let emittedFx = false;
         if (clone.strikes < 3 && clone.age + 1e-8 >= 0.6 + clone.strikes * 0.85) {
           clone.strikes++;
-          const reach = clone.peered ? 7.5 : 5.5;
-          const minBack = clone.strikes === 1 ? -4 : -1.5;
-          const targets = this.enemies(clone, reach).filter(target => {
-            const dx = target.x - clone.x, dz = target.z - clone.z;
-            return dx * clone.dx + dz * clone.dz >= minBack;
-          }).slice(0, 2);
-          this.effect("seal", clone, { color: SPELLS.fireball.color, range: reach }, 1);
+          this.effect("seal", clone, { color: SPELLS.fireball.color, range: sealReach }, 1);
           this.sound?.("magicBarrage");
-          this.destroy?.corridor?.(clone, { x: clone.dx, z: clone.dz }, reach * 2, reach, { spell: "fireball" });
-          for (const target of targets) {
-            this.damage(target, Math.round(clone.damage / 3), clone.batch);
-            if (clone.peered) this.push?.(target, clone, target.boss ? 0.5 : 2.5);
+          this.destroy?.corridor?.(clone, { x: clone.dx, z: clone.dz }, strikeReach * 2, strikeReach, { spell: "fireball" });
+          emittedFx = true;
+        }
+        if ((clone.hitStrikes || 0) < 3 && (clone.age - (clone.lastHitAge ?? -1)) >= 0.32 - 1e-8) {
+          const targets = this.enemies(clone, strikeReach).filter(inStrikeArc).slice(0, 4);
+          if (targets.length > 0) {
+            clone.hitStrikes = (clone.hitStrikes || 0) + 1;
+            clone.lastHitAge = clone.age;
+            clone.engageHold = 0.32;
+            if (!emittedFx) {
+              this.effect("seal", clone, { color: SPELLS.fireball.color, range: sealReach }, 1);
+              this.sound?.("magicBarrage");
+              this.destroy?.corridor?.(clone, { x: clone.dx, z: clone.dz }, strikeReach * 2, strikeReach, { spell: "fireball" });
+            }
+            for (const target of targets) {
+              this.damage(target, Math.round(clone.damage / 3), clone.batch);
+              if (clone.peered) this.push?.(target, clone, target.boss ? 0.5 : 2.5);
+            }
           }
         }
       }

@@ -2073,6 +2073,29 @@ test('Ultimate, lightning, fireball army, and corridor combos hit point-blank an
   army.magic.update(0.65);
   assert.ok(army.hits.some(hit => hit.id === 'hugger'), 'fireball army must hit point-blank monsters');
 
+  // 2b. Fireball (Auto Scaling Army) reliably kills tough 205-HP monsters at mid, far, off-center, and inward-charging positions
+  for (const [label, startX, startZ, moveVz] of [
+    ['mid-range (z=12)', 0, 12, 0],
+    ['dead-zone mid (z=21)', 0, 21, 0],
+    ['far off-center (x=6, z=28)', 6, 28, 0],
+    ['max range (z=34)', 0, 34, 0],
+    ['inward charger (z=24 -> player)', 0, 24, -8],
+  ]) {
+    const enemy = { id: 'foe', x: startX, z: startZ, hp: 205 };
+    const testArmy = harness([enemy]);
+    testArmy.magic.targets = () => (enemy.hp > 0 ? [enemy] : []);
+    testArmy.magic.damage = (target, value) => {
+      target.hp -= value;
+      testArmy.hits.push({ id: target.id, value });
+    };
+    testArmy.cast('fireball');
+    for (let i = 0; i < 64; i++) {
+      if (enemy.hp > 0 && moveVz) enemy.z = Math.max(1.5, enemy.z + moveVz * 0.05);
+      testArmy.magic.update(0.05);
+    }
+    assert.ok(enemy.hp <= 0, `Auto Scaling Army must kill 205-HP monster at ${label} (remaining HP: ${enemy.hp})`);
+  }
+
   // 3. Lightning hits a point-blank melee monster slightly off-axis (distance <= 5)
   const zap = harness([{ id: 'flank', x: 3.5, z: 0 }]);
   zap.cast('lightning');
