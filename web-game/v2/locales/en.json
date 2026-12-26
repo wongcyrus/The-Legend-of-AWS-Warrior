@@ -146,6 +146,7 @@
   "controls.cycleArt": "Cycle arts",
   "controls.block": "Block",
   "controls.dodge": "Dodge",
+  "controls.jump": "Jump",
   "controls.getTask": "Get task",
   "controls.cycleGear": "Cycle gear",
   "controls.viewPrefix": "View: {label}",

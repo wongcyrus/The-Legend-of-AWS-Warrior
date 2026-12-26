@@ -146,6 +146,7 @@
   "controls.cycleArt": "切換雲術",
   "controls.block": "格擋",
   "controls.dodge": "閃避",
+  "controls.jump": "跳躍",
   "controls.getTask": "領取任務",
   "controls.cycleGear": "切換裝備",
   "controls.viewPrefix": "視角：{label}",

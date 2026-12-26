@@ -2877,14 +2877,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261226-97/);
-  assert.match(html, /v2\/main\.js\?v=20261226-97/);
+  assert.match(html, /v2\/style\.css\?v=20261226-98/);
+  assert.match(html, /v2\/main\.js\?v=20261226-98/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261226-97/);
+  assert.match(sw, /aws-warrior-assets-v20261226-98/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
@@ -3164,4 +3164,68 @@ test('G interaction enforces strict 12u guide and 7.5u front-of-sign AWS landmar
   game.talkToGuide();
   assert.deepEqual(shownServices, ['s3']);
   assert.equal(instructionsOpened, 2);
+});
+
+test('BasicCharacterController supports faster walk/run acceleration and snappy action jump arc', () => {
+  const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(html, /data-control-action="jump"/);
+  assert.match(main, /event\.code === "KeyF"/);
+  assert.match(main, /action === "jump"/);
+
+  let observedAcc = 0;
+  let observedTimeScale = null;
+  class BaseCtrl {
+    Update() { observedAcc = this._acceleration.z; }
+  }
+  const Ctrl = runInNewContext(
+    main.match(/class BasicCharacterController extends[\s\S]*?(?=\nclass BasicCharacterControllerInput)/)[0] + '\nBasicCharacterController;',
+    {
+      player_entity: { BasicCharacterController: BaseCtrl },
+      THREE: { MathUtils: { clamp: (v, a, b) => Math.max(a, Math.min(b, v)) } },
+      clearShot: () => true,
+      findMovementBlockers: () => [],
+    },
+  );
+  const ctrl = Object.create(Ctrl.prototype);
+  const keys = { forward: true, backward: false, left: false, right: false, shift: false, space: false };
+  ctrl._params = { game: { dodge: { active: false }, guard: { active: false }, progressChanging: false, traveling: false, weapon: 'Unarmed', worldEvents: {} } };
+  ctrl._acceleration = { y: 0.125, z: 50 };
+  ctrl._velocity = { z: 0, set() {} };
+  ctrl._target = { position: { x: 0, y: 0, z: 0 }, quaternion: { multiply() {} } };
+  ctrl._parent = { _position: { x: 0, y: 0, z: 0 }, SetQuaternion() {} };
+  ctrl._stateMachine = { _currentState: { Name: 'walk' } };
+  ctrl._animations = { run: { action: { setEffectiveTimeScale: s => { observedTimeScale = s; } } } };
+  ctrl.GetComponent = name => (name === 'BasicCharacterControllerInput' ? { _keys: keys } : { _target: { parent: true } });
+  ctrl._ApplyHeroAttackMotion = () => {};
+
+  // Walk gets 1.3x boost (50 -> 65)
+  ctrl.Update(0.016);
+  assert.equal(observedAcc, 65);
+  assert.equal(observedTimeScale, 1);
+
+  // Sprint gets 1.3 * 1.23 boost (~80 -> with player-entity 2x shift = 160 -> 32 u/s)
+  keys.shift = true;
+  ctrl.Update(0.016);
+  assert.ok(observedAcc > 79 && observedAcc < 81, `expected ~80 sprint acc, got ${observedAcc}`);
+  assert.equal(observedTimeScale, 1.25);
+
+  // Action jump: single jump, no mid-air double jump, reaches peak ~4.3u and lands cleanly at y=0
+  assert.equal(ctrl.startJump(), true);
+  assert.equal(ctrl.startJump(), false, 'no double-jump mid-air');
+  let peakY = 0;
+  for (let i = 0; i < 60; i++) {
+    ctrl.Update(0.02);
+    peakY = Math.max(peakY, ctrl.jumpY);
+  }
+  assert.ok(peakY > 4.0 && peakY < 5.0, `expected peak ~4.3u, got ${peakY}`);
+  assert.equal(ctrl.jumpGrounded, true);
+  assert.equal(ctrl.jumpY, 0);
+  assert.equal(ctrl._target.position.y, 0);
+  assert.equal(ctrl.startJump(), true, 'can jump again after landing');
+  ctrl.Update(0.1);
+  assert.ok(ctrl.jumpY > 1.5);
+  ctrl.resetJump();
+  assert.equal(ctrl.jumpY, 0);
+  assert.equal(ctrl.jumpGrounded, true);
 });

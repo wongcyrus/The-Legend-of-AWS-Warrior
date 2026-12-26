@@ -146,6 +146,7 @@
   "controls.cycleArt": "切换云术",
   "controls.block": "格挡",
   "controls.dodge": "闪避",
+  "controls.jump": "跳跃",
   "controls.getTask": "领取任务",
   "controls.cycleGear": "切换装备",
   "controls.viewPrefix": "视角：{label}",

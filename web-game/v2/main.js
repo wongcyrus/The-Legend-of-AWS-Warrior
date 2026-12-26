@@ -340,7 +340,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
 
   Update(dt) {
     const game = this._params.game;
-    if (this._target?.position) this._target.position.y = 0;
+    if (this._target?.position) this._target.position.y = this.jumpY || 0;
     this._animations.attack?.action.setEffectiveTimeScale(
       WEAPONS[game.weapon].speed * (game.worldEvents?.attackSpeedMultiplier || 1));
     if (this.frostSlow > 0) this.frostSlow = Math.max(0, this.frostSlow - dt);
@@ -395,7 +395,12 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
       );
       this._parent.SetQuaternion?.(this._target.quaternion);
     }
-    this._acceleration.z *= (game.worldEvents?.speedMultiplier || 1) * (this.frostSlow > 0 ? 0.7 : 1);
+    this._acceleration.z *= 1.3 * (keys.shift && !game.guard.active ? 1.23 : 1) *
+      (game.worldEvents?.speedMultiplier || 1) * (this.frostSlow > 0 ? 0.7 : 1);
+    const runAction = this._animations?.run?.action;
+    if (runAction && typeof runAction.setEffectiveTimeScale === "function") {
+      runAction.setEffectiveTimeScale(keys.shift && !game.guard.active ? 1.25 : 1);
+    }
     if (game.guard.active) {
       keys.shift = false;
       this._acceleration.z *= 0.4;
@@ -403,10 +408,50 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     }
     try { super.Update(dt); }
     finally {
+      this._stepJump(dt);
       this._ApplyHeroAttackMotion();
       if (this.tapAttack) { keys.space = false; this.tapAttack = false; }
       keys.shift = shift;
       this._acceleration.z = acceleration;
+    }
+  }
+
+  startJump() {
+    if (this.jumpGrounded === false) return false;
+    const stateName = this._stateMachine?._currentState?.Name;
+    if (stateName === "attack" || stateName === "death") return false;
+    this.jumpY = this.jumpY || 0;
+    this.jumpVy = 22;
+    this.jumpGrounded = false;
+    return true;
+  }
+
+  resetJump() {
+    const prevY = this.jumpY || 0;
+    this.jumpY = 0;
+    this.jumpVy = 0;
+    this.jumpGrounded = true;
+    if (this._target?.position && prevY > 0) {
+      this._target.position.y = Math.max(0, this._target.position.y - prevY);
+    }
+    if (this._parent?._position) this._parent._position.y = 0;
+  }
+
+  _stepJump(dt) {
+    if (!dt || (this.jumpGrounded !== false && !this.jumpY && !this.jumpVy)) return;
+    const prevY = this.jumpY || 0;
+    this.jumpY = Math.max(0, prevY + this.jumpVy * dt);
+    this.jumpVy -= 56 * dt;
+    if (this.jumpY <= 0 && this.jumpVy <= 0) {
+      this.jumpY = 0;
+      this.jumpVy = 0;
+      this.jumpGrounded = true;
+    }
+    if (this._target?.position) {
+      this._target.position.y = this.jumpY;
+    }
+    if (this._parent?._position) {
+      this._parent._position.y = this.jumpY;
     }
   }
 
@@ -457,6 +502,11 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
         typeof document !== "undefined" && document.getElementById?.("rpg-dialogue")?.hidden === false) {
       event.preventDefault();
       this._params.game.closeNpcDialogue?.();
+      return;
+    }
+    if (!event.repeat && (event.code === "KeyF" || (noMods && event.key?.toLowerCase() === "f"))) {
+      event.preventDefault();
+      this._params.game.tryJump?.();
       return;
     }
     if (!event.repeat && ["KeyQ", "Digit1", "Digit2", "Digit0"].includes(event.code)) {
@@ -3090,6 +3140,7 @@ class Game {
     if (action === "magic") return Boolean(this.castMagic());
     if (action === "cycle-art") return this.cycleCloudArt(1);
     if (action === "dodge") return this.tryDodge();
+    if (action === "jump") return Boolean(this.tryJump?.());
     if (action === "task") { this.talkToGuide(); return true; }
     if (action === "gate") return this.useGate();
     if (action === "weapon") return this.cycleWeapon(1);
@@ -3206,8 +3257,18 @@ class Game {
     if (!this.dodge.start(direction)) return false;
     this.guard.release();
     controller._velocity.set(0, 0, 0);
+    controller.resetJump?.();
     controller._stateMachine.SetState("idle");
     this.sound.play("dodge");
+    return true;
+  }
+
+  tryJump() {
+    if (!this.ready || this.traveling || this.progressChanging || this.dodge.active || this.guard.active ||
+        !this.player?.GetComponent?.("HealthComponent")?.IsAlive?.()) return false;
+    const controller = this.player.GetComponent("BasicCharacterController");
+    if (!controller?.startJump?.()) return false;
+    this.sound?.play?.("dodge");
     return true;
   }
 
@@ -4580,6 +4641,7 @@ class Game {
     controller._target.rotation.set(0, arrivalGate
       ? Math.atan2(map.spawn[0] - arrival[0], map.spawn[1] - arrival[1]) : Math.PI, 0);
     controller._velocity.set(0, 0, 0);
+    controller.resetJump?.();
     controller._stateMachine.SetState("idle");
     this.player.SetQuaternion(controller._target.quaternion);
     const keys = this.player.GetComponent("BasicCharacterControllerInput")._keys;
@@ -7570,10 +7632,13 @@ class Game {
       this.hazards?.update(dt, {
         player: this.player._position,
         isSafe: (x, z) => isSafePosition(this.map, x, z),
-        hit: zone => this.player.Broadcast({
-          topic: "health.damage", value: zone.damage, attacker: zone.attacker,
-          poison: zone.element === "poison", burn: zone.element === "fire", chill: zone.element === "frost",
-        }),
+        hit: zone => {
+          if ((this.player?.GetComponent?.("BasicCharacterController")?.jumpY || 0) >= 1.4) return;
+          this.player.Broadcast({
+            topic: "health.damage", value: zone.damage, attacker: zone.attacker,
+            poison: zone.element === "poison", burn: zone.element === "fire", chill: zone.element === "frost",
+          });
+        },
       });
       this.hazards?.active.forEach(zone => {
         if (zone.mesh?.material) {
