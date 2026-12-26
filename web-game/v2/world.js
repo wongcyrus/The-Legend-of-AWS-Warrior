@@ -20,6 +20,9 @@ const AWS_SIGN_RECOVER_SECONDS = 15;
 const HEAVY_DESTRUCTIBLE_KINDS = new Set([
   "building", "tower", "ship", "wall", "obstacle", "fountain", "arch", "holo", "pylon",
 ]);
+const MELEE_DESTRUCTIBLE_KINDS = new Set([
+  "grass", "flower", "bush", "crate", "fence", "stall", "cart", "lantern", "sign", "aws-sign",
+]);
 
 export class World {
   constructor(scene, models, map = MAPS.village, readServices = new Set(), serviceVoiceSummary = null, { low = () => false, onStructureDestroyed = null } = {}) {
@@ -630,7 +633,12 @@ export class World {
     for (let i = 0; i < this.destructibles.length; i++) {
       const entry = this.destructibles[i];
       if (entry.destroyed) continue;
-      if (destroyPower < 2 && HEAVY_DESTRUCTIBLE_KINDS.has(entry.kind)) continue;
+      if (destroyPower < 1) {
+        const isSmallRock = entry.kind === "rock" && (entry.radius ?? 0) <= 1.5;
+        if (!MELEE_DESTRUCTIBLE_KINDS.has(entry.kind) && !isSmallRock) continue;
+      } else if (destroyPower < 2 && HEAVY_DESTRUCTIBLE_KINDS.has(entry.kind)) {
+        continue;
+      }
       if (!predicate(entry)) continue;
       entry.destroyed = true;
       entry.destroyedAge = 0;

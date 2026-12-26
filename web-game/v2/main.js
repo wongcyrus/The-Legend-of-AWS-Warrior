@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-100";
+import { World } from "./world.js?v=20261226-101";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear } from "./maps.js?v=20261226-97";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -471,7 +471,7 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
     if (event.target?.closest?.("input, textarea, select, dialog[open]")) return;
     const game = this._params.game;
     if (game?.player && !game.player.GetComponent("HealthComponent")?.IsAlive?.()) {
-      if (!event.repeat && ["Space", "Enter", "KeyJ", "KeyR", "KeyH"].includes(event.code)) {
+      if (!event.repeat && ["Space", "Enter", "KeyJ", "KeyH"].includes(event.code)) {
         event.preventDefault();
         game.returnHome();
         return;
@@ -483,14 +483,12 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._keys.space = true;
       return;
     }
-    if (event.code === "KeyX" || (noMods && event.key?.toLowerCase() === "x") ||
-        (noMods && event.code === "KeyK")) {
+    if (noMods && (event.code === "KeyK" || event.key?.toLowerCase() === "k")) {
       event.preventDefault();
       if (!event.repeat) this._params.game.castMagic();
       return;
     }
-    if (event.code === "KeyR" || event.key?.toLowerCase() === "r" ||
-        (noMods && event.code === "KeyL")) {
+    if (noMods && (event.code === "KeyL" || event.key?.toLowerCase() === "l")) {
       event.preventDefault();
       if (!event.repeat) this._params.game.startBlock();
       return;
@@ -511,16 +509,11 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._params.game.closeNpcDialogue?.();
       return;
     }
-    if (!event.repeat && (event.code === "KeyF" || (noMods && event.key?.toLowerCase() === "f"))) {
-      event.preventDefault();
-      this._params.game.tryJump?.();
-      return;
-    }
-    if (!event.repeat && ["KeyQ", "KeyU", "Digit1", "Digit2", "Digit0"].includes(event.code)) {
+    if (!event.repeat && ["KeyU", "Digit1", "Digit2", "Digit0"].includes(event.code)) {
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
-      if (event.code === "KeyQ" || event.code === "KeyU") game.tryDodge();
+      if (event.code === "KeyU") game.tryDodge();
       else game.selectWeapon({ Digit1: "Sword", Digit2: "Axe", Digit0: "Unarmed" }[event.code]);
       return;
     }
@@ -530,22 +523,22 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (!this._params.game.progressChanging) this._params.game.toggleSpell?.(spellSlots[event.code]);
       return;
     }
-    if (!event.repeat && ["KeyC", "KeyV", "KeyO", "KeyP"].includes(event.code) &&
+    if (!event.repeat && ["KeyO", "KeyP"].includes(event.code) &&
         !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
       const step = event.shiftKey ? -1 : 1;
-      if (event.code === "KeyC" || event.code === "KeyO") game.cycleWeapon?.(step);
+      if (event.code === "KeyO") game.cycleWeapon?.(step);
       else game.cycleShield?.(step);
       return;
     }
-    if (!event.repeat && ["KeyZ", "KeyI", "BracketLeft", "BracketRight"].includes(event.code) &&
+    if (!event.repeat && ["KeyI", "BracketLeft", "BracketRight"].includes(event.code) &&
         !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
-      const step = event.code === "BracketLeft" || ((event.code === "KeyZ" || event.code === "KeyI") && event.shiftKey) ? -1 : 1;
+      const step = event.code === "BracketLeft" || (event.code === "KeyI" && event.shiftKey) ? -1 : 1;
       game.cycleCloudArt?.(step);
       return;
     }
@@ -570,7 +563,7 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
   }
 
   _onKeyUp(event) {
-    if (event.code === "KeyR" || event.key?.toLowerCase() === "r" || event.code === "KeyL") this._params.game.guard.release();
+    if (event.code === "KeyL" || event.key?.toLowerCase() === "l") this._params.game.guard.release();
     if (event.code === "KeyJ") this._keys.space = false;
     super._onKeyUp(event);
   }
@@ -636,6 +629,15 @@ class AttackController extends attack_controller.AttackController {
     });
     let baseDamage = healthComp._params.strength;
     if (item) baseDamage = Math.round(baseDamage * item.Params.damage);
+    const weaponReach = Math.max((typeof WEAPONS !== "undefined" ? WEAPONS[equip?.Name]?.reach : 5.5) || 5.5, 4.5);
+    const hitX = this._parent._position.x + forward.x * (weaponReach * 0.48);
+    const hitZ = this._parent._position.z + forward.z * (weaponReach * 0.48);
+    const smashed = game?.world?.destroyInRadius?.(hitX, hitZ, weaponReach * 0.55, {
+      scorch: false,
+      power: 0,
+      spell: "melee",
+    }) || 0;
+    if (smashed > 0) game?.sound?.play?.("hit");
 
     for (const c of nearby) {
       const target = c.entity;
@@ -2158,8 +2160,8 @@ class Game {
       cast.disabled = !this.ready || busy || Boolean(pending) || !selected.length;
       cast.classList?.toggle("ultimate-ready", ultimate || Boolean(combo));
       cast.textContent = ultimate
-        ? (this._nextUltimateRumbling ? "地鳴・踏境 · Free (X)" : "全域部署 · Free (X)")
-        : combo ? `${combo.label} · Free (X)` : Game.tr("magic.castFree", null, "Cast: free (X)");
+        ? (this._nextUltimateRumbling ? "地鳴・踏境 · Free (K)" : "全域部署 · Free (K)")
+        : combo ? `${combo.label} · Free (K)` : Game.tr("magic.castFree", null, "Cast: free (K)");
       cast.title = "Infinitive Magic Mode - no MP cost or cooldown";
       document.querySelectorAll("[data-spell]").forEach(button => {
         button.disabled = !this.ready || busy || Boolean(pending);
@@ -2176,10 +2178,10 @@ class Game {
     cast.textContent = busy ? Game.tr("magic.reserving", null, "Reserving MP...")
       : checking ? Game.tr("magic.checking", null, "Checking MP...")
       : cooldown > 0 ? Game.tr("magic.cooldown", { seconds: cooldown.toFixed(1) }, "Cooldown {seconds}s")
-      : pending ? Game.tr("magic.retryReserved", null, "Retry reserved cast (X)")
+      : pending ? Game.tr("magic.retryReserved", null, "Retry reserved cast (K)")
       : (ultimate || combo)
-        ? `${ultimate ? (this._nextUltimateRumbling ? "地鳴・踏境 ·" : "全域部署 ·") : `${combo.label} ·`} ${cost} MP (X)`
-        : Game.tr("magic.castCost", { cost }, "Cast: {cost} MP (X)");
+        ? `${ultimate ? (this._nextUltimateRumbling ? "地鳴・踏境 ·" : "全域部署 ·") : `${combo.label} ·`} ${cost} MP (K)`
+        : Game.tr("magic.castCost", { cost }, "Cast: {cost} MP (K)");
     cast.title = error || (ultimate ? `${FULL_RELEASE_RANGE}-unit radius. Three outward waves defeat enemies, including bosses, when reached; walls block hits.` : state);
     document.querySelectorAll("[data-spell]").forEach(button => {
       button.disabled = busy || checking > 0 || Boolean(pending);
@@ -2260,7 +2262,7 @@ class Game {
       button.setAttribute("aria-pressed", String(active));
       button.disabled = Boolean(locked);
       button.style.borderLeft = `4px solid #${art.color.toString(16).padStart(6, "0")}`;
-      button.title = `${art.service} · ${art.tierLabel} · ${art.cooldown}s cooldown. Click to arm; click again or press X to cast.`;
+      button.title = `${art.service} · ${art.tierLabel} · ${art.cooldown}s cooldown. Click to arm; click again, Right-Click canvas, or press K to cast.`;
 
       const en = document.createElement("span");
       en.className = "art-preset-en";
@@ -3361,7 +3363,7 @@ class Game {
       null,
       "Each cloud art has a fixed MP cost, reserved on the server before casting. Misses still cost MP. " +
       "Earn MP through graded voice activities or passed AWS lab missions (+20 MP), not by marking signs as read. " +
-      "MP is capped at 100. Use the Ready tab (or press Z / [ ]) to pick from arts your MP can currently cast without memorizing key combos. " +
+      "MP is capped at 100. Use the Ready tab (or press I / [ ]) to pick from arts your MP can currently cast without memorizing key combos. " +
       "Combat effects run locally; only the MP wallet and reservation cooldown are server-enforced.",
     );
     document.getElementById("manual-strength").textContent = Game.tr(
@@ -3381,7 +3383,7 @@ class Game {
     document.getElementById("manual-shields").textContent = Game.tr(
       "manual.shieldsText",
       { shields: Object.values(SHIELDS).join(", ") },
-      "{shields}. All five have the same protection; appearance differs. Hold R to block frontal hits within 60 degrees of facing. Sides and rear remain exposed. Heavy hits deal half damage (rounded up), break guard for 1.5 seconds, and require a fresh R press. Timed Perfect Parry: pressing R within 0.25 seconds of a frontal hit negates all damage without breaking guard, reflects ranged spikes for 2x damage, and staggers melee attackers (+25% bonus damage taken for 2.5 seconds).",
+      "{shields}. All five have the same protection; appearance differs. Hold L to block frontal hits within 60 degrees of facing. Sides and rear remain exposed. Heavy hits deal half damage (rounded up), break guard for 1.5 seconds, and require a fresh L press. Timed Perfect Parry: pressing L within 0.25 seconds of a frontal hit negates all damage without breaking guard, reflects ranged spikes for 2x damage, and staggers melee attackers (+25% bonus damage taken for 2.5 seconds).",
     );
     this.guard.release();
     if (this.player) {

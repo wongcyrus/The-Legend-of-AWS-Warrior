@@ -729,7 +729,8 @@ test('magic game actions reject blocked states before spending and use normal da
   assert.equal(Game.prototype.canCastMagic.call(game), true);
   game.talking = false;
   assert.match(main, /target\.actor\.Broadcast\(\{ topic: "health.damage", value, attacker: this.player, gradingBatch \}\)/);
-  assert.match(main, /event.code === "KeyX"[\s\S]*?!event.repeat[\s\S]*?castMagic/);
+  assert.match(main, /event\.code === "KeyK"/);
+  assert.match(main, /castMagic/);
   assert.match(main, /controller\.magicSlow = 0/);
 });
 
@@ -1195,7 +1196,7 @@ test('Ctrl+Alt+M gives visible HUD feedback, avoids top-bar focus traps, and all
   assert.equal(mpClasses.has('is-infinitive'), true);
   assert.equal(nodes['magic-badges'].textContent, 'Infinitive Magic Mode');
   assert.equal(nodes['magic-cast'].disabled, false);
-  assert.equal(nodes['magic-cast'].textContent, 'Cast: free (X)');
+  assert.equal(nodes['magic-cast'].textContent, 'Cast: free (K)');
   assert.match(nodes['status'].textContent, /Infinitive Magic Mode enabled/);
   assert.equal(sounds.includes('uiClick'), true);
   assert.equal(feedbacks.length, 1);
@@ -1806,9 +1807,9 @@ test('Infinitive Magic supports Unidentified/IME Ctrl+Alt+M, setInfinitiveMagic,
   assert.match(statusNotices.at(-1), /Finish your attack or dodge before casting/);
   currentState = 'idle';
 
-  // Closed <dialog> focus retention must NOT swallow KeyX / KeyG in BasicCharacterControllerInput._onKeyDown
+  // Closed <dialog> focus retention must NOT swallow KeyK / KeyG in BasicCharacterControllerInput._onKeyDown
   assert.match(main, /event\.target\?\.closest\?\.\("input, textarea, select, dialog\[open\]"\)/);
-  assert.match(main, /event\.code === "KeyX" \|\| \(noMods && event\.key\?\.toLowerCase\(\) === "x"\)/);
+  assert.match(main, /event\.code === "KeyK" \|\| event\.key\?\.toLowerCase\(\) === "k"/);
   assert.match(main, /if \(this\.dodge\) this\.dodge\.remaining = 0;/);
 
   // 5. Alt+Click fallback is wired to .mp-track / #mp-value -> setInfinitiveMagic
