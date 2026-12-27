@@ -15,6 +15,7 @@ import {
   aws_events as events, aws_events_targets as targets,
   aws_iam as iam, aws_lambda as lambda, aws_logs as logs, aws_s3 as s3,
   aws_s3_assets as assets, aws_s3_deployment as deployment,
+  aws_secretsmanager as secretsmanager,
   custom_resources as cr,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
@@ -67,6 +68,7 @@ export interface WarriorStackProps extends StackProps {
   readonly sesFromName?: string;
   readonly sesReplyToEmail?: string;
   readonly sesConfigurationSet?: string;
+  readonly allowLocalhostCallback?: boolean;
 }
 
 const RESERVED_COGNITO_WORDS = ['aws', 'amazon', 'cognito'] as const;
@@ -672,8 +674,33 @@ export class WarriorStack extends Stack {
     logicalId(distribution, 'CloudFrontDistribution');
 
     const cloudFrontOrigin = `https://${distribution.distributionDomainName}`;
+    const externalIdSecret = new secretsmanager.Secret(this, 'ExternalIdSecret', {
+      description: 'High-entropy HMAC secret for per-student STS ExternalId derivation',
+      generateSecretString: {
+        passwordLength: 48,
+        excludePunctuation: true,
+      },
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    statefulResources.gameSourceBucket.addCorsRule({
+      allowedMethods: [s3.HttpMethods.PUT],
+      allowedOrigins: [cloudFrontOrigin],
+      allowedHeaders: ['Content-Type', 'x-amz-*'],
+      maxAge: 600,
+    });
+    for (const fn of [
+      ...Object.values(functions),
+      statefulResources.authSessionFn,
+      statefulResources.configFn,
+    ]) {
+      fn.addEnvironment('ALLOWED_ORIGIN', cloudFrontOrigin);
+    }
+    externalIdSecret.grantRead(statefulResources.commandFn);
+    statefulResources.commandFn.addEnvironment('EXTERNAL_ID_SECRET_ARN', externalIdSecret.secretArn);
     if (functions.AwsAccountFunction) {
       functions.AwsAccountFunction.addEnvironment('GRADER_ACCOUNT_ID', this.account);
+      functions.AwsAccountFunction.addEnvironment('EXTERNAL_ID_SECRET_ARN', externalIdSecret.secretArn);
+      externalIdSecret.grantRead(functions.AwsAccountFunction);
       functions.AwsAccountFunction.addEnvironment(
         'ACCOUNT_B_TEMPLATE_URL',
         `${cloudFrontOrigin}/resources/templates/account-b-role.cfn.yaml`,
@@ -681,8 +708,10 @@ export class WarriorStack extends Stack {
       functions.AwsAccountFunction.addToRolePolicy(new iam.PolicyStatement({
         actions: ['sts:AssumeRole'],
         resources: [`arn:${this.partition}:iam::*:role/AwsWarriorGraderRole*`],
+        conditions: { StringNotEquals: { 'aws:ResourceAccount': this.account } },
       }));
     }
+    const allowLocalhost = Boolean(props.allowLocalhostCallback);
     const userPoolClient = userPool.addClient('WarriorWebClient', {
       userPoolClientName: `${this.stackName}-web-spa`,
       generateSecret: false,
@@ -698,13 +727,12 @@ export class WarriorStack extends Stack {
         scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
         callbackUrls: [
           `${cloudFrontOrigin}/auth-callback.html`,
-          'http://localhost:8080/auth-callback.html',
+          ...(allowLocalhost ? ['http://localhost:8080/auth-callback.html'] : []),
         ],
         logoutUrls: [
           `${cloudFrontOrigin}/`,
           `${cloudFrontOrigin}/admin.html`,
-          'http://localhost:8080/',
-          'http://localhost:8080/admin.html',
+          ...(allowLocalhost ? ['http://localhost:8080/', 'http://localhost:8080/admin.html'] : []),
         ],
       },
     });
@@ -738,7 +766,7 @@ export class WarriorStack extends Stack {
       );
     }
     const mpResources = (props.multiplayerEnabled && !props.examMode)
-      ? this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, cognitoMethodAuth, props)
+      ? this.addMultiplayer(assetRoot, statefulCode, statefulLayer, tables, api, cognitoMethodAuth, props, cloudFrontOrigin)
       : undefined;
     const auditTable = this.addTeacherAdmin({
       statefulCode,
@@ -976,6 +1004,9 @@ export class WarriorStack extends Stack {
   ): {
     wsOrigin: origins.HttpOrigin;
     wsFn: lambda.Function;
+    commandFn: lambda.Function;
+    authSessionFn: lambda.Function;
+    configFn: lambda.Function;
     gameSourceBucket: s3.Bucket;
     graderConfigTable: dynamodb.Table;
     taskStateTable: dynamodb.Table;
@@ -989,12 +1020,6 @@ export class WarriorStack extends Stack {
       enforceSSL: true,
       versioned: true,
       removalPolicy: RemovalPolicy.RETAIN,
-      cors: [{
-        allowedMethods: [s3.HttpMethods.PUT],
-        allowedOrigins: ['*'],
-        allowedHeaders: ['*'],
-        maxAge: 600,
-      }],
     });
     logicalId(gameSourceBucket, 'GameSourceBucket');
 
@@ -1190,6 +1215,7 @@ export class WarriorStack extends Stack {
     commandFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['sts:AssumeRole'],
       resources: [`arn:${this.partition}:iam::*:role/AwsWarriorGraderRole*`],
+      conditions: { StringNotEquals: { 'aws:ResourceAccount': this.account } },
     }));
     gameSourceTable.grantReadData(commandFn);
     graderConfigTable.grantReadData(commandFn);
@@ -1330,6 +1356,9 @@ export class WarriorStack extends Stack {
     return {
       wsOrigin: new origins.HttpOrigin(`${wsApi.apiId}.execute-api.${this.region}.${this.urlSuffix}`),
       wsFn,
+      commandFn,
+      authSessionFn,
+      configFn,
       gameSourceBucket,
       graderConfigTable,
       taskStateTable,
@@ -1347,6 +1376,7 @@ export class WarriorStack extends Stack {
     api: apigateway.RestApi,
     cognitoMethodAuth: apigateway.MethodOptions,
     props: WarriorStackProps,
+    allowedOrigin: string,
   ): {
     roomTable: dynamodb.Table;
     imageArn: string;
@@ -1550,6 +1580,7 @@ export class WarriorStack extends Stack {
         MP_NAME_BLOCKLIST: mpNameBlocklistEnv,
         MP_NAME_MAX_CHANGES_PER_DAY: String(maxNameChanges),
         GAME_SESSION_TABLE: tables.WebSocketThrottleTable?.tableName ?? '',
+        ALLOWED_ORIGIN: allowedOrigin,
       },
     });
     logicalId(mpControlFn, 'MultiplayerControlFunction');
@@ -1711,8 +1742,22 @@ export class WarriorStack extends Stack {
     });
     logicalId(adminFn, 'TeacherAdminFunction');
 
-    // AwsAccountTable: read-only metadata projections + DeleteItem solely for teacher-initiated account unbinding (never Put/Update).
-    cfg.tables.AwsAccountTable.grantReadData(adminFn);
+    // AwsAccountTable: IAM-enforced metadata-only reads (blocks AccessKeyId/SecretAccessKey/SessionToken) + DeleteItem solely for audited unbinding.
+    adminFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Scan', 'dynamodb:Query'],
+      resources: [
+        cfg.tables.AwsAccountTable.tableArn,
+        `${cfg.tables.AwsAccountTable.tableArn}/index/*`,
+      ],
+      conditions: {
+        'ForAllValues:StringEquals': {
+          'dynamodb:Attributes': ['User', 'Time', 'AwsAccountNumber', 'AuthMode', 'RoleArn', 'OwnerEmail'],
+        },
+        StringEqualsIfExists: {
+          'dynamodb:Select': 'SPECIFIC_ATTRIBUTES',
+        },
+      },
+    }));
     adminFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['dynamodb:DeleteItem'],
       resources: [cfg.tables.AwsAccountTable.tableArn],

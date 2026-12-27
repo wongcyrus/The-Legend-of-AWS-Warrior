@@ -25,6 +25,7 @@ from common.aws_credentials import (
     derive_student_external_id,
     infer_auth_mode,
     is_aws_academy_caller_arn,
+    reject_host_grader_account,
     validate_cross_account_role_arn,
 )
 from common.s3 import refresh_report_url as _shared_refresh_report_url
@@ -44,11 +45,25 @@ def _get_dynamodb_resource(dynamodb: Any = None) -> Any:
 
 _EMAIL_RE = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
+def _cors_headers() -> Dict[str, str]:
+    allowed_origin = os.getenv("ALLOWED_ORIGIN", "*").strip() or "*"
+    return {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": allowed_origin,
+        "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token",
+    }
+
+
 CORS_HEADERS: Dict[str, str] = {
     "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "*",
-    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token",
 }
 
 
@@ -58,7 +73,7 @@ def _json_response(
     *,
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    headers = dict(CORS_HEADERS)
+    headers = _cors_headers()
     if extra_headers:
         headers.update(extra_headers)
     return {
@@ -686,8 +701,13 @@ def handle_aws_account(
             role_arn = validate_cross_account_role_arn(role_arn_raw)
         except ValueError as exc:
             return _json_response(200, str(exc))
-        if lab_role_arn_raw and not LAB_ROLE_ARN_RE.fullmatch(lab_role_arn_raw):
-            return _json_response(200, "Invalid lab_role_arn format.")
+        if lab_role_arn_raw:
+            lab_match = LAB_ROLE_ARN_RE.fullmatch(lab_role_arn_raw)
+            if not lab_match:
+                return _json_response(200, "Invalid lab_role_arn format.")
+            role_match = re.match(r"^arn:aws:iam::(\d{12}):role/", role_arn)
+            if role_match and lab_match.group(1) != role_match.group(1):
+                return _json_response(400, "lab_role_arn must belong to the same AWS account as role_arn.")
         external_id = derive_student_external_id(email)
         assumer = assume_role_fn or assume_student_role_credentials
         try:
@@ -697,9 +717,25 @@ def handle_aws_account(
                 external_id=external_id,
                 lab_role_arn=lab_role_arn_raw,
             )
-        except (ExpiredAwsSessionError, ClientError, ValueError) as exc:
+        except ValueError as exc:
+            msg = str(exc)
+            if "host grader" in msg.lower():
+                return _json_response(403, msg)
+            return _json_response(200, msg)
+        except ExpiredAwsSessionError as exc:
             return _json_response(200, str(exc))
+        except ClientError as exc:
+            err_code = str(exc.response.get("Error", {}).get("Code") or "AccessDenied")
+            logger.warning("STS AssumeRole failed during /awsaccount save: code=%s", err_code)
+            return _json_response(
+                200,
+                f"Unable to assume cross-account IAM role ({err_code}). Verify the stack and ExternalId.",
+            )
         account_number = str(getattr(assumed, "account_id", "") or "").strip()
+        try:
+            reject_host_grader_account(account_number)
+        except ValueError as exc:
+            return _json_response(403, str(exc))
         caller_arn = str(getattr(assumed, "caller_arn", "") or role_arn)
         new_item_payload = {
             "AuthMode": AUTH_MODE_CROSS_ACCOUNT_ROLE,
@@ -738,6 +774,10 @@ def handle_aws_account(
                 200,
                 f"The AWS credentials are invalid ({err_code}). Copy fresh credentials or verify your IAM Access Key.",
             )
+        try:
+            reject_host_grader_account(account_number)
+        except ValueError as exc:
+            return _json_response(403, str(exc))
         auth_mode = AUTH_MODE_IAM_KEY if (access_key.startswith("AKIA") and not session_token) else AUTH_MODE_STS_TEMP
         new_item_payload = {
             "AuthMode": auth_mode,

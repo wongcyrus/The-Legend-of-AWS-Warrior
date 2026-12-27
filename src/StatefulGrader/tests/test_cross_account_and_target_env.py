@@ -516,3 +516,118 @@ def test_teacher_unbind_aws_account_and_permanent_history(monkeypatch):
     assert unbind_other_lock["statusCode"] == 200
     assert json.loads(unbind_other_lock["body"])["removedAccountLock"] is False
     assert ("ACCOUNT#444455556666",) in aws_tbl.items
+
+
+def test_security_hardening_host_account_block_cors_sandbox_and_upload_guards(monkeypatch, tmp_path: Path):
+    from common import aws_credentials
+    from common.cfn_monitor import render_setup_cfn
+    from game_command_handler.app import _render_text
+
+    monkeypatch.setenv("GRADER_ACCOUNT_ID", "111122223333")
+    monkeypatch.setenv("ALLOWED_ORIGIN", "https://d12345.cloudfront.net")
+    acct_tbl = _FakeTable(("User",))
+    ddb = _FakeDdb({"AwsAccountTable": acct_tbl})
+
+    # 1. Host grader account blocked on IAM key bind (403)
+    host_key_res = platform_app.handle_aws_account(
+        {
+            "httpMethod": "POST",
+            "headers": {"Authorization": "Bearer tok"},
+            "body": json.dumps({"aws_access_key": "AKIA1234567890EXAMPLE", "aws_secret_access_key": "secret"}),
+        },
+        dynamodb=ddb,
+        get_account_number=lambda *_a: "111122223333",
+        aws_account_table_name="AwsAccountTable",
+        verify_jwt=_verify_user("eve@example.org"),
+    )
+    assert host_key_res["statusCode"] == 403
+    assert host_key_res["headers"]["Access-Control-Allow-Origin"] == "https://d12345.cloudfront.net"
+    assert host_key_res["headers"]["X-Content-Type-Options"] == "nosniff"
+    assert ("eve@example.org",) not in acct_tbl.items
+
+    # 2. Host grader account blocked on Cross-Account Role ARN before STS AssumeRole
+    with pytest.raises(ValueError, match="host grader"):
+        assume_student_role_credentials(
+            email="eve@example.org",
+            role_arn="arn:aws:iam::111122223333:role/AwsWarriorGraderRole",
+            external_id="awswarrior-123456789012",
+        )
+
+    # 3. Cross-account lab_role_arn mismatch rejected (400)
+    bad_lab_role = platform_app.handle_aws_account(
+        {
+            "httpMethod": "POST",
+            "headers": {"Authorization": "Bearer tok"},
+            "body": json.dumps({
+                "role_arn": "arn:aws:iam::999988887777:role/AwsWarriorGraderRole",
+                "lab_role_arn": "arn:aws:iam::222233334444:role/LabRole",
+            }),
+        },
+        dynamodb=ddb,
+        aws_account_table_name="AwsAccountTable",
+        verify_jwt=_verify_user("eve@example.org"),
+    )
+    assert bad_lab_role["statusCode"] == 400
+    assert "same AWS account" in json.loads(bad_lab_role["body"])
+
+    # 4. EXTERNAL_ID_SECRET_ARN resolves via Secrets Manager and caches
+    aws_credentials._EXTERNAL_ID_SECRET_CACHE.clear()
+    monkeypatch.delenv("EXTERNAL_ID_SECRET", raising=False)
+    monkeypatch.setenv("EXTERNAL_ID_SECRET_ARN", "arn:aws:secretsmanager:us-east-1:111122223333:secret:ext-id")
+    calls = {"n": 0}
+
+    class _FakeSm:
+        def get_secret_value(self, SecretId: str):
+            calls["n"] += 1
+            return {"SecretString": "super-high-entropy-secret-value-123456"}
+
+    monkeypatch.setattr(aws_credentials.boto3, "client", lambda svc: _FakeSm())
+    ext1 = derive_student_external_id("bob@example.org")
+    ext2 = derive_student_external_id("bob@example.org")
+    assert ext1 == ext2 and ext1.startswith("awswarrior-")
+    assert calls["n"] == 1
+    aws_credentials._EXTERNAL_ID_SECRET_CACHE.clear()
+
+    # 5. Jinja2 SandboxedEnvironment blocks SSTI attribute traversal
+    ssti_payload = "{{ ''.__class__.__mro__[1].__subclasses__() }}"
+    assert _render_text(ssti_payload, {}) == ssti_payload
+    task_dir = tmp_path / "ssti_task"
+    task_dir.mkdir()
+    (task_dir / "setup.cfn.yaml").write_text(f"Resources:\n  R: {ssti_payload}\n", encoding="utf-8")
+    with pytest.raises(Exception):
+        render_setup_cfn(task_dir, {})
+
+    # 6. Teacher Admin rejects '..' traversal and oversized lab pack zip
+    audit_tbl = _FakeTable(("pk", "sk"))
+    ddb_admin = _FakeDdb({"AdminAuditTable": audit_tbl})
+    bad_key_res = admin_app.handle_request(
+        {
+            "httpMethod": "POST",
+            "path": "/Admin/lab-packs/register",
+            "headers": {"Authorization": "Bearer t", "X-Requested-With": "AWSWarriorAdmin"},
+            "body": json.dumps({"game": "lab01", "s3Key": "uploads/lab01/../other.zip"}),
+        },
+        dynamodb=ddb_admin,
+        verify_jwt=lambda _tok: {"email": "prof@example.edu", "groups": ["teachers"]},
+        game_source_bucket="game-source-bkt",
+    )
+    assert bad_key_res["statusCode"] == 400
+
+    class _HugeS3:
+        def head_object(self, Bucket: str, Key: str):
+            return {"ContentLength": admin_app._MAX_UPLOAD_ZIP_BYTES + 10}
+
+    huge_res = admin_app.handle_request(
+        {
+            "httpMethod": "POST",
+            "path": "/Admin/lab-packs/register",
+            "headers": {"Authorization": "Bearer t", "X-Requested-With": "AWSWarriorAdmin"},
+            "body": json.dumps({"game": "lab01", "s3Key": "uploads/lab01/huge.zip"}),
+        },
+        dynamodb=ddb_admin,
+        s3_client=_HugeS3(),
+        verify_jwt=lambda _tok: {"email": "prof@example.edu", "groups": ["teachers"]},
+        game_source_bucket="game-source-bkt",
+    )
+    assert huge_res["statusCode"] == 400
+    assert "maximum size" in json.loads(huge_res["body"])["error"]

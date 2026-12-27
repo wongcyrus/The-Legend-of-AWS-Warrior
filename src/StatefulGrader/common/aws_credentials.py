@@ -64,14 +64,44 @@ def validate_cross_account_role_arn(role_arn: str) -> str:
     return clean
 
 
+_EXTERNAL_ID_SECRET_CACHE: Dict[str, str] = {}
+
+
+def reject_host_grader_account(account_id: str) -> None:
+    """Block targeting the host grader AWS account (Account A) as a student sandbox."""
+    clean_acct = str(account_id or "").strip()
+    grader_acct = os.getenv("GRADER_ACCOUNT_ID", "").strip()
+    if grader_acct and clean_acct and clean_acct == grader_acct:
+        raise ValueError(
+            "Cannot target the host grader AWS account. Connect a separate student sandbox account."
+        )
+
+
+def _resolve_external_id_secret(explicit_secret: Optional[str] = None) -> str:
+    if explicit_secret:
+        return explicit_secret
+    env_secret = os.getenv("EXTERNAL_ID_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    secret_arn = os.getenv("EXTERNAL_ID_SECRET_ARN", "").strip()
+    if secret_arn:
+        cached = _EXTERNAL_ID_SECRET_CACHE.get(secret_arn)
+        if cached:
+            return cached
+        sm = boto3.client("secretsmanager")
+        resp = sm.get_secret_value(SecretId=secret_arn)
+        val = str(resp.get("SecretString") or "").strip()
+        if not val:
+            raise RuntimeError("EXTERNAL_ID_SECRET_ARN resolved to an empty secret")
+        _EXTERNAL_ID_SECRET_CACHE[secret_arn] = val
+        return val
+    return f"{os.getenv('AWS_ACCOUNT_TABLE', 'AwsAccountTable')}:{os.getenv('GRADER_ACCOUNT_ID', 'aws-warrior')}"
+
+
 def derive_student_external_id(email: str, *, secret: Optional[str] = None) -> str:
     """Derive a stable, non-guessable per-student STS ExternalId for confused-deputy protection."""
     clean_email = str(email or "").strip().lower()
-    key = (
-        secret
-        or os.getenv("EXTERNAL_ID_SECRET")
-        or f"{os.getenv('AWS_ACCOUNT_TABLE', 'AwsAccountTable')}:{os.getenv('GRADER_ACCOUNT_ID', 'aws-warrior')}"
-    )
+    key = _resolve_external_id_secret(secret)
     digest = hmac.new(key.encode("utf-8"), clean_email.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     return f"awswarrior-{digest}"
 
@@ -124,6 +154,9 @@ def assume_student_role_credentials(
     """Assume a student's cross-account IAM role (max 1h due to role chaining) using Account A's Lambda role."""
     clean_role = validate_cross_account_role_arn(role_arn)
     role_acct = CROSS_ACCOUNT_ROLE_ARN_RE.fullmatch(clean_role).group(1)  # type: ignore[union-attr]
+    reject_host_grader_account(role_acct)
+    if account_id:
+        reject_host_grader_account(account_id)
     clean_ext = str(external_id or "").strip() or derive_student_external_id(email)
     session_slug = re.sub(r"[^A-Za-z0-9_=,.@-]", "-", str(email or "student"))[:48] or "student"
     sts = sts_client or boto3.client("sts", region_name=region)
@@ -202,6 +235,7 @@ def verify_student_aws_credentials(
             ) from exc
         raise
     resolved_account = str(identity.get("Account") or creds.account_id)
+    reject_host_grader_account(resolved_account)
     resolved_arn = str(identity.get("Arn") or creds.caller_arn or "")
     return StudentAwsCredentials(
         email=creds.email,

@@ -7,7 +7,8 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 import boto3
-from jinja2 import Environment, Undefined
+from jinja2 import Undefined
+from jinja2.sandbox import SandboxedEnvironment
 
 try:
     from aws_durable_execution_sdk_python import DurableContext, durable_execution, durable_step
@@ -119,7 +120,11 @@ def _render_text(
     if not template_str:
         return ""
     try:
-        env = Environment(undefined=_PreservePlaceholderUndefined) if preserve_missing else Environment()
+        env = (
+            SandboxedEnvironment(undefined=_PreservePlaceholderUndefined)
+            if preserve_missing
+            else SandboxedEnvironment()
+        )
         return env.from_string(template_str).render(**session_data)
     except Exception:
         return template_str

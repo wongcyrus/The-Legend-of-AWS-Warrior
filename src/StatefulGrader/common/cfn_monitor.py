@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional
 import boto3
 from botocore.exceptions import ClientError
 import cfnlint.decode.cfn_yaml
-from jinja2 import Template
+from jinja2.sandbox import SandboxedEnvironment
 
 from common.aws_credentials import StudentAwsCredentials
 from common.fault_injection import maybe_inject_fault
@@ -94,7 +94,7 @@ def render_setup_cfn(task_dir: Path, session_data: Dict[str, Any]) -> Optional[s
     raw = setup_path.read_text(encoding="utf-8")
     if not raw.strip():
         return None
-    rendered = Template(raw).render(**session_data)
+    rendered = SandboxedEnvironment().from_string(raw).render(**session_data)
     rendered = _CFN_TAG_SPACING_RE.sub(r": !\1", rendered)
     try:
         parsed = cfnlint.decode.cfn_yaml.loads(rendered)

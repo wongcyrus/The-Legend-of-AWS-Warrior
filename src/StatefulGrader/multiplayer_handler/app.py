@@ -133,11 +133,25 @@ _ACTIVE_HOURS_RE = re.compile(r"^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})(?:([Zz])|([
 class RoomCapacityError(RuntimeError):
     """Raised when launching another room would exceed MP_MAX_ACTIVE_MICROVMS."""
 
+def _cors_headers() -> Dict[str, str]:
+    allowed_origin = os.getenv("ALLOWED_ORIGIN", "*").strip() or "*"
+    return {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": allowed_origin,
+        "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token",
+    }
+
+
 CORS_HEADERS: Dict[str, str] = {
     "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "*",
-    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token",
 }
 
 
@@ -178,7 +192,7 @@ def _get_bedrock_runtime_client(bedrock_client: Any = None) -> Any:
 def _json_response(status_code: int, body: Any) -> Dict[str, Any]:
     return {
         "statusCode": int(status_code),
-        "headers": dict(CORS_HEADERS),
+        "headers": _cors_headers(),
         "body": json.dumps(body),
     }
 

@@ -140,6 +140,19 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole'
                   - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AwsWarriorLab*'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService:
+                      - lambda.amazonaws.com
+                      - ec2.amazonaws.com
+                      - ecs-tasks.amazonaws.com
+                      - states.amazonaws.com
+                      - apigateway.amazonaws.com
+                      - events.amazonaws.com
+                      - glue.amazonaws.com
+                      - codebuild.amazonaws.com
+                      - bedrock.amazonaws.com
+                      - scheduler.amazonaws.com
 
 Outputs:
   GraderRoleArn:

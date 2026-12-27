@@ -2394,7 +2394,12 @@ def _handle_register_lab_pack(ddb: Any, s3_client: Any, audit_table: Any, cfg: D
     s3_key = str(body.get("s3Key") or "").strip()
     if not _GAME_ID_RE.match(game):
         return _json_response(400, {"error": "Invalid game identifier"})
-    if not s3_key.startswith(f"uploads/{game}/") or not s3_key.endswith(".zip"):
+    if (
+        not s3_key.startswith(f"uploads/{game}/")
+        or not s3_key.endswith(".zip")
+        or ".." in s3_key
+        or "\\" in s3_key
+    ):
         return _json_response(400, {"error": "Invalid upload S3 key"})
     bucket = cfg["game_source_bucket"]
     if not bucket:
@@ -2402,7 +2407,18 @@ def _handle_register_lab_pack(ddb: Any, s3_client: Any, audit_table: Any, cfg: D
 
     s3 = _s3(s3_client)
     try:
-        raw_bytes = s3.get_object(Bucket=bucket, Key=s3_key)["Body"].read()
+        if hasattr(s3, "head_object"):
+            head = s3.head_object(Bucket=bucket, Key=s3_key)
+            content_len = int(head.get("ContentLength") or 0)
+            if content_len > _MAX_UPLOAD_ZIP_BYTES:
+                return _json_response(400, {"error": f"Lab pack zip exceeds maximum size ({_MAX_UPLOAD_ZIP_BYTES} bytes)"})
+        body_stream = s3.get_object(Bucket=bucket, Key=s3_key)["Body"]
+        try:
+            raw_bytes = body_stream.read(_MAX_UPLOAD_ZIP_BYTES + 1)
+        except TypeError:
+            raw_bytes = body_stream.read()
+        if len(raw_bytes) > _MAX_UPLOAD_ZIP_BYTES:
+            return _json_response(400, {"error": f"Lab pack zip exceeds maximum size ({_MAX_UPLOAD_ZIP_BYTES} bytes)"})
         tasks = _inspect_pack_tasks(raw_bytes, game)
         zip_target_env = _inspect_pack_environment(raw_bytes, game)
         target_env = normalize_target_environment(body.get("targetEnvironment") or zip_target_env)

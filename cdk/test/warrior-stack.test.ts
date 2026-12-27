@@ -311,9 +311,8 @@ test('provisions admin-only Cognito User Pool, Managed Login v2, Passkeys, group
   assert.ok(authSessionFn, 'Missing AuthSessionFunction');
   assert.equal(authSessionFn.Properties.Handler, 'platform_api.app.auth_session_handler');
   assert.equal(authSessionFn.Properties.Runtime, 'python3.14');
-  assert.deepEqual(authSessionFn.Properties.Environment.Variables, {
-    GAME_SESSION_TABLE: { Ref: 'WebSocketThrottleTable' },
-  });
+  assert.deepEqual(authSessionFn.Properties.Environment.Variables.GAME_SESSION_TABLE, { Ref: 'WebSocketThrottleTable' });
+  assert.ok(authSessionFn.Properties.Environment.Variables.ALLOWED_ORIGIN, 'AuthSessionFunction missing ALLOWED_ORIGIN');
 
   // Outputs
   for (const outName of ['CognitoUserPoolId', 'CognitoClientId', 'CognitoDomain']) {
@@ -422,23 +421,30 @@ test('attaches Cognito User Pools authorizers to authenticated routes and preser
     assert.equal(fn.Properties.Handler, resource.Properties.Handler);
     if (id === 'ResetMarksFunction') {
       assert.ok(fn.Properties.Environment.Variables.TASK_STATE_TABLE);
+      assert.ok(fn.Properties.Environment.Variables.ALLOWED_ORIGIN);
     } else if (id === 'GetPassedTestFunction' || id === 'GetTheLastFailedTestFunction') {
       assert.ok(fn.Properties.Environment.Variables.TEST_RESULT_BUCKET);
-      const { TEST_RESULT_BUCKET: _ignored, ...restVars } = fn.Properties.Environment.Variables;
+      assert.ok(fn.Properties.Environment.Variables.ALLOWED_ORIGIN);
+      const { TEST_RESULT_BUCKET: _ignored, ALLOWED_ORIGIN: _origin, ...restVars } = fn.Properties.Environment.Variables;
       assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
     } else if (id === 'AwsAccountFunction') {
       const {
         GRADER_ACCOUNT_ID,
         ACCOUNT_B_TEMPLATE_URL,
         ADMIN_AUDIT_TABLE,
+        EXTERNAL_ID_SECRET_ARN,
+        ALLOWED_ORIGIN,
         ...restVars
       } = fn.Properties.Environment.Variables;
       assert.ok(GRADER_ACCOUNT_ID, 'AwsAccountFunction missing GRADER_ACCOUNT_ID');
       assert.ok(ACCOUNT_B_TEMPLATE_URL, 'AwsAccountFunction missing ACCOUNT_B_TEMPLATE_URL');
       assert.ok(ADMIN_AUDIT_TABLE, 'AwsAccountFunction missing ADMIN_AUDIT_TABLE');
+      assert.ok(EXTERNAL_ID_SECRET_ARN, 'AwsAccountFunction missing EXTERNAL_ID_SECRET_ARN');
+      assert.ok(ALLOWED_ORIGIN, 'AwsAccountFunction missing ALLOWED_ORIGIN');
       assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
     } else {
-      assert.deepEqual(fn.Properties.Environment, resource.Properties.Environment);
+      const { ALLOWED_ORIGIN: _origin, ...restVars } = fn.Properties.Environment.Variables;
+      assert.deepEqual({ Variables: restVars }, resource.Properties.Environment);
     }
     for (const event of Object.values(resource.Properties.Events ?? {})) {
       if (event.Properties.Method.toUpperCase() === 'OPTIONS') continue;
@@ -1354,4 +1360,39 @@ test('WarriorStack enables EMAIL_OTP and Amazon SES DEVELOPER EmailConfiguration
   assert.equal(poolProps.EmailConfiguration.From, 'AWS Warrior <noreply@example.org>');
   assert.equal(poolProps.EmailConfiguration.ReplyToEmailAddress, 'support@example.org');
   assert.match(JSON.stringify(poolProps.EmailConfiguration.SourceArn), /ses.*us-east-1.*111111111111.*identity\/example\.org/);
+});
+
+test('WarriorStack enforces host-account AssumeRole deny, ExternalIdSecret, attribute-scoped TeacherAdmin reads, and no localhost OAuth by default', () => {
+  const json = synth(false, false, true, false).toJSON();
+
+  // 1. High-entropy Secrets Manager ExternalIdSecret provisioned & wired
+  const secretEntries = Object.entries(json.Resources).filter(
+    ([, res]) => (res as { Type?: string }).Type === 'AWS::SecretsManager::Secret',
+  );
+  assert.ok(secretEntries.length >= 1, 'Expected ExternalIdSecret AWS::SecretsManager::Secret resource');
+  for (const fnId of ['AwsAccountFunction', 'StatefulGameCommandFunction']) {
+    const vars = (json.Resources[fnId] as { Properties: { Environment?: { Variables?: Record<string, unknown> } } })
+      .Properties.Environment?.Variables ?? {};
+    assert.ok(vars.EXTERNAL_ID_SECRET_ARN, `${fnId} missing EXTERNAL_ID_SECRET_ARN`);
+    const fnPolicies = Object.entries(json.Resources).filter(([id]) => id.startsWith(`${fnId}ServiceRoleDefaultPolicy`));
+    const policyStr = JSON.stringify(fnPolicies);
+    assert.ok(policyStr.includes('aws:ResourceAccount'), `${fnId} sts:AssumeRole must deny host account via aws:ResourceAccount`);
+  }
+
+  // 2. TeacherAdminFunction AwsAccountTable read policy is restricted to non-secret metadata attributes
+  const adminPolicies = Object.entries(json.Resources).filter(([id]) => id.startsWith('TeacherAdminFunctionServiceRole'));
+  const adminPolicyStr = JSON.stringify(adminPolicies);
+  assert.ok(adminPolicyStr.includes('dynamodb:Attributes'), 'TeacherAdminFunction AwsAccountTable read must restrict dynamodb:Attributes');
+  assert.ok(!adminPolicyStr.includes('SecretAccessKey'), 'TeacherAdminFunction IAM must never allow SecretAccessKey attribute');
+
+  // 3. Cognito UserPoolClient omits http://localhost:8080 by default (and includes it only when allowLocalhostCallback=true)
+  const prodCallbacks = JSON.stringify(json.Resources.WarriorWebClient.Properties.CallbackURLs);
+  assert.ok(!prodCallbacks.includes('http://localhost:8080'), 'Production Cognito client must not allow http://localhost:8080 callbacks');
+  const devJson = synth(false, false, true, false, { allowLocalhostCallback: true }).toJSON();
+  const devCallbacks = JSON.stringify(devJson.Resources.WarriorWebClient.Properties.CallbackURLs);
+  assert.ok(devCallbacks.includes('http://localhost:8080/auth-callback.html'), 'Dev flag should allow localhost callback');
+
+  // 4. GameSourceBucket CORS pins CloudFront origin instead of '*'
+  const corsStr = JSON.stringify(json.Resources.GameSourceBucket.Properties.CorsConfiguration);
+  assert.ok(!corsStr.includes('"*"'), 'GameSourceBucket CORS must not use wildcard * origin');
 });

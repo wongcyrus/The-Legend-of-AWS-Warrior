@@ -34,6 +34,10 @@ const enableApplicationInsights = app.node.tryGetContext('enableApplicationInsig
 if (enableApplicationInsights !== 'true' && enableApplicationInsights !== 'false') {
   throw new Error('enableApplicationInsights must be true or false');
 }
+const allowLocalhostCallback = app.node.tryGetContext('allowLocalhostCallback') ?? 'false';
+if (allowLocalhostCallback !== 'true' && allowLocalhostCallback !== 'false') {
+  throw new Error('allowLocalhostCallback must be true or false');
+}
 const stackName = app.node.tryGetContext('stackName') ??
   (mode === 'exam' ? 'AwsWarriorExam' : 'AwsWarrior');
 
@@ -84,4 +88,5 @@ new WarriorStack(app, stackName, {
   sesFromName: strCtx('sesFromName'),
   sesReplyToEmail: strCtx('sesReplyToEmail'),
   sesConfigurationSet: strCtx('sesConfigurationSet'),
+  allowLocalhostCallback: allowLocalhostCallback === 'true',
 });

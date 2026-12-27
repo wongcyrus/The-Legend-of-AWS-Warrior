@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Callable, Dict, Optional
 
 from auth.jwt_verify import AuthError, extract_verified_user
@@ -15,13 +16,17 @@ CORS_HEADERS = {
     "Access-Control-Allow-Headers": "Content-Type,X-Amz-Date,Authorization,X-Amz-Security-Token",
     "Access-Control-Allow-Methods": "GET,OPTIONS",
     "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
 }
 
 
 def _json_response(status_code: int, body: Any) -> Dict[str, Any]:
+    headers = dict(CORS_HEADERS)
+    headers["Access-Control-Allow-Origin"] = os.getenv("ALLOWED_ORIGIN", "*").strip() or "*"
     return {
         "statusCode": status_code,
-        "headers": CORS_HEADERS,
+        "headers": headers,
         "body": json.dumps(body),
     }
 
