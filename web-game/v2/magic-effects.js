@@ -1,10 +1,10 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261226-97";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261228-113";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-112";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-113";
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
-import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial } from "./anime-magic-vfx.js?v=20261228-112";
+import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial, createPressureDomeMaterial, createClockworkDialMaterial, createSpectralAuraMaterial, createHexBarrierDomeMaterial, createTectonicFissureMaterial } from "./anime-magic-vfx.js?v=20261228-113";
 
 export class MagicEffects {
   constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40, domainExpansion = null } = {}) {
@@ -206,6 +206,13 @@ export class MagicEffects {
       ring(radius * 0.68);
       ring(radius * 0.36);
       material.opacity = 0.72;
+      if (typeof createTectonicFissureMaterial === "function" && typeof THREE.CircleGeometry === "function") {
+        const fissureFloor = mesh(new THREE.CircleGeometry(radius * 0.98, segments), 0, 0.22, 0);
+        fissureFloor.rotation.x = -Math.PI / 2;
+        fissureFloor.material = createTectonicFissureMaterial(THREE, { magmaColor: 0xff7b24, basaltColor: 0x1a0d0a });
+        fissureFloor.renderOrder = 6;
+        fissureFloor.userData = { tectonicFloor: true };
+      }
       const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 8 : 14, 0, Math.PI * 2, 0, Math.PI / 2));
       dome.material = new THREE.MeshBasicMaterial({ color: 0xffb454, wireframe: true,
         transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
@@ -315,11 +322,18 @@ export class MagicEffects {
         r.visible = false;
       } else {
         ring(radius);
-        const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 8 : 16,
+        const hasHexDome = kind === "ward" && typeof createHexBarrierDomeMaterial === "function";
+        const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 10 : 20,
           0, Math.PI * 2, 0, Math.PI / 2));
-        dome.material = material.clone();
-        dome.material.wireframe = true;
-        dome.material.opacity = 0.18;
+        if (hasHexDome) {
+          dome.material = createHexBarrierDomeMaterial(THREE, { hexColor: color, rimColor: 0x38bdf8 });
+          dome.renderOrder = 9;
+          dome.userData = { shaderDome: true };
+        } else {
+          dome.material = material.clone();
+          dome.material.wireframe = true;
+          dome.material.opacity = 0.18;
+        }
         const count = reduced ? 6 : 16;
         for (let i = 0; i < count; i++) {
           const angle = i * Math.PI * 2 / count;
@@ -551,18 +565,33 @@ export class MagicEffects {
       }
     } else if (kind === "almighty-push") {
       for (let i = 1; i <= 3; i++) ring(radius * i / 3);
-      const coreSphere = mesh(new THREE.SphereGeometry(2.6, reduced ? 10 : 18, reduced ? 8 : 14), 0, 3.2, 0);
+      const hasPressure = typeof createPressureDomeMaterial === "function";
+      const coreSphere = mesh(new THREE.SphereGeometry(2.8, reduced ? 10 : 18, reduced ? 8 : 14), 0, 3.2, 0);
       coreSphere.material = new THREE.MeshBasicMaterial({ color: 0xfff0d4, transparent: true,
         opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
       coreSphere.userData = { pushOrigin: true };
-      const innerSphere = mesh(new THREE.SphereGeometry(radius * 0.65, segments, reduced ? 8 : 14), 0, 3.2, 0);
-      innerSphere.material = new THREE.MeshBasicMaterial({ color: 0xb794f4, transparent: true,
-        opacity: 0.26, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      innerSphere.userData = { pushDome: 0.85 };
-      const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 10 : 18), 0, 3.2, 0);
-      dome.material = new THREE.MeshBasicMaterial({ color: 0xe9d5ff, wireframe: true,
-        transparent: true, opacity: 0.48, depthWrite: false, fog: false, toneMapped: false });
-      dome.userData = { pushDome: 1 };
+      const innerSphere = mesh(new THREE.SphereGeometry(radius * 0.72, segments, reduced ? 10 : 18), 0, 3.2, 0);
+      innerSphere.material = hasPressure
+        ? createPressureDomeMaterial(THREE, { innerColor: 0x7c3aed, rimColor: 0xf3e8ff })
+        : new THREE.MeshBasicMaterial({ color: 0xb794f4, transparent: true,
+            opacity: 0.26, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+      innerSphere.renderOrder = 10;
+      innerSphere.userData = { pushDome: 0.85, shaderDome: hasPressure };
+      const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 12 : 20), 0, 3.2, 0);
+      dome.material = hasPressure
+        ? createPressureDomeMaterial(THREE, { innerColor: 0x4c1d95, rimColor: 0x38bdf8 })
+        : new THREE.MeshBasicMaterial({ color: 0xe9d5ff, wireframe: true,
+            transparent: true, opacity: 0.48, depthWrite: false, fog: false, toneMapped: false });
+      dome.renderOrder = 11;
+      dome.userData = { pushDome: 1, shaderDome: hasPressure };
+      if (typeof createShockwaveRingMaterial === "function") {
+        const pushRing = mesh(new THREE.RingGeometry(0.68, 1.18, segments), 0, 0.35, 0);
+        pushRing.rotation.x = -Math.PI / 2;
+        pushRing.material = createShockwaveRingMaterial(THREE, { color: 0xa855f7 });
+        pushRing.scale?.setScalar?.(radius * 0.85);
+        pushRing.renderOrder = 12;
+        pushRing.userData = { pushShock: true };
+      }
       const count = reduced ? 8 : 16;
       for (let i = 0; i < count; i++) {
         const a = i * Math.PI * 2 / count;
@@ -754,9 +783,17 @@ export class MagicEffects {
         const h = Math.max(bounds.height, 8), w = Math.max(bounds.width, 6), d = Math.max(bounds.depth, 5);
         const baseY = bounds.minY;
         const armorW = Math.max(w * 1.18, h * 0.46), armorH = Math.max(h * 0.72, 10), armorD = Math.max(d * 1.18, h * 0.30);
-        const armor = mesh(new THREE.BoxGeometry(armorW, armorH, armorD), 0, baseY + armorH * 0.55, 0);
-        armor.material = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
-          transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
+        const hasAura = typeof createSpectralAuraMaterial === "function";
+        const armor = mesh(
+          hasAura ? new THREE.CylinderGeometry(Math.max(armorW, armorD) * 0.56, Math.max(armorW, armorD) * 0.68, armorH * 1.15, reduced ? 14 : 24, 1, true)
+                  : new THREE.BoxGeometry(armorW, armorH, armorD),
+          0, baseY + armorH * 0.55, 0,
+        );
+        armor.material = hasAura
+          ? createSpectralAuraMaterial(THREE, { coreColor: 0x0284c7, flameColor: 0xbae6fd })
+          : new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
+              transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
+        armor.userData = { susanooAura: hasAura };
         for (let i = 0; i < 4; i++) {
           const innerR = Math.max(w, d) * 0.52 + i * Math.max(w * 0.06, 0.6);
           const rib = mesh(new THREE.RingGeometry(innerR, innerR + Math.max(w * 0.09, 0.9), 6), 0, baseY + h * (0.20 + i * 0.19), 0);
@@ -776,9 +813,17 @@ export class MagicEffects {
           katana.userData = { susanooBlade: side };
         }
       } else {
-        const armor = mesh(new THREE.BoxGeometry(12, 22, 8), 0, 12, 0);
-        armor.material = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
-          transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
+        const hasAura = typeof createSpectralAuraMaterial === "function";
+        const armor = mesh(
+          hasAura ? new THREE.CylinderGeometry(7.2, 8.6, 24, reduced ? 14 : 24, 1, true)
+                  : new THREE.BoxGeometry(12, 22, 8),
+          0, 12, 0,
+        );
+        armor.material = hasAura
+          ? createSpectralAuraMaterial(THREE, { coreColor: 0x0284c7, flameColor: 0xbae6fd })
+          : new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true,
+              transparent: true, opacity: 0.52, depthWrite: false, fog: false, toneMapped: false });
+        armor.userData = { susanooAura: hasAura };
         for (let i = 0; i < 4; i++) {
           const rib = mesh(new THREE.RingGeometry(6.5 + i * 0.8, 7.6 + i * 0.8, 6), 0, 4 + i * 4, 0);
           rib.rotation.x = Math.PI / 2;
@@ -873,8 +918,22 @@ export class MagicEffects {
     } else if (kind === "time-rewind") {
       ring(radius);
       ring(radius * 0.65);
-      const skyClock = mesh(new THREE.RingGeometry(radius * 0.72, radius * 0.8, segments), 0, 14, 0);
-      skyClock.rotation.x = -Math.PI / 2;
+      const hasClock = typeof createClockworkDialMaterial === "function" && typeof THREE.CircleGeometry === "function";
+      if (hasClock) {
+        const groundDial = mesh(new THREE.CircleGeometry(radius * 0.96, segments), 0, 0.24, 0);
+        groundDial.rotation.x = -Math.PI / 2;
+        groundDial.material = createClockworkDialMaterial(THREE, { goldColor: 0xfbbf24, inkColor: 0x140d04 });
+        groundDial.renderOrder = 8;
+        groundDial.userData = { clockDial: true };
+        const skyDial = mesh(new THREE.CircleGeometry(radius * 0.64, segments), 0, 14, 0);
+        skyDial.rotation.x = -Math.PI / 2;
+        skyDial.material = createClockworkDialMaterial(THREE, { goldColor: 0xfef08a, inkColor: 0x1c1206 });
+        skyDial.renderOrder = 9;
+        skyDial.userData = { clockDial: true };
+      } else {
+        const skyClock = mesh(new THREE.RingGeometry(radius * 0.72, radius * 0.8, segments), 0, 14, 0);
+        skyClock.rotation.x = -Math.PI / 2;
+      }
       const handLong = mesh(new THREE.BoxGeometry(0.85, 0.4, radius * 0.85), 0, 0.6, 0);
       handLong.material = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true,
         opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
@@ -1305,7 +1364,11 @@ export class MagicEffects {
         const march = Math.min(1, effect.age / 5.2);
         const stomp = Math.abs(Math.sin(effect.age * 6.5));
         effect.object.children.forEach(item => {
-          if (item.userData?.destroyPillar !== undefined) {
+          if (item.userData?.tectonicFloor && item.material?.uniforms) {
+            item.material.uniforms.uTime.value = effect.age;
+            item.material.uniforms.uRumbling.value = effect.rumbling ? 1.0 : 0.0;
+            item.material.uniforms.uOpacity.value = Math.min(1, (effect.duration - effect.age) / 0.6);
+          } else if (item.userData?.destroyPillar !== undefined) {
             const active = effect.age >= 0.7 && waveFront + 0.15 >= item.userData.rRatio;
             item.scale?.setScalar?.(active ? 0.65 + Math.abs(Math.sin(effect.age * 12 + item.userData.destroyPillar)) * 0.55 : 0.15);
           } else if (item.userData?.destroyDebris !== undefined) {
@@ -1388,6 +1451,12 @@ export class MagicEffects {
       } else if (["domain", "ward"].includes(effect.kind)) {
         effect.object.scale.setScalar(Math.min(1, effect.age * 3));
         if (!effect.reduced) effect.object.rotation.y += dt * (effect.kind === "domain" ? 0.3 : 0.12);
+        effect.object.children.forEach(item => {
+          if (item.userData?.shaderDome && item.material?.uniforms) {
+            item.material.uniforms.uTime.value = effect.age;
+            item.material.uniforms.uOpacity.value = Math.min(1, (1 - t) * 4);
+          }
+        });
       } else if (effect.kind === "anchor") {
         const fadeOut = Math.min(1, Math.max(0, (effect.duration - effect.age) / 0.8));
         const burstT = Math.min(1, effect.age / 0.95);
@@ -1527,6 +1596,14 @@ export class MagicEffects {
             item.position?.set?.(0, centerY, 0);
             const scale = !inPulse ? 0.08 : (0.08 + wave * 0.98) * item.userData.pushDome;
             item.scale?.setScalar?.(scale);
+            if (item.userData?.shaderDome && item.material?.uniforms) {
+              item.material.uniforms.uTime.value = effect.age;
+              item.material.uniforms.uOpacity.value = inPulse ? Math.max(0.15, (1 - wave * 0.65) * Math.min(1, (1 - t) * 4)) : 0.2;
+            }
+          } else if (item.userData?.pushShock && item.material?.uniforms) {
+            item.scale?.setScalar?.(inPulse ? (0.18 + wave * 0.92) * effect.radius : 0.01);
+            item.material.uniforms.uAge.value = effect.age;
+            item.material.uniforms.uPower.value = inPulse ? (1 - wave * 0.6) * 1.15 : 0;
           } else if (item.userData?.radial !== undefined) {
             const dist = !inPulse ? 1.5 : 2 + wave * (effect.radius - 2);
             const pitch = item.userData.pitch || 0;
@@ -1621,7 +1698,10 @@ export class MagicEffects {
         effect.object.children.forEach(item => {
           if (item.userData?.susanooBlade && item.rotation)
             item.rotation.y = Math.sin(effect.age * 7) * 1.4 * item.userData.susanooBlade;
-          else if (item.userData?.susanooWave) {
+          else if (item.userData?.susanooAura && item.material?.uniforms) {
+            item.material.uniforms.uTime.value = effect.age;
+            item.material.uniforms.uOpacity.value = Math.min(1, (1 - t) * 3.5);
+          } else if (item.userData?.susanooWave) {
             item.scale?.setScalar?.(inPulse ? 0.15 + wave * 0.85 : 0.001);
             if (item.material) item.material.opacity = inPulse ? 0.85 * (1 - wave * 0.65) : 0;
           }
@@ -1676,6 +1756,10 @@ export class MagicEffects {
         effect.object.children.forEach(item => {
           if (item.userData?.clockHand && item.rotation)
             item.rotation.y = (item.rotation.y || 0) + dt * item.userData.clockHand;
+          else if (item.userData?.clockDial && item.material?.uniforms) {
+            item.material.uniforms.uTime.value = effect.age;
+            item.material.uniforms.uOpacity.value = Math.min(1, (1 - t) * 3.5);
+          }
         });
       } else if (effect.kind === "aurora-excalibur") {
         const cutStart = 0.5;

@@ -1462,6 +1462,74 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   font-size: 17px;
   animation: hit-confirm-pop-heavy 520ms cubic-bezier(0.18, 1.45, 0.3, 1) forwards;
 }
+.hit-confirm.is-blackflash {
+  --hc-color: #ff2244;
+  --hc-glow: rgba(255, 20, 58, 0.98);
+  font-size: 19px;
+  letter-spacing: 0.14em;
+  text-shadow: 0 0 2px #050208, 0 0 10px #050208, 0 0 18px #ff1a40;
+  animation: hit-confirm-pop-heavy 620ms cubic-bezier(0.16, 1.55, 0.28, 1) forwards;
+}
+.damage-number.is-blackflash {
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-shadow: -2px -2px 0 #050208, 2px -2px 0 #050208, -2px 2px 0 #050208, 2px 2px 0 #050208, 0 0 14px #ff1e42;
+}
+.anime-impact-frame {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 95;
+  opacity: 0;
+  transition: opacity 40ms linear;
+}
+.anime-impact-frame.is-active {
+  opacity: 1;
+}
+.anime-impact-frame[data-style="bw"] {
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.32) 0%, rgba(12, 12, 18, 0.72) 100%);
+  backdrop-filter: contrast(2.8) saturate(0.05) invert(0.92);
+  -webkit-backdrop-filter: contrast(2.8) saturate(0.05) invert(0.92);
+}
+.anime-impact-frame[data-style="crimson"] {
+  background: radial-gradient(circle at center, rgba(255, 24, 64, 0.38) 0%, rgba(12, 2, 10, 0.78) 100%);
+  backdrop-filter: contrast(2.5) saturate(1.8);
+  -webkit-backdrop-filter: contrast(2.5) saturate(1.8);
+}
+.anime-impact-frame[data-style="gold"] {
+  background: radial-gradient(circle at center, rgba(255, 232, 120, 0.44) 0%, rgba(36, 22, 4, 0.56) 100%);
+  backdrop-filter: contrast(2.1) brightness(1.18);
+  -webkit-backdrop-filter: contrast(2.1) brightness(1.18);
+}
+.anime-impact-frame[data-style="void"] {
+  background: radial-gradient(circle at center, rgba(168, 85, 247, 0.36) 0%, rgba(5, 2, 14, 0.82) 100%);
+  backdrop-filter: contrast(2.6) invert(0.85);
+  -webkit-backdrop-filter: contrast(2.6) invert(0.85);
+}
+.anime-speedlines {
+  position: fixed;
+  inset: -10%;
+  pointer-events: none;
+  z-index: 70;
+  opacity: 0;
+  --speedline-color: #e0f2fe;
+  background: repeating-conic-gradient(
+    from 0deg,
+    transparent 0deg 5.5deg,
+    var(--speedline-color) 5.5deg 6.3deg,
+    transparent 6.3deg 11deg
+  );
+  -webkit-mask-image: radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.92) 86%);
+  mask-image: radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.92) 86%);
+  transition: opacity 90ms ease-out;
+}
+.anime-speedlines.is-active {
+  animation: anime-speedlines-pulse 140ms steps(2) infinite;
+}
+@keyframes anime-speedlines-pulse {
+  0% { transform: rotate(0deg) scale(1); }
+  100% { transform: rotate(3.2deg) scale(1.03); }
+}
 @keyframes hit-confirm-pop {
   0% { opacity: 0; transform: translate(-50%, -50%) scale(1.4); }
   22% { opacity: 1; transform: translate(-50%, -50%) scale(0.85); }
@@ -1477,10 +1545,15 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
 }
 @media (prefers-reduced-motion: reduce) {
   .hud-gear-chevron { transition: none; }
+  .anime-impact-frame,
+  .anime-speedlines {
+    display: none !important;
+  }
   .hit-confirm.is-strike,
   .hit-confirm.is-parry,
   .hit-confirm.is-break,
-  .hit-confirm.is-ko {
+  .hit-confirm.is-ko,
+  .hit-confirm.is-blackflash {
     animation: none;
     opacity: 0.95;
     transform: translate(-50%, -50%) scale(1);

@@ -57,7 +57,7 @@ test('combat manual lists live weapon stats, all spell powers and shields, and p
   Game.prototype.showCombatManual.call(game);
   assert.equal(values('manual-weapons').length, 15);
   assert.equal(values('manual-weapons')[0][1], 96);
-  assert.equal(values('manual-spells')[0][1], 512);
+  assert.equal(values('manual-spells')[0][1], 384);
   assert.match(elements['manual-mode'].textContent, /fixed MP cost/);
   assert.match(main, /if \(this.readingService \|\| document.getElementById\("combat-manual"\).open\)/);
   assert.match(html, /id="manual-button"[^>]+aria-haspopup="dialog"/);

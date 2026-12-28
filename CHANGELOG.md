@@ -2,6 +2,13 @@
 
 All notable changes to the 3D Action RPG, AWS CDK infrastructure, Python 3.14 Durable Stateful Grader, and Strands JS Oral Question Generator are documented here.
 
+## [2026-12-29] — Monotonic 28-Art Range/Power/Rank Redesign, 28/28 Shader Coverage, Duplicate VFX Removal & Anime Combat Juice (`v20261228-113`)
+
+### Added & Redesigned
+- **Strict Monotonic Magic Ranking, Power & Range Redesign (`web-game/v2/magic.js`, `procedural-vfx-pack2.js`)**: Rebalanced all **28 Cloud Arts** into strictly ascending **Rank `B` (Base `12–25 MP`, `2.8×–8.4×`) → Rank `A` (2-Art `27–45 MP`, `9.0×–13.5×`) → Rank `S` (3-Art `42–60 MP`, `14.4×–19.2×`) → Rank `SS` (4-Art Mythic `62–75 MP`, `22.0×–28.0×`) → Rank `EX` (5-Art Ultimate `87 MP`, `128u` Instant Defeat)** with zero backend MP cost changes. Promoted *Hollow Purple (`singularity`, `67 MP`)* and *Malevolent Shrine (`72 MP`)* to Rank `SS` alongside *Aurora Excalibur (`62 MP`)* and *Infinite Void (`75 MP`)*, elevated *Bedrock Titan Meteor (`52 MP`)* to Rank `S`, and aligned all 10 Pack-2 damage/range specs 1:1 with `COMBO_COVERAGE`.
+- **28/28 Full WebGL1 Shader Coverage & Zero Visual Duplicates (`web-game/v2/anime-magic-vfx.js`, `magic-effects.js`, `procedural-vfx-pack2.js`)**: Upgraded the last 6 basic-primitive Cloud Arts to custom WebGL1 / GLSL ES 1.00 shaders (*Shinra Tensei* Chromatic Pressure Dome, *Celestial Clockwork Dial*, *Susanoo* Fresnel Spectral Cursed-Flame Aura, *Six Eyes* Cyber-Rune Audit Matrix, *VPC* Hexagonal Forcefield Dome, and *Tectonic Magma Fissure Floor*), replaced the duplicated Hollow Purple orb on `transit-singularity` with a unique **Indigo-Cyan Star-Hub Wormhole + 6 Transit Spoke Beams**, and upgraded `codepipeline-blade-rain` to a **Swirling Emerald 36-Blade Senbonzakura Tornado**.
+- **Anime Combat Feel, Boss Telegraphs & Hero Aura (`web-game/v2/anime-combat-fx.js`, `feedback.js`, `style.css`, `main.js`, `tests/anime-combat-fx.test.mjs`)**: Added 45–65ms **Manga Impact Frames** (B&W / Crimson / Gold / Void), **Radial Manga Speedlines**, pooled **Flash-Step / Shunpo Dodge Afterimages**, **Boss Attack Danger Telegraph Fill + 4-Point Perfect Parry Glint Star**, **Ultimate-Ready Hero Power Aura (`MP >= 87`)**, **Armed Cloud Art Weapon Enchant Shimmer**, and **`BLACK FLASH!`** combat callouts (all respecting `prefers-reduced-motion` and Low Quality; **512/512 unit tests** passing and `TOTAL_ERRORS=0` in Headless Chrome 3D WebGL Visual QA).
+
 ## [2026-12-28] — Shibuya WebGL1 Combat & Anime Magic VFX Overhaul, Destructible 3D Slopes, Fast Frontend Deploy & VFX Attribution (`v20261228-109` → `v20261228-112`)
 
 ### Added & Endorsed

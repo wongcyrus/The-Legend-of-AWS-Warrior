@@ -3,12 +3,14 @@ export const HIT_CONFIRM_TYPES = Object.freeze({
   parry: { duration: 0.48, defaultLabel: "PARRY!" },
   break: { duration: 0.52, defaultLabel: "GUARD BREAK" },
   ko: { duration: 0.62, defaultLabel: "KO" },
+  blackflash: { duration: 0.68, defaultLabel: "BLACK FLASH!" },
 });
 
 const DAMAGE_EMPHASIS_DEFAULTS = Object.freeze({
-  crit: { color: "#ffcf5c", life: 1.05, popScale: 1.28 },
-  art: { color: "#7ddaff", life: 1.15, popScale: 1.32 },
-  parry: { color: "#ffd978", life: 1.15, popScale: 1.3 },
+  crit: { color: "#ffcf5c", life: 1.05, popScale: 1.32 },
+  art: { color: "#7ddaff", life: 1.15, popScale: 1.34 },
+  parry: { color: "#ffd978", life: 1.15, popScale: 1.35 },
+  blackflash: { color: "#ff2a55", life: 1.3, popScale: 1.52 },
 });
 
 function detectReducedMotion() {
@@ -39,7 +41,7 @@ function resolveEmphasisList(options) {
   if (typeof options.emphasis === "string" && Object.prototype.hasOwnProperty.call(DAMAGE_EMPHASIS_DEFAULTS, options.emphasis)) {
     tags.push(options.emphasis);
   }
-  for (const key of ["crit", "art", "parry"]) {
+  for (const key of ["blackflash", "crit", "art", "parry"]) {
     if (options[key] && !tags.includes(key)) tags.push(key);
   }
   return tags;

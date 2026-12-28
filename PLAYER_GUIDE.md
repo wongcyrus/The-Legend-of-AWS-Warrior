@@ -100,9 +100,11 @@ Switch weapons anytime outside of an active swing/dodge by clicking the icon bar
 You begin with a **Round Shield** equipped (`Shield_Round`, `Shield_Round_2`, `Shield_Square`, `Shield_Spikes`, `Shield_Celtic_Golden`).
 - **Standard Guard (`Hold R`)**: Blocks 100% of ordinary frontal melee hits and cactus spikes within 60° of your facing direction. Heavy boss/elite attacks deal 50% damage and break your guard for `1.5s`.
 - **Timed Perfect Parry (`Press R within 0.25s of impact`)**:
-  - **Zero Damage & No Guard Break**: Completely negates even heavy boss blows without breaking your shield.
+  - **Danger Telegraph Fill & Parry Glint Star**: Heavy boss/elite attacks fill a pulsing ground danger zone that flashes gold alongside a **4-point Golden-Cyan Parry Glint Star** during the exact `0.25s` Perfect Parry window.
+  - **Zero Damage & No Guard Break**: Completely negates even heavy boss blows without breaking your shield, triggering a crisp golden **Manga Impact Frame + Radial Speedlines** flash.
   - **Projectile Reflection**: Parrying a ranged Cactus or Sunspire Overlord spike reflects the damage back at the attacker for **2× damage**.
   - **Melee Stagger**: Parrying a melee attacker staggers and slows them for `2.5s`, causing them to take **+25% bonus damage** from your counterattacks.
+- **Anime Combat Juice, Dodge Afterimages & Hero Power Aura**: Dodging (`Q`/`U`) leaves translucent cyan **Flash-Step / Shunpo Afterimages** with radial speedlines; Hit-3 Golden Cleaves & heavy crits fire a crimson **`BLACK FLASH!`** impact frame; reaching **`87+ MP`** (or arming a **Rank SS / EX** Cloud Art) surrounds your hero in a rising **Fresnel Power Aura** alongside an elemental **Weapon Enchant Shimmer** matching your armed art *(respects `prefers-reduced-motion` and Low Quality)*.
 
 ---
 
@@ -114,66 +116,55 @@ To make combat effortless without memorizing 25 key combinations, the left HUD p
 - **`Ready` Tab *(Default)***: Automatically shows only the **Base Arts (`12–25 MP`), Awakening Combos (`27–72 MP`), and Ultimate (`87 MP`)** your current MP wallet can actually afford right now—mapping each multi-art combo to its cheapest valid recipe automatically. Press **`Z`** (or **`[` / `]`**) to cycle through available arts mid-fight; click any card once to arm it, and click it again or press **`X`** to cast.
 - **Manual Rune Toggles (`Base` Tab or keys `3`–`7`)**: Switch to **`Base`** (or press **`3`–`7`** directly) anytime to inspect cooldowns or manually toggle combinations, then press **`X`** to cast.
 
-| Key | Cloud Art | AWS Theme | Cost / Cooldown | Effect |
-|---:|---|---|---|---|
-| **`3`** | **瞬式・事件雷切** (`Event-Driven λ`) | AWS Lambda | `12 MP` / `12s` | Chains lightning up to 120 units across 3 targets (`100%`, `50%`, `25%` damage). |
-| **`4`** | **影分身・彈性軍勢** (`Auto Scaling Army`) | EC2 Auto Scaling | `15 MP` / `20s` | Summons 5 animated shadow clones that advance and strike 3 times each. |
-| **`5`** | **領域展開・無量儲存** (`Domain: Infinite Storage`) | Amazon S3 | `20 MP` / `45s` | Creates a 16-unit domain for 6s dealing 6 damage pulses + final burst and slowing enemies. |
-| **`6`** | **結界術・私有雲界** (`Private Cloud Barrier`) | Amazon VPC | `15 MP` / `25s` | Forms a 12-unit ward for 8s that halves incoming damage and knocks back intruders. |
-| **`7`** | **終式・跨區復甦** (`Cross-Region Recovery`) | Disaster Recovery | `25 MP` / `60s` | Places a 12s recovery anchor (after a 1s windup) that intercepts one lethal/low-HP hit and restores you to 35% HP at the anchor. |
+| Key | Rank | Cloud Art | AWS Theme | Cost / CD | Coverage & Power (@Power 50) |
+|---:|:---:|---|---|---|---|
+| **`3`** | **B** | **瞬式・事件雷切** (`Event-Driven λ`) | AWS Lambda | `12 MP` / `12s` | `90u` chain + Black Flash · `4.8×` (`240 → 120 → 60`, 3 targets). |
+| **`4`** | **B** | **影分身・彈性軍勢** (`Auto Scaling Army`) | EC2 Auto Scaling | `15 MP` / `20s` | `36u` V-charge · 5 shadow clones × `4.8×` (`240` across 3 strikes each) + Shadow Pools. |
+| **`6`** | **B** | **結界術・私有雲界** (`Private Cloud Barrier`) | Amazon VPC | `15 MP` / `25s` | `14u` Hex Forcefield Dome · `2.8×` (`140`), 8s 50% damage reduction + knockback. |
+| **`5`** | **B** | **領域展開・無量儲存** (`Domain: Infinite Storage`) | Amazon S3 | `20 MP` / `45s` | `18u` Full-Reality S3 Eclipse Domain · `8.4×` (`420`) over 6s + slow. |
+| **`7`** | **B** | **終式・跨區復甦** (`Cross-Region Recovery`) | Disaster Recovery | `25 MP` / `60s` | Instant 35% HP heal + 12s astrolabe auto-revive anchor. |
 
-### Anime × AWS Awakening Combo Arts (1-Click Presets or 2/3/4 Manual Arts)
-Select any Awakening Combo directly from **`Ready`** / **`Combos`** (or toggle **`2`, `3`, or `4` Base Arts** manually via **`3`–`7`**) to unleash a dedicated **Anime × AWS Combo Art** with a 2-line English + Chinese banner and single Cantonese art announcement. When picked from **`Ready`** / **`Combos`**, the game automatically selects the **cheapest MP** recipe highlighted in bold below:
+- **Base Elemental Synergies**: Casting **`Event-Driven λ`** while an **`S3 Storage Domain`** is active triggers **Cold-Start Surge** (arcing bonus lightning + slow to every enemy inside the domain); casting **`Auto Scaling Army`** while a **`VPC Barrier`** is active triggers **VPC Peered Fleet** (wider clone reach + knockback).
 
-#### Tier 1 — 2-Art Awakening Combos
-| Cheapest Combo Keys | English / Chinese Banner | Cheapest MP / Shared Cooldown | AWS Service Theme | Anime Reference & Combat Effect |
+### Redesigned Monotonic Magic Ranking (Rank `B` → `A` → `S` → `SS` → `EX`)
+Every Cloud Art now follows a **strict monotonic power-to-MP curve** (`B: 2.8–8.4×` < `A: 9.0–13.5×` < `S: 14.4–19.2×` < `SS: 22.0–28.0×` < `EX: Instant Defeat`), with **28/28 unique WebGL1 shaders** (zero visual duplicates) and 1:1 hitbox-to-visual range parity:
+
+#### Rank `A` — 2-Art Awakening Combos (`27–45 MP`, 10 unique pairs · `9.0×`–`13.5×` Power)
+| Keys | Cost / CD | Art & AWS Theme | Coverage & Power | Distinct Anime Shader |
 |---|---|---|---|---|
-| **`3 + 4`** *(or `4 + 5`)* | **`Fargate Blade Barrage`**<br>**千刃・容器萬解** | **`27 MP`** / `20s` *(or `35 MP` / `45s`)* | AWS Fargate & Amazon ECS | *Bleach (Senbonzakura) / Fate (Gate of Babylon)* — Opens 5 golden container portals behind the Warrior and fires **18 glowing blades** up to **75 units** ahead across 3 staggered volleys (`2.2×` Power per volley). |
-| **`3 + 5`** | **`Dynamo Singularity`**<br>**赫式・毫秒爆裂** | **`32 MP`** / `45s` | Amazon DynamoDB | *Jujutsu Kaisen (Hollow Purple `虛式「茈」`)* — Fuses *Blue (`蒼`)* and *Red (`赫`)* orbs in front of the Warrior into a **colossal 18-unit Hollow Purple (`茈`) sphere** that **shoots 115 units across the map**, dealing **4 sweeping waves of `3.4×` Power** damage + knockback (plus **Cold-Start Surge** lightning). |
-| **`4 + 6`** (**`30 MP`**) | **`ALB Almighty Push`**<br>**神羅・負載天征** | Elastic Load Balancing (ALB) | *Naruto (Shinra Tensei `神羅天征`)* — The Warrior flies up into the sky (`y = 18`) while a **360° gravity sphere** and 16 radial shock-spikes expand outward directly from his body across **32 units**, dealing **`3.0×` Power** damage per wave and hurling enemies backward (`6` units) while summoning **VPC Peered Fleet** shadow clones. |
-| **`5 + 6`** *(or `6 + 7`)* | **`CloudWatch Omniscience`**<br>**天照・全知之眼** | **`35 MP`** / `45s` *(or `40 MP` / `60s`)* | Amazon CloudWatch & AWS X-Ray | *Naruto (Sharingan & Amaterasu `天照`)* — Darkens the field into an obsidian void and erupts **24 roaring pitch-black Amaterasu flame pillars** (`0x050208`) with a floating Mangekyō eye and sweeping X-Ray beam that pulse **6 times over 7s** (`1.8×` Power + `1.5s` slow). |
-| **`3 + 7`** *(or `4 + 7`)* | **`CloudFront Edge Flash`**<br>**炎呼吸・邊緣瞬閃** | **`37 MP`** / `60s` *(or `40 MP` / `60s`)* | Amazon CloudFront | *Demon Slayer (Thunderclap and Flash × Rengoku)* — Unleashes **twin spiraling flame-and-thunder dragon helices** and 8 sequential Edge-PoP fire pillars along a **65-unit** corridor for **3 rapid slashes** (`3.2×` Power each). |
-| **`5 + 7`** | **`Bedrock Titan Meteor`**<br>**天礙震星・基岩星隕** | **`45 MP`** / `60s` | Amazon Bedrock | *Naruto (Tengai Shinsei `天礙震星`)* — Tears open a sky portal and drops **twin colossal craggy rock boulders** straight down from the sky **22 units** ahead after `1.2s`, dealing **`9.0×` Power** AoE damage across a **26-unit** radius and raising tectonic spires. |
+| **`3 + 6`** | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (`Seven Rings of Aegis` · AWS Shield) | `24u` follow circle · **`9.0×` (`450`)** + push | 7-petal rose-gold *Rho Aias* hexagonal barrier |
+| **`3 + 4`** | `27 MP` / `20s` | **千刃・容器萬解** (`Fargate Blade Barrage` · AWS Fargate) | `58u × ±13u` corridor · **`9.6×` (`480`)** | *Gate of Babylon* liquid-gold portals + 18-blade volley |
+| **`4 + 6`** | `30 MP` / `25s` | **神羅・負載天征** (`ALB Almighty Push` · ELB) | `32u` follow circle · **`10.0×` (`500`)** + push | Levitating hero + Chromatic *Shinra Tensei* pressure dome |
+| **`3 + 5`** | `32 MP` / `45s` | **六眼審計・萬象追蹤陣** (`CloudTrail Audit Matrix` · CloudTrail) | `34u` circle · **`10.8×` (`540`)** + slow | *Six Eyes* sacred-geometry cyber-rune circle + radar sweep |
+| **`4 + 5`** | `35 MP` / `45s` | **氷河絕域・千年封存** (`Glacier Deep Archive` · S3 Glacier) | `34u` circle · **`11.4×` (`570`)** + slow | 12 crystalline *Frost Prism* spires + cracked ice crater |
+| **`5 + 6`** | `35 MP` / `45s` | **天照・全知之眼** (`CloudWatch Omniscience` · CloudWatch) | `30u` circle (7s) · **`12.0×` (`600`)** + slow | Mangekyō crimson eye + 24 pitch-black *Amaterasu* flames |
+| **`3 + 7`** | `37 MP` / `60s` | **炎呼吸・邊緣瞬閃** (`CloudFront Edge Flash` · CloudFront) | `66u × ±8u` corridor · **`12.3×` (`615`)** | Twin flame-thunder dragons + crimson-gold *Black Flash* |
+| **`4 + 7`** | `40 MP` / `60s` | **水呼吸・無限串流斬** (`Kinesis Stream Slash` · Kinesis) | `52u × ±13u` corridor · **`12.9×` (`645`)** | *Hokusai Ukiyo-e Water Breathing* sumi-e wave ribbons |
+| **`6 + 7`** | `40 MP` / `60s` | **無限箭製・佇列連彈** (`Unlimited Queue Volley` · Amazon SQS) | `34u` offset circle · **`12.9×` (`645`)** | Sky-dropping golden arrow barrage + gold ripple portal |
+| **`5 + 7`** | `45 MP` / `60s` | **王之寶庫・金鑰鎖鏈** (`Gate of KMS Chains` · Amazon KMS) | `36u` offset circle · **`13.5×` (`675`)** + slow | Liquid-gold *Gate of Babylon* portals + binding chains |
 
-#### Tier 2 — 3-Art Grand Awakening Combos
-| Cheapest Combo Keys *(Cheapest MP)* | English / Chinese Banner | AWS Service Theme | Anime Reference & Combat Effect |
-|---|---|---|---|
-| **`3 + 4 + 5`** (**`47 MP`**) | **`EKS Susanoo Mecha`**<br>**須佐能乎・容器魔神** | Amazon EKS | *Naruto (Complete Body Susanoo `完成体・須佐能乎`)* — Manifests a **3.8× glowing cyan spectral clone of your active hero inside proportionally scaled Susanoo wireframe armor & hexagonal ribcage rings** around the Warrior, cleaving **4 times** with twin energy katanas across a **42-unit** radius (`4.2×` Power + knockback per cleave). |
-| **`3 + 5 + 6`** (**`47 MP`**) *(or `4 + 5 + 6`)* | **`Step Functions Malevolent Shrine`**<br>**伏魔御廚子・無伺服器斬界** | AWS Step Functions | *Jujutsu Kaisen (Malevolent Shrine `伏魔御廚子`)* — Summons a **16-unit dark-crimson Torii Shrine** and unleashes **8 rapid omnidirectional Cleave & Dismantle (`捌` & `解`) slash waves** across a **38-unit** radius over `4.5s` (`2.8×` Power + slow per wave). |
-| **`3 + 6 + 7`** (**`52 MP`**) *(or `3/4 + 5 + 7`)* | **`Lake Formation Planetary Devastation`**<br>**地爆天星・資料湖封印** | AWS Lake Formation | *Naruto (Chibaku Tensei `地爆天星`)* — Launches a **pitch-black gravity singularity** into the sky (`y = 24`) `22` units ahead that rips **18 massive earthen boulders** up from the ground into a floating planetoid, pulling enemies inward 3 times before an **`8.5×` Power** AoE crush. |
-| **`4 + 6 + 7`** (**`55 MP`**) *(or `5 + 6 + 7`)* | **`EBS Snapshot Time Rewind`**<br>**時空回溯・快照結界** | Amazon EBS Snapshots | *JoJo's Bizarre Adventure / Bleach (Santen Kesshun)* — Projects a **34-unit golden celestial clockwork astrolabe** with counter-rotating hands that heavily slows enemies (`2.5s`) and pulses **4 golden time-shockwaves** (`3.4×` Power each). |
+#### Rank `S` — 3-Art Grand Awakening Combos (`42–60 MP`, 8 unique arts · `14.4×`–`19.2×` Power)
+| Cheapest Keys | Cost / CD | Art & AWS Theme | Coverage & Power | Distinct Anime Shader |
+|---|---|---|---|---|
+| **`3 + 4 + 6`** | `42 MP` / `25s` | **萬象一閃・千本部署陣** (`Thousand Deploy Blades` · CodePipeline) | `36u` offset circle · **`14.4×` (`720`)** | Swirling emerald *Senbonzakura* 36-blade tornado vortex |
+| **`3 + 4 + 5`** | `47 MP` / `45s` | **須佐能乎・容器魔神** (`EKS Susanoo Mecha` · Amazon EKS) | `42u` follow circle · **`15.6×` (`780`)** + push | `3.8×` cloned hero + Fresnel spectral cursed-flame armor |
+| **`3 + 5 + 6`** | `47 MP` / `45s` | **月牙天衝・威脅斷罪** (`GuardDuty Threat Nova` · GuardDuty) | `72u × ±14u` corridor · **`15.6×` (`780`)** | *Bleach Getsuga Tenshō* crimson-obsidian crescents + *Black Flash* |
+| **`4 + 5 + 6`** | `50 MP` / `45s` | **時空回溯・快照結界** (`EBS Snapshot Time Rewind` · EBS) | `38u` circle · **`16.4×` (`820`)** + heavy slow | Dual glowing celestial Roman-numeral *Clockwork* astrolabes |
+| **`3 + 4 + 7`** | `52 MP` / `60s` | **地爆天星・資料湖封印** (`Planetary Devastation` · Lake Formation) | `40u` offset circle · **3×Pull + `17.0×` (`850`)** | *Chibaku Tensei* gravity core + 18 orbiting boulders crush |
+| **`3 + 6 + 7`** *(or `3+5+7`)* | `52 MP` / `60s` | **天礙震星・基岩星隕** (`Bedrock Titan Meteor` · Amazon Bedrock) | `36u` offset circle · **`17.5×` (`875`)** + push | Twin *Maximum Meteor* molten basalt spheres + magma crater + *Black Flash* |
+| **`4 + 6 + 7`** *(or `4+5+7`)* | `55 MP` / `60s` | **萬象天引・星樞中轉** (`Transit Singularity` · Transit Gateway) | `84u × ±13u` corridor · **`18.3×` (`915`)** + slow | Spinning Indigo-Cyan *Star-Hub Wormhole* + 6 Transit spoke beams |
+| **`5 + 6 + 7`** | `60 MP` / `60s` | **魔貫光殺・光纖專線** (`Dedicated Fiber Beam` · Direct Connect) | `92u × ±8u` corridor · **`19.2×` (`960`)** | *DBZ Special Beam Cannon* dual-helix violet-gold spiral plasma beam |
 
-#### Tier 3 — 4-Art Mythic Awakening Combos
-| Cheapest Combo Keys *(Cheapest MP)* | English / Chinese Banner | AWS Service Theme | Anime Reference & Combat Effect |
-|---|---|---|---|
-| **`3 + 4 + 5 + 6`** (**`62 MP`**) *(or `+7`)* | **`Aurora Excalibur`**<br>**誓約勝利・極光聖劍** | Amazon Aurora Global DB | *Fate/Stay Night (Excalibur `約束された勝利の剣`)* — First points a **92-unit towering light beam to the sky** gathering photon rings, then **cuts down from the sky with a colossal holy sword** into a **110-unit blinding golden-cyan Excalibur beam** (`4` devastating ticks of `4.8×` Power each). |
-| **`3 + 5 + 6 + 7`** (**`72 MP`**) *(or `4+5+6+7`)* | **`SageMaker Infinite Void`**<br>**無量空處・全知星圖** | Amazon SageMaker | *Jujutsu Kaisen (Unlimited Void `無量空處`)* — Encloses a **44-unit** radius in a **deep-space cosmic black dome** with an event-horizon accretion disk and 24 orbiting stars, heavily slowing enemies for `6s` across **6 neural-overload bursts** (`3.2×` Power + `6.0×` finale). |
+#### Rank `SS` — 4-Art Mythic Awakening Combos (`62–75 MP`, 4 iconic Mythic Finishers · `22.0×`–`28.0×` Power)
+| Cheapest Keys | Cost / CD | Art & AWS Theme | Coverage & Power | Distinct Anime Shader |
+|---|---|---|---|---|
+| **`3 + 4 + 5 + 6`** | `62 MP` / `45s` | **誓約勝利・極光聖劍** (`Aurora Excalibur` · Amazon Aurora) | `112u × ±12u` corridor · **`22.0×` (`1100`)** | 92u sky light pillar → colossal holy sword cleave → emerald-gold spiral beam |
+| **`3 + 4 + 6 + 7`** | `67 MP` / `60s` | **虛式「茈」・毫秒爆裂** (`Dynamo Singularity` · DynamoDB) | `118u × ±14u` corridor · **`24.0×` (`1200`)** + push/slow | Exclusive *Lapse Blue + Reversal Red → Hollow Purple* volumetric convergence cannon |
+| **`3 + 4 + 5 + 7`** *(or `3+5+6+7`)* | `72 MP` / `60s` | **伏魔御廚子・無伺服器斬界** (`Malevolent Shrine` · Step Functions) | `48u` circle · **`25.6×` (`1280`)** + slow | Full-Reality Blood Abyss Domain Expansion + rising Torii Shrine + 8 slash waves |
+| **`4 + 5 + 6 + 7`** | `75 MP` / `60s` | **無量空處・全知星圖** (`SageMaker Infinite Void` · SageMaker) | `52u` circle · **`28.0×` (`1400`)** + heavy slow | Full-Reality Gravitational Black Hole Cosmic Domain Expansion + mirror water floor |
 
-### Ultimate: 全域部署 / Global Deployment & 地鳴・超大規模踏境 / Hyperscale Rumbling (Alternating)
-Select **all 5 Cloud Arts (`3`–`7`)** to transform the cast button into **全域部署** or **地鳴・踏境 (`87 MP`, `60s` cooldown)**, **strictly alternating** between the two cataclysmic 5-Art forms on each cast (the cast button always previews which form is queued next):
-- **Cast 1, 3, 5… — 全域部署 / `Global Deployment`**: Summons **four giant Cloud Avatars** (6× player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone (representing AWS Global Multi-Region Infrastructure).
-- **Cast 2, 4, 6… — 地鳴・超大規模踏境 / `Hyperscale Rumbling`** *(Attack on Titan — The Rumbling `地鳴` × AWS Hyperscale Infrastructure)*: Erects the **Founding Titan's colossal white skeletal ribcage and spine** at the caster's position and unleashes a **ring of 7.5× crimson Colossal Titans marching outward** across the 128-unit radius in clouds of scalding steam and molten footsteps (representing AWS planet-scale hyperscale compute power).
-- Both forms release three expanding execution waves across a **128-unit radius** that defeat ordinary monsters and bosses on contact (blocked only by solid walls and buildings).
-
-### 10 New AWS × 動漫 Cloud Arts (Unified Into the 28-Art Pool)
-
-| All 28 Cloud Arts Showcase | `Dedicated Fiber Beam` (`68u` NEW) | `Hyperscale Rumbling` (`ULTIMATE`) |
-| :---: | :---: | :---: |
-| ![All 28 Cloud Arts Showcase Banner](docs/images/v89_all_28_cloud_arts_banner.jpg) | ![Direct Connect Dedicated Fiber Beam 68u with Ready (28) HUD](docs/images/v89_direct_connect_beam.jpg) | ![Hyperscale Rumbling 128u Colossal Titans Ultimate](docs/images/v89_hyperscale_rumbling.jpg) |
-All 10 procedural AWS × 動漫 Cloud Arts are now part of the **unified 28-art server-authoritative pool** (`5` Base + `10` Tier-1 2-Art + `10` Tier-2 3-Art + `2` Tier-3 4-Art + `1` Alternating 5-Art Ultimate). Cast them via **`Ready` / `Combos`**, **`Z` / `[` `]`**, **`3–7` runes + `X`**, **Combat Guide `Cast` buttons**, or **`🎤 Voice Cast`**:
-
-| Tier & Keys | Cost / CD | Name (動漫 Style) | AWS Service | Coverage & Effect | Voice Triggers |
-|---|---|---:|---|---|---|
-| **Tier 1:** `3 + 6` | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (*Seven Rings of Aegis*) | AWS Shield Advanced | `24u` dome (centered) · `2× 1.6×` Power + push | `"shield advanced"`, `"神盾"` |
-| **Tier 1:** `4 + 5` | `35 MP` / `45s` | **氷河絕域・千年封存** (*Glacier Deep Archive*) | Amazon S3 Glacier | `32u` ice arena · `3× 1.8×` Power + slow | `"glacier"`, `"冰川"`, `"千年封存"` |
-| **Tier 1:** `4 + 7` | `40 MP` / `60s` | **水呼吸・無限串流斬** (*Kinesis Stream Slash*) | Amazon Kinesis | `36u` wave corridor (`±12u`) · `3× 2.4×` Power | `"kinesis"`, `"串流"`, `"水呼吸"` |
-| **Tier 1:** `6 + 7` | `40 MP` / `60s` | **六眼審計・萬象追蹤陣** (*CloudTrail Audit Matrix*) | AWS CloudTrail | `38u` domain · `3× 1.9×` Power + slow | `"cloudtrail"`, `"審計"`, `"六眼"` |
-| **Tier 2:** `3 + 4 + 6` | `42 MP` / `25s` | **無限箭製・佇列連彈** (*Unlimited Queue Volley*) | Amazon SQS | `34u` rain · `3× 2.2×` Power | `"sqs"`, `"佇列"`, `"無限箭製"` |
-| **Tier 2:** `4 + 5 + 6` | `50 MP` / `45s` | **王之寶庫・金鑰鎖鏈** (*Gate of KMS Chains*) | Amazon KMS | `28u` chains · `3× 2.5×` Power + slow | `"kms"`, `"金鑰"`, `"王之寶庫"` |
-| **Tier 2:** `3 + 4 + 7` | `52 MP` / `60s` | **萬象一閃・千本部署陣** (*Thousand Deploy Blades*) | AWS CodePipeline | `34u` blade rain · `3× 2.6×` Power | `"codepipeline"`, `"千本"`, `"部署陣"` |
-| **Tier 2:** `3 + 6 + 7` | `52 MP` / `60s` | **月牙天衝・威脅斷罪** (*GuardDuty Threat Nova*) | Amazon GuardDuty | `60u` corridor (`±13u`) · `3× 3.2×` Power | `"guardduty"`, `"月牙"`, `"威脅斷罪"` |
-| **Tier 2:** `4 + 5 + 7` | `60 MP` / `60s` | **萬象天引・星樞中轉** (*Transit Singularity*) | AWS Transit Gateway | `76u` forward Hollow Purple corridor · `3× 2.8×` Power + pull | `"transit gateway"`, `"萬象天引"` |
-| **Tier 2:** `5 + 6 + 7` | `60 MP` / `60s` | **魔貫光殺・光纖專線** (*Dedicated Fiber Beam*) | AWS Direct Connect | `68u` fiber beam (`±10u`) · `3× 3.5×` Power | `"direct connect"`, `"光纖"`, `"魔貫光殺"` |
+#### Rank `EX` — 5-Art Cataclysmic Ultimate (`87 MP` / `60s`, Alternating)
+Select **all 5 Cloud Arts (`3`–`7`)** to alternate between **全域部署 / `Global Deployment`** (four `6×` Cloud Avatars) and **地鳴・超大規模踏境 / `Hyperscale Rumbling`** (Founding Titan ribcage + marching `7.5×` Colossal Titans) across a **`128u` Cracked Magma Tectonic Fissure floor**, defeating ordinary monsters and bosses on contact across 3 execution waves.
 
 *Visual VFX powered by procedural shaders adapted under the MIT License from [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (also powering the swirling **Astral Gate** portals, **Prism Parry** shield bursts, and **Thunder Strike** lightning).*
 

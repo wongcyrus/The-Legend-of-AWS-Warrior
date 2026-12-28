@@ -17,7 +17,7 @@
 import * as THREE from "./vendor/three/build/three.module.js";
 
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial } from "./convergence-vfx.js?v=20261228-110";
-import { buildBlackFlashGeometry, createBlackFlashMaterial, createMagmaCraterMaterial, createGetsugaCrescentMaterial, createUkiyoWaterWaveMaterial, createGatePortalMaterial, createRhoAiasPetalMaterial, createSpiralBeamMaterial, createFrostPrismMaterial } from "./anime-magic-vfx.js?v=20261228-112";
+import { buildBlackFlashGeometry, createBlackFlashMaterial, createMagmaCraterMaterial, createGetsugaCrescentMaterial, createUkiyoWaterWaveMaterial, createGatePortalMaterial, createRhoAiasPetalMaterial, createSpiralBeamMaterial, createFrostPrismMaterial, createAuditRuneMatrixMaterial } from "./anime-magic-vfx.js?v=20261228-113";
 
 export const ANIME_AWS_ARTS = Object.freeze([
   Object.freeze({
@@ -27,9 +27,9 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Gate of KMS Chains",
     color: 0xf59e0b,
     duration: 2.6,
-    radius: 28,
+    radius: 36,
     shape: "circle",
-    damage: 75,
+    damage: 675,
     effectKey: "golden-chain-rain",
   }),
   Object.freeze({
@@ -42,7 +42,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     radius: 24,
     shape: "circle",
     centerOnPlayer: true,
-    damage: 55,
+    damage: 450,
     effectKey: "aegis-weave",
   }),
   Object.freeze({
@@ -52,10 +52,10 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Kinesis Stream Slash",
     color: 0x0284c7,
     duration: 2.4,
-    radius: 36,
+    radius: 52,
     shape: "corridor",
-    halfWidth: 12,
-    damage: 80,
+    halfWidth: 13,
+    damage: 645,
     effectKey: "tidal-surge",
   }),
   Object.freeze({
@@ -67,7 +67,7 @@ export const ANIME_AWS_ARTS = Object.freeze([
     duration: 2.6,
     radius: 34,
     shape: "circle",
-    damage: 75,
+    damage: 645,
     effectKey: "celestial-arrow-rain",
   }),
   Object.freeze({
@@ -77,10 +77,10 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Dedicated Fiber Beam",
     color: 0x7e22ce,
     duration: 2.5,
-    radius: 68,
+    radius: 92,
     shape: "corridor",
-    halfWidth: 6,
-    damage: 95,
+    halfWidth: 8,
+    damage: 960,
     effectKey: "radiant-beam",
   }),
   Object.freeze({
@@ -90,9 +90,9 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "CloudTrail Audit Matrix",
     color: 0x0891b2,
     duration: 3.0,
-    radius: 38,
+    radius: 34,
     shape: "circle",
-    damage: 70,
+    damage: 540,
     effectKey: "arcane-matrix",
   }),
   Object.freeze({
@@ -102,9 +102,9 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Glacier Deep Archive",
     color: 0x0369a1,
     duration: 2.8,
-    radius: 32,
+    radius: 34,
     shape: "circle",
-    damage: 75,
+    damage: 570,
     effectKey: "ice-pillar-skill",
   }),
   Object.freeze({
@@ -114,10 +114,10 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "GuardDuty Threat Nova",
     color: 0xdc2626,
     duration: 2.5,
-    radius: 60,
+    radius: 72,
     shape: "corridor",
-    halfWidth: 13,
-    damage: 95,
+    halfWidth: 14,
+    damage: 780,
     effectKey: "dark-annihilation-beam",
   }),
   Object.freeze({
@@ -127,10 +127,10 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Transit Singularity",
     color: 0x4f46e5,
     duration: 2.8,
-    radius: 76,
+    radius: 84,
     shape: "corridor",
-    halfWidth: 12,
-    damage: 85,
+    halfWidth: 13,
+    damage: 915,
     effectKey: "dark-gravity-sphere",
   }),
   Object.freeze({
@@ -140,9 +140,9 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Thousand Deploy Blades",
     color: 0x10b981,
     duration: 2.6,
-    radius: 34,
+    radius: 36,
     shape: "circle",
-    damage: 80,
+    damage: 720,
     effectKey: "precision-sword-rain",
   }),
 ]);
@@ -431,39 +431,47 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   }
 
   if (key === "arcane-matrix") {
-    const outerGeo = track(resources, new T.RingBufferGeometry(r * 0.76, r * 0.92, 6));
-    const innerGeo = track(resources, new T.RingBufferGeometry(r * 0.42, r * 0.56, 4));
-    const runeGeo = track(resources, new T.OctahedronBufferGeometry(0.42, 0));
-    const outerMat = makeMat(T, resources, fxColor);
-    const innerMat = makeMat(T, resources, 0x22d3ee);
-    const runeMat = makeMat(T, resources, 0x38bdf8);
+    const hasAuditShader = typeof createAuditRuneMatrixMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const outerGeo = track(resources, hasAuditShader
+      ? new T.CircleBufferGeometry(r * 0.96, 48)
+      : new T.RingBufferGeometry(r * 0.76, r * 0.92, 6));
+    const innerGeo = track(resources, new T.RingBufferGeometry(r * 0.42, r * 0.56, 6));
+    const runeGeo = track(resources, new T.OctahedronBufferGeometry(0.65, 0));
+    const outerMat = track(resources, hasAuditShader
+      ? createAuditRuneMatrixMaterial(T, { cyanColor: fxColor, accentColor: 0xe0f2fe })
+      : makeMat(T, resources, fxColor));
+    const innerMat = makeMat(T, resources, 0x22d3ee, { opacity: 0.78 });
+    const runeMat = makeMat(T, resources, 0x7dd3fc);
     const outer = new T.Mesh(outerGeo, outerMat);
     outer.rotation.x = -Math.PI / 2;
-    outer.position.y = 0.12;
+    outer.position.y = 0.16;
     group.add(outer);
     const inner = new T.Mesh(innerGeo, innerMat);
     inner.rotation.x = -Math.PI / 2;
-    inner.position.y = 0.18;
+    inner.position.y = 2.4;
     group.add(inner);
     const runes = [];
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const rune = new T.Mesh(runeGeo, runeMat);
-      rune.position.set(Math.cos(a) * r * 0.68, 1.8, Math.sin(a) * r * 0.68);
+      rune.position.set(Math.cos(a) * r * 0.68, 2.2, Math.sin(a) * r * 0.68);
       group.add(rune);
       runes.push({ mesh: rune, angle: a });
     }
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
-      outerMat.opacity = fade * 0.9;
+      if (outerMat.uniforms) {
+        outerMat.uniforms.uTime.value = elapsed;
+        outerMat.uniforms.uOpacity.value = fade;
+      } else outerMat.opacity = fade * 0.9;
       innerMat.opacity = fade * 0.85;
       runeMat.opacity = fade;
-      outer.rotation.z = elapsed * 1.1;
+      if (!hasAuditShader) outer.rotation.z = elapsed * 1.1;
       inner.rotation.z = -elapsed * 1.9;
       for (const rn of runes) {
         const a = rn.angle + elapsed * 1.5;
         rn.mesh.position.x = Math.cos(a) * r * 0.68;
         rn.mesh.position.z = Math.sin(a) * r * 0.68;
-        rn.mesh.position.y = 1.6 + Math.sin(elapsed * 3.5 + rn.angle) * 0.65;
+        rn.mesh.position.y = 2.0 + Math.sin(elapsed * 3.5 + rn.angle) * 0.85;
         rn.mesh.rotation.y = elapsed * 3.2;
       }
     });
@@ -566,188 +574,162 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   }
 
   if (key === "dark-gravity-sphere") {
-    const hasConv = typeof createConvergenceOrbMaterial === "function" && typeof T.ShaderMaterial === "function";
-    const travelRange = Math.max(36, r);
-    const orbRad = Math.min(8.2, Math.max(5.8, travelRange * 0.11));
-    const poleRad = orbRad * 0.52;
-    const sphereGeo = track(resources, new T.SphereBufferGeometry(orbRad, 24, 16));
-    const poleGeo = track(resources, new T.SphereBufferGeometry(poleRad, 18, 14));
-    const ringGeo = track(resources, new T.RingBufferGeometry(0.68, 1.18, 40));
-    const flareGeo = track(resources, new T.PlaneBufferGeometry(2, 2));
-    const beamGeo = track(resources, new T.CylinderBufferGeometry(1, 1, 1, 24, 10, true));
-    const debrisGeo = track(resources, new T.BoxBufferGeometry(0.55, 0.55, 0.55));
+    // 萬象天引・星樞中轉 (Transit Singularity — AWS Transit Gateway):
+    // Distinct Indigo-Cyan Star-Hub Wormhole with 6 radial Transit-Spoke beams,
+    // dual tilted Saturn accretion rings, and orbiting data-packet star nodes (zero Hollow Purple duplication).
+    const hasWormhole = typeof createAuditRuneMatrixMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const travelRange = Math.max(48, r);
+    const hubRad = Math.min(7.8, Math.max(5.4, travelRange * 0.095));
+    const coreGeo = track(resources, new T.SphereBufferGeometry(hubRad * 0.62, 20, 14));
+    const haloGeo = track(resources, new T.CircleBufferGeometry(hubRad * 1.95, 48));
+    const ringGeo = track(resources, typeof createShockwaveRingMaterial === "function"
+      ? new T.RingBufferGeometry(0.68, 1.18, 40)
+      : new T.TorusBufferGeometry(hubRad * 1.5, 0.28, 8, 32));
+    const spokeGeo = track(resources, new T.CylinderBufferGeometry(0.28, 0.55, hubRad * 2.6, 8, 1, true));
+    const nodeGeo = track(resources, new T.OctahedronBufferGeometry(0.75, 0));
 
-    const sphereMat = track(resources, hasConv
-      ? createConvergenceOrbMaterial(T, { variant: "purple", lowQuality: false })
-      : makeMat(T, resources, 0x0f0720, { opacity: 0.94 }));
-    const blueMat = track(resources, hasConv
-      ? createConvergenceOrbMaterial(T, { variant: "blue", lowQuality: false })
-      : makeMat(T, resources, 0x00c8ff, { opacity: 0.92 }));
-    const redMat = track(resources, hasConv
-      ? createConvergenceOrbMaterial(T, { variant: "red", lowQuality: false })
-      : makeMat(T, resources, 0xff1e42, { opacity: 0.92 }));
-    const ringMat = track(resources, hasConv
-      ? createShockwaveRingMaterial(T, { color: 0xb048ff })
-      : makeMat(T, resources, fxColor));
-    const flareMat = track(resources, hasConv
-      ? createAnamorphicFlareMaterial(T, { color: 0xc238ff, radius: orbRad * 2.1, rays: 0.80 })
-      : makeMat(T, resources, 0xc238ff, { opacity: 0.55 }));
-    const beamMat = track(resources, hasConv && typeof createConvergenceBeamMaterial === "function"
-      ? createConvergenceBeamMaterial(T, { shadeColor: 0x26087a, heatColor: 0xd82bff })
-      : makeMat(T, resources, 0x8b5cf6, { opacity: 0.7 }));
-    const debrisMat = makeMat(T, resources, 0xa78bfa);
+    const coreMat = makeMat(T, resources, 0x070a24, { opacity: 0.96 });
+    const haloMat = track(resources, hasWormhole
+      ? createAuditRuneMatrixMaterial(T, { cyanColor: 0x4f46e5, accentColor: 0x38bdf8 })
+      : makeMat(T, resources, 0x4f46e5, { opacity: 0.85 }));
+    const ringMatA = track(resources, typeof createShockwaveRingMaterial === "function"
+      ? createShockwaveRingMaterial(T, { color: 0x38bdf8 })
+      : makeMat(T, resources, 0x38bdf8, { opacity: 0.9 }));
+    const ringMatB = track(resources, typeof createShockwaveRingMaterial === "function"
+      ? createShockwaveRingMaterial(T, { color: 0x818cf8 })
+      : makeMat(T, resources, 0x818cf8, { opacity: 0.85 }));
+    const spokeMat = track(resources, typeof createSpiralBeamMaterial === "function"
+      ? createSpiralBeamMaterial(T, { coreColor: 0x38bdf8, spiralColor: 0x4338ca })
+      : makeMat(T, resources, 0x60a5fa, { opacity: 0.85 }));
+    const nodeMat = makeMat(T, resources, 0x7dd3fc, { opacity: 0.95 });
 
     const zStart = 5.5;
-    const baseY = 6.2;
+    const baseY = 6.0;
+    const hubGroup = new T.Group();
+    hubGroup.position.set(0, baseY, zStart);
+    group.add(hubGroup);
 
-    const sphere = new T.Mesh(sphereGeo, sphereMat);
-    sphere.position.set(0, baseY, zStart);
-    sphere.visible = false;
-    group.add(sphere);
+    const core = new T.Mesh(coreGeo, coreMat);
+    hubGroup.add(core);
 
-    const blueOrb = new T.Mesh(poleGeo, blueMat);
-    blueOrb.position.set(-9.5, baseY, zStart);
-    group.add(blueOrb);
-    const redOrb = new T.Mesh(poleGeo, redMat);
-    redOrb.position.set(9.5, baseY, zStart);
-    group.add(redOrb);
+    const halo = new T.Mesh(haloGeo, haloMat);
+    hubGroup.add(halo);
 
-    const flare = new T.Mesh(flareGeo, flareMat);
-    flare.position.set(0, baseY, zStart);
-    flare.visible = false;
-    group.add(flare);
+    const ringA = new T.Mesh(ringGeo, ringMatA);
+    ringA.rotation.x = Math.PI / 2.25;
+    ringA.scale?.setScalar?.(hubRad * 1.55);
+    hubGroup.add(ringA);
 
-    const beam = new T.Mesh(beamGeo, beamMat);
-    beam.rotation.x = Math.PI / 2;
-    beam.position.set(0, baseY, zStart);
-    beam.visible = false;
-    group.add(beam);
+    const ringB = new T.Mesh(ringGeo, ringMatB);
+    ringB.rotation.x = -Math.PI / 2.4;
+    ringB.rotation.y = 0.55;
+    ringB.scale?.setScalar?.(hubRad * 1.9);
+    hubGroup.add(ringB);
 
-    const ringA = new T.Mesh(ringGeo, ringMat);
-    ringA.position.set(0, baseY, zStart);
-    ringA.scale?.setScalar?.(orbRad * 1.45);
-    ringA.visible = false;
-    group.add(ringA);
-    const ringB = new T.Mesh(ringGeo, ringMat);
-    ringB.position.set(0, baseY, zStart);
-    ringB.rotation.x = Math.PI / 2 - 0.32;
-    ringB.scale?.setScalar?.(orbRad * 1.85);
-    ringB.visible = false;
-    group.add(ringB);
+    const spokes = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const spoke = new T.Mesh(spokeGeo, spokeMat);
+      spoke.rotation.z = a;
+      spoke.position.set(Math.sin(a) * hubRad * 1.15, -Math.cos(a) * hubRad * 1.15, 0);
+      hubGroup.add(spoke);
+      spokes.push(spoke);
+    }
 
-    const orbs = [];
+    const nodes = [];
     for (let i = 0; i < 12; i++) {
-      const m = new T.Mesh(debrisGeo, debrisMat);
-      group.add(m);
-      orbs.push({ mesh: m, angle: (i / 12) * Math.PI * 2, yOff: ((i % 3) - 1) * 1.6 });
+      const m = new T.Mesh(nodeGeo, nodeMat);
+      hubGroup.add(m);
+      nodes.push({ mesh: m, angle: (i / 12) * Math.PI * 2, band: (i % 3) + 1 });
     }
 
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
-      // Phase 1 (0..0.30): Lapse Blue + Reversal Red spiral inward and fuse
-      const merge = Math.min(1, p / 0.30);
-      const smoothMerge = merge * merge * (3 - 2 * merge);
-      // Phase 2 (0.24..0.82): Combined Hollow Purple ball SHOOTS FORWARD along +Z!
-      const flight = Math.max(0, Math.min(1, (p - 0.24) / 0.58));
-      const flightEase = Math.pow(flight, 1.25);
-      // Phase 3 (0.78..1.0): Outward rupture detonation
-      const rupture = Math.max(0, Math.min(1, (p - 0.78) / 0.22));
-
+      const charge = Math.min(1, p / 0.22);
+      const flight = Math.max(0, Math.min(1, (p - 0.18) / 0.68));
+      const flightEase = Math.pow(flight, 1.18);
       const zPos = zStart + flightEase * travelRange;
+      const pulse = (0.45 + charge * 0.62 + flightEase * 0.22) * (1 + Math.sin(elapsed * 14) * 0.06);
 
-      const poleDist = 10.0 * (1 - smoothMerge);
-      const poleAng = elapsed * 7.4;
-      blueOrb.position.set(Math.cos(poleAng) * poleDist, baseY + Math.sin(poleAng) * 1.8, zStart);
-      redOrb.position.set(-Math.cos(poleAng) * poleDist, baseY - Math.sin(poleAng) * 1.8, zStart);
-      const poleAlpha = Math.max(0, Math.min(1, p / 0.06) * (1 - Math.max(0, (merge - 0.65) / 0.35)));
-      blueOrb.visible = poleAlpha > 0.02;
-      redOrb.visible = poleAlpha > 0.02;
+      hubGroup.position.set(0, baseY, zPos);
+      hubGroup.scale?.setScalar?.(pulse);
+      halo.rotation.z = elapsed * 2.8;
+      ringA.rotation.z = elapsed * 4.2;
+      ringB.rotation.z = -elapsed * 3.4;
 
-      const coreGrow = Math.max(0, (merge - 0.40) / 0.60);
-      const coreAlpha = coreGrow > 0.01 ? Math.min(1, coreGrow * 1.7) * (1 - rupture * 0.88) : 0;
-      const coreScale = (0.22 + coreGrow * 0.82 + flightEase * 0.25 + rupture * 0.65) * (1 + Math.sin(elapsed * 18) * 0.05);
+      coreMat.opacity = fade * 0.96;
+      if (haloMat.uniforms) {
+        haloMat.uniforms.uTime.value = elapsed * 1.3;
+        haloMat.uniforms.uOpacity.value = fade;
+      } else haloMat.opacity = fade * 0.85;
+      if (ringMatA.uniforms) {
+        ringMatA.uniforms.uAge.value = elapsed;
+        ringMatA.uniforms.uPower.value = fade * 1.15;
+      } else ringMatA.opacity = fade * 0.9;
+      if (ringMatB.uniforms) {
+        ringMatB.uniforms.uAge.value = elapsed + 0.4;
+        ringMatB.uniforms.uPower.value = fade * 1.05;
+      } else ringMatB.opacity = fade * 0.85;
+      if (spokeMat.uniforms) {
+        spokeMat.uniforms.uTime.value = elapsed * 1.8;
+        spokeMat.uniforms.uOpacity.value = fade * 0.92;
+      } else spokeMat.opacity = fade * 0.85;
+      nodeMat.opacity = fade * 0.95;
 
-      sphere.position.set(0, baseY, zPos);
-      sphere.scale?.setScalar?.(Math.max(0.01, coreScale));
-      sphere.visible = coreAlpha > 0.01;
-
-      flare.position.set(0, baseY, zPos);
-      flare.visible = coreAlpha > 0.01;
-
-      ringA.position.set(0, baseY, zPos);
-      ringA.rotation.z = elapsed * 3.2;
-      ringA.scale?.setScalar?.(orbRad * coreScale * (1.28 + 0.45 * flight + 0.8 * rupture));
-      ringA.visible = coreAlpha > 0.01;
-
-      ringB.position.set(0, baseY, zPos);
-      ringB.rotation.z = -elapsed * 2.8;
-      ringB.scale?.setScalar?.(orbRad * coreScale * (1.55 + 0.35 * flight));
-      ringB.visible = coreAlpha > 0.01;
-
-      const tailZ = Math.max(zStart, zPos - 44);
-      const beamLen = Math.max(0.1, zPos - tailZ);
-      const beamWeight = flight > 0.02 ? Math.min(1, flight * 3.8) * (1 - rupture) : 0;
-      beam.position.set(0, baseY, (tailZ + zPos) * 0.5);
-      beam.scale?.set?.(orbRad * 0.72 * (0.8 + 0.3 * flight), beamLen, orbRad * 0.72 * (0.8 + 0.3 * flight));
-      beam.visible = beamWeight > 0.01;
-
-      if (sphereMat.uniforms) {
-        sphereMat.uniforms.uTime.value = elapsed;
-        sphereMat.uniforms.uCompression.value = smoothMerge;
-        sphereMat.uniforms.uPulse.value = 0.55 + 0.45 * Math.sin(elapsed * 10);
-        sphereMat.uniforms.uRupture.value = rupture;
-        sphereMat.uniforms.uOpacity.value = coreAlpha;
-      } else sphereMat.opacity = coreAlpha * 0.9;
-      if (blueMat.uniforms) { blueMat.uniforms.uTime.value = elapsed; blueMat.uniforms.uOpacity.value = poleAlpha; }
-      if (redMat.uniforms) { redMat.uniforms.uTime.value = elapsed; redMat.uniforms.uOpacity.value = poleAlpha; }
-      if (ringMat.uniforms) {
-        ringMat.uniforms.uAge.value = elapsed;
-        ringMat.uniforms.uPower.value = coreAlpha * (0.9 + 0.45 * flight);
-      } else ringMat.opacity = coreAlpha * 0.9;
-      if (flareMat.uniforms) {
-        flareMat.uniforms.uPower.value = coreAlpha * (0.8 + 0.55 * flight);
+      for (let i = 0; i < spokes.length; i++) {
+        spokes[i].rotation.z = (i / 6) * Math.PI * 2 + elapsed * 1.6;
       }
-      if (beamMat.uniforms) {
-        beamMat.uniforms.uTime.value = elapsed;
-        beamMat.uniforms.uWeight.value = beamWeight * 0.92;
-      } else beamMat.opacity = beamWeight * 0.7;
-
-      debrisMat.opacity = fade;
-      const pull = (orbRad * 1.9) * (1.0 - flight * 0.35);
-      for (const ob of orbs) {
-        const a = ob.angle + elapsed * 4.2;
-        ob.mesh.position.set(Math.cos(a) * pull, baseY + ob.yOff, zPos + Math.sin(a) * pull * 0.5);
-        ob.mesh.rotation.x += 0.08;
-        ob.mesh.rotation.y += 0.06;
+      for (const nd of nodes) {
+        const a = nd.angle + elapsed * (2.6 + nd.band * 0.7);
+        const dist = hubRad * (1.1 + nd.band * 0.42) * (1.15 - flight * 0.35);
+        nd.mesh.position.set(Math.cos(a) * dist, Math.sin(a) * dist * 0.65, Math.sin(a * 2) * 1.6);
+        nd.mesh.rotation.y = elapsed * 5;
       }
     });
   }
 
-  // Default: "precision-sword-rain" (AWS CodePipeline)
-  const bScale = Math.max(1, Math.min(2.4, r / 14));
-  const bladeGeo = track(resources, new T.BoxBufferGeometry(0.28 * bScale, 4.4 * bScale, 0.12 * bScale));
-  const ringGeo = track(resources, new T.RingBufferGeometry(r * 0.72, r * 0.9, 32));
+  // Default: "precision-sword-rain" (萬象一閃・千本部署陣 — AWS CodePipeline Senbonzakura Tornado)
+  const bScale = Math.max(1, Math.min(2.2, r / 14));
+  const hasPortal = typeof createGatePortalMaterial === "function" && typeof T.ShaderMaterial === "function";
+  const bladeGeo = track(resources, new T.BoxBufferGeometry(0.24 * bScale, 3.6 * bScale, 0.10 * bScale));
+  const ringGeo = track(resources, hasPortal
+    ? new T.CircleBufferGeometry(r * 0.92, 44)
+    : new T.RingBufferGeometry(r * 0.72, r * 0.9, 32));
   const bladeMat = makeMat(T, resources, fxColor);
-  const ringMat = makeMat(T, resources, 0x22c55e, { opacity: 0.78 });
+  const glintMat = makeMat(T, resources, 0xa7f3d0);
+  const ringMat = track(resources, hasPortal
+    ? createGatePortalMaterial(T, { primaryColor: 0x10b981, rimColor: 0xa7f3d0 })
+    : makeMat(T, resources, 0x22c55e, { opacity: 0.78 }));
   const ring = new T.Mesh(ringGeo, ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.1;
+  ring.position.y = 0.16;
   group.add(ring);
   const blades = [];
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * Math.PI * 2;
-    const dist = r * (0.16 + (i % 4) * 0.22);
-    const blade = new T.Mesh(bladeGeo, bladeMat);
-    blade.position.set(Math.cos(a) * dist, 24, Math.sin(a) * dist);
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2;
+    const band = i % 4;
+    const dist = r * (0.24 + band * 0.21);
+    const blade = new T.Mesh(bladeGeo, i % 3 === 0 ? glintMat : bladeMat);
+    blade.rotation.z = Math.PI * 0.34;
+    blade.rotation.y = -a;
+    blade.position.set(Math.cos(a) * dist, 1.5 + (i % 6) * 2.2, Math.sin(a) * dist);
     group.add(blade);
-    blades.push({ mesh: blade, delay: (i % 10) * 0.045 });
+    blades.push({ mesh: blade, baseAngle: a, dist, baseY: 1.5 + (i % 6) * 2.2, speed: 2.8 + band * 0.65 });
   }
   return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
     bladeMat.opacity = fade * 0.95;
-    ringMat.opacity = fade * 0.72;
-    ring.rotation.z = elapsed * 1.6;
+    glintMat.opacity = fade;
+    if (ringMat.uniforms) {
+      ringMat.uniforms.uTime.value = elapsed * 1.4;
+      ringMat.uniforms.uOpacity.value = fade * 0.88;
+    } else ringMat.opacity = fade * 0.72;
+    ring.rotation.z = elapsed * 1.8;
+    const funnel = 0.65 + Math.sin(p * Math.PI) * 0.45;
     for (const bl of blades) {
-      const local = Math.max(0, Math.min(1, (p - bl.delay) / 0.3));
-      bl.mesh.position.y = 24 * (1 - local) + 2.0 * local;
+      const a = bl.baseAngle + elapsed * bl.speed;
+      const rad = bl.dist * funnel;
+      const y = ((bl.baseY + elapsed * 9.5) % 16) + 1.2;
+      bl.mesh.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
+      bl.mesh.rotation.y = -a;
     }
   });
 }

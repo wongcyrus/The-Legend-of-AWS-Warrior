@@ -13,10 +13,17 @@ import {
   createSpiralBeamMaterial,
   createFrostPrismMaterial,
   createShadowPoolMaterial,
+  createPressureDomeMaterial,
+  createClockworkDialMaterial,
+  createSpectralAuraMaterial,
+  createAuditRuneMatrixMaterial,
+  createHexBarrierDomeMaterial,
+  createTectonicFissureMaterial,
 } from "../v2/anime-magic-vfx.js";
 import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "../v2/procedural-vfx-pack2.js";
+import { CLOUD_ART_CATALOG, COMBO_COVERAGE } from "../v2/magic.js";
 
-test("all anime-magic-vfx shaders compile with WebGL1-safe GLSL (no inverse, sampler3D, or fwidth)", () => {
+test("all 16 anime-magic-vfx shaders compile with WebGL1-safe GLSL (no inverse, sampler3D, or fwidth)", () => {
   const geo = buildBlackFlashGeometry(THREE);
   assert.ok(geo.attributes.position.count > 100, "Black Flash builds multi-branching jagged lightning bolts");
   geo.dispose();
@@ -32,6 +39,12 @@ test("all anime-magic-vfx shaders compile with WebGL1-safe GLSL (no inverse, sam
     createSpiralBeamMaterial(THREE),
     createFrostPrismMaterial(THREE),
     createShadowPoolMaterial(THREE),
+    createPressureDomeMaterial(THREE),
+    createClockworkDialMaterial(THREE),
+    createSpectralAuraMaterial(THREE),
+    createAuditRuneMatrixMaterial(THREE),
+    createHexBarrierDomeMaterial(THREE),
+    createTectonicFissureMaterial(THREE),
   ];
 
   for (const m of mats) {
@@ -53,5 +66,37 @@ test("all 10 ANIME_AWS_ARTS in procedural-vfx-pack2 construct, animate, and disp
     assert.equal(fx.update(art.duration * 0.5), true, `${art.id} active mid-cast`);
     assert.equal(fx.update(art.duration), false, `${art.id} finishes cleanly`);
     fx.dispose();
+  }
+});
+
+test("28 Cloud Arts follow strict monotonic Rank B < A < S < SS < EX power curve and synced ranges", () => {
+  const byRank = { B: [], A: [], S: [], SS: [], EX: [] };
+  for (const art of CLOUD_ART_CATALOG) {
+    assert.ok(byRank[art.rank], `valid rank ${art.rank} for ${art.id}`);
+    byRank[art.rank].push(art);
+  }
+  assert.equal(byRank.B.length, 5);
+  assert.equal(byRank.A.length, 10);
+  assert.equal(byRank.S.length, 8);
+  assert.equal(byRank.SS.length, 4);
+  assert.equal(byRank.EX.length, 1);
+
+  const maxB = Math.max(...byRank.B.map(a => a.totalMultiplier));
+  const minA = Math.min(...byRank.A.map(a => a.totalMultiplier));
+  const maxA = Math.max(...byRank.A.map(a => a.totalMultiplier));
+  const minS = Math.min(...byRank.S.map(a => a.totalMultiplier));
+  const maxS = Math.max(...byRank.S.map(a => a.totalMultiplier));
+  const minSS = Math.min(...byRank.SS.map(a => a.totalMultiplier));
+  const maxSS = Math.max(...byRank.SS.map(a => a.totalMultiplier));
+  const minEX = Math.min(...byRank.EX.map(a => a.totalMultiplier));
+
+  assert.ok(maxB < minA, `Rank B max (${maxB}) < Rank A min (${minA})`);
+  assert.ok(maxA < minS, `Rank A max (${maxA}) < Rank S min (${minS})`);
+  assert.ok(maxS < minSS, `Rank S max (${maxS}) < Rank SS min (${minSS})`);
+  assert.ok(maxSS < minEX, `Rank SS max (${maxSS}) < Rank EX (${minEX})`);
+
+  // Verify ANIME_AWS_ARTS metadata stays synced with COMBO_COVERAGE ranges
+  for (const art of ANIME_AWS_ARTS) {
+    assert.equal(art.radius, COMBO_COVERAGE[art.id].range, `${art.id} visual radius matches COMBO_COVERAGE range`);
   }
 });

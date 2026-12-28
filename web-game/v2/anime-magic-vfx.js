@@ -708,3 +708,446 @@ export function createShadowPoolMaterial(THREE, { edgeColor = 0xff9900 } = {}) {
     fragmentShader: SHADOW_POOL_FRAGMENT_SHADER,
   });
 }
+
+// ---------------------------------------------------------------------------
+// 10. SHINRA TENSEI CHROMATIC PRESSURE DOME (almighty-push)
+// ---------------------------------------------------------------------------
+const DOME_FRESNEL_VERTEX_SHADER = `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    vLocalPos = normalize(position + vec3(0.0001));
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const PRESSURE_DOME_FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uInnerColor;
+  uniform vec3 uRimColor;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying vec2 vUv;
+  ${GLSL_NOISE}
+
+  void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(vViewDir);
+    float ndv = abs(dot(N, V));
+    float fresnel = pow(1.0 - ndv, 2.1);
+
+    float angle = atan(vLocalPos.z, vLocalPos.x);
+    float shear = vnoise2(vec2(angle * 4.0, vLocalPos.y * 6.0 - uTime * 5.2));
+    float wave = 0.5 + 0.5 * sin(vLocalPos.y * 18.0 - uTime * 16.0 + shear * 4.0);
+    float shockBand = exp(-8.0 * abs(fract(vLocalPos.y * 1.4 - uTime * 2.2) - 0.5));
+    float inkEdge = smoothstep(0.55, 0.92, fresnel) * (1.0 - smoothstep(0.92, 1.0, fresnel));
+
+    vec3 col = mix(vec3(0.08, 0.03, 0.18), uInnerColor, 0.45 + 0.55 * wave);
+    col = mix(col, uRimColor, clamp(fresnel * 0.95 + shockBand * 0.55, 0.0, 1.0));
+    col = mix(col, vec3(0.03, 0.01, 0.08), inkEdge * 0.45);
+    float alpha = clamp((0.16 + fresnel * 0.78 + shockBand * 0.28 + shear * 0.12) * uOpacity, 0.0, 0.92);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export function createPressureDomeMaterial(THREE, { innerColor = 0x7c3aed, rimColor = 0xf3e8ff } = {}) {
+  if (typeof THREE.ShaderMaterial !== "function" || typeof THREE.Color !== "function") {
+    return new THREE.MeshBasicMaterial({
+      color: innerColor,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+    });
+  }
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uInnerColor: { value: new THREE.Color(innerColor) },
+      uRimColor: { value: new THREE.Color(rimColor) },
+    },
+    vertexShader: DOME_FRESNEL_VERTEX_SHADER,
+    fragmentShader: PRESSURE_DOME_FRAGMENT_SHADER,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 11. CELESTIAL CLOCKWORK DIAL SHADER (time-rewind — Za Warudo / Santen Kesshun)
+// ---------------------------------------------------------------------------
+const CLOCKWORK_DIAL_FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uGoldColor;
+  uniform vec3 uInkColor;
+  varying vec2 vUv;
+  ${GLSL_NOISE}
+
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+    float a = atan(vUv.y, vUv.x);
+
+    // Counter-rotating gear rings
+    float gearOuterA = a - uTime * 0.9;
+    float gearInnerA = a + uTime * 1.6;
+    float outerTeeth = step(0.0, sin(gearOuterA * 24.0)) * 0.038;
+    float innerTeeth = step(0.0, sin(gearInnerA * 16.0)) * 0.032;
+
+    float rimOuter = exp(-48.0 * abs(r - (0.91 + outerTeeth)));
+    float rimMid = exp(-42.0 * abs(r - 0.74));
+    float rimInner = exp(-46.0 * abs(r - (0.48 + innerTeeth)));
+    float rimCore = exp(-40.0 * abs(r - 0.16));
+
+    // 12 bold hour marks + 60 fine ticks
+    float hourSlot = abs(fract((a / 6.2831853) * 12.0 + 0.5) - 0.5);
+    float hourTick = smoothstep(0.11, 0.03, hourSlot) * smoothstep(0.68, 0.73, r) * (1.0 - smoothstep(0.86, 0.91, r));
+    float minSlot = abs(fract((a / 6.2831853) * 60.0 + 0.5) - 0.5);
+    float minTick = smoothstep(0.18, 0.06, minSlot) * smoothstep(0.82, 0.85, r) * (1.0 - smoothstep(0.89, 0.92, r));
+
+    // Reverse-time expanding pulse wave (moves inward!)
+    float rewindWave = exp(-14.0 * abs(fract(r * 2.2 + uTime * 1.15) - 0.5)) * (1.0 - smoothstep(0.88, 1.0, r));
+
+    // Glowing astrolabe 6-point star inside core
+    float starR = 0.24 + 0.16 * abs(cos((a - uTime * 0.6) * 3.0));
+    float star = exp(-34.0 * abs(r - starR)) * smoothstep(0.08, 0.16, r);
+
+    float goldLine = clamp(rimOuter + rimMid + rimInner + rimCore + hourTick * 1.15 + minTick * 0.65 + star * 0.95 + rewindWave * 0.65, 0.0, 1.4);
+    float dialBase = (1.0 - smoothstep(0.86, 0.99, r)) * 0.58;
+
+    vec3 col = mix(uInkColor, uGoldColor, clamp(goldLine, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 0.98, 0.86), clamp(goldLine - 0.85, 0.0, 1.0));
+    float alpha = clamp((dialBase + goldLine * 0.78) * uOpacity, 0.0, 0.96);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export function createClockworkDialMaterial(THREE, { goldColor = 0xfbbf24, inkColor = 0x140d04 } = {}) {
+  if (typeof THREE.ShaderMaterial !== "function" || typeof THREE.Color !== "function") {
+    return new THREE.MeshBasicMaterial({
+      color: goldColor,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+    });
+  }
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uGoldColor: { value: new THREE.Color(goldColor) },
+      uInkColor: { value: new THREE.Color(inkColor) },
+    },
+    vertexShader: CRATER_VERTEX_SHADER,
+    fragmentShader: CLOCKWORK_DIAL_FRAGMENT_SHADER,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 12. SPECTRAL CURSED-FLAME AURA SHELL (susanoo-mecha & Ultimate Hero Power Aura)
+// ---------------------------------------------------------------------------
+const SPECTRAL_AURA_FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uCoreColor;
+  uniform vec3 uFlameColor;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying vec2 vUv;
+  ${GLSL_NOISE}
+
+  void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(vViewDir);
+    float fresnel = pow(1.0 - abs(dot(N, V)), 1.75);
+
+    float angle = atan(vLocalPos.z, vLocalPos.x);
+    vec2 fUv = vec2(angle * 3.0, vUv.y * 6.5 - uTime * 3.8);
+    float n1 = vnoise2(fUv);
+    float n2 = vnoise2(fUv * 2.1 + vec2(1.7, -uTime * 2.4));
+    float flame = smoothstep(0.28, 0.86, n1 * 0.65 + n2 * 0.35 + fresnel * 0.45);
+    float topFade = 1.0 - smoothstep(0.76, 1.0, vUv.y);
+    float botFade = smoothstep(0.0, 0.14, vUv.y);
+
+    vec3 col = mix(vec3(0.03, 0.08, 0.22), uCoreColor, flame);
+    col = mix(col, uFlameColor, clamp(fresnel * 0.9 + pow(flame, 2.2) * 0.55, 0.0, 1.0));
+    float alpha = clamp((fresnel * 0.72 + flame * 0.42) * topFade * botFade * uOpacity, 0.0, 0.92);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export function createSpectralAuraMaterial(THREE, { coreColor = 0x0284c7, flameColor = 0xbae6fd } = {}) {
+  if (typeof THREE.ShaderMaterial !== "function" || typeof THREE.Color !== "function") {
+    return new THREE.MeshBasicMaterial({
+      color: coreColor,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+    });
+  }
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uCoreColor: { value: new THREE.Color(coreColor) },
+      uFlameColor: { value: new THREE.Color(flameColor) },
+    },
+    vertexShader: DOME_FRESNEL_VERTEX_SHADER,
+    fragmentShader: SPECTRAL_AURA_FRAGMENT_SHADER,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 13. SACRED-GEOMETRY CYBER-RUNE AUDIT MATRIX (cloudtrail-audit-matrix — Six Eyes)
+// ---------------------------------------------------------------------------
+const AUDIT_RUNE_FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uCyanColor;
+  uniform vec3 uAccentColor;
+  varying vec2 vUv;
+  ${GLSL_NOISE}
+
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+    float a = atan(vUv.y, vUv.x);
+
+    // Outer & inner arcane rings
+    float ring1 = exp(-48.0 * abs(r - 0.93));
+    float ring2 = exp(-44.0 * abs(r - 0.76));
+    float ring3 = exp(-42.0 * abs(r - 0.46));
+
+    // Dual counter-rotating sacred hexagrams (Six Eyes geometry)
+    float hexA = 0.56 + 0.24 * cos((a + uTime * 0.95) * 6.0);
+    float hexB = 0.56 + 0.24 * cos((a - uTime * 0.75 + 0.5236) * 6.0);
+    float hexLines = exp(-34.0 * abs(r - hexA)) + exp(-34.0 * abs(r - hexB));
+
+    // Segmented digital cyber-rune ring between r=0.77..0.92
+    float segAngle = floor((a + 3.14159265 + uTime * 0.5) * 14.0);
+    float runeBit = step(0.42, hash21(vec2(segAngle, floor(r * 24.0))));
+    float runeBand = runeBit * smoothstep(0.77, 0.80, r) * (1.0 - smoothstep(0.89, 0.92, r));
+
+    // Rotating audit radar scan beam
+    float scanDelta = fract((a - uTime * 2.4) / 6.2831853);
+    float scanBeam = pow(1.0 - scanDelta, 6.0) * (1.0 - smoothstep(0.85, 0.98, r));
+
+    // Six Eyes central iris glow
+    float iris = exp(-12.0 * r * r);
+
+    float sealBase = (1.0 - smoothstep(0.86, 0.99, r)) * 0.52;
+    float glow = clamp(ring1 + ring2 + ring3 + hexLines * 0.85 + runeBand * 0.8 + scanBeam * 0.75 + iris * 0.9, 0.0, 1.5);
+
+    vec3 col = mix(vec3(0.02, 0.06, 0.14), uCyanColor, clamp(glow, 0.0, 1.0));
+    col = mix(col, uAccentColor, clamp(scanBeam * 0.55 + iris * 0.7 + max(0.0, glow - 1.0), 0.0, 1.0));
+    float alpha = clamp((sealBase + glow * 0.72) * uOpacity, 0.0, 0.95);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export function createAuditRuneMatrixMaterial(THREE, { cyanColor = 0x06b6d4, accentColor = 0xe0f2fe } = {}) {
+  if (typeof THREE.ShaderMaterial !== "function" || typeof THREE.Color !== "function") {
+    return new THREE.MeshBasicMaterial({
+      color: cyanColor,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+    });
+  }
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uCyanColor: { value: new THREE.Color(cyanColor) },
+      uAccentColor: { value: new THREE.Color(accentColor) },
+    },
+    vertexShader: CRATER_VERTEX_SHADER,
+    fragmentShader: AUDIT_RUNE_FRAGMENT_SHADER,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 14. HEXAGONAL VPC FORCEFIELD DOME SHADER (ward — Private Cloud Barrier)
+// ---------------------------------------------------------------------------
+const HEX_BARRIER_DOME_FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uHexColor;
+  uniform vec3 uRimColor;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  varying vec2 vUv;
+
+  float hexEdgeDist(vec2 p) {
+    p = abs(p);
+    return max(dot(p, normalize(vec2(1.0, 1.73205))), p.x);
+  }
+
+  float hexLattice(vec2 uv) {
+    vec2 r = vec2(1.0, 1.73205);
+    vec2 h = r * 0.5;
+    vec2 a = mod(uv, r) - h;
+    vec2 b = mod(uv - h, r) - h;
+    vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+    return hexEdgeDist(gv);
+  }
+
+  void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(vViewDir);
+    float fresnel = pow(1.0 - abs(dot(N, V)), 1.9);
+
+    vec2 gridUv = vec2(vUv.x * 16.0, vUv.y * 8.0);
+    float hd = hexLattice(gridUv);
+    float hexLine = smoothstep(0.41, 0.48, hd);
+    float scanPulse = exp(-10.0 * abs(fract(vUv.y * 1.5 - uTime * 0.85) - 0.5));
+    float baseRim = smoothstep(0.08, 0.0, vUv.y);
+
+    vec3 col = mix(vec3(0.08, 0.04, 0.22), uHexColor, 0.4 + 0.6 * hexLine);
+    col = mix(col, uRimColor, clamp(fresnel * 0.88 + scanPulse * 0.45 + baseRim * 0.7, 0.0, 1.0));
+    float alpha = clamp((0.18 + hexLine * 0.48 + fresnel * 0.65 + scanPulse * 0.25 + baseRim * 0.4) * uOpacity, 0.0, 0.90);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export function createHexBarrierDomeMaterial(THREE, { hexColor = 0x8c4fff, rimColor = 0x38bdf8 } = {}) {
+  if (typeof THREE.ShaderMaterial !== "function" || typeof THREE.Color !== "function") {
+    return new THREE.MeshBasicMaterial({
+      color: hexColor,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+    });
+  }
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uHexColor: { value: new THREE.Color(hexColor) },
+      uRimColor: { value: new THREE.Color(rimColor) },
+    },
+    vertexShader: DOME_FRESNEL_VERTEX_SHADER,
+    fragmentShader: HEX_BARRIER_DOME_FRAGMENT_SHADER,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 15. TECTONIC MAGMA FISSURE FLOOR SHADER (release-boundary — 5-Art Ultimates)
+// ---------------------------------------------------------------------------
+const TECTONIC_FISSURE_FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uRumbling;
+  uniform vec3 uMagmaColor;
+  uniform vec3 uBasaltColor;
+  varying vec2 vUv;
+  ${GLSL_NOISE}
+
+  void main() {
+    float r = length(vUv);
+    if (r > 1.0) discard;
+    float a = atan(vUv.y, vUv.x);
+
+    // 8 radiating tectonic fault lines with jagged noise displacement
+    float jitter = (vnoise2(vUv * 8.0 + vec2(uTime * 0.35, -uTime * 0.25)) - 0.5) * 0.28;
+    float spokes = abs(sin((a + jitter) * 4.0));
+    float crackLine = exp(-18.0 * spokes) * smoothstep(0.06, 0.22, r) * (1.0 - smoothstep(0.84, 1.0, r));
+
+    // Secondary fracture web
+    float webNoise = abs(vnoise2(vUv * 9.5 + vec2(0.0, uTime * 0.15)) - 0.5);
+    float microCrack = exp(-28.0 * webNoise) * (1.0 - smoothstep(0.75, 0.98, r));
+
+    // Expanding execution pulse ring
+    float waveFront = fract(max(0.0, uTime - 0.7) / 1.6);
+    float waveRing = exp(-22.0 * abs(r - waveFront)) * step(0.65, uTime);
+    float borderRing = exp(-32.0 * abs(r - 0.95));
+
+    float lava = clamp(crackLine * 1.15 + microCrack * 0.65 + waveRing * 1.2 + borderRing * 0.9, 0.0, 1.6);
+    vec3 hotTint = mix(uMagmaColor, vec3(1.0, 0.16, 0.08), uRumbling);
+    vec3 col = mix(uBasaltColor, hotTint, clamp(lava, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 0.94, 0.65), clamp(lava - 0.85, 0.0, 1.0));
+    float alpha = clamp((0.28 * (1.0 - smoothstep(0.75, 1.0, r)) + lava * 0.72) * uOpacity, 0.0, 0.92);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export function createTectonicFissureMaterial(THREE, { magmaColor = 0xff7b24, basaltColor = 0x1a0d0a } = {}) {
+  if (typeof THREE.ShaderMaterial !== "function" || typeof THREE.Color !== "function") {
+    return new THREE.MeshBasicMaterial({
+      color: magmaColor,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: false,
+    });
+  }
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uRumbling: { value: 0 },
+      uMagmaColor: { value: new THREE.Color(magmaColor) },
+      uBasaltColor: { value: new THREE.Color(basaltColor) },
+    },
+    vertexShader: CRATER_VERTEX_SHADER,
+    fragmentShader: TECTONIC_FISSURE_FRAGMENT_SHADER,
+  });
+}

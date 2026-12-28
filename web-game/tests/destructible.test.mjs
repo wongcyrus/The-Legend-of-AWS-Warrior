@@ -327,7 +327,7 @@ test('time-rewind combo destroys nearby props on impact step', () => {
   });
   combat.spawnCombo({ id: 'time-rewind', color: 0x5cf2ff }, { x: 10, z: 20 }, { x: 0, z: 1 }, {});
   combat.update(0.5);
-  assert.ok(calls.some(c => c.spell === 'time-rewind' && c.shape === 'circle' && c.r === 34));
+  assert.ok(calls.some(c => c.spell === 'time-rewind' && c.shape === 'circle' && c.r === 38));
 });
 
 test('registerDestructibleObject hides individual objects on hit and gives structures chunky debris', () => {

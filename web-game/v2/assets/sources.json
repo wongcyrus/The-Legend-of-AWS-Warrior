@@ -57,7 +57,8 @@
       "web-game/v2/melee-vfx.js",
       "web-game/v2/domain-expansion.js",
       "web-game/v2/convergence-vfx.js",
-      "web-game/v2/anime-magic-vfx.js"
+      "web-game/v2/anime-magic-vfx.js",
+      "web-game/v2/anime-combat-fx.js"
     ],
     "openSourceReferences": [
       {

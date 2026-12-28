@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261226-106";
-import { RemotePlayerManager } from "./remote-players.js?v=20261228-112";
+import { RemotePlayerManager } from "./remote-players.js?v=20261228-113";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -65,10 +65,11 @@ import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, se
 import { SoundEffects } from "./audio.js?v=20261226-103";
 import { BackgroundMusic } from "./bgm.js?v=20261226-103";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
-import { CombatFeedback } from "./feedback.js?v=20261226-106";
+import { CombatFeedback } from "./feedback.js?v=20261228-113";
 import { CombatJuice, HITSTOP_PRESETS } from "./juice.js?v=20261226-106";
 import { MeleeAttackVfxManager } from "./melee-vfx.js?v=20261228-109";
 import { DomainExpansionManager } from "./domain-expansion.js?v=20261228-109";
+import { AnimeCombatFxManager } from "./anime-combat-fx.js?v=20261228-113";
 import { applyRealmMood } from "./mood.js?v=20261226-106";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
@@ -80,15 +81,15 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages } from "./aws-world.js?v=20261226-97";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261226-100";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261228-111";
-import { MagicEffects } from "./magic-effects.js?v=20261228-112";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261228-113";
+import { MagicEffects } from "./magic-effects.js?v=20261228-113";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261228-108";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261228-112";
+import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261228-113";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -1919,6 +1920,7 @@ class EnemyAttackController extends entity.Component {
         } else return;
       }
       this.remaining = profile.windup;
+      this._glintFired = false;
       const cue = { Yeti: "yeti", Cactus: "cactus", Bat: "bat", Cthulhu: "yeti", Trex: "yeti", FoundryMech: "cactus" }[controller.kind];
       if (cue) this.game.sound.play(cue, distance);
       this.aim = { x: player._position.x, y: playerY, z: player._position.z };
@@ -1964,11 +1966,37 @@ class EnemyAttackController extends entity.Component {
     } else {
       this.remaining -= dt;
       const isTargetedBlast = behavior === "bomber" || behavior === "artillery";
-      if (isTargetedBlast && this.bombPos) {
-        this.ring.position.set(this.bombPos.x, (this.bombPos.y || 0) + 0.14, this.bombPos.z);
-      } else {
-        const ringY = surfaceAt(this._parent._position.x, this._parent._position.z, selfY);
-        this.ring.position.set(this._parent._position.x, ringY + 0.14, this._parent._position.z);
+      const ringPosX = isTargetedBlast && this.bombPos ? this.bombPos.x : this._parent._position.x;
+      const ringPosZ = isTargetedBlast && this.bombPos ? this.bombPos.z : this._parent._position.z;
+      const ringPosY = isTargetedBlast && this.bombPos
+        ? (this.bombPos.y || 0) + 0.14
+        : surfaceAt(this._parent._position.x, this._parent._position.z, selfY) + 0.14;
+      this.ring.position.set(ringPosX, ringPosY, ringPosZ);
+      const isHeavyTelegraph = Boolean(controller.kind === "Yeti" || controller.elite || controller._params?.boss || isTargetedBlast);
+      const windupTotal = Math.max(0.25, Number(profile.windup) || 0.9);
+      const inParryWindow = this.remaining > 0 && this.remaining <= 0.28;
+      if (isHeavyTelegraph && this.remaining > 0) {
+        this.game.animeCombatFx?.updateTelegraphFill?.({
+          visible: true,
+          x: ringPosX,
+          y: ringPosY + 0.04,
+          z: ringPosZ,
+          radius: Math.max(4.5, profile.reach || 5.5),
+          progress: 1 - Math.max(0, this.remaining) / windupTotal,
+          parryWindow: inParryWindow,
+        });
+      } else if (this.remaining <= 0) {
+        this.game.animeCombatFx?.updateTelegraphFill?.({ visible: false });
+      }
+      if (inParryWindow && !this._glintFired && !profile.ranged) {
+        this._glintFired = true;
+        this.game.animeCombatFx?.spawnParryGlint?.({
+          x: this._parent._position.x,
+          y: (this._parent._position.y || 0) + (controller._params?.boss || controller.elite ? 5.2 : 3.4),
+          z: this._parent._position.z,
+          color: isHeavyTelegraph ? 0xfef08a : 0xbae6fd,
+          ringColor: isHeavyTelegraph ? 0xff4d6d : 0x38bdf8,
+        });
       }
       if (behavior === "puller" && this.remaining > 0 && !this.game.dodge?.active &&
           distance > 3.2 && distance <= (profile.range || 11) + 4 && dy <= maxAttackDy) {
@@ -2158,6 +2186,8 @@ class HealthComponent extends health_component.HealthComponent {
           game.feedback.showHitConfirm?.("parry", parryLabel);
           game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.parry : 50);
           game.juice?.triggerCameraKick?.({ amp: 0.72, pitch: 0.022 });
+          game.animeCombatFx?.triggerImpactFrame?.("gold", 0.055);
+          game.animeCombatFx?.triggerSpeedlines?.(0.36, "#fef08a");
           game.sound.play("perfectParry");
           {
             const guardProfile = this.GetComponent?.("BasicCharacterController")?._heroProfile;
@@ -2287,7 +2317,14 @@ class HealthComponent extends health_component.HealthComponent {
               : (typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.light : 35);
             game.juice?.triggerHitstop?.(preset);
             game.juice?.triggerCameraKick?.({ amp: 0.45 });
-            game.feedback?.showHitConfirm?.("strike");
+            const isBlackFlashHit = Number(message.combo) === 2 || (isCritHit && Boolean(message.heavy));
+            if (isBlackFlashHit) {
+              game.animeCombatFx?.triggerImpactFrame?.("crimson", 0.05);
+              game.feedback?.showHitConfirm?.("blackflash", "BLACK FLASH!");
+              game.feedback?.show?.(position.clone().add(new THREE.Vector3(0, 1.4, 0)), "BLACK FLASH!", "#ff2a55", { blackflash: true });
+            } else {
+              game.feedback?.showHitConfirm?.("strike");
+            }
             const attPos = message.attacker?._position || game.player?._position;
             const impactYaw = attPos
               ? Math.atan2(position.x - attPos.x, position.z - attPos.z)
@@ -2330,6 +2367,10 @@ class HealthComponent extends health_component.HealthComponent {
         if (killed) {
           game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.kill : 65);
           game.juice?.triggerCameraKick?.({ amp: 0.78 });
+          const isBossKill = Boolean(this.GetComponent?.("NPCController")?._params?.boss || this.GetComponent?.("NPCController")?.elite);
+          if (isBossKill || Number(message.combo) === 2) {
+            game.animeCombatFx?.triggerImpactFrame?.(isBossKill ? "bw" : "crimson", 0.06);
+          }
           const koLabel = typeof t === "function" ? t("combat.hitKo", null, "KO") : "KO";
           game.feedback?.showHitConfirm?.("ko", koLabel);
           if (!isArtHit) {
@@ -2359,7 +2400,14 @@ class HealthComponent extends health_component.HealthComponent {
             : (typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.light : 35);
           game.juice?.triggerHitstop?.(preset);
           game.juice?.triggerCameraKick?.({ amp: 0.45 });
-          game.feedback?.showHitConfirm?.("strike");
+          const isBlackFlashHit = Number(message.combo) === 2 || (isCritHit && Boolean(message.heavy));
+          if (isBlackFlashHit) {
+            game.animeCombatFx?.triggerImpactFrame?.("crimson", 0.05);
+            game.feedback?.showHitConfirm?.("blackflash", "BLACK FLASH!");
+            game.feedback?.show?.(position.clone().add(new THREE.Vector3(0, 1.4, 0)), "BLACK FLASH!", "#ff2a55", { blackflash: true });
+          } else {
+            game.feedback?.showHitConfirm?.("strike");
+          }
           const attPos = message.attacker?._position || game.player?._position;
           const impactYaw = attPos
             ? Math.atan2(position.x - attPos.x, position.z - attPos.z)
@@ -3402,6 +3450,16 @@ class Game {
         if (!this.random) this._nextUltimateRumbling = !rumbling;
         if (rumbling && this.magicEffects.spawnRumblingFormation) this.magicEffects.spawnRumblingFormation(origin, forward);
         else this.magicEffects.spawnAvatarFormation(origin, forward);
+        this.animeCombatFx?.triggerImpactFrame?.(rumbling ? "crimson" : "gold", 0.07);
+        this.animeCombatFx?.triggerSpeedlines?.(0.95, rumbling ? "#ff5a36" : "#fde047");
+      } else if (combo) {
+        if (ids.length >= 4 || combo.id === "infinite-void" || combo.id === "malevolent-shrine" || combo.id === "singularity" || combo.id === "aurora-excalibur") {
+          const style = combo.id === "malevolent-shrine" ? "crimson" : combo.id === "aurora-excalibur" ? "gold" : "void";
+          this.animeCombatFx?.triggerImpactFrame?.(style, 0.065);
+          this.animeCombatFx?.triggerSpeedlines?.(0.75, combo.id === "aurora-excalibur" ? "#64ffda" : "#d8b4fe");
+        } else if (["edge-flash", "guardduty-threat-nova", "direct-connect-laser", "transit-singularity", "titan-meteor", "planetary-devastation"].includes(combo.id)) {
+          this.animeCombatFx?.triggerSpeedlines?.(0.55, combo.id === "guardduty-threat-nova" || combo.id === "titan-meteor" ? "#fb7185" : "#bae6fd");
+        }
       }
       const healNotice = !combined && spell === "shockwave" ? "HP recovered. " : "";
       this.multiplayer?.sendMagic?.({
@@ -4461,6 +4519,9 @@ class Game {
     const pos = this.player._position;
     if (pos) {
       this.juice?.spawnDashDust?.(this.scene, pos.x, pos.y || 0, pos.z, direction.x, direction.z);
+      const yaw = Math.atan2(direction.x, direction.z);
+      this.animeCombatFx?.spawnDodgeAfterimage?.({ x: pos.x, y: pos.y || 0, z: pos.z, yaw, color: 0x38bdf8 });
+      this.animeCombatFx?.triggerSpeedlines?.(0.32, "#bae6fd");
     }
     this.sound.play("dodge");
     return true;
@@ -5564,6 +5625,12 @@ class Game {
           reducedMotion: () => Boolean(this.juice?.reducedMotion),
         })
       : null;
+    this.animeCombatFx = typeof AnimeCombatFxManager === "function"
+      ? new AnimeCombatFxManager(THREE, this.scene, {
+          lowQuality: () => this.quality === "low",
+          reducedMotion: () => Boolean(this.juice?.reducedMotion),
+        })
+      : null;
     if (typeof RemotePlayerManager === "function" && this.multiplayer && !this.standaloneForced) {
       this.remotePlayers = new RemotePlayerManager(this.scene, {
         low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
@@ -6117,6 +6184,7 @@ class Game {
     }
     this.juice?.reset?.();
     this.meleeVfx?.clear?.();
+    this.animeCombatFx?.clear?.();
     this.domainExpansion?.clear?.();
     if (this.worldRoot) this.worldRoot.visible = true;
     if (this._lightRig?.skyDome) this._lightRig.skyDome.visible = true;
@@ -9318,6 +9386,36 @@ class Game {
     if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
     this.juice?.updateDust?.(dt);
     this.meleeVfx?.update?.(simDt);
+    if (this.animeCombatFx) {
+      const pPos = this.player?._position || null;
+      const fwd = this.player?._rotation
+        ? new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation)
+        : { x: 0, z: 1 };
+      const pYaw = Math.atan2(fwd.x, fwd.z);
+      const sel = Array.isArray(this.selectedSpells) && this.selectedSpells.length ? this.selectedSpells : [this.spell];
+      const armedCombo = typeof comboArtFor === "function" ? comboArtFor(sel) : null;
+      const armedUltimate = Object.keys(SPELLS).every(id => sel.includes(id));
+      const armedColor = armedUltimate ? 0xff9900 : (armedCombo?.color || SPELLS[sel[0]]?.color || 0x38bdf8);
+      const armedRank = armedUltimate ? "EX" : sel.length === 4 ? "SS" : sel.length === 3 ? "S" : sel.length === 2 ? "A" : "B";
+      const mpBal = Number(this.voiceWallet?.wallet?.balance) || 0;
+      const alive = Boolean(this.player?.GetComponent?.("HealthComponent")?.IsAlive?.());
+      this.animeCombatFx.stepDodgeTrail(simDt, { active: this.dodge.active, pos: pPos, yaw: pYaw, color: armedColor });
+      this.animeCombatFx.updateHeroAura(dt, {
+        pos: pPos,
+        mpBalance: mpBal,
+        armedColor,
+        armedRank,
+        infinitiveMagic: Boolean(this.infinitiveMagic),
+        visible: alive && !this.traveling && !this.domainExpansion?.isActive?.(),
+      });
+      this.animeCombatFx.updateWeaponEnchant(dt, {
+        pos: pPos,
+        yaw: pYaw,
+        armedColor,
+        active: alive && !this.traveling && (sel.length >= 2 || Boolean(this.infinitiveMagic) || mpBal >= 12),
+      });
+      this.animeCombatFx.update(dt, { camera: this.camera });
+    }
     if (this.quality === "low") this.world.detail.visible = false;
     const nowMs = Date.now();
     if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {

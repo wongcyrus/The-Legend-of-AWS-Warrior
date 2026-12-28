@@ -527,24 +527,24 @@ test('cloud arts have distinct persistent, delayed, chained and defensive behavi
   }
   const distant = harness([{ id: 'far', x: 0, z: 78 }]);
   distant.cast('lightning');
-  assert.deepEqual(distant.hits, [{ id: 'far', value: 320 }]);
+  assert.deepEqual(distant.hits, [{ id: 'far', value: 240 }]);
   const chain = harness([{ id: 'a', x: 0, z: 8 }, { id: 'b', x: 1, z: 28 }, { id: 'c', x: 2, z: 48 }]);
   chain.cast('lightning', 3);
-  assert.deepEqual(chain.hits.map(hit => hit.value), [320, 160, 80]);
+  assert.deepEqual(chain.hits.map(hit => hit.value), [240, 120, 60]);
   const blast = harness([{ id: 'a', x: 0, z: 8 }, { id: 'b', x: 3, z: 8 }]);
   blast.cast('fireball');
   blast.magic.update(1);
   assert.ok(blast.hits.length >= 3);
-  assert.ok(blast.hits.every(hit => hit.value === 100));
-  const frost = harness([...targets, { id: 'approaching', x: 0, z: 17 }]);
+  assert.ok(blast.hits.every(hit => hit.value === 80));
+  const frost = harness([...targets, { id: 'approaching', x: 0, z: 19 }]);
   frost.cast('frost');
   assert.equal(frost.hits.length, 0);
   for (let i = 0; i < 6; i++) frost.magic.update(1);
-  assert.equal(frost.hits.filter(hit => hit.id === 'front').reduce((sum, hit) => sum + hit.value, 0), 600);
+  assert.equal(frost.hits.filter(hit => hit.id === 'front').reduce((sum, hit) => sum + hit.value, 0), 420);
   assert.equal(frost.hits.some(hit => hit.id === 'approaching'), false);
   assert.equal(frost.slows.length, 18);
   assert.equal(frost.magic.fields.length, 0);
-  const storm = harness([...targets, { id: 'spread', x: 14, z: 0 }]);
+  const storm = harness([...targets, { id: 'spread', x: 16, z: 0 }]);
   storm.cast('storm');
   storm.magic.update(0.1);
   assert.equal(storm.hits.length, 3);
@@ -665,7 +665,7 @@ test('game announces the fused move without claiming component recovery healing'
     magicStatus: text => notices.push(text), updateMagicUI() {},
   };
   assert.equal(await Game.prototype.castMagic.call(game), true);
-  assert.deepEqual(combat.effects.map(([kind]) => kind), ['codepipeline-blade-rain']);
+  assert.deepEqual(combat.effects.map(([kind]) => kind), ['planetary-devastation']);
   assert.deepEqual(spoken, [comboArtFor(game.selectedSpells).label]);
   assert.doesNotMatch(notices.at(-1), /HP recovered/);
   game.selectedSpells = ['shockwave'];
@@ -1061,8 +1061,8 @@ test('cloud art synergies trigger Cold-Start Surge in storage domains and VPC Pe
   surge.magic.cooldown = 0;
   assert.equal(surge.cast('lightning'), true);
   assert.equal(surge.hits.length, 5, 'Cold-Start Surge arcs to all enemies inside the Storage domain');
-  assert.ok(surge.hits.some(hit => hit.id === 'rearDomain' && hit.value === 160));
-  assert.ok(surge.hits.some(hit => hit.id === 'sideDomain' && hit.value === 160));
+  assert.ok(surge.hits.some(hit => hit.id === 'rearDomain' && hit.value === 120));
+  assert.ok(surge.hits.some(hit => hit.id === 'sideDomain' && hit.value === 120));
   assert.equal(surge.slows.length, 2);
 
   const fleetTargets = [{ id: 'wide', x: 5.8, z: 8 }];
@@ -1247,9 +1247,11 @@ test('buildCloudArtCatalog exposes 28 unique arts with cheapest recipes, gated b
   assert.equal(byId['almighty-push'].cost, 30);
   assert.equal(byId['shield-rho-aegis'].cost, 27);
   assert.equal(byId['susanoo-mecha'].cost, 47);
-  assert.equal(byId['sqs-unlimited-queue'].cost, 42);
+  assert.equal(byId['sqs-unlimited-queue'].cost, 40);
   assert.equal(byId['aurora-excalibur'].cost, 62);
-  assert.equal(byId['infinite-void'].cost, 72);
+  assert.equal(byId['singularity'].cost, 67);
+  assert.equal(byId['malevolent-shrine'].cost, 72);
+  assert.equal(byId['infinite-void'].cost, 75);
   assert.equal(byId['global-deployment'].cost, 87);
 
   for (const art of catalog) {
@@ -1261,7 +1263,7 @@ test('buildCloudArtCatalog exposes 28 unique arts with cheapest recipes, gated b
   assert.equal(availableCloudArts(0, false).length, 0);
   assert.equal(availableCloudArts(12, false).length, 1);
   assert.equal(availableCloudArts(27, false).length, 7);
-  assert.equal(availableCloudArts(72, false).length, 27);
+  assert.equal(availableCloudArts(75, false).length, 27);
   assert.equal(availableCloudArts(87, false).length, 28);
   assert.equal(availableCloudArts(0, true).length, 28);
 
