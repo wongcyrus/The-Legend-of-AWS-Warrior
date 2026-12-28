@@ -94,6 +94,7 @@ Switch weapons anytime outside of an active swing/dodge by clicking the icon bar
 - **Balanced & Cleaving (`Axe`, `Axe_Small`, `Mace`, `Cleaver`, `Bone`)**: Solid damage multipliers with medium swing speed.
 - **Heavy & Long-Reach (`Spear`, `Claymore`, `Axe_Double`, `Hammer_Double`, `Scythe`)**: Extended reach (`6.0–7.2` units) and up to `1.55x` Power damage.
 - **Close-Range & Standoff Hit Guarantee**: Melee target acquisition automatically covers 360° point-blank contact range and scales with large monster/boss standoff radii so any enemy close enough to strike you in melee can always be hit back.
+- **Calligraphy Sumi-e Slashes & Destructible 3D Slopes**: Every melee swing renders a pooled sumi-e ink-and-spark calligraphy slash ribbon (escalating to a golden cross-lash cleave on Hit 3), manga starburst hits, and crossed golden parry arcs; heavy melee swings and Cloud Arts can also shatter **all 44 raised 3D platforms and 29 walkable slopes/ramps** (temporarily disabling their physics colliders for `20s` before overlap-safe recovery).
 
 ### 5 Shields & Timed Perfect Parry
 You begin with a **Round Shield** equipped (`Shield_Round`, `Shield_Round_2`, `Shield_Square`, `Shield_Spikes`, `Shield_Celtic_Golden`).
@@ -171,7 +172,7 @@ All 10 procedural AWS × 動漫 Cloud Arts are now part of the **unified 28-art 
 | **Tier 2:** `4 + 5 + 6` | `50 MP` / `45s` | **王之寶庫・金鑰鎖鏈** (*Gate of KMS Chains*) | Amazon KMS | `28u` chains · `3× 2.5×` Power + slow | `"kms"`, `"金鑰"`, `"王之寶庫"` |
 | **Tier 2:** `3 + 4 + 7` | `52 MP` / `60s` | **萬象一閃・千本部署陣** (*Thousand Deploy Blades*) | AWS CodePipeline | `34u` blade rain · `3× 2.6×` Power | `"codepipeline"`, `"千本"`, `"部署陣"` |
 | **Tier 2:** `3 + 6 + 7` | `52 MP` / `60s` | **月牙天衝・威脅斷罪** (*GuardDuty Threat Nova*) | Amazon GuardDuty | `60u` corridor (`±13u`) · `3× 3.2×` Power | `"guardduty"`, `"月牙"`, `"威脅斷罪"` |
-| **Tier 2:** `4 + 5 + 7` | `60 MP` / `60s` | **萬象天引・星樞中轉** (*Transit Singularity*) | AWS Transit Gateway | `36u` vortex · `3× 2.8×` Power + slow | `"transit gateway"`, `"萬象天引"` |
+| **Tier 2:** `4 + 5 + 7` | `60 MP` / `60s` | **萬象天引・星樞中轉** (*Transit Singularity*) | AWS Transit Gateway | `76u` forward Hollow Purple corridor · `3× 2.8×` Power + pull | `"transit gateway"`, `"萬象天引"` |
 | **Tier 2:** `5 + 6 + 7` | `60 MP` / `60s` | **魔貫光殺・光纖專線** (*Dedicated Fiber Beam*) | AWS Direct Connect | `68u` fiber beam (`±10u`) · `3× 3.5×` Power | `"direct connect"`, `"光纖"`, `"魔貫光殺"` |
 
 *Visual VFX powered by procedural shaders adapted under the MIT License from [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (also powering the swirling **Astral Gate** portals, **Prism Parry** shield bursts, and **Thunder Strike** lightning).*
@@ -239,3 +240,12 @@ When Co-op Multiplayer is enabled on your environment:
   2. Or open `/?solo=1` (also linked as **Play V2 (Solo Mode)** inside `/tasks.html`) to skip all multiplayer connections completely.
   3. Or use the lightweight zero-3D **`/tasks.html`** portal linked directly inside the Co-op dialog.
   4. If Co-op encounters repeated runtime errors, V2 automatically isolates it (`Co-op: Safe Solo`) and restores solo monster combat so your AWS missions are never interrupted.
+
+---
+
+## 8. Visual Effects (VFX) Credits & Effect Non-Endorsement
+
+AWS Warrior V2 uses original procedural WebGL1 / GLSL ES 1.00 shaders (`Three.js r118.1`) across melee combat and all **28 Cloud Arts**:
+- **Full-Reality Domain Expansions**: *SageMaker Infinite Void* (gravitational-lens black hole + mirror water ripples), *Step Functions Malevolent Shrine* (blood abyss + rising Torii gate + sweeping razor slashes), and *Domain: Infinite Storage* (S3 emerald-gold eclipse + aurora monoliths).
+- **Signature Anime Magic Shaders**: *Hollow Purple* Red/Blue raymarched convergence orbs & twisted vortex beams (*Dynamo Singularity*, *Transit Singularity*), *Black Flash* branching jagged lightning (*Raikiri*, *Edge Flash*, *Titan Meteor*, *GuardDuty Threat Nova*), *Maximum Meteor* cracked molten basalt + magma crater, *Getsuga Tenshō* crimson-obsidian crescents, *Hokusai Ukiyo-e Water Breathing* ribbons (*Kinesis Stream Slash*), *Gate of Babylon* liquid-gold portals (*Blade Barrage*, *KMS Chains*, *SQS Volley*, *CodePipeline*), *Rho Aias* 7-petal hexagonal barrier (*Shield Advanced*), *Special Beam Cannon / Excalibur* spiral plasma beams (*Direct Connect*, *Aurora Excalibur*), *Glacier Frost Prisms*, and *Shadow Summon Pools* (*Auto Scaling Army*).
+- **Open-Source Attribution & Non-Endorsement**: Core procedural VFX adapted under the MIT License from [`00vchannel/00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library), with WebGL arena VFX architecture inspired by *Shibuya Rumble* (`web-game/v2/assets/sources.json`, also viewable in-game via **`VFX & Sources`** in the footer). All shaders are original independent educational implementations inspired by classic anime aesthetics (*Jujutsu Kaisen*, *Naruto*, *Bleach*, *Demon Slayer*, *Fate/stay night*, *Dragon Ball Z*, *Attack on Titan*) and are **not affiliated with, sponsored by, or endorsed by any anime copyright holders, game studios, or AWS**.

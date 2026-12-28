@@ -10,7 +10,8 @@
     "synth": "cdk synth --strict",
     "synth:research": "cdk synth --strict --app 'npx tsx research-app.ts'",
     "diff": "cdk diff",
-    "deploy": "cdk deploy"
+    "deploy": "cdk deploy",
+    "deploy:fast": "node scripts/fast-deploy-frontend.mjs"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.275.0",

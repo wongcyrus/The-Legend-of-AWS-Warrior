@@ -508,7 +508,7 @@
   "admin.editVoiceQuestion": "編輯語音題目",
   "admin.confirmDestructive": "確認高風險操作",
   "hud.mapLabel": "雲境大陸 · 北 ↑",
-  "credits.barHtml": "城鎮素材：<a href=\"https://kenney.nl/assets/fantasy-town-kit\" target=\"_blank\" rel=\"noopener noreferrer\">Kenney / CC0</a> &middot; 自然與生物：Quaternius &middot; <a href=\"./v2/assets/aws/NOTICE.txt\" data-in-game-doc=\"1\" title=\"獨立教育遊戲，非 AWS 官方產品\">AWS 圖示聲明</a> &middot; <a href=\"./v2/assets/sources.json\" data-in-game-doc=\"1\">素材來源</a>",
+  "credits.barHtml": "城鎮素材：<a href=\"https://kenney.nl/assets/fantasy-town-kit\" target=\"_blank\" rel=\"noopener noreferrer\">Kenney / CC0</a> &middot; 自然與生物：Quaternius &middot; <a href=\"./v2/assets/aws/NOTICE.txt\" data-in-game-doc=\"1\" title=\"獨立教育遊戲，非 AWS 官方產品\">AWS 圖示聲明</a> &middot; <a href=\"./v2/assets/sources.json\" data-in-game-doc=\"1\">特效致謝與素材來源</a>",
   "mp.btnOnline": "協作：{count} 人在線",
   "mp.btnJoining": "協作：連線中…",
   "mp.btnStandby": "協作：待命",

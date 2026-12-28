@@ -508,7 +508,7 @@
   "admin.editVoiceQuestion": "Edit Voice Question",
   "admin.confirmDestructive": "CONFIRM DESTRUCTIVE ACTION",
   "hud.mapLabel": "THE CLOUDLANDS · N ↑",
-  "credits.barHtml": "Town: <a href=\"https://kenney.nl/assets/fantasy-town-kit\" target=\"_blank\" rel=\"noopener noreferrer\">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href=\"./v2/assets/aws/NOTICE.txt\" data-in-game-doc=\"1\" title=\"Independent educational game; not endorsed by AWS\">AWS icons / notice</a> &middot; <a href=\"./v2/assets/sources.json\" data-in-game-doc=\"1\">Sources</a>",
+  "credits.barHtml": "Town: <a href=\"https://kenney.nl/assets/fantasy-town-kit\" target=\"_blank\" rel=\"noopener noreferrer\">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href=\"./v2/assets/aws/NOTICE.txt\" data-in-game-doc=\"1\" title=\"Independent educational game; not endorsed by AWS\">AWS icons / notice</a> &middot; <a href=\"./v2/assets/sources.json\" data-in-game-doc=\"1\">VFX &amp; Sources</a>",
   "mp.btnOnline": "Co-op: {count} Online",
   "mp.btnJoining": "Co-op: Joining...",
   "mp.btnStandby": "Co-op: Standby",

@@ -508,7 +508,7 @@
   "admin.editVoiceQuestion": "编辑语音题目",
   "admin.confirmDestructive": "确认高风险操作",
   "hud.mapLabel": "云境大陆 · 北 ↑",
-  "credits.barHtml": "城镇素材：<a href=\"https://kenney.nl/assets/fantasy-town-kit\" target=\"_blank\" rel=\"noopener noreferrer\">Kenney / CC0</a> &middot; 自然与生物：Quaternius &middot; <a href=\"./v2/assets/aws/NOTICE.txt\" data-in-game-doc=\"1\" title=\"独立教育游戏，非 AWS 官方产品\">AWS 图标声明</a> &middot; <a href=\"./v2/assets/sources.json\" data-in-game-doc=\"1\">素材来源</a>",
+  "credits.barHtml": "城镇素材：<a href=\"https://kenney.nl/assets/fantasy-town-kit\" target=\"_blank\" rel=\"noopener noreferrer\">Kenney / CC0</a> &middot; 自然与生物：Quaternius &middot; <a href=\"./v2/assets/aws/NOTICE.txt\" data-in-game-doc=\"1\" title=\"独立教育游戏，非 AWS 官方产品\">AWS 图标声明</a> &middot; <a href=\"./v2/assets/sources.json\" data-in-game-doc=\"1\">特效致谢与素材来源</a>",
   "mp.btnOnline": "协作：{count} 人在线",
   "mp.btnJoining": "协作：连接中…",
   "mp.btnStandby": "协作：待命",

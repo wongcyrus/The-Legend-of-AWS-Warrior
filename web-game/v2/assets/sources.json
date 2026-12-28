@@ -49,5 +49,39 @@
     "notice": "aws/NOTICE.txt",
     "license": "AWS-owned assets; not CC0 or covered by the game license. See source for usage guidance.",
     "endorsement": "Independent educational game; not sponsored or endorsed by AWS."
+  },
+  "vfxEffects": {
+    "modules": [
+      "web-game/v2/procedural-vfx.js",
+      "web-game/v2/procedural-vfx-pack2.js",
+      "web-game/v2/melee-vfx.js",
+      "web-game/v2/domain-expansion.js",
+      "web-game/v2/convergence-vfx.js",
+      "web-game/v2/anime-magic-vfx.js"
+    ],
+    "openSourceReferences": [
+      {
+        "name": "00GameDevs-VFX-Library",
+        "author": "00vchannel",
+        "license": "MIT",
+        "source": "https://github.com/00vchannel/00GameDevs-VFX-Library",
+        "usage": "Core procedural WebGL1 effects (Astral Gate portals, Prism Parry bursts, Thunder Strike lightning) and baseline Pack 2 Cloud Arts adapted under the MIT License."
+      },
+      {
+        "name": "Shibuya Rumble (3D WebGL Arena VFX Reference)",
+        "source": "https://shibuya-rumble.vibecodinggames.com",
+        "usage": "Architectural and GLSL shader inspiration for pooled sumi-e melee slash ribbons, manga starburst hits, full-reality Domain Expansion reality overrides, raymarched Red/Blue/Hollow Purple convergence orbs, Black Flash branching jagged lightning, and Maximum Meteor molten basalt + magma craters — cleanly rewritten from scratch in WebGL1 / GLSL ES 1.00 for Three.js r118.1."
+      }
+    ],
+    "animeInspirations": [
+      "Jujutsu Kaisen (Domain Expansion, Hollow Purple, Black Flash, Maximum Meteor, Malevolent Shrine, Infinite Void)",
+      "Naruto (Raikiri, Shadow Clones, Almighty Push, Sharingan / Amaterasu, Susanoo, Planetary Devastation, Tengai Shinsei)",
+      "Bleach (Getsuga Tensho, Senbonzakura)",
+      "Demon Slayer (Ukiyo-e Water Breathing, Thunderclap & Flame Flash)",
+      "Fate/stay night (Gate of Babylon, Rho Aias, Excalibur)",
+      "Dragon Ball Z (Special Beam Cannon / Makankosappo)",
+      "Attack on Titan (Hyperscale Rumbling)"
+    ],
+    "endorsement": "All combat & Cloud Art shaders are original procedural WebGL1 / GLSL ES 1.00 implementations created for educational AWS gameplay. Inspired by classic shonen anime aesthetics and open WebGL combat VFX techniques; independent non-commercial educational project, not affiliated with, sponsored by, or endorsed by any anime rights holders, game studios, or AWS."
   }
 }
