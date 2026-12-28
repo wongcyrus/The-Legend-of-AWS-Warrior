@@ -783,6 +783,15 @@ test('cloud art visuals reduce detail, expire, remain bounded and dispose shared
   const pushEffect = effects.active.find(e => e.kind === 'almighty-push');
   const pushDome = pushEffect.object.children.find(c => c.userData?.pushDome === 1);
   assert.ok(pushDome.position.y > 18, 'almighty-push sphere originates from the flying character in the sky');
+  const anchorEffect = effects.active.find(e => e.kind === 'anchor');
+  assert.ok(anchorEffect.object.children.some(c => c.userData?.anchorBurst === 1), 'anchor spawns expanding cast shockwave');
+  assert.ok(anchorEffect.object.children.some(c => c.userData?.anchorBeam === 1), 'anchor spawns skyward recovery pillar');
+  assert.ok(anchorEffect.object.children.some(c => c.userData?.anchorOrbit === 1), 'anchor spawns cross-region orbital rings');
+  assert.ok(anchorEffect.object.children.some(c => c.userData?.anchorMote !== undefined), 'anchor spawns rising healing motes');
+  const recallEffect = effects.active.find(e => e.kind === 'recall');
+  assert.ok(recallEffect.object.children.some(c => c.userData?.recallWave === 1), 'recall spawns failover warp wave');
+  assert.ok(recallEffect.object.children.some(c => c.userData?.recallBeam === 1), 'recall spawns vertical warp beam');
+  assert.ok(recallEffect.object.children.some(c => c.userData?.recallSpark !== undefined), 'recall spawns radial warp sparks');
   const meteorEffect = effects.active.find(e => e.kind === 'titan-meteor');
   const rock = meteorEffect.object.children.find(c => c.userData?.meteor === 1);
   assert.equal(rock.position.x, 0, 'titan-meteor rock drops straight down from the sky');

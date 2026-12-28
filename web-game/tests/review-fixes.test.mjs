@@ -142,14 +142,16 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const mountainHullTag = '20261226-104';
   const coopOverlayTag = '20261226-105';
   const platforms3dTag = '20261226-106';
+  const recoveryVfxTag = '20261228-107';
+  const hudCleanTag = '20261228-108';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${platforms3dTag}`, `v2/main.js?v=${platforms3dTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${hudCleanTag}`, `v2/main.js?v=${hudCleanTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${platforms3dTag}`, `./remote-players.js?v=${platforms3dTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${platforms3dTag}`, `./magic-effects.js?v=${platforms3dTag}`, `./world.js?v=${platforms3dTag}`, `./physics.js?v=${platforms3dTag}`, `./maps.js?v=${platforms3dTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${polishFixTag}`, `./aws-service-reader.js?v=${twoHandStaticTag}`, `./monsters.js?v=${platforms3dTag}`, `./monster-models.js?v=${monsterTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
-    ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${platforms3dTag}`, `./remote-players.js?v=${recoveryVfxTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${platforms3dTag}`, `./magic-effects.js?v=${recoveryVfxTag}`, `./world.js?v=${platforms3dTag}`, `./physics.js?v=${platforms3dTag}`, `./maps.js?v=${platforms3dTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${polishFixTag}`, `./aws-service-reader.js?v=${twoHandStaticTag}`, `./monsters.js?v=${platforms3dTag}`, `./monster-models.js?v=${monsterTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
+    ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${recoveryVfxTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
     ['../v2/magic-effects.js', [`./magic.js?v=${polishFixTag}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
     ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
     ['../v2/marks-page.js', [`./auth.js?v=${cognitoTag}`, `./account-api.js?v=${cognitoTag}`]],
@@ -162,7 +164,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261226-106/);
+  assert.match(sw, /aws-warrior-assets-v20261228-108/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
@@ -871,14 +873,10 @@ test('Shibuya HUD declutter adds collapsible gear drawer, circular action dock, 
   assert.match(css, /\.player-hud\.is-compact/);
   assert.match(css, /\.hud-gear-body\.is-collapsed/);
 
-  // Circular bilingual action dock & all Wave 2 wiring hooks
-  assert.match(html, /<div id="action-dock" class="v2-ui action-dock"[^>]*aria-label="Quick Combat Actions"/);
-  for (const action of ['attack', 'magic', 'block', 'dodge', 'jump']) {
-    assert.match(html, new RegExp(`data-dock-action="${action}"`), `Missing data-dock-action="${action}"`);
-  }
-  assert.match(html, /id="dock-magic-btn"[\s\S]*?class="dock-ring-progress"[\s\S]*?class="dock-art-cost"[\s\S]*?class="dock-label dock-art-name"/);
-  assert.match(html, /id="dock-sprint-indicator"/);
-  assert.match(css, /body\.magic-cinematic #action-dock/);
+  // Single compact bottom controls bar (duplicate circular action-dock removed to maximize 3D viewport)
+  assert.doesNotMatch(html, /id="action-dock"/);
+  assert.doesNotMatch(css, /\.action-dock\s*\{/);
+  assert.match(html, /<footer class="v2-ui controls">[\s\S]*?data-i18n="controls\.jump"/);
 
   // 2D hit-confirm reticle, damage emphasis, and NPC bubble hero-occlusion styles
   assert.match(html, /<div id="hit-confirm" class="hit-confirm" aria-hidden="true"><\/div>/);

@@ -179,7 +179,7 @@ export class MagicEffects {
         if (tagKey) rail.userData = { [tagKey]: railOpacity };
       }
     };
-    let duration = to?.duration || (kind === "lightning" ? 1.2 : 0.8), mixer, model, attack, blade, staticMaterial = null;
+    let duration = to?.duration || (kind === "lightning" ? 1.2 : kind === "recall" ? 1.45 : 0.8), mixer, model, attack, blade, staticMaterial = null;
     const skins = [];
     if (kind === "release-boundary") {
       ring(radius);
@@ -794,9 +794,146 @@ export class MagicEffects {
         star.userData = { voidStar: a, orbitR: r, orbitY: 3 + (i % 6) * 2.5 };
       }
     } else if (kind === "anchor") {
-      ring(3).material = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true,
-        opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      mesh(new THREE.OctahedronGeometry(1), 0, 3, 0);
+      // 終式・跨區復甦 (Cross-Region Recovery): Emerald-gold sanctuary beacon + expanding cast wave + astrolabe core + rising healing motes
+      const sanctR = Math.max(radius, 6.2);
+      // 1. Expanding cast shockwave burst (0..0.95s)
+      const burstMint = mesh(new THREE.RingGeometry(sanctR * 1.45, sanctR * 2.0, segments), 0, 0.28, 0);
+      burstMint.rotation.x = -Math.PI / 2;
+      burstMint.material = new THREE.MeshBasicMaterial({
+        color: 0x00c88c, transparent: true, opacity: 0.94,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      burstMint.userData = { anchorBurst: 1 };
+      const burstGold = mesh(new THREE.RingGeometry(sanctR * 1.9, sanctR * 2.35, segments), 0, 0.34, 0);
+      burstGold.rotation.x = -Math.PI / 2;
+      burstGold.material = new THREE.MeshBasicMaterial({
+        color: 0xff9900, transparent: true, opacity: 0.9,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      burstGold.userData = { anchorBurst: 2 };
+      // 2. Persistent concentric sanctuary seal + 4-way cross-region compass bars
+      const innerSeal = mesh(new THREE.RingGeometry(sanctR * 0.78, sanctR * 0.94, segments), 0, 0.22, 0);
+      innerSeal.rotation.x = -Math.PI / 2;
+      innerSeal.material = new THREE.MeshBasicMaterial({
+        color: 0x00c88c, transparent: true, opacity: 0.9,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      innerSeal.userData = { anchorSeal: 1 };
+      const outerSeal = mesh(new THREE.RingGeometry(sanctR * 1.12, sanctR * 1.28, segments), 0, 0.2, 0);
+      outerSeal.rotation.x = -Math.PI / 2;
+      outerSeal.material = new THREE.MeshBasicMaterial({
+        color: 0xff9900, transparent: true, opacity: 0.88,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      outerSeal.userData = { anchorSeal: -1 };
+      for (let i = 0; i < 4; i++) {
+        const bar = mesh(new THREE.BoxGeometry(0.36, 0.14, sanctR * 2.34), 0, 0.21, 0);
+        bar.rotation.y = i * Math.PI / 4;
+        bar.material = new THREE.MeshBasicMaterial({
+          color: i % 2 ? 0xff9900 : 0x00b884, transparent: true, opacity: 0.74,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        bar.userData = { anchorSeal: 1 };
+      }
+      // 3. Translucent skyward recovery light pillar + golden core shaft
+      const beamOuter = mesh(new THREE.BoxGeometry(2.3, 28, 2.3), 0, 14, 0);
+      beamOuter.material = new THREE.MeshBasicMaterial({
+        color: 0x00d49a, transparent: true, opacity: 0.56,
+        depthWrite: false, fog: false, toneMapped: false,
+      });
+      beamOuter.userData = { anchorBeam: 1 };
+      const beamInner = mesh(new THREE.BoxGeometry(0.9, 30, 0.9), 0, 15, 0);
+      beamInner.material = new THREE.MeshBasicMaterial({
+        color: 0xffd166, transparent: true, opacity: 0.86,
+        depthWrite: false, fog: false, toneMapped: false,
+      });
+      beamInner.userData = { anchorBeam: 2 };
+      // 4. Elevated Cross-Region Astrolabe Core + dual tilted counter-rotating orbital rings
+      const core = mesh(new THREE.OctahedronGeometry(1.65), 0, 4.8, 0);
+      core.material = new THREE.MeshBasicMaterial({
+        color: 0x7dffd0, transparent: true, opacity: 0.96,
+        depthWrite: false, fog: false, toneMapped: false,
+      });
+      core.userData = { anchorCore: true };
+      for (const dir of [-1, 1]) {
+        const orbit = mesh(new THREE.RingGeometry(2.55, 3.08, segments), 0, 4.8, 0);
+        orbit.rotation.x = dir > 0 ? 1.05 : -1.05;
+        orbit.rotation.z = dir > 0 ? 0.45 : -0.45;
+        orbit.material = new THREE.MeshBasicMaterial({
+          color: dir > 0 ? 0xff9900 : 0x00c88c, transparent: true, opacity: 0.94,
+          side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+        });
+        orbit.userData = { anchorOrbit: dir };
+      }
+      // 5. Floating perimeter sanctuary obelisks
+      const pylonCount = reduced ? 4 : 6;
+      for (let i = 0; i < pylonCount; i++) {
+        const a = i * Math.PI * 2 / pylonCount;
+        const px = Math.cos(a) * sanctR * 0.96, pz = Math.sin(a) * sanctR * 0.96;
+        const pylon = mesh(new THREE.BoxGeometry(0.46, 3.6, 0.46), px, 2.2, pz);
+        pylon.material = new THREE.MeshBasicMaterial({
+          color: i % 2 ? 0xff9900 : 0x00b884, transparent: true, opacity: 0.88,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        pylon.userData = { anchorPylon: i, baseAngle: a, orbitR: sanctR * 0.96 };
+      }
+      // 6. Spiraling upward healing motes
+      const moteCount = reduced ? 8 : 16;
+      for (let i = 0; i < moteCount; i++) {
+        const a = i * Math.PI * 2 / moteCount;
+        const r = sanctR * (0.28 + (i % 4) * 0.2);
+        const mote = mesh(new THREE.OctahedronGeometry(0.4), Math.cos(a) * r, 0.8 + (i % 5) * 1.8, Math.sin(a) * r);
+        mote.material = new THREE.MeshBasicMaterial({
+          color: i % 3 === 0 ? 0xffa500 : 0x00d992, transparent: true, opacity: 0.96,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        mote.userData = { anchorMote: a, orbitR: r, phase: (i / moteCount) };
+      }
+    } else if (kind === "recall") {
+      // Cross-Region Emergency Failover Warp Burst
+      const warpR = Math.max(radius, 8);
+      const waveMint = mesh(new THREE.RingGeometry(warpR * 0.72, warpR * 0.94, segments), 0, 0.35, 0);
+      waveMint.rotation.x = -Math.PI / 2;
+      waveMint.material = new THREE.MeshBasicMaterial({
+        color: 0x00c88c, transparent: true, opacity: 0.96,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      waveMint.userData = { recallWave: 1 };
+      const waveGold = mesh(new THREE.RingGeometry(warpR * 1.0, warpR * 1.24, segments), 0, 0.45, 0);
+      waveGold.rotation.x = -Math.PI / 2;
+      waveGold.material = new THREE.MeshBasicMaterial({
+        color: 0xff9900, transparent: true, opacity: 0.94,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      waveGold.userData = { recallWave: 2 };
+      const beamOuter = mesh(new THREE.BoxGeometry(3.4, 34, 3.4), 0, 17, 0);
+      beamOuter.material = new THREE.MeshBasicMaterial({
+        color: 0x00c88c, transparent: true, opacity: 0.86,
+        depthWrite: false, fog: false, toneMapped: false,
+      });
+      beamOuter.userData = { recallBeam: 1 };
+      const beamCore = mesh(new THREE.BoxGeometry(1.3, 36, 1.3), 0, 18, 0);
+      beamCore.material = new THREE.MeshBasicMaterial({
+        color: 0xffd166, transparent: true, opacity: 0.98,
+        depthWrite: false, fog: false, toneMapped: false,
+      });
+      beamCore.userData = { recallBeam: 2 };
+      const dome = mesh(new THREE.SphereGeometry(warpR * 0.58, segments, reduced ? 8 : 14), 0, 3.2, 0);
+      dome.material = new THREE.MeshBasicMaterial({
+        color: 0x00b884, wireframe: true, transparent: true, opacity: 0.82,
+        side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false,
+      });
+      dome.userData = { recallDome: true };
+      const sparkCount = reduced ? 8 : 14;
+      for (let i = 0; i < sparkCount; i++) {
+        const a = i * Math.PI * 2 / sparkCount;
+        const spark = mesh(new THREE.OctahedronGeometry(0.6), Math.cos(a) * 1.5, 2.0, Math.sin(a) * 1.5);
+        spark.material = new THREE.MeshBasicMaterial({
+          color: i % 2 ? 0xff9900 : 0x00d992, transparent: true, opacity: 0.96,
+          depthWrite: false, fog: false, toneMapped: false,
+        });
+        spark.userData = { recallSpark: a, elev: 1.5 + (i % 4) * 2.2, reach: warpR * (0.75 + (i % 3) * 0.25) };
+      }
     } else if (kind === "seal") {
       const burstR = Math.max(2.6, Math.min(8, radius * 0.85));
       const shockRing = ring(burstR);
@@ -1054,9 +1191,87 @@ export class MagicEffects {
         if (effect.blade) effect.blade.rotation.z = effect.age < 0.7 ? -0.3 :
           Math.sin(Math.min(effect.age - 0.7, 4.8) / 1.6 * Math.PI * 2) * 1.1;
         this._stepModelAnimation(effect, dt);
-      } else if (["domain", "ward", "anchor"].includes(effect.kind)) {
+      } else if (["domain", "ward"].includes(effect.kind)) {
         effect.object.scale.setScalar(Math.min(1, effect.age * 3));
         if (!effect.reduced) effect.object.rotation.y += dt * (effect.kind === "domain" ? 0.3 : 0.12);
+      } else if (effect.kind === "anchor") {
+        const fadeOut = Math.min(1, Math.max(0, (effect.duration - effect.age) / 0.8));
+        const burstT = Math.min(1, effect.age / 0.95);
+        const breathe = 0.86 + Math.sin(effect.age * 4.2) * 0.14;
+        effect.object.scale.setScalar(Math.min(1, effect.age * 4.5));
+        effect.object.children.forEach(item => {
+          if (item.userData?.anchorBurst) {
+            const isOuter = item.userData.anchorBurst === 2;
+            const bScale = 0.18 + burstT * (isOuter ? 1.25 : 1.05);
+            item.scale?.setScalar?.(bScale);
+            if (item.material) item.material.opacity = Math.max(0, (1 - burstT) * (isOuter ? 0.85 : 0.92));
+          } else if (item.userData?.anchorSeal) {
+            if (!effect.reduced && item.rotation) {
+              item.rotation.z = (item.rotation.z || 0) + dt * 0.65 * item.userData.anchorSeal;
+            }
+            if (item.material) item.material.opacity = 0.78 * breathe * fadeOut;
+          } else if (item.userData?.anchorBeam) {
+            const isCore = item.userData.anchorBeam === 2;
+            const flare = 1 - Math.min(1, effect.age / 0.9);
+            const widthPulse = (isCore ? 0.85 : 1.0) + flare * 0.85 + Math.sin(effect.age * 6) * 0.08;
+            if (item.scale?.set) item.scale.set(widthPulse, 1, widthPulse);
+            else item.scale?.setScalar?.(widthPulse);
+            if (item.material) item.material.opacity = ((isCore ? 0.52 : 0.28) + flare * 0.42) * fadeOut;
+          } else if (item.userData?.anchorCore) {
+            if (item.position) item.position.y = 4.8 + Math.sin(effect.age * 3.6) * 0.55;
+            if (item.rotation) {
+              item.rotation.y = (item.rotation.y || 0) + dt * 2.4;
+              item.rotation.x = Math.sin(effect.age * 2.1) * 0.35;
+            }
+            if (item.material) item.material.opacity = 0.95 * fadeOut;
+          } else if (item.userData?.anchorOrbit) {
+            const dir = item.userData.anchorOrbit;
+            if (item.position) item.position.y = 4.8 + Math.sin(effect.age * 3.6) * 0.55;
+            if (item.rotation) {
+              item.rotation.y = (item.rotation.y || 0) + dt * 2.6 * dir;
+              item.rotation.z = (item.rotation.z || 0) + dt * 1.4 * dir;
+            }
+            if (item.material) item.material.opacity = 0.86 * fadeOut;
+          } else if (item.userData?.anchorPylon !== undefined) {
+            const a = item.userData.baseAngle + effect.age * 0.35;
+            const bob = 2.2 + Math.sin(effect.age * 3.2 + item.userData.anchorPylon * 1.1) * 0.65;
+            item.position?.set?.(Math.cos(a) * item.userData.orbitR, bob, Math.sin(a) * item.userData.orbitR);
+            if (item.rotation) item.rotation.y = -a;
+            if (item.material) item.material.opacity = 0.78 * fadeOut;
+          } else if (item.userData?.anchorMote !== undefined) {
+            const cycle = (effect.age * 0.48 + item.userData.phase) % 1;
+            const a = item.userData.anchorMote + effect.age * 1.45;
+            const r = item.userData.orbitR * (1 - cycle * 0.35);
+            item.position?.set?.(Math.cos(a) * r, 0.5 + cycle * 11.5, Math.sin(a) * r);
+            item.scale?.setScalar?.(0.65 + Math.sin(cycle * Math.PI) * 0.75);
+            if (item.material) item.material.opacity = Math.sin(cycle * Math.PI) * 0.94 * fadeOut;
+          }
+        });
+      } else if (effect.kind === "recall") {
+        const ease = 1 - (1 - t) * (1 - t);
+        const fade = Math.max(0, 1 - t);
+        effect.object.children.forEach(item => {
+          if (item.userData?.recallWave) {
+            const isOuter = item.userData.recallWave === 2;
+            item.scale?.setScalar?.(0.2 + ease * (isOuter ? 1.5 : 1.25));
+            if (item.material) item.material.opacity = fade * (isOuter ? 0.92 : 0.95);
+          } else if (item.userData?.recallBeam) {
+            const w = Math.max(0.08, (1 - ease * 0.78) * (item.userData.recallBeam === 2 ? 1.1 : 1.35));
+            if (item.scale?.set) item.scale.set(w, 1, w);
+            else item.scale?.setScalar?.(w);
+            if (item.material) item.material.opacity = fade * (item.userData.recallBeam === 2 ? 0.98 : 0.88);
+          } else if (item.userData?.recallDome) {
+            item.scale?.setScalar?.(0.35 + ease * 1.45);
+            if (item.rotation) item.rotation.y = (item.rotation.y || 0) + dt * 3.5;
+            if (item.material) item.material.opacity = fade * 0.72;
+          } else if (item.userData?.recallSpark !== undefined) {
+            const a = item.userData.recallSpark + ease * 1.2;
+            const r = 1.2 + ease * item.userData.reach;
+            item.position?.set?.(Math.cos(a) * r, 1.5 + ease * item.userData.elev * 2.2, Math.sin(a) * r);
+            item.scale?.setScalar?.(Math.max(0.1, (1 - t * 0.7) * 1.2));
+            if (item.material) item.material.opacity = fade * 0.96;
+          }
+        });
       } else if (effect.kind === "blade-barrage") {
         effect.object.children.forEach(item => {
           if (item.userData?.sword) {

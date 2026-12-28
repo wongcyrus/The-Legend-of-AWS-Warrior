@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261226-106";
-import { RemotePlayerManager } from "./remote-players.js?v=20261226-106";
+import { RemotePlayerManager } from "./remote-players.js?v=20261228-107";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -79,8 +79,8 @@ import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionS
 import { loadServiceImages } from "./aws-world.js?v=20261226-97";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261226-100";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261226-106";
-import { MagicEffects } from "./magic-effects.js?v=20261226-106";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261217-i18n-10";
+import { MagicEffects } from "./magic-effects.js?v=20261228-107";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261228-108";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";

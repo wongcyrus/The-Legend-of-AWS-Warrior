@@ -738,7 +738,7 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
   transition: top 0.16s ease, opacity 0.18s ease;
 }
 #cloud-art-title.is-visible { opacity: 1; }
-.masthead, .location, .controls, .credits, .player-hud, .quest-card, .minimap, #action-dock, #voice-cast-btn, #voice-cast-pill, #team-chat-toggle, #team-chat-panel, #npc-bubbles {
+.masthead, .location, .controls, .credits, .player-hud, .quest-card, .minimap, #voice-cast-btn, #voice-cast-pill, #team-chat-toggle, #team-chat-panel, #npc-bubbles {
   transition: opacity 0.26s ease;
 }
 body.magic-cinematic .masthead,
@@ -748,7 +748,6 @@ body.magic-cinematic .credits,
 body.magic-cinematic .player-hud,
 body.magic-cinematic .quest-card,
 body.magic-cinematic .minimap,
-body.magic-cinematic #action-dock,
 body.magic-cinematic #voice-cast-btn,
 body.magic-cinematic #voice-cast-pill,
 body.magic-cinematic #team-chat-toggle,
@@ -1400,215 +1399,6 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
 .hud-gear-body[hidden],
 .player-hud.is-compact .hud-gear-body:not(.is-expanded) { display: none; }
 
-/* Shibuya-Inspired Circular Bilingual Action / Cloud Arts Dock */
-.action-dock {
-  bottom: 52px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 3;
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 10px;
-  padding: 6px 12px 6px;
-  border-radius: 20px;
-  background: linear-gradient(180deg, rgba(15, 29, 40, 0.84), rgba(10, 21, 29, 0.92));
-  border: 1px solid rgba(216, 181, 116, 0.34);
-  box-shadow: 0 12px 30px rgba(5, 13, 19, 0.62), inset 0 1px 0 rgba(255, 232, 182, 0.08);
-  backdrop-filter: blur(10px);
-  pointer-events: auto;
-}
-.dock-btn {
-  --dock-size: 48px;
-  --dock-accent: #ffb454;
-  --dock-glow: rgba(255, 180, 84, 0.4);
-  --dock-progress: 100;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  color: #f6ebd6;
-  cursor: pointer;
-  touch-action: manipulation;
-  user-select: none;
-  transition: transform 0.12s ease, opacity 0.16s ease;
-}
-.dock-btn:hover:not(:disabled),
-.dock-btn:focus-visible {
-  background: transparent;
-  border-color: transparent;
-  transform: translateY(-2px);
-}
-.dock-btn:active:not(:disabled) { transform: translateY(1px) scale(0.96); }
-.dock-btn-attack { --dock-accent: #ffb454; --dock-glow: rgba(255, 180, 84, 0.45); }
-.dock-btn-magic { --dock-size: 52px; --dock-accent: #7cd4ff; --dock-glow: rgba(124, 212, 255, 0.5); }
-.dock-btn-block { --dock-accent: #38bdf8; --dock-glow: rgba(56, 189, 248, 0.46); }
-.dock-btn-dodge { --dock-accent: #34d399; --dock-glow: rgba(52, 211, 153, 0.46); }
-.dock-btn-jump { --dock-accent: #facc15; --dock-glow: rgba(250, 204, 21, 0.42); }
-.dock-btn-magic.is-ultimate { --dock-accent: #c084fc; --dock-glow: rgba(192, 132, 252, 0.62); }
-.dock-key {
-  margin: 0;
-  padding: 1px 5px;
-  font-size: 8.5px;
-  line-height: 1.2;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  border-radius: 4px;
-  background: rgba(13, 27, 36, 0.94);
-  border: 1px solid rgba(244, 213, 157, 0.44);
-  border-bottom-width: 2px;
-  color: #ffe4a8;
-  white-space: nowrap;
-}
-.dock-circle {
-  position: relative;
-  width: var(--dock-size);
-  height: var(--dock-size);
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at 35% 30%, rgba(30, 56, 72, 0.94), rgba(11, 22, 31, 0.96));
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.1);
-  transition: box-shadow 0.16s ease, filter 0.16s ease, background 0.16s ease;
-}
-.dock-btn:hover:not(:disabled) .dock-circle,
-.dock-btn.is-active .dock-circle {
-  box-shadow: 0 0 16px var(--dock-glow), 0 4px 14px rgba(0, 0, 0, 0.52), inset 0 0 10px rgba(255, 255, 255, 0.12);
-}
-.dock-btn-magic.is-ready .dock-circle {
-  box-shadow: 0 0 14px var(--dock-glow), 0 4px 14px rgba(0, 0, 0, 0.5);
-}
-.dock-btn.is-cooldown .dock-circle,
-.dock-btn.is-locked .dock-circle {
-  filter: saturate(0.45) brightness(0.76);
-}
-.dock-btn.is-broken .dock-circle {
-  --dock-accent: #ff7058;
-  box-shadow: 0 0 14px rgba(255, 112, 88, 0.55);
-}
-.dock-btn.is-parry .dock-circle {
-  --dock-accent: #7ef9ff;
-  box-shadow: 0 0 22px rgba(126, 249, 255, 0.85);
-}
-.dock-ring-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-  pointer-events: none;
-}
-.dock-ring-track {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.12);
-  stroke-width: 3;
-}
-.dock-ring-progress {
-  fill: none;
-  stroke: var(--dock-accent);
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-dasharray: 100;
-  stroke-dashoffset: calc(100 - var(--dock-progress, 100));
-  transition: stroke-dashoffset 0.1s linear, stroke 0.16s ease;
-}
-.dock-icon {
-  position: relative;
-  z-index: 1;
-  color: var(--dock-accent);
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55));
-}
-.dock-art-cost {
-  position: absolute;
-  bottom: -2px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(10, 22, 32, 0.96);
-  border: 1px solid rgba(124, 212, 255, 0.62);
-  color: #cdeeff;
-  font-size: 8px;
-  font-weight: 800;
-  line-height: 1.35;
-  white-space: nowrap;
-}
-.dock-art-cost:empty { display: none; }
-.dock-cd-text {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: rgba(8, 17, 24, 0.64);
-  color: #fff6de;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-.dock-cd-text:empty { display: none; }
-.dock-label {
-  max-width: 66px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: #e9dec7;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
-}
-.dock-btn-magic .dock-art-name { max-width: 78px; color: #cdeeff; }
-.dock-move-cluster {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 7px;
-  padding-left: 6px;
-  border-left: 1px solid rgba(216, 181, 116, 0.22);
-}
-.dock-sprint-indicator {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 4px 6px;
-  border-radius: 10px;
-  background: rgba(14, 29, 39, 0.78);
-  border: 1px solid rgba(155, 232, 216, 0.28);
-  color: #cde6de;
-  font-size: 8.5px;
-  font-weight: 700;
-  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
-}
-.dock-sprint-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: rgba(155, 232, 216, 0.35);
-  border: 1px solid rgba(155, 232, 216, 0.65);
-  transition: background 0.14s ease, box-shadow 0.14s ease;
-}
-.dock-sprint-label { white-space: nowrap; font-size: 8.5px; color: #cde6de; }
-.dock-sprint-indicator.is-active {
-  border-color: #6ce39a;
-  background: rgba(18, 62, 48, 0.88);
-  box-shadow: 0 0 12px rgba(108, 227, 154, 0.38);
-}
-.dock-sprint-indicator.is-active .dock-sprint-dot {
-  background: #6ce39a;
-  box-shadow: 0 0 8px rgba(108, 227, 154, 0.9);
-}
-.dock-sprint-indicator.is-active .dock-sprint-label { color: #e8fff1; }
-
 /* 2D Hit-Confirm Reticle Overlay (#hit-confirm) */
 #hit-confirm, .hit-confirm {
   --hc-color: #ffd97a;
@@ -1685,20 +1475,8 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   76% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1.08); }
 }
-@media (max-width: 1020px) {
-  .action-dock { gap: 7px; padding: 5px 9px; }
-  .dock-btn { --dock-size: 44px; }
-  .dock-btn-magic { --dock-size: 48px; }
-}
-@media (max-width: 850px) {
-  .action-dock { bottom: 58px; gap: 6px; padding: 4px 8px; }
-  .dock-btn { --dock-size: 40px; }
-  .dock-btn-magic { --dock-size: 44px; }
-  .dock-label, .dock-sprint-label { display: none; }
-  .dock-move-cluster { padding-left: 5px; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .hud-gear-chevron, .dock-btn, .dock-ring-progress, .dock-sprint-indicator, .dock-sprint-dot { transition: none; }
+  .hud-gear-chevron { transition: none; }
   .hit-confirm.is-strike,
   .hit-confirm.is-parry,
   .hit-confirm.is-break,
