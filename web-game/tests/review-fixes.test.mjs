@@ -141,13 +141,14 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const soundFixTag = '20261226-103';
   const mountainHullTag = '20261226-104';
   const coopOverlayTag = '20261226-105';
+  const platforms3dTag = '20261226-106';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${coopOverlayTag}`, `v2/main.js?v=${coopOverlayTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${platforms3dTag}`, `v2/main.js?v=${platforms3dTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${deltaTag}`, `./remote-players.js?v=${htmlTag2}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${polishFixTag}`, `./magic-effects.js?v=${polishFixTag}`, `./world.js?v=${coopOverlayTag}`, `./physics.js?v=${mountainHullTag}`, `./maps.js?v=${mountainHullTag}`, `./aws-world.js?v=${polishFixTag}`, `./aws-service-reader.js?v=${twoHandStaticTag}`, `./monsters.js?v=${monsterTag}`, `./monster-models.js?v=${monsterTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${platforms3dTag}`, `./remote-players.js?v=${platforms3dTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${platforms3dTag}`, `./magic-effects.js?v=${platforms3dTag}`, `./world.js?v=${platforms3dTag}`, `./physics.js?v=${platforms3dTag}`, `./maps.js?v=${platforms3dTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${polishFixTag}`, `./aws-service-reader.js?v=${twoHandStaticTag}`, `./monsters.js?v=${platforms3dTag}`, `./monster-models.js?v=${monsterTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=20261223-82`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${pack2Tag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
     ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${releaseTag}`, `./magic-effects.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${mpTag}`]],
     ['../v2/magic-effects.js', [`./magic.js?v=${polishFixTag}`, `./procedural-vfx-pack2.js?v=${polishFixTag}`]],
     ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
@@ -161,7 +162,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261226-105/);
+  assert.match(sw, /aws-warrior-assets-v20261226-106/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
@@ -805,4 +806,87 @@ test('iPad modal safety: confirmPlayerAction suspends open task-dialog without s
   g._gradingActive = true;
   await g.grade(batch);
   assert.equal(batch.graded, false);
+});
+
+test('redesigned Combat Guide uses 4 accessible tabs, removes legacy Cast buttons, and never exposes internal debug shortcuts', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const manualHtml = html.match(/<dialog id="combat-manual"[\s\S]*?<\/dialog>/)?.[0] || '';
+  assert.ok(manualHtml.length > 0, 'Expected #combat-manual dialog in game-v2.html');
+
+  // 4 category tabs + matching panels
+  for (const tab of ['controls', 'combat', 'arts', 'world']) {
+    assert.match(manualHtml, new RegExp(`data-manual-tab="${tab}"`), `Missing tab ${tab}`);
+    assert.match(manualHtml, new RegExp(`data-manual-panel="${tab}"`), `Missing panel ${tab}`);
+  }
+  // No phantom Cast buttons or legacy manual-anime-arts launcher inside the guide
+  assert.doesNotMatch(manualHtml, /manual-anime-arts/);
+  assert.doesNotMatch(manualHtml, /<button[^>]*>\s*Cast\s*<\/button>/i);
+  // Accurate two-handed hybrid controls, never stale X/Z/R/Q/C/V or internal debug shortcut
+  assert.match(manualHtml, /<kbd>Space<\/kbd>/);
+  assert.match(manualHtml, /<kbd class="kbd-mouse">LMB<\/kbd>[\s\S]*?<kbd>J<\/kbd>/);
+  assert.match(manualHtml, /<kbd class="kbd-mouse">RMB<\/kbd>[\s\S]*?<kbd>K<\/kbd>/);
+  assert.match(manualHtml, /<kbd>T<\/kbd>/);
+  assert.doesNotMatch(manualHtml, /Ctrl\+Alt\+M|Infinitive Magic/i);
+
+  // Verify none of the 3 locale bundles leak internal debug shortcuts in manual.* keys
+  for (const lang of ['en', 'zh-CN', 'zh-HK']) {
+    const dict = JSON.parse(readFileSync(new URL(`../v2/locales/${lang}.json`, import.meta.url), 'utf8'));
+    const manualValues = Object.entries(dict).filter(([k]) => k.startsWith('manual.')).map(([, v]) => v).join('\n');
+    assert.doesNotMatch(manualValues, /Ctrl\+Alt\+M|Infinitive Magic|无限魔力|無限魔力/i, `${lang} manual.* leaked debug mode`);
+  }
+
+  // Verify Game.prototype.selectManualTab switches aria-selected, tabIndex, panel hidden, and resets scrollTop
+  const tabBtns = ['controls', 'combat', 'arts', 'world'].map(t => makeEl(`manual-tab-${t}`, { dataset: { manualTab: t }, tabIndex: t === 'controls' ? 0 : -1 }));
+  const panels = ['controls', 'combat', 'arts', 'world'].map(t => makeEl(`manual-panel-${t}`, { dataset: { manualPanel: t }, hidden: t !== 'controls' }));
+  const content = makeEl('manual-content', { scrollTop: 180 });
+  const doc = {
+    getElementById: id => (id === 'manual-content' ? content : null),
+    querySelectorAll: sel => (sel === '[data-manual-tab]' ? tabBtns : sel === '[data-manual-panel]' ? panels : []),
+  };
+  const Game = loadGameClass({ document: doc });
+  const g = Object.create(Game.prototype);
+  assert.equal(g.selectManualTab('arts'), true);
+  assert.equal(g.manualTab, 'arts');
+  assert.equal(tabBtns[2].getAttribute('aria-selected'), 'true');
+  assert.equal(tabBtns[2].tabIndex, 0);
+  assert.equal(tabBtns[0].getAttribute('aria-selected'), 'false');
+  assert.equal(tabBtns[0].tabIndex, -1);
+  assert.equal(panels[2].hidden, false);
+  assert.equal(panels[0].hidden, true);
+  assert.equal(content.scrollTop, 0);
+  assert.equal(g.selectManualTab('bogus'), false);
+});
+
+test('Shibuya HUD declutter adds collapsible gear drawer, circular action dock, hit-confirm reticle, and hero-occluded bubble CSS without breaking existing IDs', () => {
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
+
+  // Collapsible gear drawer wrapping existing weapon-bar and shield-bar
+  assert.match(html, /id="hud-gear-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="hud-gear-body"/);
+  assert.match(html, /id="hud-gear-body"[^>]*class="hud-gear-body is-collapsed"/);
+  assert.match(html, /id="hud-gear-weapon"/);
+  assert.match(html, /id="hud-gear-shield"/);
+  assert.match(html, /id="weapon-bar"/);
+  assert.match(html, /id="shield-bar"/);
+  assert.match(css, /\.player-hud\.is-compact/);
+  assert.match(css, /\.hud-gear-body\.is-collapsed/);
+
+  // Circular bilingual action dock & all Wave 2 wiring hooks
+  assert.match(html, /<div id="action-dock" class="v2-ui action-dock"[^>]*aria-label="Quick Combat Actions"/);
+  for (const action of ['attack', 'magic', 'block', 'dodge', 'jump']) {
+    assert.match(html, new RegExp(`data-dock-action="${action}"`), `Missing data-dock-action="${action}"`);
+  }
+  assert.match(html, /id="dock-magic-btn"[\s\S]*?class="dock-ring-progress"[\s\S]*?class="dock-art-cost"[\s\S]*?class="dock-label dock-art-name"/);
+  assert.match(html, /id="dock-sprint-indicator"/);
+  assert.match(css, /body\.magic-cinematic #action-dock/);
+
+  // 2D hit-confirm reticle, damage emphasis, and NPC bubble hero-occlusion styles
+  assert.match(html, /<div id="hit-confirm" class="hit-confirm" aria-hidden="true"><\/div>/);
+  for (const cls of ['.hit-confirm.is-strike', '.hit-confirm.is-parry', '.hit-confirm.is-break', '.hit-confirm.is-ko']) {
+    assert.ok(css.includes(cls), `Missing ${cls} in style.css`);
+  }
+  for (const cls of ['.damage-float.is-crit', '.damage-float.is-art', '.damage-float.is-parry', '.damage-number.is-crit', '.damage-number.is-art', '.damage-number.is-parry']) {
+    assert.ok(css.includes(cls), `Missing ${cls} in style.css`);
+  }
+  assert.match(css, /\.npc-bubble\.is-hero-occluded\s*\{\s*opacity:\s*0\.32;\s*transition:\s*opacity 140ms ease;/);
 });

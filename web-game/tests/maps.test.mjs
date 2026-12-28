@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { MAPS, isMapWalkable, isSafePosition, nearbyGate, mapScenery, isMagicWaveClear } from '../v2/maps.js';
+import { MAPS, isMapWalkable, isSafePosition, nearbyGate, mapScenery, isMagicWaveClear, isInsidePlatformOrRampFootprint } from '../v2/maps.js';
 import { sharedResources, disposeMap, cleanupExpiredEffects } from '../v2/map-lifecycle.js';
 import { drawMinimap } from '../v2/minimap.js';
 import { WorldEvents, environmentModifier } from '../v2/world-events.js';
@@ -350,4 +350,40 @@ test('region environmental modifiers grant buffs and oasis healing without perio
   assert.ok(events.speedMultiplier >= 1);
   assert.ok(events.attackSpeedMultiplier >= 1);
   assert.deepEqual(events.recordKill(), { resolved: false, progressed: false });
+});
+
+test('elevated magic waves clear low obstacles while tall walls still block, and nearbyGate respects elevation', () => {
+  // Dungeon center pedestal at (0, -110) has height=3: blocks at y=0, cleared when caster or target is at y=4.0
+  assert.equal(isMagicWaveClear(MAPS.dungeon, { x: 0, z: -125 }, { x: 0, z: -95 }), false);
+  assert.equal(isMagicWaveClear(MAPS.dungeon, { x: 0, z: -125, y: 4.0 }, { x: 0, z: -95, y: 0 }), true);
+  assert.equal(isMagicWaveClear(MAPS.dungeon, { x: 0, z: -125, y: 0 }, { x: 0, z: -95, y: 4.0 }), true);
+
+  // Tall dungeon divider walls (height=13) still block at y=4.0, cleared only above height - 1 (y >= 12)
+  assert.equal(isMagicWaveClear(MAPS.dungeon, { x: 20, z: 30, y: 4.0 }, { x: 20, z: 65, y: 4.0 }), false);
+  assert.equal(isMagicWaveClear(MAPS.dungeon, { x: 20, z: 30, y: 12.5 }, { x: 20, z: 65, y: 12.5 }), true);
+
+  // Village ruin wall (height=6) blocks at y=0 and y=4.5, cleared from ruins step at y=7.5
+  assert.equal(isMagicWaveClear(MAPS.village, { x: 100, z: -110, y: 4.5 }, { x: 100, z: -80, y: 4.5 }), false);
+  assert.equal(isMagicWaveClear(MAPS.village, { x: 100, z: -110, y: 7.5 }, { x: 100, z: -80, y: 0 }), true);
+
+  // nearbyGate supports both object and (x, z, y) signatures and enforces |y - gate.y| < 4.5
+  const gate = MAPS.village.gates[0];
+  assert.equal(nearbyGate(MAPS.village, gate.x, gate.z), gate);
+  assert.equal(nearbyGate(MAPS.village, gate.x, gate.z, 2.0), gate);
+  assert.equal(nearbyGate(MAPS.village, gate.x, gate.z, 5.0), null);
+  assert.equal(nearbyGate(MAPS.village, { x: gate.x, z: gate.z, y: 4.4 }), gate);
+  assert.equal(nearbyGate(MAPS.village, { x: gate.x, z: gate.z, y: 4.5 }), null);
+});
+
+test('procedural scenery filtering keeps all scenery at least 3u clear of platforms and ramps', () => {
+  const villageScenery = createScenery();
+  for (const kind of Object.keys(villageScenery)) {
+    const filtered = villageScenery[kind].filter(pt => !isInsidePlatformOrRampFootprint(MAPS.village, pt.x, pt.z, 3));
+    assert.ok(filtered.length > 0, `village ${kind} should retain scenery after platform filtering`);
+    assert.ok(filtered.every(pt => !isInsidePlatformOrRampFootprint(MAPS.village, pt.x, pt.z, 3)));
+  }
+  for (const map of Object.values(MAPS).filter(m => m.id !== 'village')) {
+    const filtered = mapScenery(map).filter(pt => !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3));
+    assert.ok(filtered.every(pt => !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 3)));
+  }
 });

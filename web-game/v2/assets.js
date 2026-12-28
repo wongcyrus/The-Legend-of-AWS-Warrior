@@ -129,7 +129,12 @@ export function instances(parent, model, placements, shadows = true) {
     if (!child.isMesh) return;
     const geometry = child.geometry.isBufferGeometry ? child.geometry.clone() :
       new THREE.BufferGeometry().fromGeometry(child.geometry);
-    const mesh = new THREE.InstancedMesh(geometry, child.material, placements.length);
+    // Clone material(s) so InstancedMesh never shares a THREE.Material with regular THREE.Mesh
+    // (Three r118 caches USE_INSTANCING per Material instance and crashes/corrupts if shared).
+    const material = Array.isArray(child.material)
+      ? child.material.map(m => (typeof m?.clone === "function" ? m.clone() : m))
+      : (typeof child.material?.clone === "function" ? child.material.clone() : child.material);
+    const mesh = new THREE.InstancedMesh(geometry, material, placements.length);
     // Three r118 has no InstancedMesh.dispose; let geometry disposal release its instance buffer.
     geometry.setAttribute("mapInstanceMatrix", mesh.instanceMatrix);
     placements.forEach((placement, index) => {

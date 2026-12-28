@@ -975,3 +975,235 @@ test("CoopWorldSim defers destroyed structure recovery while any player occupies
   assert.deepEqual(sim.getDestroyedIds("village"), []);
   assert.equal(sim.canWalk("village", -27, -25), false);
 });
+
+test("CoopWorldSim 3D monsters climb vil-forest-ramp (0->4.0), jump ledge (4.0->6.5), obey 3D combat range, and fall off ledge on knockback", () => {
+  let seed = 42;
+  const detRandom = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const sim = new CoopWorldSim({ random: detRandom });
+  sim.addPlayer({ playerId: "climber", displayName: "Climber", mapId: "village", nowMs: 1000 });
+  const m0 = sim.maps.get("village")[0];
+  assert.equal(m0.y, 0);
+  assert.equal(m0.grounded, true);
+
+  // 0. Tall wall (dy > 5.5): monster on ground facing vil-forest-step (y=6.5) latches ramp steer toward vil-forest-ramp
+  m0.x = -98.5;
+  m0.y = 0;
+  m0.z = -78;
+  m0.grounded = true;
+  sim.updatePlayerState("climber", { x: -102, y: 6.5, z: -78, hp: 100, maxHp: 100 }, 1050);
+  sim.step(0.1, 1080);
+  assert.equal(m0._rampSteer?.rampId, "vil-forest-ramp");
+  assert.equal(m0.y, 0, "tall wall (>5.5u) must block direct climb/jump and steer toward ramp");
+
+  // 1. Ramp climb: place monster at east foot of vil-forest-ramp (-72, -78, y=0) and player on vil-forest-deck (-89, -78, y=4.0)
+  m0.x = -72;
+  m0.y = 0;
+  m0.z = -78;
+  m0.vy = 0;
+  m0.grounded = true;
+  m0._rampSteer = null;
+  sim.updatePlayerState("climber", { x: -89, y: 4.0, z: -78, hp: 100, maxHp: 100 }, 1100);
+
+  let climbedRampMid = false;
+  for (let i = 0; i < 35; i += 1) {
+    sim.step(0.1, 1200 + i * 100);
+    if (m0.y > 0.5 && m0.y < 3.5 && m0.grounded) climbedRampMid = true;
+    if (m0.y >= 3.95 && m0.grounded) break;
+  }
+  assert.equal(climbedRampMid, true, "expected monster to smoothly climb vil-forest-ramp while grounded");
+  assert.ok(m0.y >= 3.95 && m0.y <= 4.05, `expected monster to reach deck y=4.0, got ${m0.y}`);
+  assert.equal(m0.grounded, true);
+
+  // 2. Ledge/gap jump: player moves onto vil-forest-step (-102, -78, y=6.5) -> monster jumps from deck (y=4.0) onto step (y=6.5)
+  m0.windupRemaining = 0;
+  m0.cooldownRemaining = 0;
+  sim.updatePlayerState("climber", { x: -102, y: 6.5, z: -78, hp: 100, maxHp: 100 }, 5000);
+  let sawAirborneJump = false;
+  for (let i = 0; i < 40; i += 1) {
+    sim.step(0.1, 5100 + i * 100);
+    if (!m0.grounded && m0.y > 4.2) sawAirborneJump = true;
+    if (m0.grounded && m0.y >= 6.45) break;
+  }
+  assert.equal(sawAirborneJump, true, "expected monster to become airborne when jumping 4.0 -> 6.5 ledge");
+  assert.ok(m0.y >= 6.45 && m0.y <= 6.55, `expected monster to land on vil-forest-step y=6.5, got ${m0.y}`);
+  assert.equal(m0.grounded, true);
+
+  // 3. 3D melee hit range check: |dy| > 5.0 rejects melee, allows magic; |dy| <= 5.0 allows melee
+  m0.x = -102;
+  m0.y = 6.5;
+  m0.z = -78;
+  m0.hp = m0.maxHp;
+  sim.updatePlayerState("climber", { x: -102, y: 0, z: -78, hp: 100, maxHp: 100 }, 10000);
+  const meleeTooFarY = sim.applyMonsterHit("climber", { monsterId: 0, damage: 20, kind: "melee" }, 10100);
+  assert.equal(meleeTooFarY.ok, false);
+  assert.equal(meleeTooFarY.reason, "OUT_OF_RANGE");
+
+  const magicHighY = sim.applyMonsterHit("climber", { monsterId: 0, damage: 10, kind: "magic" }, 10200);
+  assert.equal(magicHighY.ok, true);
+  assert.equal(magicHighY.damagedEvent.y, 6.5);
+
+  // Melee monster_attack also gated by |dy| <= 5.0 (should NOT hit player 6.5u below)
+  m0.windupRemaining = 0.05;
+  m0.targetPlayerId = "climber";
+  m0.aim = { x: -102, y: 0, z: -78 };
+  const blockedAtk = sim.step(0.1, 10300);
+  assert.equal(blockedAtk.attacks.length, 0, "melee monster_attack must not hit when |dy| > 5.0");
+
+  // Move player onto vil-forest-deck (y=4.0) -> |dy| = 2.5 <= 5.0 -> melee hit succeeds
+  sim.updatePlayerState("climber", { x: -100, y: 4.0, z: -78, hp: 100, maxHp: 100 }, 10400);
+  const meleeOk = sim.applyMonsterHit("climber", { monsterId: 0, damage: 10, kind: "melee" }, 10500);
+  assert.equal(meleeOk.ok, true);
+
+  // 4. Knockback off ledge (4.0 -> 0): push monster off north edge of vil-forest-deck (z = -73)
+  m0.x = -89;
+  m0.y = 4.0;
+  m0.z = -74;
+  m0.vy = 0;
+  m0.grounded = true;
+  m0.hp = 60;
+  sim.updatePlayerState("climber", { x: -89, y: 4.0, z: -78, hp: 100, maxHp: 100 }, 11000);
+  const kbHit = sim.applyMonsterHit(
+    "climber",
+    { monsterId: 0, damage: 10, kind: "melee", push: 6, fromX: -89, fromY: 4.0, fromZ: -78 },
+    11100,
+  );
+  assert.equal(kbHit.ok, true);
+  assert.ok(m0.z > -73, `expected monster pushed past deck north edge z=-73, got z=${m0.z}`);
+  assert.equal(m0.grounded, false, "monster pushed off ledge must become airborne");
+  assert.equal(m0.y, 4.0, "monster keeps elevated y on knockback tick and falls via gravity");
+  assert.equal(kbHit.damagedEvent.y, 4);
+
+  const hpBeforeFall = m0.hp;
+  // Move player away so monster falls purely under gravity with NO fall damage
+  sim.updatePlayerState("climber", { x: 0, y: 0, z: 20, hp: 100, maxHp: 100 }, 11200);
+  let sawMidFall = false;
+  for (let i = 0; i < 15; i += 1) {
+    sim.step(0.1, 11300 + i * 100);
+    if (m0.y > 0 && m0.y < 4.0) sawMidFall = true;
+    if (m0.grounded && m0.y === 0) break;
+  }
+  assert.equal(sawMidFall, true, "expected monster to fall smoothly over multiple ticks");
+  assert.equal(m0.y, 0);
+  assert.equal(m0.grounded, true);
+  assert.equal(m0.hp, hpBeforeFall, "falling off ledge must deal zero fall damage");
+
+  // 5. Serialized compact/full snapshots & kill/respawn/attack events all emit y
+  const snapFull = sim.getMapSnapshot("village", 13000, { compact: false });
+  const snapCompact = sim.getMapSnapshot("village", 13000, { compact: true });
+  assert.equal(snapFull.players[0].y, 0);
+  assert.equal(snapCompact.players[0].y, 0);
+  assert.equal(snapFull.monsters[0].y, 0);
+  assert.equal(snapCompact.monsters[0].y, 0);
+
+  // Place monster & player on vil-forest-deck (y=4.0), verify melee attack origin/aim y and kill event y
+  m0.x = -89;
+  m0.y = 4.0;
+  m0.z = -78;
+  m0.grounded = true;
+  m0.cooldownRemaining = 0;
+  m0.windupRemaining = 0;
+  sim.updatePlayerState("climber", { x: -89, y: 4.0, z: -75, hp: 100, maxHp: 100 }, 14000);
+  sim.step(0.1, 14100); // starts windup
+  let elevAttack = null;
+  for (let i = 0; i < 12; i += 1) {
+    const out = sim.step(0.1, 14200 + i * 100);
+    if (out.attacks.length) {
+      elevAttack = out.attacks[0];
+      break;
+    }
+  }
+  assert.ok(elevAttack, "expected elevated melee monster_attack");
+  assert.equal(elevAttack.origin.y, 4);
+  assert.equal(elevAttack.aim.y, 4);
+
+  const killHit = sim.applyMonsterHit("climber", { monsterId: 0, damage: 200, kind: "melee" }, 16000);
+  assert.equal(killHit.ok, true);
+  assert.equal(killHit.killedEvent.y, 4);
+  let respawnEvt = null;
+  for (let i = 0; i < 40; i += 1) {
+    const out = sim.step(0.5, 16500 + i * 500);
+    if (out.respawns.some(r => r.monsterId === 0)) {
+      respawnEvt = out.respawns.find(r => r.monsterId === 0);
+      break;
+    }
+  }
+  assert.ok(respawnEvt);
+  assert.equal(typeof respawnEvt.y, "number");
+});
+
+test("MultiplayerServer propagates y across hello, compact delta snapshots (including y->0), magic origin, spawnPosition, and AFK vertical checks", async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    hooksPort: 0,
+    tickMs: 40,
+    keepaliveMs: 40,
+    afkTimeoutMs: 180,
+    devSecret: "vert-secret",
+    devRoomId: "cloudlands",
+  });
+  const info = await srv.start();
+  const wsEndpoint = `ws://127.0.0.1:${info.port}/mp`;
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const t1 = signJoinTicket({ playerId: "v1", displayName: "VertOne", roomId: "cloudlands", exp }, "vert-secret");
+  const t2 = signJoinTicket({ playerId: "v2", displayName: "VertTwo", roomId: "cloudlands", exp }, "vert-secret");
+
+  let ws1;
+  let ws2;
+  try {
+    ws1 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w1P = nextMessage(ws1, m => m.type === "welcome");
+    ws1.send(JSON.stringify({ type: "hello", joinTicket: t1, mapId: "village", x: 24, y: 3.5, z: -6 }));
+    const w1 = await w1P;
+    assert.equal(w1.players.find(p => p.id === "v1").y, 3.5);
+
+    // Second player joins at identical x/z -> spawnAdjusted includes spawnPosition.y
+    ws2 = await connectWs(wsEndpoint, ["lambda-microvms"]);
+    const w2P = nextMessage(ws2, m => m.type === "welcome");
+    ws2.send(JSON.stringify({ type: "hello", joinTicket: t2, mapId: "village", x: 24, y: 3.5, z: -6 }));
+    const w2 = await w2P;
+    assert.equal(w2.spawnAdjusted, true);
+    assert.equal(typeof w2.spawnPosition.y, "number");
+
+    // Vertical climb state delta broadcasts y = 6.0 then explicit y = 0 in compact snapshots
+    const upSnapP = nextMessage(ws2, m => m.type === "snapshot" && m.players.some(p => p.id === "v1" && p.y === 6));
+    ws1.send(JSON.stringify({ type: "state", mapId: "village", y: 6.0 }));
+    const upSnap = await upSnapP;
+    assert.equal(upSnap.players.find(p => p.id === "v1").y, 6);
+
+    const downSnapP = nextMessage(ws2, m => m.type === "snapshot" && m.players.some(p => p.id === "v1" && p.y === 0));
+    ws1.send(JSON.stringify({ type: "state", mapId: "village", y: 0 }));
+    const downSnap = await downSnapP;
+    assert.equal(downSnap.players.find(p => p.id === "v1").y, 0);
+
+    // Magic broadcast preserves origin.y
+    const magicP = nextMessage(ws2, m => m.type === "player_magic" && m.playerId === "v1");
+    ws1.send(JSON.stringify({ type: "magic", spells: ["lightning"], x: 24, y: 6.0, z: 5, yaw: 0.4, level: 2 }));
+    const magicEvt = await magicP;
+    assert.equal(magicEvt.origin.y, 6);
+
+    // Pure vertical movement (jumping in place) prevents 4408 AFK disconnect!
+    let v1Closed = false;
+    ws1.once("close", () => { v1Closed = true; });
+    let toggle = false;
+    const jumper = setInterval(() => {
+      toggle = !toggle;
+      if (ws1.readyState === WebSocket.OPEN) {
+        ws1.send(JSON.stringify({ type: "state", mapId: "village", y: toggle ? 2.5 : 0 }));
+      }
+    }, 50);
+    try {
+      await new Promise(r => setTimeout(r, 260));
+      assert.equal(v1Closed, false, "vertical movement must reset AFK timer and prevent 4408 close");
+    } finally {
+      clearInterval(jumper);
+    }
+
+    ws1.close();
+    ws2.close();
+  } finally {
+    await srv.close();
+  }
+});

@@ -41,6 +41,11 @@ function supportsDeflateRaw() {
   return typeof globalThis.DecompressionStream === "function";
 }
 
+function round2(value) {
+  const n = Math.round((Number(value) || 0) * 100) / 100;
+  return n === 0 ? 0 : n;
+}
+
 async function decompressDeflateRaw(data) {
   let bytes;
   if (data instanceof ArrayBuffer) {
@@ -644,6 +649,7 @@ export class MultiplayerClient {
         weapon: latest.weapon || "Sword",
         shield: latest.shield || "Shield_Round",
         finish: latest.finish || "plain",
+        y: round2(latest.y),
         yaw: Number(latest.yaw) || 0,
         hp: Number.isFinite(Number(latest.hp)) ? Number(latest.hp) : 100,
         maxHp: Number.isFinite(Number(latest.maxHp)) ? Number(latest.maxHp) : 100,
@@ -796,6 +802,7 @@ export class MultiplayerClient {
   _hydratePlayer(raw) {
     if (!raw?.id) return raw;
     const prev = this._playerMeta.get(raw.id) || {};
+    const prevOnline = this.onlinePlayers.get(raw.id) || {};
     const merged = {
       ...prev,
       ...raw,
@@ -806,6 +813,7 @@ export class MultiplayerClient {
       shield: raw.shield ?? prev.shield ?? "Shield_Round",
       finish: raw.finish ?? prev.finish ?? "plain",
       maxHp: raw.maxHp ?? prev.maxHp ?? 100,
+      y: raw.y !== undefined ? (Number(raw.y) || 0) : (prevOnline.y ?? prev.y ?? 0),
     };
     this._playerMeta.set(raw.id, {
       id: merged.id,
@@ -816,6 +824,7 @@ export class MultiplayerClient {
       shield: merged.shield,
       finish: merged.finish,
       maxHp: merged.maxHp,
+      y: merged.y,
     });
     return merged;
   }
@@ -832,6 +841,7 @@ export class MultiplayerClient {
       elite: raw.elite !== undefined ? raw.elite : prev.elite,
       ranged: raw.ranged !== undefined ? raw.ranged : prev.ranged,
       maxHp: raw.maxHp !== undefined ? raw.maxHp : prev.maxHp,
+      y: raw.y !== undefined ? (Number(raw.y) || 0) : (prev.y ?? 0),
     };
     this.onlineMonsters.set(merged.id, merged);
     return merged;
@@ -1072,6 +1082,7 @@ export class MultiplayerClient {
     const next = {
       mapId: state.mapId,
       x: Number.isFinite(Number(state.x)) ? Math.round(Number(state.x) * 100) / 100 : undefined,
+      y: round2(state.y),
       z: Number.isFinite(Number(state.z)) ? Math.round(Number(state.z) * 100) / 100 : undefined,
       yaw: Number.isFinite(Number(state.yaw)) ? Math.round(Number(state.yaw) * 1000) / 1000 : undefined,
       hero: state.hero,
@@ -1124,9 +1135,9 @@ export class MultiplayerClient {
     return this._send({ type: "attack", weapon, yaw });
   }
 
-  sendMagic({ spells, comboId = null, rumbling = false, x, z, yaw, level = 1 } = {}) {
+  sendMagic({ spells, comboId = null, rumbling = false, x, y = 0, z, yaw, level = 1 } = {}) {
     if (!this.isCoopActive() || !Array.isArray(spells) || !spells.length) return false;
-    return this._send({ type: "magic", spells, comboId, rumbling, level, x, z, yaw });
+    return this._send({ type: "magic", spells, comboId, rumbling, level, x, y: round2(y), z, yaw });
   }
 
   sendEmote(emote) {
@@ -1139,12 +1150,12 @@ export class MultiplayerClient {
     return this._send({ type: "mission_pass", taskTitle });
   }
 
-  sendMapChange(mapId, x, z) {
+  sendMapChange(mapId, x, z, y = 0) {
     if (!this.isCoopActive()) return false;
     if (mapId) this.lastMapId = mapId;
     this._lastDiscreteKey = "";
     this._lastSentState = null;
-    return this._send({ type: "map_change", mapId, x, z });
+    return this._send({ type: "map_change", mapId, x, y: round2(y), z });
   }
 
   sendDestroy(ids, mapId = this.lastMapId) {
@@ -1176,7 +1187,7 @@ export class MultiplayerClient {
     return this._send({ type: "team_chat", text: clean });
   }
 
-  sendMonsterHit({ mapId, monsterId, damage, kind = "melee", slow = 0, push = 0, fromX = 0, fromZ = 0 } = {}) {
+  sendMonsterHit({ mapId, monsterId, damage, kind = "melee", slow = 0, push = 0, fromX = 0, fromY = 0, fromZ = 0 } = {}) {
     if (!this.isCoopActive()) return false;
     return this._send({
       type: "monster_hit",
@@ -1187,6 +1198,7 @@ export class MultiplayerClient {
       slow,
       push,
       fromX,
+      fromY: round2(fromY),
       fromZ,
     });
   }

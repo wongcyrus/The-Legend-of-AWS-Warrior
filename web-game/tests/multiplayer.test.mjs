@@ -708,7 +708,9 @@ test("MagicEffects resolves per-owner character overrides and RemotePlayerManage
     SpriteMaterial: FakeMat,
     MeshStandardMaterial: FakeMat,
     CanvasTexture: FakeRes,
-    Sprite: FakeObj,
+    Sprite: class extends FakeObj {
+      constructor(m = null) { super(null, m); }
+    },
     BufferGeometry: FakeRes,
     SphereGeometry: FakeRes,
     RingGeometry: FakeRes,
@@ -1601,4 +1603,389 @@ test("MultiplayerClient advertises deflate-raw, decompresses binary frames, and 
   assert.equal(client.onlinePlayers.has("p1"), false);
   assert.equal(client.onlinePlayers.has("p0"), true);
   client.disconnect();
+});
+
+test("MultiplayerClient syncs quantized y in hello/sendState/actions and hydrates compact y -> 0 resets & legacy payloads", async () => {
+  const storage = memStorage();
+  const sockets = [];
+  class MockWs {
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 1;
+      this.sent = [];
+      this.listeners = new Map();
+      sockets.push(this);
+      setTimeout(() => this.emit("open", {}), 0);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, evt) {
+      for (const fn of this.listeners.get(type) || []) fn(evt);
+    }
+    send(raw) {
+      this.sent.push(JSON.parse(raw));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  const snapshots = [];
+  const client = new MultiplayerClient({
+    baseUrl: "https://example.test/Prod/",
+    enabled: true,
+    storage,
+    getToken: () => "tok-y",
+    WebSocketImpl: MockWs,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        roomId: "cloudlands",
+        wsUrl: "wss://vm1.example/mp",
+        protocols: ["lambda-microvms"],
+        joinTicket: "t-y",
+        playerId: "p0",
+        displayName: "Climber",
+      }),
+    }),
+    callbacks: {
+      getLocalState: () => ({ mapId: "village", x: -89, y: 4.004, z: -78, yaw: 0 }),
+      onSnapshot: s => snapshots.push(s),
+    },
+  });
+
+  await client.connect({ mapId: "village", x: -89, y: 4.004, z: -78 });
+  await new Promise(r => setTimeout(r, 15));
+  const sock = sockets[0];
+  assert.equal(sock.sent[0].type, "hello");
+  assert.equal(sock.sent[0].y, 4);
+
+  // Welcome with elevated peer & monster
+  sock.emit("message", {
+    data: JSON.stringify({
+      type: "welcome",
+      playerId: "p0",
+      displayName: "Climber",
+      roomId: "cloudlands",
+      mapId: "village",
+      players: [
+        { id: "p0", name: "Climber", hero: "daodun", x: -89, y: 4, z: -78 },
+        { id: "p1", name: "Jumper", hero: "shiba", x: -89, y: 4.5, z: -78 },
+      ],
+      monsters: [
+        { id: 0, kind: "Ghost", label: "Ghost", x: -85, y: 3.5, z: -78, hp: 80, maxHp: 80, alive: true, state: "walk" },
+      ],
+    }),
+  });
+  assert.equal(client.onlinePlayers.get("p1").y, 4.5);
+  assert.equal(client.onlineMonsters.get(0).y, 3.5);
+
+  // Legacy compact snapshot omitting y preserves previous y cleanly
+  sock.emit("message", {
+    data: JSON.stringify({
+      type: "snapshot",
+      delta: true,
+      compact: true,
+      mapId: "village",
+      players: [{ id: "p1", x: -88, z: -78, state: "run" }],
+      monsters: [{ id: 0, x: -84, z: -78, hp: 80, alive: true, state: "walk" }],
+    }),
+  });
+  assert.equal(snapshots.at(-1).players.find(p => p.id === "p1").y, 4.5);
+  assert.equal(snapshots.at(-1).monsters[0].y, 3.5);
+
+  // Compact snapshot with explicit y: 0 resets elevation cleanly back to ground (never stale!)
+  sock.emit("message", {
+    data: JSON.stringify({
+      type: "snapshot",
+      delta: true,
+      compact: true,
+      mapId: "village",
+      players: [{ id: "p1", x: -72, y: 0, z: -78, state: "idle" }],
+      monsters: [{ id: 0, x: -72, y: 0, z: -78, hp: 80, alive: true, state: "idle" }],
+    }),
+  });
+  assert.equal(snapshots.at(-1).players.find(p => p.id === "p1").y, 0);
+  assert.equal(snapshots.at(-1).monsters[0].y, 0);
+
+  // sendState: quantizes y to 2 decimals, omits y on flat horizontal movement, emits y on climb/drop
+  sock.sent.length = 0;
+  const base = {
+    mapId: "village", x: 10, y: 0, z: 20, yaw: 0,
+    hero: "daodun", weapon: "Sword", shield: "Shield_Round", finish: "plain", state: "idle", hp: 100, maxHp: 100,
+  };
+  assert.equal(client.sendState(base, 1000), true);
+  assert.equal(sock.sent[0].y, 0);
+
+  // Flat move: y unchanged (0 === 0) -> omitted from delta payload
+  assert.equal(client.sendState({ ...base, x: 12, y: 0.002, state: "run" }, 1200), true);
+  assert.equal("y" in sock.sent[1], false);
+  assert.deepEqual(sock.sent[1], { type: "state", mapId: "village", x: 12, state: "run" });
+
+  // Vertical climb: y quantized and emitted
+  assert.equal(client.sendState({ ...base, x: 12, y: 3.456, state: "run" }, 1400), true);
+  assert.deepEqual(sock.sent[2], { type: "state", mapId: "village", y: 3.46 });
+
+  // Return to ground: y: 0 explicitly emitted
+  assert.equal(client.sendState({ ...base, x: 12, y: 0, state: "run" }, 1600), true);
+  assert.deepEqual(sock.sent[3], { type: "state", mapId: "village", y: 0 });
+
+  // sendMagic, sendMonsterHit, sendMapChange forward y / fromY (defaulting to 0)
+  assert.equal(client.sendMagic({ spells: ["lightning"], x: -89, y: 6.543, z: -78, yaw: 1.2, level: 2 }), true);
+  assert.equal(sock.sent.at(-1).y, 6.54);
+  assert.equal(client.sendMagic({ spells: ["frost"], x: 0, z: 0, yaw: 0 }), true);
+  assert.equal(sock.sent.at(-1).y, 0);
+
+  assert.equal(client.sendMonsterHit({ mapId: "village", monsterId: 0, damage: 25, fromX: -89, fromY: 4.01, fromZ: -78 }), true);
+  assert.equal(sock.sent.at(-1).fromY, 4.01);
+
+  assert.equal(client.sendMapChange("mountains", 0, 180, 4.5), true);
+  assert.equal(sock.sent.at(-1).y, 4.5);
+  assert.equal(client.sendMapChange("village", 0, 20), true);
+  assert.equal(sock.sent.at(-1).y, 0);
+
+  client.disconnect();
+});
+
+test("RemotePlayerManager interpolates vertical elevation, snaps large jumps, and elevates nameplate/emote/shield/magic", async () => {
+  class FakeVec3 {
+    constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new FakeVec3(this.x, this.y, this.z); }
+    toArray() { return [this.x, this.y, this.z]; }
+  }
+  const worldToLocalInputs = [];
+  class FakeObj {
+    constructor(g = null, m = null) {
+      this.geometry = g;
+      this.material = m;
+      this.children = [];
+      this.parent = null;
+      this.userData = {};
+      this.position = new FakeVec3();
+      this.rotation = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.quaternion = { copy() {}, multiply() {} };
+      this.scale = { setScalar() {}, multiplyScalar() {}, set() {} };
+    }
+    add(child) {
+      if (child.parent && child.parent !== this) child.parent.remove(child);
+      child.parent = this;
+      this.children.push(child);
+    }
+    remove(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      if (child.parent === this) child.parent = null;
+    }
+    traverse(fn) {
+      fn(this);
+      for (const c of [...this.children]) c.traverse?.(fn);
+    }
+    updateMatrixWorld() {}
+    updateWorldMatrix() {}
+    getWorldScale(v) { return v.set(1, 1, 1); }
+    worldToLocal(v) { worldToLocalInputs.push({ x: v.x, y: v.y, z: v.z }); return v; }
+    getWorldQuaternion(q) { return q; }
+    rotateY(a) { this.rotation.y += a; }
+    rotateX(a) { this.rotation.x += a; }
+    clone() { return new FakeObj(this.geometry, this.material); }
+  }
+  class FakeMat {
+    constructor(opts = {}) { Object.assign(this, opts); this.userData = {}; }
+    clone() { return new FakeMat({ ...this }); }
+    dispose() {}
+  }
+  class FakeColor {
+    constructor(hex = 0) { this.hex = hex; this.r = 1; this.g = 1; this.b = 1; }
+    clone() { return new FakeColor(this.hex); }
+    copy(c) { Object.assign(this, c); }
+    setHex(h) { this.hex = h; }
+    setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; }
+  }
+  class FakeRes { dispose() {} }
+  const scene = new FakeObj();
+  const fakeThree = {
+    MeshBasicMaterial: FakeMat,
+    LineBasicMaterial: FakeMat,
+    SpriteMaterial: FakeMat,
+    MeshStandardMaterial: FakeMat,
+    CanvasTexture: FakeRes,
+    Sprite: class extends FakeObj {
+      constructor(m = null) { super(null, m); }
+    },
+    BufferGeometry: FakeRes,
+    SphereGeometry: FakeRes,
+    RingGeometry: FakeRes,
+    TubeGeometry: FakeRes,
+    BoxGeometry: FakeRes,
+    CylinderGeometry: FakeRes,
+    OctahedronGeometry: FakeRes,
+    CatmullRomCurve3: class {},
+    Mesh: class extends FakeObj { isMesh = true; clone() { return new fakeThree.Mesh(this.geometry, this.material); } },
+    Line: FakeObj,
+    Group: FakeObj,
+    Bone: class extends FakeObj { isBone = true; },
+    Vector3: FakeVec3,
+    Euler: class {},
+    Quaternion: class {
+      setFromEuler() { return this; }
+      setFromAxisAngle() { return this; }
+      setFromUnitVectors() { return this; }
+      inverse() { return this; }
+      multiply() { return this; }
+    },
+    AnimationMixer: class {
+      clipAction(clip) {
+        return { reset() { return this; }, setLoop() { return this; }, play() { return this; }, clampWhenFinished: false, getClip() { return clip; }, time: 0 };
+      }
+      update() {}
+      stopAllAction() {}
+      uncacheRoot() {}
+    },
+    LoadingManager: class {},
+    LoopOnce: 1,
+    LoopRepeat: 2,
+    DoubleSide: 2,
+    sRGBEncoding: 1,
+  };
+  const canvasStub = () => ({
+    width: 0,
+    height: 0,
+    getContext: () => ({ clearRect() {}, beginPath() {}, roundRect() {}, rect() {}, fill() {}, stroke() {}, fillText() {} }),
+  });
+
+  const spawnedMagic = [];
+  class RecordingMagicEffects {
+    constructor() { this.active = []; }
+    spawn(kind, from, to, level) { spawnedMagic.push({ kind, from: { ...from }, to: to ? { ...to } : null, level }); }
+    spawnAvatarFormation(release) { spawnedMagic.push({ kind: "avatar-formation", from: { ...release } }); }
+    spawnRumblingFormation(release) { spawnedMagic.push({ kind: "rumbling-formation", from: { ...release } }); }
+    update() {}
+    clear() { this.active.length = 0; }
+  }
+
+  const remotePlayersSrc = readFileSync(new URL("../v2/remote-players.js", import.meta.url), "utf8")
+    .replace(/^import [\s\S]*?from\s+["'][^"']+["'];\s*$/gm, "")
+    .replace("export class RemotePlayerManager", "class RemotePlayerManager");
+
+  const makeMockModel = boneNames => {
+    const root = new FakeObj();
+    for (const bn of boneNames) {
+      const b = new fakeThree.Bone();
+      b.name = bn;
+      root.add(b);
+    }
+    return root;
+  };
+  const customProfile = {
+    ...getHeroProfile("daodun"),
+    yOffset: 0.4,
+    guardY: 3.0,
+    buildModel: () => ({ model: makeMockModel(["RightHand", "LeftHand"]), clips: [{ name: "Idle", clone() { return this; } }] }),
+    buildDefaultWeapon: () => new FakeObj(),
+  };
+
+  const ctx = {
+    THREE: fakeThree,
+    document: { createElement: () => canvasStub() },
+    FBXLoader: class {},
+    GLTFLoader: class {},
+    SkeletonUtils: { clone: src => src },
+    MagicEffects: RecordingMagicEffects,
+    getHeroProfile: () => customProfile,
+    selectAnimationClip,
+    computeAnimalAttackSlash,
+    computeRobotAttackSlash,
+    SPELLS,
+    COMBO_ARTS,
+    COMBO_COVERAGE,
+    FULL_RELEASE_RANGE,
+    WEAPONS,
+    FINISHES,
+    SHIELDS,
+    MP_EMOTES,
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Set,
+    Map,
+    Object,
+    Promise,
+  };
+  const RemotePlayerManager = runInNewContext(`${remotePlayersSrc}\nRemotePlayerManager;`, ctx);
+
+  const mgr = new RemotePlayerManager(scene, {
+    fbxLoaderFactory: () => ({
+      setPath() {},
+      load(_file, onLoad) {
+        queueMicrotask(() => onLoad(new fakeThree.Mesh(new FakeRes(), new FakeMat({ color: new FakeColor(0x111111) }))));
+      },
+    }),
+  });
+
+  // 1. Spawn elevated peer at y = 4.0 -> model, nameplate, emote initialize with y offset
+  const peer = mgr.addOrUpdatePlayer({
+    id: "elev-1",
+    name: "SkyKnight",
+    hero: "daodun",
+    weapon: "Sword",
+    shield: "Shield_Round",
+    x: -89,
+    y: 4.0,
+    z: -78,
+    state: "block",
+  });
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(peer.y, 4.0);
+  assert.equal(peer.targetY, 4.0);
+  assert.equal(peer.model.position.y, 4.4); // 4.0 + yOffset 0.4
+  assert.equal(peer.nameplate.position.y, 11.6); // 4.0 + 7.6
+
+  mgr.triggerEmote("elev-1", "gg");
+  assert.equal(peer.emoteSprite.position.y, 13.8); // 4.0 + 9.8
+
+  // 2. Smooth vertical interpolation toward y = 6.5 (within 15u threshold)
+  mgr.addOrUpdatePlayer({ id: "elev-1", hero: "daodun", shield: "Shield_Round", x: -89, y: 6.5, z: -78, state: "block" });
+  mgr.update(0.05);
+  assert.ok(peer.y > 4.0 && peer.y < 6.5, `expected smooth blend between 4.0 and 6.5, got ${peer.y}`);
+  for (let i = 0; i < 20; i += 1) mgr.update(0.05);
+  assert.ok(Math.abs(peer.y - 6.5) < 0.02, `expected convergence to 6.5, got ${peer.y}`);
+  assert.ok(Math.abs(peer.model.position.y - 6.9) < 0.02);
+  assert.ok(Math.abs(peer.nameplate.position.y - 14.1) < 0.02);
+  assert.ok(Math.abs(peer.emoteSprite.position.y - 16.3) < 0.02);
+  // Shield guard elevated to entry.y + guardY (~9.5)
+  assert.ok(worldToLocalInputs.length > 0);
+  assert.ok(Math.abs(worldToLocalInputs.at(-1).y - (peer.y + 3.0)) < 0.05);
+
+  // 3. Large vertical discontinuity (> 15u) snaps immediately
+  mgr.addOrUpdatePlayer({ id: "elev-1", hero: "daodun", x: -89, y: 24.0, z: -78 });
+  mgr.update(0.016);
+  assert.equal(peer.y, 24.0);
+
+  // 4. triggerMagic propagates origin.y (or fallback entry.y) to cast, spells, clones, combos, and ultimates
+  spawnedMagic.length = 0;
+  mgr.triggerMagic({ playerId: "elev-1", spells: ["fireball"], origin: { x: -89, y: 6.5, z: -78 }, yaw: 0 });
+  assert.ok(spawnedMagic.filter(s => s.kind === "clone").every(s => s.from.y === 6.5));
+  assert.equal(spawnedMagic.find(s => s.kind === "cast").from.y, 6.5);
+  assert.equal(spawnedMagic.find(s => s.kind === "seal").from.y, 6.5);
+
+  spawnedMagic.length = 0;
+  mgr.triggerMagic({ playerId: "elev-1", spells: ["lightning", "fireball", "frost"], comboId: "susanoo-mecha", origin: { x: -89, z: -78 }, yaw: 0 });
+  assert.equal(spawnedMagic.find(s => s.kind === "cast").from.y, 24.0);
+  assert.equal(spawnedMagic.find(s => s.kind === "susanoo-mecha").from.y, 24.0);
+
+  spawnedMagic.length = 0;
+  mgr.triggerMagic({ playerId: "elev-1", spells: Object.keys(SPELLS), origin: { x: -89, y: 6.5, z: -78 }, yaw: 0 });
+  assert.equal(spawnedMagic.find(s => s.kind === "release-boundary").from.y, 6.5);
+  mgr.update(0.75);
+  assert.equal(spawnedMagic.find(s => s.kind === "release-wave").from.y, 6.5);
+
+  mgr.clear();
 });

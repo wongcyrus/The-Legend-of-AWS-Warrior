@@ -19,6 +19,14 @@ const [layoutMod, mapsMod, monstersMod, spawningMod] = await Promise.all([
 ]);
 
 export const { BOSS, CHESTS, createScenery, isWalkable } = layoutMod;
-export const { MAPS, isMapWalkable, isSafePosition, isMagicWaveClear } = mapsMod;
+export const {
+  MAPS,
+  isMapWalkable,
+  isSafePosition,
+  isMagicWaveClear,
+  evaluateSurfaceHeight,
+  getRampFootPoint,
+  isInsidePlatformOrRampFootprint,
+} = mapsMod;
 export const { MONSTERS, monsterFor, superMonsterProfile } = monstersMod;
 export const { findMonsterSpawn } = spawningMod;

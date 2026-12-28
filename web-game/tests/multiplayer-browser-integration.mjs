@@ -635,14 +635,23 @@ async function run() {
     await chromeA.cdp.waitFor(`document.getElementById("settings-dialog")?.open === true`, 5000, "Settings dialog opens");
     const settingsModalCheck = await chromeA.cdp.eval(`(() => {
       const toggle = document.getElementById("settings-sound-toggle");
+      const bgmToggle = document.getElementById("settings-bgm-toggle");
       const vol = document.getElementById("sound-volume");
       const out = document.getElementById("sound-volume-value");
       const quality = document.getElementById("quality");
       toggle.checked = false;
       toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      if (bgmToggle) {
+        bgmToggle.checked = false;
+        bgmToggle.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       const offText = document.getElementById("sound-button").textContent.trim();
       toggle.checked = true;
       toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      if (bgmToggle) {
+        bgmToggle.checked = true;
+        bgmToggle.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       const onText = document.getElementById("sound-button").textContent.trim();
       vol.value = "40";
       vol.dispatchEvent(new Event("input", { bubbles: true }));
