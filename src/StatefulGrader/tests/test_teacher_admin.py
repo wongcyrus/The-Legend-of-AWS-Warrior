@@ -487,7 +487,7 @@ def test_overview_gradebook_xlsx_and_student_drilldown_never_leak_aws_creds():
     from common.database.repositories import VoiceWalletRewardRepository
 
     owner = VoiceWalletRewardRepository.owner_id(alice)
-    now_sec = int(datetime(2026, 12, 15, 6, 0, 0, tzinfo=timezone.utc).timestamp())
+    now_sec = int(datetime.now(timezone.utc).timestamp())
     ddb.Table("VoicePracticeTable").put_item(Item={"PK": f"PLAYER#{owner}", "SK": "WALLET", "mp": 45})
     ddb.Table("VoicePracticeTable").put_item(
         Item={
