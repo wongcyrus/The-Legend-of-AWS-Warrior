@@ -284,11 +284,11 @@ export function computeMagicCameraPose(activeEffects = [], {
     lookYOffset = mixNum(11, 4, m);
     fovOffset = mixNum(4, 8, m);
   } else if (kind === "infinite-void") {
-    w = envelope(age, duration);
-    rawFraming = 66;
-    yawOffset = 0.65 * Math.sin(progress * Math.PI);
-    pitchOffset = 0.18;
-    lookYOffset = 6;
+    w = envelope(age, duration, 0.35, 0.65);
+    rawFraming = 36;
+    yawOffset = 0.18 * Math.sin(progress * Math.PI);
+    pitchOffset = -0.36;
+    lookYOffset = 8.5;
     fovOffset = 6;
   } else if (kind === "planetary-devastation") {
     w = envelope(age, duration);
@@ -307,11 +307,11 @@ export function computeMagicCameraPose(activeEffects = [], {
     lookYOffset = 7;
     fovOffset = 5;
   } else if (kind === "malevolent-shrine") {
-    w = envelope(age, duration);
-    rawFraming = 60;
-    yawOffset = 0.50;
-    pitchOffset = 0.18;
-    lookYOffset = 6;
+    w = envelope(age, duration, 0.35, 0.65);
+    rawFraming = 38;
+    yawOffset = 0.16 * Math.sin(progress * Math.PI);
+    pitchOffset = -0.34;
+    lookYOffset = 8.0;
     fovOffset = 5;
   } else if (kind === "time-rewind") {
     w = envelope(age, duration);
@@ -384,12 +384,12 @@ export function computeMagicCameraPose(activeEffects = [], {
     lookYOffset = 2.5;
     fovOffset = 5;
   } else if (kind === "domain") {
-    w = envelope(age, duration, 0.3, 1.2);
-    rawFraming = 42;
-    yawOffset = 0.22 * Math.sin(progress * Math.PI);
-    pitchOffset = 0.14;
-    lookYOffset = 2;
-    fovOffset = 3;
+    w = envelope(age, duration, 0.35, 0.85);
+    rawFraming = 38;
+    yawOffset = 0.15 * Math.sin(progress * Math.PI);
+    pitchOffset = -0.32;
+    lookYOffset = 7.5;
+    fovOffset = 4;
   } else if (kind === "ward") {
     w = age >= 0 && age < 1.8 ? Math.sin((age / 1.8) * Math.PI) : 0;
     rawFraming = 38;
@@ -397,11 +397,11 @@ export function computeMagicCameraPose(activeEffects = [], {
     pitchOffset = 0.08;
     lookYOffset = 1;
     fovOffset = 2.5;
-  } else if (kind === "direct-connect-laser" || kind === "guardduty-threat-nova" || kind === "kinesis-stream-slash") {
+  } else if (kind === "direct-connect-laser" || kind === "guardduty-threat-nova" || kind === "kinesis-stream-slash" || kind === "transit-singularity") {
     w = envelope(age, duration, 0.22, 0.55);
-    const isLongBeam = kind === "direct-connect-laser" || kind === "guardduty-threat-nova";
+    const isLongBeam = kind === "direct-connect-laser" || kind === "guardduty-threat-nova" || kind === "transit-singularity";
     rawFraming = isLongBeam ? 72 : 58;
-    yawOffset = (kind === "guardduty-threat-nova" ? 0.52 : -0.50) * (0.75 + 0.25 * Math.sin(progress * Math.PI));
+    yawOffset = (kind === "guardduty-threat-nova" || kind === "transit-singularity" ? 0.52 : -0.50) * (0.75 + 0.25 * Math.sin(progress * Math.PI));
     pitchOffset = 0.14;
     lookAhead = isLongBeam ? 24 : 16;
     lookYOffset = 4;
@@ -414,7 +414,7 @@ export function computeMagicCameraPose(activeEffects = [], {
     lookAhead = 10;
     lookYOffset = 6;
     fovOffset = 6;
-  } else if (kind === "cloudtrail-audit-matrix" || kind === "glacier-deep-archive" || kind === "transit-singularity" || kind === "shield-rho-aegis") {
+  } else if (kind === "cloudtrail-audit-matrix" || kind === "glacier-deep-archive" || kind === "shield-rho-aegis") {
     w = envelope(age, duration, 0.22, 0.55);
     rawFraming = kind === "shield-rho-aegis" ? 54 : 64;
     yawOffset = (kind === "glacier-deep-archive" ? -0.50 : 0.52) * Math.sin(progress * Math.PI);
@@ -472,7 +472,7 @@ export const COMBO_COVERAGE = {
   "sqs-unlimited-queue": { shape: "circle", range: 34, offset: 12, duration: 2.6, mult: 2.2, pulses: 3, sound: "magicMeteor" },
   "codepipeline-blade-rain": { shape: "circle", range: 34, offset: 12, duration: 2.6, mult: 2.6, pulses: 3, sound: "magicMeteor" },
   "kms-golden-chains": { shape: "circle", range: 28, offset: 10, duration: 2.6, mult: 2.5, slow: 1.8, pulses: 3, sound: "magicTime" },
-  "transit-singularity": { shape: "circle", range: 36, offset: 12, duration: 2.8, mult: 2.8, slow: 2.0, pulses: 3, sound: "magicGravity" },
+  "transit-singularity": { shape: "corridor", range: 76, halfWidth: 12, duration: 2.8, mult: 2.8, slow: 2.0, pulses: 3, sound: "magicGravity" },
   "guardduty-threat-nova": { shape: "corridor", range: 60, halfWidth: 13, duration: 2.5, mult: 3.2, pulses: 3, sound: "magicBeam" },
   "direct-connect-laser": { shape: "corridor", range: 68, halfWidth: 6, duration: 2.5, mult: 3.5, pulses: 3, sound: "magicBeam" },
 };
@@ -1187,8 +1187,8 @@ export class MagicCombat {
             const forward = { x: combo.dx, z: combo.dz };
             const hw = spec.halfWidth ?? 10;
             const progress = Math.min(1, Math.max(0.3, combo.step / pulses));
-            const destroyFront = combo.id === "guardduty-threat-nova" || combo.id === "kinesis-stream-slash"
-              ? Math.min(spec.range + 2, spec.range * progress + 4)
+            const destroyFront = combo.id === "guardduty-threat-nova" || combo.id === "kinesis-stream-slash" || combo.id === "transit-singularity"
+              ? Math.min(spec.range + 2, spec.range * progress + 6)
               : spec.range + 2;
             this.destroy?.corridor?.(combo, forward, destroyFront, hw, { spell: combo.id, power: 2 });
             for (const target of this.enemies(combo, spec.range + 4, this.waveClear, 10)) {

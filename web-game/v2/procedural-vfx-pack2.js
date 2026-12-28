@@ -16,6 +16,8 @@
  */
 import * as THREE from "./vendor/three/build/three.module.js";
 
+import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial } from "./convergence-vfx.js?v=20261228-110";
+
 export const ANIME_AWS_ARTS = Object.freeze([
   Object.freeze({
     id: "kms-golden-chains",
@@ -124,8 +126,9 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Transit Singularity",
     color: 0x4f46e5,
     duration: 2.8,
-    radius: 36,
-    shape: "circle",
+    radius: 76,
+    shape: "corridor",
+    halfWidth: 12,
     damage: 85,
     effectKey: "dark-gravity-sphere",
   }),
@@ -474,41 +477,156 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   }
 
   if (key === "dark-gravity-sphere") {
-    const sphereGeo = track(resources, new T.SphereBufferGeometry(r * 0.34, 16, 16));
-    const ringGeo = track(resources, new T.TorusBufferGeometry(r * 0.72, 0.16, 8, 32));
-    const debrisGeo = track(resources, new T.BoxBufferGeometry(0.35, 0.35, 0.35));
-    const sphereMat = makeMat(T, resources, 0x0f0720, { opacity: 0.94 });
-    const ringMat = makeMat(T, resources, fxColor);
+    const hasConv = typeof createConvergenceOrbMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const travelRange = Math.max(36, r);
+    const orbRad = Math.min(8.2, Math.max(5.8, travelRange * 0.11));
+    const poleRad = orbRad * 0.52;
+    const sphereGeo = track(resources, new T.SphereBufferGeometry(orbRad, 24, 16));
+    const poleGeo = track(resources, new T.SphereBufferGeometry(poleRad, 18, 14));
+    const ringGeo = track(resources, new T.RingBufferGeometry(0.68, 1.18, 40));
+    const flareGeo = track(resources, new T.PlaneBufferGeometry(2, 2));
+    const beamGeo = track(resources, new T.CylinderBufferGeometry(1, 1, 1, 24, 10, true));
+    const debrisGeo = track(resources, new T.BoxBufferGeometry(0.55, 0.55, 0.55));
+
+    const sphereMat = track(resources, hasConv
+      ? createConvergenceOrbMaterial(T, { variant: "purple", lowQuality: false })
+      : makeMat(T, resources, 0x0f0720, { opacity: 0.94 }));
+    const blueMat = track(resources, hasConv
+      ? createConvergenceOrbMaterial(T, { variant: "blue", lowQuality: false })
+      : makeMat(T, resources, 0x00c8ff, { opacity: 0.92 }));
+    const redMat = track(resources, hasConv
+      ? createConvergenceOrbMaterial(T, { variant: "red", lowQuality: false })
+      : makeMat(T, resources, 0xff1e42, { opacity: 0.92 }));
+    const ringMat = track(resources, hasConv
+      ? createShockwaveRingMaterial(T, { color: 0xb048ff })
+      : makeMat(T, resources, fxColor));
+    const flareMat = track(resources, hasConv
+      ? createAnamorphicFlareMaterial(T, { color: 0xc238ff, radius: orbRad * 2.1, rays: 0.80 })
+      : makeMat(T, resources, 0xc238ff, { opacity: 0.55 }));
+    const beamMat = track(resources, hasConv && typeof createConvergenceBeamMaterial === "function"
+      ? createConvergenceBeamMaterial(T, { shadeColor: 0x26087a, heatColor: 0xd82bff })
+      : makeMat(T, resources, 0x8b5cf6, { opacity: 0.7 }));
     const debrisMat = makeMat(T, resources, 0xa78bfa);
+
+    const zStart = 5.5;
+    const baseY = 6.2;
+
     const sphere = new T.Mesh(sphereGeo, sphereMat);
-    sphere.position.y = 3.2;
+    sphere.position.set(0, baseY, zStart);
+    sphere.visible = false;
     group.add(sphere);
+
+    const blueOrb = new T.Mesh(poleGeo, blueMat);
+    blueOrb.position.set(-9.5, baseY, zStart);
+    group.add(blueOrb);
+    const redOrb = new T.Mesh(poleGeo, redMat);
+    redOrb.position.set(9.5, baseY, zStart);
+    group.add(redOrb);
+
+    const flare = new T.Mesh(flareGeo, flareMat);
+    flare.position.set(0, baseY, zStart);
+    flare.visible = false;
+    group.add(flare);
+
+    const beam = new T.Mesh(beamGeo, beamMat);
+    beam.rotation.x = Math.PI / 2;
+    beam.position.set(0, baseY, zStart);
+    beam.visible = false;
+    group.add(beam);
+
     const ringA = new T.Mesh(ringGeo, ringMat);
-    ringA.position.y = 3.2;
-    ringA.rotation.x = Math.PI / 2 - 0.35;
+    ringA.position.set(0, baseY, zStart);
+    ringA.scale?.setScalar?.(orbRad * 1.45);
+    ringA.visible = false;
     group.add(ringA);
     const ringB = new T.Mesh(ringGeo, ringMat);
-    ringB.position.y = 3.2;
-    ringB.rotation.x = Math.PI / 2 + 0.35;
+    ringB.position.set(0, baseY, zStart);
+    ringB.rotation.x = Math.PI / 2 - 0.32;
+    ringB.scale?.setScalar?.(orbRad * 1.85);
+    ringB.visible = false;
     group.add(ringB);
+
     const orbs = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 12; i++) {
       const m = new T.Mesh(debrisGeo, debrisMat);
       group.add(m);
-      orbs.push({ mesh: m, angle: (i / 10) * Math.PI * 2, yOff: ((i % 3) - 1) * 0.9 });
+      orbs.push({ mesh: m, angle: (i / 12) * Math.PI * 2, yOff: ((i % 3) - 1) * 1.6 });
     }
+
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
-      const pulse = 0.8 + Math.sin(elapsed * 8) * 0.16;
-      sphere.scale?.setScalar?.(pulse * (0.6 + p * 0.55));
-      sphereMat.opacity = fade * 0.9;
-      ringMat.opacity = fade * 0.9;
-      debrisMat.opacity = fade;
-      ringA.rotation.z = elapsed * 2.4;
+      // Phase 1 (0..0.30): Lapse Blue + Reversal Red spiral inward and fuse
+      const merge = Math.min(1, p / 0.30);
+      const smoothMerge = merge * merge * (3 - 2 * merge);
+      // Phase 2 (0.24..0.82): Combined Hollow Purple ball SHOOTS FORWARD along +Z!
+      const flight = Math.max(0, Math.min(1, (p - 0.24) / 0.58));
+      const flightEase = Math.pow(flight, 1.25);
+      // Phase 3 (0.78..1.0): Outward rupture detonation
+      const rupture = Math.max(0, Math.min(1, (p - 0.78) / 0.22));
+
+      const zPos = zStart + flightEase * travelRange;
+
+      const poleDist = 10.0 * (1 - smoothMerge);
+      const poleAng = elapsed * 7.4;
+      blueOrb.position.set(Math.cos(poleAng) * poleDist, baseY + Math.sin(poleAng) * 1.8, zStart);
+      redOrb.position.set(-Math.cos(poleAng) * poleDist, baseY - Math.sin(poleAng) * 1.8, zStart);
+      const poleAlpha = Math.max(0, Math.min(1, p / 0.06) * (1 - Math.max(0, (merge - 0.65) / 0.35)));
+      blueOrb.visible = poleAlpha > 0.02;
+      redOrb.visible = poleAlpha > 0.02;
+
+      const coreGrow = Math.max(0, (merge - 0.40) / 0.60);
+      const coreAlpha = coreGrow > 0.01 ? Math.min(1, coreGrow * 1.7) * (1 - rupture * 0.88) : 0;
+      const coreScale = (0.22 + coreGrow * 0.82 + flightEase * 0.25 + rupture * 0.65) * (1 + Math.sin(elapsed * 18) * 0.05);
+
+      sphere.position.set(0, baseY, zPos);
+      sphere.scale?.setScalar?.(Math.max(0.01, coreScale));
+      sphere.visible = coreAlpha > 0.01;
+
+      flare.position.set(0, baseY, zPos);
+      flare.visible = coreAlpha > 0.01;
+
+      ringA.position.set(0, baseY, zPos);
+      ringA.rotation.z = elapsed * 3.2;
+      ringA.scale?.setScalar?.(orbRad * coreScale * (1.28 + 0.45 * flight + 0.8 * rupture));
+      ringA.visible = coreAlpha > 0.01;
+
+      ringB.position.set(0, baseY, zPos);
       ringB.rotation.z = -elapsed * 2.8;
-      const pull = r * (0.95 - p * 0.55);
+      ringB.scale?.setScalar?.(orbRad * coreScale * (1.55 + 0.35 * flight));
+      ringB.visible = coreAlpha > 0.01;
+
+      const tailZ = Math.max(zStart, zPos - 44);
+      const beamLen = Math.max(0.1, zPos - tailZ);
+      const beamWeight = flight > 0.02 ? Math.min(1, flight * 3.8) * (1 - rupture) : 0;
+      beam.position.set(0, baseY, (tailZ + zPos) * 0.5);
+      beam.scale?.set?.(orbRad * 0.72 * (0.8 + 0.3 * flight), beamLen, orbRad * 0.72 * (0.8 + 0.3 * flight));
+      beam.visible = beamWeight > 0.01;
+
+      if (sphereMat.uniforms) {
+        sphereMat.uniforms.uTime.value = elapsed;
+        sphereMat.uniforms.uCompression.value = smoothMerge;
+        sphereMat.uniforms.uPulse.value = 0.55 + 0.45 * Math.sin(elapsed * 10);
+        sphereMat.uniforms.uRupture.value = rupture;
+        sphereMat.uniforms.uOpacity.value = coreAlpha;
+      } else sphereMat.opacity = coreAlpha * 0.9;
+      if (blueMat.uniforms) { blueMat.uniforms.uTime.value = elapsed; blueMat.uniforms.uOpacity.value = poleAlpha; }
+      if (redMat.uniforms) { redMat.uniforms.uTime.value = elapsed; redMat.uniforms.uOpacity.value = poleAlpha; }
+      if (ringMat.uniforms) {
+        ringMat.uniforms.uAge.value = elapsed;
+        ringMat.uniforms.uPower.value = coreAlpha * (0.9 + 0.45 * flight);
+      } else ringMat.opacity = coreAlpha * 0.9;
+      if (flareMat.uniforms) {
+        flareMat.uniforms.uPower.value = coreAlpha * (0.8 + 0.55 * flight);
+      }
+      if (beamMat.uniforms) {
+        beamMat.uniforms.uTime.value = elapsed;
+        beamMat.uniforms.uWeight.value = beamWeight * 0.92;
+      } else beamMat.opacity = beamWeight * 0.7;
+
+      debrisMat.opacity = fade;
+      const pull = (orbRad * 1.9) * (1.0 - flight * 0.35);
       for (const ob of orbs) {
-        const a = ob.angle + elapsed * 3.1;
-        ob.mesh.position.set(Math.cos(a) * pull, 3.2 + ob.yOff, Math.sin(a) * pull);
+        const a = ob.angle + elapsed * 4.2;
+        ob.mesh.position.set(Math.cos(a) * pull, baseY + ob.yOff, zPos + Math.sin(a) * pull * 0.5);
         ob.mesh.rotation.x += 0.08;
         ob.mesh.rotation.y += 0.06;
       }

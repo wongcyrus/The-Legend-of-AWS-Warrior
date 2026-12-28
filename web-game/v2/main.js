@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261226-106";
-import { RemotePlayerManager } from "./remote-players.js?v=20261228-107";
+import { RemotePlayerManager } from "./remote-players.js?v=20261228-111";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -48,10 +48,10 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261226-106";
+import { World } from "./world.js?v=20261228-111";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-106";
-import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261226-106";
+import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261228-111";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
 import { GuideRotation, guideKey } from "./guide-rotation.js?v=20261211-npc-cooldown-1";
@@ -67,6 +67,8 @@ import { BackgroundMusic } from "./bgm.js?v=20261226-103";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js?v=20261226-106";
 import { CombatJuice, HITSTOP_PRESETS } from "./juice.js?v=20261226-106";
+import { MeleeAttackVfxManager } from "./melee-vfx.js?v=20261228-109";
+import { DomainExpansionManager } from "./domain-expansion.js?v=20261228-109";
 import { applyRealmMood } from "./mood.js?v=20261226-106";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
@@ -78,15 +80,15 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages } from "./aws-world.js?v=20261226-97";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261226-100";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261226-106";
-import { MagicEffects } from "./magic-effects.js?v=20261228-107";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261228-111";
+import { MagicEffects } from "./magic-effects.js?v=20261228-111";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261228-108";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261226-97";
+import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261228-111";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {
@@ -851,9 +853,26 @@ class AttackController extends attack_controller.AttackController {
     if (forward.lengthSq() > 0) forward.normalize();
     const healthComp = this.GetComponent("HealthComponent");
     const game = healthComp?._params?.game;
+    const attackYaw = Math.atan2(forward.x, forward.z);
+    const weaponName = equip?.Name || equip?._name || game?.weapon || "Sword";
+    const weaponMeta = typeof WEAPONS !== "undefined" ? WEAPONS[weaponName] : null;
+    const isHeavyWeapon = Boolean(
+      weaponMeta && (weaponMeta.style === "heavy" || weaponMeta.sound === "axe" || weaponMeta.sound === "hammer"),
+    );
+    const swingInfo = game?.meleeVfx?.spawnSwing?.({
+      actorId: "local",
+      x: this._parent._position.x,
+      y: this._parent._position.y || 0,
+      z: this._parent._position.z,
+      yaw: attackYaw,
+      heightOffset: controller?._heroProfile?.guardY ?? 2.0,
+      weapon: weaponName,
+      weaponMeta,
+      finish: game?.adventure?.finish || "plain",
+    }) || null;
     game?.multiplayer?.sendAttack?.({
-      weapon: equip?._name || game.weapon || "Sword",
-      yaw: Math.atan2(forward.x, forward.z),
+      weapon: weaponName,
+      yaw: attackYaw,
     });
     let baseDamage = Math.round(healthComp._params.strength * (game?.skyRelics?.powerMultiplier || 1));
     if (item) baseDamage = Math.round(baseDamage * item.Params.damage);
@@ -870,13 +889,16 @@ class AttackController extends attack_controller.AttackController {
       const breakLabel = typeof t === "function" ? t("combat.hitBreak", null, "GUARD BREAK") : "GUARD BREAK";
       game?.feedback?.showHitConfirm?.("break", breakLabel);
       game?.juice?.triggerCameraKick?.({ amp: 0.65 });
+      game?.meleeVfx?.spawnImpact?.({
+        x: hitX,
+        y: (this._parent._position.y || 0) + (controller?._heroProfile?.guardY ?? 1.9),
+        z: hitZ,
+        yaw: attackYaw,
+        color: swingInfo?.color,
+        heavy: isHeavyWeapon || Boolean(swingInfo?.finisher),
+        combo: swingInfo?.combo ?? 0,
+      });
     }
-
-    const weaponName = equip?.Name || game?.weapon || "Sword";
-    const weaponMeta = typeof WEAPONS !== "undefined" ? WEAPONS[weaponName] : null;
-    const isHeavyWeapon = Boolean(
-      weaponMeta && (weaponMeta.style === "heavy" || weaponMeta.sound === "axe" || weaponMeta.sound === "hammer"),
-    );
 
     for (const c of nearby) {
       const target = c.entity;
@@ -895,7 +917,9 @@ class AttackController extends attack_controller.AttackController {
           value: baseDamage,
           attacker: this._parent,
           attackSource: "melee",
-          heavy: isHeavyWeapon,
+          heavy: isHeavyWeapon || Boolean(swingInfo?.finisher),
+          combo: swingInfo?.combo ?? 0,
+          slashColor: swingInfo?.color,
         });
       }
     }
@@ -1153,6 +1177,7 @@ class NPCController extends npc_entity.NPCController {
     let best = null;
     let bestDist = 45;
     for (const ramp of ramps) {
+      if (ramp.destroyed) continue;
       const yStart = Number(ramp.yStart) || 0;
       const yEnd = Number(ramp.yEnd) || 0;
       if (yEnd <= curY + 0.5) continue;
@@ -2134,6 +2159,18 @@ class HealthComponent extends health_component.HealthComponent {
           game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.parry : 50);
           game.juice?.triggerCameraKick?.({ amp: 0.72, pitch: 0.022 });
           game.sound.play("perfectParry");
+          {
+            const guardProfile = this.GetComponent?.("BasicCharacterController")?._heroProfile;
+            const gy = guardProfile?.guardY ?? 2.2;
+            const gd = guardProfile?.guardDistance ?? 2.0;
+            game.meleeVfx?.spawnParry?.({
+              x: this._parent._position.x + forward.x * gd,
+              y: (this._parent._position.y || 0) + gy,
+              z: this._parent._position.z + forward.z * gd,
+              yaw: Math.atan2(forward.x, forward.z),
+              perfect: true,
+            });
+          }
           if (typeof createPrismParryFx === "function" && game.magicEffects?.spawnProcedural) {
             try {
               game.magicEffects.spawnProcedural(
@@ -2159,6 +2196,18 @@ class HealthComponent extends health_component.HealthComponent {
           game.juice?.triggerCameraKick?.({ amp: 0.65 });
         }
         game.sound.play(result.broken ? "guardBreak" : "block");
+        {
+          const guardProfile = this.GetComponent?.("BasicCharacterController")?._heroProfile;
+          const gy = guardProfile?.guardY ?? 2.2;
+          const gd = guardProfile?.guardDistance ?? 2.0;
+          game.meleeVfx?.spawnParry?.({
+            x: this._parent._position.x + forward.x * gd,
+            y: (this._parent._position.y || 0) + gy,
+            z: this._parent._position.z + forward.z * gd,
+            yaw: Math.atan2(forward.x, forward.z),
+            perfect: false,
+          });
+        }
         if (!result.damage) return;
         message = { ...message, value: result.damage };
       }
@@ -2239,6 +2288,22 @@ class HealthComponent extends health_component.HealthComponent {
             game.juice?.triggerHitstop?.(preset);
             game.juice?.triggerCameraKick?.({ amp: 0.45 });
             game.feedback?.showHitConfirm?.("strike");
+            const attPos = message.attacker?._position || game.player?._position;
+            const impactYaw = attPos
+              ? Math.atan2(position.x - attPos.x, position.z - attPos.z)
+              : 0;
+            const shiftX = attPos ? Math.sin(impactYaw) * -0.75 : 0;
+            const shiftZ = attPos ? Math.cos(impactYaw) * -0.75 : 0;
+            game.meleeVfx?.spawnImpact?.({
+              x: position.x + shiftX,
+              y: (position.y || 0) + 2.2,
+              z: position.z + shiftZ,
+              yaw: impactYaw,
+              color: message.slashColor || (isCritHit ? 0xffc84a : 0xffe4b8),
+              heavy: Boolean(message.heavy),
+              crit: isCritHit,
+              combo: Number(message.combo) || 0,
+            });
           }
           return true;
         }, false)
@@ -2267,6 +2332,23 @@ class HealthComponent extends health_component.HealthComponent {
           game.juice?.triggerCameraKick?.({ amp: 0.78 });
           const koLabel = typeof t === "function" ? t("combat.hitKo", null, "KO") : "KO";
           game.feedback?.showHitConfirm?.("ko", koLabel);
+          if (!isArtHit) {
+            const attPos = message.attacker?._position || game.player?._position;
+            const impactYaw = attPos
+              ? Math.atan2(position.x - attPos.x, position.z - attPos.z)
+              : 0;
+            game.meleeVfx?.spawnImpact?.({
+              x: position.x - Math.sin(impactYaw) * 0.65,
+              y: (position.y || 0) + 2.2,
+              z: position.z - Math.cos(impactYaw) * 0.65,
+              yaw: impactYaw,
+              color: message.slashColor || 0xffbe48,
+              heavy: true,
+              crit: true,
+              combo: 2,
+              scale: 1.25,
+            });
+          }
         } else if (isArtHit) {
           game.juice?.triggerHitstop?.(typeof HITSTOP_PRESETS !== "undefined" ? HITSTOP_PRESETS.art : 65);
           game.juice?.triggerCameraKick?.({ amp: 0.85, pitch: 0.026 });
@@ -2278,6 +2360,20 @@ class HealthComponent extends health_component.HealthComponent {
           game.juice?.triggerHitstop?.(preset);
           game.juice?.triggerCameraKick?.({ amp: 0.45 });
           game.feedback?.showHitConfirm?.("strike");
+          const attPos = message.attacker?._position || game.player?._position;
+          const impactYaw = attPos
+            ? Math.atan2(position.x - attPos.x, position.z - attPos.z)
+            : 0;
+          game.meleeVfx?.spawnImpact?.({
+            x: position.x - Math.sin(impactYaw) * 0.75,
+            y: (position.y || 0) + 2.2,
+            z: position.z - Math.cos(impactYaw) * 0.75,
+            yaw: impactYaw,
+            color: message.slashColor || (isCritHit ? 0xffc84a : 0xffe4b8),
+            heavy: Boolean(message.heavy),
+            crit: isCritHit,
+            combo: Number(message.combo) || 0,
+          });
         }
       }
       if (this._params.updateUI && message.chill) {
@@ -3368,6 +3464,7 @@ class Game {
       character: () => this.player.GetComponent("BasicCharacterController"),
       cpuSkinning: () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+      domainExpansion: this.domainExpansion || null,
     });
     this.magic = new MagicCombat({
       power: () => Math.round(this.player.GetComponent("HealthComponent")._params.strength * (this.skyRelics?.powerMultiplier || 1)),
@@ -5455,11 +5552,25 @@ class Game {
     this.sun.shadow.normalBias = 0.04;
     this.scene.add(this.sun, this.sun.target);
     this._lightRig = { hemi: this.hemi, sun: this.sun, rim: null, skyDome: null };
+    this.meleeVfx = typeof MeleeAttackVfxManager === "function"
+      ? new MeleeAttackVfxManager(THREE, this.scene, {
+          lowQuality: () => this.quality === "low",
+          reducedMotion: () => Boolean(this.juice?.reducedMotion),
+        })
+      : null;
+    this.domainExpansion = typeof DomainExpansionManager === "function"
+      ? new DomainExpansionManager(THREE, this.scene, {
+          lowQuality: () => this.quality === "low",
+          reducedMotion: () => Boolean(this.juice?.reducedMotion),
+        })
+      : null;
     if (typeof RemotePlayerManager === "function" && this.multiplayer && !this.standaloneForced) {
       this.remotePlayers = new RemotePlayerManager(this.scene, {
         low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
         cpuSkinning: () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
           (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+        meleeVfx: this.meleeVfx,
+        domainExpansion: this.domainExpansion,
         onImpact: impact => {
           if (!this.world || !impact) return;
           const opts = { ...impact, emitSync: false };
@@ -6005,6 +6116,10 @@ class Game {
       this.sun.intensity = map.id === "dungeon" ? 0.6 : map.id === "foundry" ? 0.85 : 1.1;
     }
     this.juice?.reset?.();
+    this.meleeVfx?.clear?.();
+    this.domainExpansion?.clear?.();
+    if (this.worldRoot) this.worldRoot.visible = true;
+    if (this._lightRig?.skyDome) this._lightRig.skyDome.visible = true;
     this.grid = new spatial_hash_grid.SpatialHashGrid(
       [[-map.limit - 20, -map.limit - 20], [map.limit + 20, map.limit + 20]], [80, 80]);
     this.respawns.pending.clear();
@@ -9085,6 +9200,26 @@ class Game {
       this.magicEffects.clear();
     } else this.magic.update(magicDt);
     this.magicEffects.update(magicDt);
+    if (this.domainExpansion) {
+      const domainActors = [];
+      if (this.player?._position) domainActors.push(this.player._position);
+      if (Array.isArray(this.enemies)) {
+        for (let i = 0; i < this.enemies.length && domainActors.length < 6; i++) {
+          const e = this.enemies[i];
+          if (e && e._active !== false && e._position && e.GetComponent?.("HealthComponent")?.IsAlive?.()) {
+            domainActors.push(e._position);
+          }
+        }
+      }
+      const domainState = this.domainExpansion.update(magicDt, {
+        viewerPos: this.player?._position || null,
+        camera: this.camera,
+        actors: domainActors,
+      });
+      const hideWorld = Boolean(domainState?.worldHidden);
+      if (this.worldRoot) this.worldRoot.visible = !hideWorld;
+      if (this._lightRig?.skyDome) this._lightRig.skyDome.visible = !hideWorld;
+    }
     this.updateMagicUI();
     const prevDodgeX = this.player._position.x;
     const prevDodgeY = this.player._position.y || 0;
@@ -9182,6 +9317,7 @@ class Game {
     this.skyRelics?.update?.(simDt, this.player?._position);
     if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
     this.juice?.updateDust?.(dt);
+    this.meleeVfx?.update?.(simDt);
     if (this.quality === "low") this.world.detail.visible = false;
     const nowMs = Date.now();
     if (!this._lastMarkerPruneMs || nowMs - this._lastMarkerPruneMs >= 15000) {
@@ -9883,7 +10019,7 @@ class Game {
           }),
           onPlayerAttack: msg => this.guardMultiplayer("playerAttack", () => {
             if (msg?.playerId && msg.playerId !== this.multiplayer?.playerId) {
-              this.remotePlayers?.triggerAttack?.(msg.playerId, msg.yaw);
+              this.remotePlayers?.triggerAttack?.(msg.playerId, msg.yaw, msg.weapon);
             }
           }),
           onPlayerMagic: msg => this.guardMultiplayer("playerMagic", () => {

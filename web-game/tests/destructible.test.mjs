@@ -735,7 +735,7 @@ test('solid recovery defers when a remote co-op teammate occupies the destroyed 
   assert.equal(world.canWalk(-15, 10), false);
 });
 
-test('solid recovery respects 3D Y overlap and optional liveActors/enemies while platforms stay indestructible', () => {
+test('solid recovery respects 3D Y overlap and optional liveActors/enemies and supports destructible platforms & ramps', () => {
   const THREE = makeThreeMock();
   const world = makeFakeWorld(THREE, { map: MAPS.foundry });
   const stallObj = { visible: true, userData: {} };
@@ -753,11 +753,25 @@ test('solid recovery respects 3D Y overlap and optional liveActors/enemies while
   assert.equal(world._updateDestructibleRecovery(0.1, playerOverhead, null, [deadEnemy]), 1);
   assert.equal(stallObj.visible, true);
 
-  // Structural platforms & ramps are never destructible even under max-power map-wide blasts
+  // Platforms & ramps are destructible with melee/magic and recover cleanly
   for (const map of Object.values(MAPS)) {
-    for (const p of map.platforms) assert.equal(p.destructible, false);
-    for (const r of map.ramps) assert.equal(r.destructible, false);
+    for (const p of map.platforms) assert.equal(p.destructible, true);
+    for (const r of map.ramps) assert.equal(r.destructible, true);
   }
+  const rampObj = { visible: true, userData: {} };
+  const sampleRamp = MAPS.village.ramps[0];
+  sampleRamp.destroyed = false;
+  world.registerDestructibleObject('ramp', rampObj, {
+    x: sampleRamp.x, z: sampleRamp.z, y: 0, radius: 5, halfW: 4, halfD: 3, height: 3.5, source: sampleRamp, collidable: false,
+  });
+  assert.equal(world.destroyInRadius(sampleRamp.x, sampleRamp.z, 3.5, { power: 0 }), 1);
+  assert.equal(sampleRamp.destroyed, true);
+  assert.equal(rampObj.visible, false);
+  // Recovers after 20s when clear
+  assert.equal(world._updateDestructibleRecovery(21, { x: 100, y: 0, z: 100 }), 1);
+  assert.equal(sampleRamp.destroyed, false);
+  assert.equal(rampObj.visible, true);
+
   assert.equal(world.getChestElevation({ x: -1, z: 9 }), 4.5);
   assert.equal(world.getChestElevation({ x: -1, z: 9, y: 8.2 }), 8.2);
 });

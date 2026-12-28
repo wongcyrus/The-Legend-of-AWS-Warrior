@@ -16,7 +16,7 @@ import {
 } from "./magic.js?v=20261222-58";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
-import { MagicEffects } from "./magic-effects.js?v=20261228-107";
+import { MagicEffects } from "./magic-effects.js?v=20261228-111";
 import { MP_EMOTES } from "./multiplayer-client.js?v=20261217-mp-sync-32";
 import { applyHeroColorTint } from "./character-setup.js?v=20261223-85";
 
@@ -134,6 +134,8 @@ export class RemotePlayerManager {
       maxVisiblePeers = null,
       cullDistance = 95,
       onImpact = null,
+      meleeVfx = null,
+      domainExpansion = null,
     } = {},
   ) {
     this.scene = scene;
@@ -144,6 +146,8 @@ export class RemotePlayerManager {
     this._fbxLoaderFactory = fbxLoaderFactory;
     this._low = typeof low === "function" ? low : () => Boolean(low);
     this._onImpact = typeof onImpact === "function" ? onImpact : null;
+    this._meleeVfx = meleeVfx || null;
+    this._domainExpansion = domainExpansion || null;
     this._maxVisiblePeers = Number.isFinite(Number(maxVisiblePeers)) && Number(maxVisiblePeers) > 0
       ? Number(maxVisiblePeers)
       : null;
@@ -152,7 +156,7 @@ export class RemotePlayerManager {
       : 95;
     this.visiblePeerCount = 0;
     this.loadedModelCount = 0;
-    this.magicEffects = new MagicEffects(scene, { low, cpuSkinning, maxActive: 80 });
+    this.magicEffects = new MagicEffects(scene, { low, cpuSkinning, maxActive: 80, domainExpansion: this._domainExpansion });
   }
 
   _countLoadedOrLoadingModels() {
@@ -860,11 +864,26 @@ export class RemotePlayerManager {
     this.players.delete(playerId);
   }
 
-  triggerAttack(playerId, yaw = null) {
+  triggerAttack(playerId, yaw = null, weapon = null) {
     const entry = this.players.get(playerId);
     if (!entry) return;
     if (Number.isFinite(Number(yaw))) entry.targetYaw = Number(yaw);
     entry.attackRemaining = 0.6;
+    if (this._meleeVfx?.spawnSwing && entry.visible !== false) {
+      const profile = getHeroProfile(entry.heroId);
+      const weaponName = weapon || entry.weapon || "Sword";
+      this._meleeVfx.spawnSwing({
+        actorId: `remote:${playerId}`,
+        x: entry.x,
+        y: entry.y || 0,
+        z: entry.z,
+        yaw: Number.isFinite(Number(yaw)) ? Number(yaw) : entry.yaw,
+        heightOffset: profile?.guardY ?? 2.0,
+        weapon: weaponName,
+        weaponMeta: WEAPONS[weaponName] || null,
+        finish: entry.finish || "plain",
+      });
+    }
   }
 
   triggerEmote(playerId, emoteId) {

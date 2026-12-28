@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261226-106";
-import { mapScenery, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-106";
+import { mapScenery, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
 import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 
 function gateBanner(world, gate) {
@@ -104,7 +104,7 @@ export function buildPlatformsAndRamps(world, map = world?.map) {
 
   const root = new THREE.Group();
   root.name = "platforms-and-ramps";
-  root.userData = { structural: true, destructible: false };
+  root.userData = { structural: true, destructible: true };
   world.scene.add(root);
 
   const paletteCache = new Map();
@@ -136,10 +136,11 @@ export function buildPlatformsAndRamps(world, map = world?.map) {
 
   const builtPlatforms = [];
   for (const p of platforms) {
+    p.destroyed = false;
     const mats = getMats(p.style);
     const pGroup = new THREE.Group();
     pGroup.position.set(p.x, 0, p.z);
-    pGroup.userData = { platformId: p.id, structural: true, destructible: false, solid: p.solid !== false };
+    pGroup.userData = { platformId: p.id, structural: true, destructible: p.destructible !== false, solid: p.solid !== false };
     root.add(pGroup);
 
     const thickness = Number.isFinite(p.thickness) ? p.thickness : 0.8;
@@ -180,15 +181,30 @@ export function buildPlatformsAndRamps(world, map = world?.map) {
       }
     }
     builtPlatforms.push(pGroup);
+    if (p.destructible !== false) {
+      world.registerDestructibleObject?.("platform", pGroup, {
+        x: p.x,
+        y: 0,
+        z: p.z,
+        radius: Math.max(p.width, p.depth) * 0.55,
+        halfW: p.width / 2,
+        halfD: p.depth / 2,
+        height: p.y,
+        source: p,
+        syncId: `plat:${p.id}`,
+        collidable: false,
+      });
+    }
   }
 
   const builtRamps = [];
   for (const r of ramps) {
+    r.destroyed = false;
     const mats = getMats(r.style);
     const rGroup = new THREE.Group();
     rGroup.position.set(r.x, 0, r.z);
     rGroup.rotation.y = r.dir === "S" ? 0 : r.dir === "N" ? Math.PI : r.dir === "E" ? Math.PI / 2 : -Math.PI / 2;
-    rGroup.userData = { rampId: r.id, structural: true, destructible: false };
+    rGroup.userData = { rampId: r.id, structural: true, destructible: r.destructible !== false };
     root.add(rGroup);
 
     const wedgeGeo = buildRampWedgeGeometry(r.width, r.length, r.yStart, r.yEnd);
@@ -221,6 +237,23 @@ export function buildPlatformsAndRamps(world, map = world?.map) {
     }
 
     builtRamps.push(rGroup);
+    if (r.destructible !== false) {
+      const ns = r.dir === "N" || r.dir === "S";
+      const halfW = (ns ? r.width : r.length) / 2;
+      const halfD = (ns ? r.length : r.width) / 2;
+      world.registerDestructibleObject?.("ramp", rGroup, {
+        x: r.x,
+        y: 0,
+        z: r.z,
+        radius: Math.max(r.width, r.length) * 0.55,
+        halfW,
+        halfD,
+        height: Math.max(Number(r.yStart) || 0, Number(r.yEnd) || 0),
+        source: r,
+        syncId: `ramp:${r.id}`,
+        collidable: false,
+      });
+    }
   }
 
   return { group: root, platforms: builtPlatforms, ramps: builtRamps };

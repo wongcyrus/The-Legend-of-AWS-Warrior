@@ -6,11 +6,13 @@ const platform = (id, x, z, width, depth, y, style, opts = {}) => ({
   thickness: opts.thickness ?? 0.8,
   solid: opts.solid ?? true,
   style,
-  destructible: false,
+  destructible: true,
+  destroyed: false,
 });
 const ramp = (id, x, z, width, length, yStart, yEnd, dir, style) => ({
   id, x, z, width, length, yStart, yEnd, dir, style,
-  destructible: false,
+  destructible: true,
+  destroyed: false,
 });
 const skyRelic = (id, x, z, y, label, kind = "platform") => ({
   id, x, z, y, label, kind,
@@ -359,6 +361,7 @@ export function isInsidePlatformOrRampFootprint(map, x, z, margin = 0) {
   }
   if (Array.isArray(map.ramps)) {
     for (const r of map.ramps) {
+      if (r.destroyed) continue;
       const { halfX, halfZ } = rampHalfExtents(r);
       if (Math.abs(x - r.x) <= halfX + pad && Math.abs(z - r.z) <= halfZ + pad) {
         return true;
@@ -376,6 +379,7 @@ export function evaluateSurfaceHeight(map, x, z, fromY = 0) {
 
   if (Array.isArray(map.platforms)) {
     for (const p of map.platforms) {
+      if (p.destroyed) continue;
       if (Math.abs(x - p.x) > p.width / 2 || Math.abs(z - p.z) > p.depth / 2) continue;
       if (p.solid === false && p.y > ceilingY) continue;
       if (p.y > best.y || (!best.hit && p.y >= best.y)) {
@@ -392,6 +396,7 @@ export function evaluateSurfaceHeight(map, x, z, fromY = 0) {
 
   if (Array.isArray(map.ramps)) {
     for (const r of map.ramps) {
+      if (r.destroyed) continue;
       const { halfX, halfZ } = rampHalfExtents(r);
       if (Math.abs(x - r.x) > halfX || Math.abs(z - r.z) > halfZ) continue;
       let t = 0;

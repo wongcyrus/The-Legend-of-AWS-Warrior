@@ -2,12 +2,13 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261226-97";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261226-97";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-111";
+import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
 
 export class MagicEffects {
-  constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40 } = {}) {
+  constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40, domainExpansion = null } = {}) {
     Object.assign(this, {
-      scene, low, character, cpuSkinning,
+      scene, low, character, cpuSkinning, domainExpansion,
       maxActive: Math.max(40, Number(maxActive) || 40),
       active: [],
       procVfx: [],
@@ -181,6 +182,24 @@ export class MagicEffects {
     };
     let duration = to?.duration || (kind === "lightning" ? 1.2 : kind === "recall" ? 1.45 : 0.8), mixer, model, attack, blade, staticMaterial = null;
     const skins = [];
+    const hasDomainRenderer = Boolean(
+      this.domainExpansion?.isSupportedKind?.(kind) &&
+      typeof this.domainExpansion.spawn === "function",
+    );
+    if (hasDomainRenderer) {
+      this.domainExpansion.spawn(kind, {
+        x: from.x,
+        y: Number(from?.y) || 0,
+        z: from.z,
+        dx: from.dx ?? to?.dx,
+        dz: from.dz ?? to?.dz,
+      }, {
+        ...to,
+        range: radius,
+        duration: kind === "domain" ? (to?.duration || 6) : kind === "infinite-void" ? (to?.duration || 4.8) : (to?.duration || 4.6),
+        ownerId,
+      });
+    }
     if (kind === "release-boundary") {
       ring(radius);
       ring(radius * 0.68);
@@ -268,19 +287,25 @@ export class MagicEffects {
       core.material = new THREE.MeshBasicMaterial({ color: 0xfff3d1, transparent: true,
         opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
     } else if (kind === "domain" || kind === "ward") {
-      ring(radius);
-      const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 8 : 16,
-        0, Math.PI * 2, 0, Math.PI / 2));
-      dome.material = material.clone();
-      dome.material.wireframe = true;
-      dome.material.opacity = 0.18;
-      const count = reduced ? 6 : 16;
-      for (let i = 0; i < count; i++) {
-        const angle = i * Math.PI * 2 / count;
-        const item = mesh(kind === "domain" ? new THREE.BoxGeometry(1, 1, 1) :
-          new THREE.BoxGeometry(0.3, 5, 1.8), Math.cos(angle) * radius * 0.85,
-        kind === "domain" ? 2 + i % 4 * 2 : 3, Math.sin(angle) * radius * 0.85);
-        item.rotation.y = -angle;
+      if (kind === "domain" && hasDomainRenderer) {
+        // Full Shibuya Rumble S3 Eclipse Domain Expansion renders sky, mirror floor, barrier & monoliths
+        const r = ring(radius);
+        r.visible = false;
+      } else {
+        ring(radius);
+        const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 8 : 16,
+          0, Math.PI * 2, 0, Math.PI / 2));
+        dome.material = material.clone();
+        dome.material.wireframe = true;
+        dome.material.opacity = 0.18;
+        const count = reduced ? 6 : 16;
+        for (let i = 0; i < count; i++) {
+          const angle = i * Math.PI * 2 / count;
+          const item = mesh(kind === "domain" ? new THREE.BoxGeometry(1, 1, 1) :
+            new THREE.BoxGeometry(0.3, 5, 1.8), Math.cos(angle) * radius * 0.85,
+          kind === "domain" ? 2 + i % 4 * 2 : 3, Math.sin(angle) * radius * 0.85);
+          item.rotation.y = -angle;
+        }
       }
     } else if (kind === "clone" || kind === "avatar" || kind === "titan") {
       const controller = this._resolveCharacter(to);
@@ -406,37 +431,87 @@ export class MagicEffects {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
       const halfW = comboHalfWidth("singularity", 11);
       corridorGuide(halfW, radius, 0x9333ea, 0xe879f9, 0);
-      const blue = mesh(new THREE.SphereGeometry(2.6, 16, 12), -8, 6.8, 5);
-      blue.material = new THREE.MeshBasicMaterial({ color: 0x00d2ff, transparent: true,
-        opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
+      const hasConvShader = typeof createConvergenceOrbMaterial === "function";
+
+      // Phase 1: Lapse Blue & Reversal Red volumetric plasma orbs + anamorphic flares
+      const blue = mesh(new THREE.SphereGeometry(hasConvShader ? 4.4 : 2.6, 22, 16), -8, 6.8, 5.5);
+      blue.material = hasConvShader
+        ? createConvergenceOrbMaterial(THREE, { variant: "blue", lowQuality: reduced })
+        : new THREE.MeshBasicMaterial({ color: 0x00d2ff, transparent: true,
+            opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
+      blue.renderOrder = 10;
       blue.userData = { orb: 1 };
-      const red = mesh(new THREE.SphereGeometry(2.6, 16, 12), 8, 6.8, 5);
-      red.material = new THREE.MeshBasicMaterial({ color: 0xff2a6d, transparent: true,
-        opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
+
+      const red = mesh(new THREE.SphereGeometry(hasConvShader ? 4.4 : 2.6, 22, 16), 8, 6.8, 5.5);
+      red.material = hasConvShader
+        ? createConvergenceOrbMaterial(THREE, { variant: "red", lowQuality: reduced })
+        : new THREE.MeshBasicMaterial({ color: 0xff2a6d, transparent: true,
+            opacity: 0.92, depthWrite: false, fog: false, toneMapped: false });
+      red.renderOrder = 10;
       red.userData = { orb: -1 };
-      const inner = mesh(new THREE.SphereGeometry(4.2, 18, 14), 0, 6.8, 5);
-      inner.material = new THREE.MeshBasicMaterial({ color: 0xffe6ff, transparent: true,
-        opacity: 0.98, depthWrite: false, fog: false, toneMapped: false });
-      inner.userData = { core: true };
-      const core = mesh(new THREE.SphereGeometry(6.8, 22, 16), 0, 6.8, 5);
-      core.material = new THREE.MeshBasicMaterial({ color: 0xb537f2, transparent: true,
-        opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
-      core.userData = { core: true };
-      const shell = mesh(new THREE.SphereGeometry(9.2, 18, 14), 0, 6.8, 5);
-      shell.material = new THREE.MeshBasicMaterial({ color: 0xff477e, wireframe: true,
-        transparent: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: false });
-      shell.userData = { core: true };
-      for (let i = 0; i < 3; i++) {
-        const gyro = mesh(new THREE.RingGeometry(9.8 + i * 1.8, 10.9 + i * 1.8, segments), 0, 6.8, 5);
-        gyro.rotation?.set?.(i * 0.9, i * 0.6, i * 0.4);
-        gyro.userData = { gyro: i + 1 };
+
+      if (hasConvShader && typeof createAnamorphicFlareMaterial === "function") {
+        const blueFlare = mesh(new THREE.PlaneGeometry(2, 2), -8, 6.8, 5.5);
+        blueFlare.material = createAnamorphicFlareMaterial(THREE, { color: 0x0898ff, radius: 9.5, rays: 0.72 });
+        blueFlare.renderOrder = 12;
+        blueFlare.userData = { orbFlare: 1 };
+
+        const redFlare = mesh(new THREE.PlaneGeometry(2, 2), 8, 6.8, 5.5);
+        redFlare.material = createAnamorphicFlareMaterial(THREE, { color: 0xff1236, radius: 9.5, rays: 0.72 });
+        redFlare.renderOrder = 12;
+        redFlare.userData = { orbFlare: -1 };
       }
-      const wakeCount = reduced ? 5 : 10;
+
+      // Phase 2 & 3: Fused Hollow Purple volumetric sphere + anamorphic flare + shockwave ring + turbulent beam trail
+      const core = mesh(new THREE.SphereGeometry(hasConvShader ? 8.2 : 6.8, 26, 18), 0, 6.8, 5.5);
+      core.material = hasConvShader
+        ? createConvergenceOrbMaterial(THREE, { variant: "purple", lowQuality: reduced })
+        : new THREE.MeshBasicMaterial({ color: 0xb537f2, transparent: true,
+            opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
+      core.renderOrder = 11;
+      core.userData = { core: true };
+
+      if (hasConvShader) {
+        const purpleFlare = mesh(new THREE.PlaneGeometry(2, 2), 0, 6.8, 5.5);
+        purpleFlare.material = createAnamorphicFlareMaterial(THREE, { color: 0xd82bff, radius: 14, rays: 0.78 });
+        purpleFlare.renderOrder = 13;
+        purpleFlare.userData = { purpleFlare: true };
+
+        const purpleShock = mesh(new THREE.RingGeometry(0.68, 1.18, reduced ? 28 : 56), 0, 6.8, 5.5);
+        purpleShock.material = createShockwaveRingMaterial(THREE, { color: 0xc23bff });
+        purpleShock.renderOrder = 12;
+        purpleShock.userData = { purpleShock: true };
+
+        const beamGeo = new THREE.CylinderGeometry(1, 1, 1, reduced ? 16 : 32, 12, true);
+        const beam = mesh(beamGeo, 0, 6.8, 5.5);
+        beam.rotation.x = Math.PI / 2;
+        beam.material = createConvergenceBeamMaterial(THREE, { shadeColor: 0x300478, heatColor: 0xe124ff });
+        beam.renderOrder = 9;
+        beam.visible = false;
+        beam.userData = { purpleBeam: true };
+      } else {
+        const inner = mesh(new THREE.SphereGeometry(4.2, 18, 14), 0, 6.8, 5);
+        inner.material = new THREE.MeshBasicMaterial({ color: 0xffe6ff, transparent: true,
+          opacity: 0.98, depthWrite: false, fog: false, toneMapped: false });
+        inner.userData = { core: true };
+        const shell = mesh(new THREE.SphereGeometry(9.2, 18, 14), 0, 6.8, 5);
+        shell.material = new THREE.MeshBasicMaterial({ color: 0xff477e, wireframe: true,
+          transparent: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: false });
+        shell.userData = { core: true };
+      }
+
+      const wakeCount = reduced ? 4 : 8;
       for (let i = 1; i <= wakeCount; i++) {
         const z = i * radius / wakeCount;
-        const wake = mesh(new THREE.RingGeometry(6.5, 8.2, segments), 0, 6.8, z);
-        wake.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xd8b4fe : 0xff477e,
-          transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+        const wake = mesh(new THREE.RingGeometry(hasConvShader ? 0.68 : 6.5, hasConvShader ? 1.16 : 8.2, segments), 0, 6.8, z);
+        if (hasConvShader) {
+          wake.scale?.setScalar?.(7.2);
+          wake.material = createShockwaveRingMaterial(THREE, { color: i % 2 ? 0xc03aff : 0xff2e88 });
+        } else {
+          wake.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xd8b4fe : 0xff477e,
+            transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+        }
+        wake.visible = false;
         wake.userData = { wakeZ: z };
       }
     } else if (kind === "almighty-push") {
@@ -478,14 +553,21 @@ export class MagicEffects {
       sharingan.rotation.x = -Math.PI / 2;
       sharingan.material = new THREE.MeshBasicMaterial({ color: 0xb8001f, transparent: true,
         opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      const eye = mesh(new THREE.OctahedronGeometry(2.4), 0, 13, 0);
-      eye.material = new THREE.MeshBasicMaterial({ color: 0x050208, transparent: true,
-        opacity: 0.98, depthWrite: true, fog: false, toneMapped: false });
+      const eye = mesh(new THREE.SphereGeometry(typeof createConvergenceOrbMaterial === "function" ? 3.8 : 2.4, 20, 14), 0, 13, 0);
+      eye.material = typeof createConvergenceOrbMaterial === "function"
+        ? createConvergenceOrbMaterial(THREE, { variant: "red", lowQuality: reduced })
+        : new THREE.MeshBasicMaterial({ color: 0x050208, transparent: true,
+            opacity: 0.98, depthWrite: true, fog: false, toneMapped: false });
       eye.userData = { eye: true };
-      const halo = mesh(new THREE.RingGeometry(2.8, 3.8, segments), 0, 13, 0);
-      halo.material = new THREE.MeshBasicMaterial({ color: 0xb8001f, transparent: true,
-        opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      halo.userData = { eye: true };
+      const halo = mesh(new THREE.RingGeometry(typeof createShockwaveRingMaterial === "function" ? 0.68 : 2.8, typeof createShockwaveRingMaterial === "function" ? 1.18 : 3.8, segments), 0, 13, 0);
+      if (typeof createShockwaveRingMaterial === "function") {
+        halo.scale?.setScalar?.(4.8);
+        halo.material = createShockwaveRingMaterial(THREE, { color: 0xdc0834 });
+      } else {
+        halo.material = new THREE.MeshBasicMaterial({ color: 0xb8001f, transparent: true,
+          opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+      }
+      halo.userData = { eyeHalo: true };
       const beam = mesh(new THREE.BoxGeometry(0.55, 0.55, radius), 0, 1.2, radius / 2);
       beam.material = new THREE.MeshBasicMaterial({ color: 0x08030d, transparent: true,
         opacity: 0.95, depthWrite: true, fog: false, toneMapped: false });
@@ -636,43 +718,57 @@ export class MagicEffects {
           existing.object.traverse(item => item.material?.color?.setHex?.(0x1f0408));
         }
       }
-      ring(radius);
-      for (const side of [-6, 6]) {
-        const pillar = mesh(new THREE.BoxGeometry(1.8, 16, 1.8), side, 8, -4);
-        pillar.material = new THREE.MeshBasicMaterial({ color: 0x1a0508, transparent: true,
+      if (hasDomainRenderer) {
+        // Full Shibuya Rumble Malevolent Shrine renders obsidian-crimson barrier, blood abyss, lacquer rift floor, rising gate & razor slashes
+        const r = ring(radius);
+        r.visible = false;
+      } else {
+        ring(radius);
+        for (const side of [-6, 6]) {
+          const pillar = mesh(new THREE.BoxGeometry(1.8, 16, 1.8), side, 8, -4);
+          pillar.material = new THREE.MeshBasicMaterial({ color: 0x1a0508, transparent: true,
+            opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
+        }
+        const roof = mesh(new THREE.BoxGeometry(18, 2.2, 3.2), 0, 15.5, -4);
+        roof.material = new THREE.MeshBasicMaterial({ color: 0x7f1d1d, transparent: true,
           opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
-      }
-      const roof = mesh(new THREE.BoxGeometry(18, 2.2, 3.2), 0, 15.5, -4);
-      roof.material = new THREE.MeshBasicMaterial({ color: 0x7f1d1d, transparent: true,
-        opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
-      const beam = mesh(new THREE.BoxGeometry(14, 1.4, 2.2), 0, 12, -4);
-      beam.material = new THREE.MeshBasicMaterial({ color: 0x1a0508, transparent: true,
-        opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
-      const skull = mesh(new THREE.OctahedronGeometry(3.4), 0, 7.5, -3);
-      skull.material = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true,
-        opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
-      const count = reduced ? 10 : 24;
-      for (let i = 0; i < count; i++) {
-        const a = i * Math.PI * 2 / count;
-        const r = radius * (0.30 + (i % 4) * 0.20);
-        const slash = mesh(new THREE.BoxGeometry(0.32, 0.32, 14),
-          Math.cos(a) * r, 2 + (i % 5) * 2.2, Math.sin(a) * r);
-        slash.rotation.y = a + 0.8;
-        slash.rotation.z = (i % 3 - 1) * 0.6;
-        slash.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0xff2a4b,
-          transparent: true, opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
-        slash.userData = { shrineSlash: i };
+        const beam = mesh(new THREE.BoxGeometry(14, 1.4, 2.2), 0, 12, -4);
+        beam.material = new THREE.MeshBasicMaterial({ color: 0x1a0508, transparent: true,
+          opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
+        const skull = mesh(new THREE.OctahedronGeometry(3.4), 0, 7.5, -3);
+        skull.material = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true,
+          opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
+        const count = reduced ? 10 : 24;
+        for (let i = 0; i < count; i++) {
+          const a = i * Math.PI * 2 / count;
+          const r = radius * (0.30 + (i % 4) * 0.20);
+          const slash = mesh(new THREE.BoxGeometry(0.32, 0.32, 14),
+            Math.cos(a) * r, 2 + (i % 5) * 2.2, Math.sin(a) * r);
+          slash.rotation.y = a + 0.8;
+          slash.rotation.z = (i % 3 - 1) * 0.6;
+          slash.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0xff2a4b,
+            transparent: true, opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
+          slash.userData = { shrineSlash: i };
+        }
       }
     } else if (kind === "planetary-devastation") {
       ring(radius);
-      const core = mesh(new THREE.SphereGeometry(4.8, 18, 14), 0, 6, 0);
-      core.material = new THREE.MeshBasicMaterial({ color: 0x050208, transparent: true,
-        opacity: 0.98, depthWrite: true, fog: false, toneMapped: false });
+      const hasConv = typeof createConvergenceOrbMaterial === "function";
+      const core = mesh(new THREE.SphereGeometry(hasConv ? 6.2 : 4.8, 22, 16), 0, 6, 0);
+      core.material = hasConv
+        ? createConvergenceOrbMaterial(THREE, { variant: "purple", lowQuality: reduced })
+        : new THREE.MeshBasicMaterial({ color: 0x050208, transparent: true,
+            opacity: 0.98, depthWrite: true, fog: false, toneMapped: false });
       core.userData = { chibakuCore: true };
-      const halo = mesh(new THREE.RingGeometry(5.8, 7.6, segments), 0, 6, 0);
-      halo.material = new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true,
-        opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      halo.userData = { chibakuCore: true };
+      const halo = mesh(new THREE.RingGeometry(hasConv ? 0.68 : 5.8, hasConv ? 1.18 : 7.6, segments), 0, 6, 0);
+      if (hasConv && typeof createShockwaveRingMaterial === "function") {
+        halo.scale?.setScalar?.(8.2);
+        halo.material = createShockwaveRingMaterial(THREE, { color: 0xc05cff });
+      } else {
+        halo.material = new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true,
+          opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+      }
+      halo.userData = { chibakuCore: true, chibakuHalo: true };
       const planetInner = mesh(new THREE.SphereGeometry(13.5, reduced ? 8 : 12, reduced ? 6 : 10), 0, 6, 0);
       planetInner.material = new THREE.MeshBasicMaterial({ color: 0x4a3222, transparent: true,
         opacity: 0.97, depthWrite: true, fog: false, toneMapped: false });
@@ -775,23 +871,29 @@ export class MagicEffects {
           existing.object.traverse(item => item.material?.color?.setHex?.(0x04020a));
         }
       }
-      ring(radius);
-      const voidDome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 10 : 18, 0, Math.PI * 2, 0, Math.PI / 2));
-      voidDome.material = new THREE.MeshBasicMaterial({ color: 0x05020d, transparent: true,
-        opacity: 0.88, side: THREE.DoubleSide, depthWrite: true, fog: false, toneMapped: false });
-      const horizon = mesh(new THREE.RingGeometry(8, 15, segments), 0, 9, 0);
-      horizon.rotation.x = Math.PI / 2.3;
-      horizon.material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true,
-        opacity: 0.92, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      horizon.userData = { voidStar: 0 };
-      const count = reduced ? 10 : 24;
-      for (let i = 0; i < count; i++) {
-        const a = i * Math.PI * 2 / count;
-        const r = radius * (0.28 + (i % 4) * 0.16);
-        const star = mesh(new THREE.OctahedronGeometry(1.1), Math.cos(a) * r, 3 + (i % 6) * 2.5, Math.sin(a) * r);
-        star.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0x7dd3fc,
-          transparent: true, opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
-        star.userData = { voidStar: a, orbitR: r, orbitY: 3 + (i % 6) * 2.5 };
+      if (hasDomainRenderer) {
+        // Full Shibuya Rumble Infinite Void renders obsidian barrier, gravitational-lens black hole sky, mirror floor & starlight
+        const r = ring(radius);
+        r.visible = false;
+      } else {
+        ring(radius);
+        const voidDome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 10 : 18, 0, Math.PI * 2, 0, Math.PI / 2));
+        voidDome.material = new THREE.MeshBasicMaterial({ color: 0x05020d, transparent: true,
+          opacity: 0.88, side: THREE.DoubleSide, depthWrite: true, fog: false, toneMapped: false });
+        const horizon = mesh(new THREE.RingGeometry(8, 15, segments), 0, 9, 0);
+        horizon.rotation.x = Math.PI / 2.3;
+        horizon.material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true,
+          opacity: 0.92, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+        horizon.userData = { voidStar: 0 };
+        const count = reduced ? 10 : 24;
+        for (let i = 0; i < count; i++) {
+          const a = i * Math.PI * 2 / count;
+          const r = radius * (0.28 + (i % 4) * 0.16);
+          const star = mesh(new THREE.OctahedronGeometry(1.1), Math.cos(a) * r, 3 + (i % 6) * 2.5, Math.sin(a) * r);
+          star.material = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0x7dd3fc,
+            transparent: true, opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
+          star.userData = { voidStar: a, orbitR: r, orbitY: 3 + (i % 6) * 2.5 };
+        }
       }
     } else if (kind === "anchor") {
       // 終式・跨區復甦 (Cross-Region Recovery): Emerald-gold sanctuary beacon + expanding cast wave + astrolabe core + rising healing motes
@@ -1281,27 +1383,31 @@ export class MagicEffects {
           }
         });
       } else if (effect.kind === "singularity") {
-        const merge = Math.min(1, effect.age / 0.4);
-        const shoot = Math.max(0, Math.min(1, (effect.age - 0.35) / Math.max(0.1, effect.duration - 0.35)));
-        const zPos = 5 + shoot * effect.radius;
-        effect.object.children.forEach(item => {
-          if (item.userData?.orb) {
-            const angle = effect.age * 14 + (item.userData.orb > 0 ? 0 : Math.PI);
-            const r = 9 * (1 - merge);
-            item.position?.set?.(Math.cos(angle) * r, 6.8 + Math.sin(angle) * r * 0.4, 5);
-            item.scale?.setScalar?.(Math.max(0.01, 1 - merge * 0.95));
-          } else if (item.userData?.core) {
-            item.position?.set?.(0, 6.8, zPos);
-            item.scale?.setScalar?.((0.15 + merge * 0.85) * (1 + Math.sin(effect.age * 24) * 0.1));
-            if (item.rotation) item.rotation.y = (item.rotation.y || 0) + dt * 5;
-          } else if (item.userData?.gyro) {
-            item.position?.set?.(0, 6.8, zPos);
-            if (item.rotation) item.rotation.z += dt * 4 * item.userData.gyro;
-            item.scale?.setScalar?.(0.15 + merge * 0.85);
-          } else if (item.userData?.wakeZ !== undefined) {
-            item.scale?.setScalar?.(zPos >= item.userData.wakeZ ? 1.15 : 0.01);
-          }
-        });
+        if (typeof stepHollowPurpleSingularity === "function") {
+          stepHollowPurpleSingularity(effect, dt);
+        } else {
+          const merge = Math.min(1, effect.age / 0.4);
+          const shoot = Math.max(0, Math.min(1, (effect.age - 0.35) / Math.max(0.1, effect.duration - 0.35)));
+          const zPos = 5 + shoot * effect.radius;
+          effect.object.children.forEach(item => {
+            if (item.userData?.orb) {
+              const angle = effect.age * 14 + (item.userData.orb > 0 ? 0 : Math.PI);
+              const r = 9 * (1 - merge);
+              item.position?.set?.(Math.cos(angle) * r, 6.8 + Math.sin(angle) * r * 0.4, 5);
+              item.scale?.setScalar?.(Math.max(0.01, 1 - merge * 0.95));
+            } else if (item.userData?.core) {
+              item.position?.set?.(0, 6.8, zPos);
+              item.scale?.setScalar?.((0.15 + merge * 0.85) * (1 + Math.sin(effect.age * 24) * 0.1));
+              if (item.rotation) item.rotation.y = (item.rotation.y || 0) + dt * 5;
+            } else if (item.userData?.gyro) {
+              item.position?.set?.(0, 6.8, zPos);
+              if (item.rotation) item.rotation.z += dt * 4 * item.userData.gyro;
+              item.scale?.setScalar?.(0.15 + merge * 0.85);
+            } else if (item.userData?.wakeZ !== undefined) {
+              item.scale?.setScalar?.(zPos >= item.userData.wakeZ ? 1.15 : 0.01);
+            }
+          });
+        }
       } else if (effect.kind === "almighty-push") {
         const ascend = Math.min(1, effect.age / 0.4);
         const descend = effect.age > effect.duration - 0.5 ? Math.max(0, (effect.duration - effect.age) / 0.5) : 1;
@@ -1343,6 +1449,12 @@ export class MagicEffects {
             const flicker = 0.82 + Math.sin(effect.age * 14 + item.userData.blackFlame * 2.1) * 0.24;
             item.scale?.setScalar?.(flicker);
             if (item.position) item.position.y = item.userData.baseY * flicker;
+          } else if (item.userData?.eye && item.material?.uniforms) {
+            item.material.uniforms.uTime.value = effect.age;
+            item.material.uniforms.uOpacity.value = Math.min(1, (1 - t) * 3.5);
+          } else if (item.userData?.eyeHalo && item.material?.uniforms) {
+            item.material.uniforms.uAge.value = effect.age;
+            item.material.uniforms.uPower.value = Math.min(1.1, (1 - t) * 3.0);
           }
         });
       } else if (effect.kind === "edge-flash") {
@@ -1404,6 +1516,17 @@ export class MagicEffects {
           if (item.userData?.chibakuCore) {
             item.position?.set?.(0, coreY, 0);
             if (item.rotation) item.rotation.z += dt * 4;
+            if (item.material?.uniforms) {
+              if (item.userData.chibakuHalo) {
+                item.material.uniforms.uAge.value = effect.age;
+                item.material.uniforms.uPower.value = (1 - crush * 0.6) * 1.1;
+              } else {
+                item.material.uniforms.uTime.value = effect.age;
+                item.material.uniforms.uCompression.value = pull;
+                item.material.uniforms.uPulse.value = 0.5 + 0.5 * Math.sin(effect.age * 10);
+                item.material.uniforms.uRupture.value = crush;
+              }
+            }
           } else if (item.userData?.chibakuPlanet) {
             item.position?.set?.(0, coreY, 0);
             item.scale?.setScalar?.(0.08 + pull * 0.95);
@@ -1524,6 +1647,7 @@ export class MagicEffects {
   }
   clear() {
     [...this.active].forEach(effect => this.remove(effect));
+    this.domainExpansion?.clear?.();
     if (Array.isArray(this.procVfx)) {
       for (const fx of this.procVfx) {
         fx?.group?.parent?.remove?.(fx.group);

@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
 import { instances, normalized } from "./assets.js?v=20261226-106";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
-import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261226-106";
-import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261226-106";
+import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
+import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261228-111";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -22,10 +22,12 @@ const HEAVY_DESTRUCTIBLE_KINDS = new Set([
 ]);
 const MELEE_DESTRUCTIBLE_KINDS = new Set([
   "grass", "flower", "bush", "crate", "fence", "stall", "cart", "lantern", "sign", "aws-sign",
+  "platform", "ramp",
 ]);
 const DESTRUCTIBLE_HEIGHTS = {
   building: 16, tower: 24, obstacle: 26, wall: 13, arch: 13,
   tree: 12, palm: 12, pillar: 8, holo: 10, fountain: 5,
+  platform: 6, ramp: 5,
   stall: 4.5, cart: 4.5, container: 4.5, computer: 4.5,
   fence: 3.5, crate: 3.5, rock: 3.5, crystal: 3.5, lantern: 3.5,
 };
@@ -879,7 +881,8 @@ export class World {
       const recoverAfter = Number.isFinite(entry.recoverAfter) ? entry.recoverAfter : DESTRUCTIBLE_RECOVER_SECONDS;
       if (entry.destroyedAge < recoverAfter) continue;
       const blocksWalk = entry.collidable || entry.kind === "building" || entry.kind === "wall" ||
-        entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower" || entry.kind === "arch";
+        entry.kind === "fountain" || entry.kind === "obstacle" || entry.kind === "tower" || entry.kind === "arch" ||
+        entry.kind === "platform" || entry.kind === "ramp";
       if (blocksWalk && occupants.length) {
         const clearance = Math.max(
           entry.radius || 2,

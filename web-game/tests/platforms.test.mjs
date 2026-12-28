@@ -86,7 +86,7 @@ test('all 7 maps define exact 44 platforms and 29 ramps with valid schema, angle
       assert.equal(p.thickness, 0.8, `${p.id} thickness`);
       assert.equal(typeof p.solid, 'boolean', `${p.id} solid flag`);
       assert.ok(VALID_STYLES.has(p.style), `${p.id} invalid style ${p.style}`);
-      assert.equal(p.destructible, false, `${p.id} must be indestructible`);
+      assert.equal(p.destructible, true, `${p.id} must be destructible`);
       const box = boxOf(p);
       assert.ok(Math.abs(box.minX) < map.limit - 4 && Math.abs(box.maxX) < map.limit - 4, `${p.id} X within limit`);
       assert.ok(Math.abs(box.minZ) < map.limit - 4 && Math.abs(box.maxZ) < map.limit - 4, `${p.id} Z within limit`);
@@ -101,7 +101,7 @@ test('all 7 maps define exact 44 platforms and 29 ramps with valid schema, angle
       assert.ok(r.yStart >= 0 && r.yEnd > r.yStart, `${r.id} yStart/yEnd`);
       assert.ok(VALID_DIRS.has(r.dir), `${r.id} invalid dir ${r.dir}`);
       assert.ok(VALID_STYLES.has(r.style), `${r.id} invalid style ${r.style}`);
-      assert.equal(r.destructible, false, `${r.id} must be indestructible`);
+      assert.equal(r.destructible, true, `${r.id} must be destructible`);
 
       const angleDeg = Math.atan2(r.yEnd - r.yStart, r.length) * (180 / Math.PI);
       assert.ok(angleDeg >= 20 && angleDeg <= 30, `${r.id} angle ${angleDeg.toFixed(2)} deg out of range`);
@@ -359,7 +359,7 @@ test('getRampFootPoint, isInsidePlatformOrRampFootprint, and server game-data re
   );
 });
 
-test('buildPlatformsAndRamps builds meshes for all 7 maps with watertight wedges and never registers destructibles', () => {
+test('buildPlatformsAndRamps builds meshes for all 7 maps with watertight wedges and registers destructibles', () => {
   const src = readFileSync(new URL('../v2/map-world.js', import.meta.url), 'utf8')
     .replace(/^import .*;\n/gm, '')
     .replace(/export function /g, 'function ');
@@ -423,7 +423,7 @@ test('buildPlatformsAndRamps builds meshes for all 7 maps with watertight wedges
     assert.ok(built, `${map.id} should return built result`);
     assert.equal(built.platforms.length, map.platforms.length, `${map.id} platform groups`);
     assert.equal(built.ramps.length, map.ramps.length, `${map.id} ramp groups`);
-    assert.equal(destructibleCalls.length, 0, `${map.id} must never register platforms/ramps as destructible`);
+    assert.equal(destructibleCalls.length, map.platforms.length + map.ramps.length, `${map.id} must register every platform/ramp as destructible`);
 
     // Verify every ramp wedge geometry is a valid BufferGeometry with normals and multi-material groups
     for (const rGroup of built.ramps) {
@@ -434,7 +434,7 @@ test('buildPlatformsAndRamps builds meshes for all 7 maps with watertight wedges
       assert.equal(wedge.geometry.groups.length, 2);
       assert.equal(wedge.castShadow, true);
       assert.equal(wedge.receiveShadow, true);
-      assert.equal(rGroup.userData.destructible, false);
+      assert.equal(rGroup.userData.destructible, true);
     }
 
     // Verify floating pods (solid: false) build thin 0.55x0.55 corner pillars
