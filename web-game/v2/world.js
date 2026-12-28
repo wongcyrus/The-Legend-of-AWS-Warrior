@@ -17,6 +17,9 @@ const SCORCH_CAPACITY = 40;
 const DEBRIS_GRAVITY = 24;
 const DESTRUCTIBLE_RECOVER_SECONDS = 20;
 const AWS_SIGN_RECOVER_SECONDS = 15;
+const CATACLYSMIC_DESTRUCTIBLE_KINDS = new Set([
+  "building", "tower", "ship",
+]);
 const HEAVY_DESTRUCTIBLE_KINDS = new Set([
   "building", "tower", "ship", "wall", "obstacle", "fountain", "arch", "holo", "pylon",
 ]);
@@ -699,6 +702,8 @@ export class World {
         const isSmallRock = entry.kind === "rock" && (entry.radius ?? 0) <= 1.5;
         if (!MELEE_DESTRUCTIBLE_KINDS.has(entry.kind) && !isSmallRock) continue;
       } else if (destroyPower < 2 && HEAVY_DESTRUCTIBLE_KINDS.has(entry.kind)) {
+        continue;
+      } else if (destroyPower < 3 && CATACLYSMIC_DESTRUCTIBLE_KINDS.has(entry.kind)) {
         continue;
       }
       if (!predicate(entry)) continue;

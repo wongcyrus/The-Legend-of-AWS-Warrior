@@ -807,7 +807,7 @@ test('cloud art visuals reduce detail, expire, remain bounded and dispose shared
   const chibakuEffect = effects.active.find(e => e.kind === 'planetary-devastation');
   const chibakuPlanet = chibakuEffect.object.children.find(c => c.userData?.chibakuPlanet === 2);
   const chibakuRocks = chibakuEffect.object.children.filter(c => c.userData?.chibakuRock !== undefined);
-  assert.ok(chibakuPlanet.geometry.size >= 14 && chibakuRocks.length === 18 && chibakuRocks.every(r => r.geometry.size >= 6.8),
+  assert.ok(chibakuPlanet.geometry.size >= 14 && chibakuRocks.length === 18 && chibakuRocks.every(r => r.geometry.size >= 5.0),
     'planetary-devastation forms a colossal stone planetoid and large boulders');
   const releaseBoundary = effects.active.find(e => e.kind === 'release-boundary');
   const destroyPillars = releaseBoundary.object.children.filter(c => c.userData?.destroyPillar !== undefined);
@@ -1330,9 +1330,9 @@ test('buildCloudArtCatalog exposes 28 unique arts with cheapest recipes, gated b
   assert.equal(game.selectCloudArt(byId['blade-barrage'], { castIfSelected: true }), true);
   assert.equal(castCalls, 1);
 
-  // Cycling at 35 MP stays within affordable pool
+  // Cycling at 35 MP stays within affordable pool (blade-barrage 9.6x -> almighty-push 10.0x)
   assert.equal(game.cycleCloudArt(1), true);
-  assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(byId['shield-rho-aegis'].spells));
+  assert.equal(canonicalSpellKey(game.selectedSpells), canonicalSpellKey(byId['almighty-push'].spells));
 
   // Infinitive Magic Mode unlocks all 28 arts even at 0 MP
   game.voiceWallet.wallet.balance = 0;

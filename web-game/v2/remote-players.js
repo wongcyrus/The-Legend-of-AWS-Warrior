@@ -16,7 +16,7 @@ import {
 } from "./magic.js?v=20261222-58";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
-import { MagicEffects } from "./magic-effects.js?v=20261228-113";
+import { MagicEffects } from "./magic-effects.js?v=20261228-114";
 import { MP_EMOTES } from "./multiplayer-client.js?v=20261217-mp-sync-32";
 import { applyHeroColorTint } from "./character-setup.js?v=20261223-85";
 

@@ -531,8 +531,10 @@ test('magic destruction power tiers and footprint caps match spell scale', () =>
   assert.equal(houseObj.visible, true);
   assert.equal(distantMtn.visible, true);
 
-  // Heavy power (2) with small radius (5) destroys nearby building at z=4, NOT mountain at z=22 (capped margin)
-  assert.equal(world.destroyInRadius(0, 0, 5, { spell: 'titan-meteor', power: 2 }), 1);
+  // Siege power (2) spares cataclysmic buildings, while Cataclysmic power (3) destroys nearby building at z=4, NOT mountain at z=22 (capped margin)
+  assert.equal(world.destroyInRadius(0, 0, 5, { spell: 'titan-meteor', power: 2 }), 0);
+  assert.equal(houseObj.visible, true);
+  assert.equal(world.destroyInRadius(0, 0, 5, { spell: 'aurora-excalibur', power: 3 }), 1);
   assert.equal(houseObj.visible, false);
   assert.equal(distantMtn.visible, true);
 });
@@ -774,4 +776,39 @@ test('solid recovery respects 3D Y overlap and optional liveActors/enemies and s
 
   assert.equal(world.getChestElevation({ x: -1, z: 9 }), 4.5);
   assert.equal(world.getChestElevation({ x: -1, z: 9, y: 8.2 }), 8.2);
+});
+
+test('4-tier destruction levels strictly separate Lv.0 Melee, Lv.1 Arcane, Lv.2 Siege, and Lv.3 Cataclysmic', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE);
+  const crate = { visible: true, userData: {} };
+  const tree = { visible: true, userData: {} };
+  const wall = { visible: true, userData: {} };
+  const building = { visible: true, userData: {} };
+  world.registerDestructibleObject('crate', crate, { x: 0, z: 0, radius: 1 });
+  world.registerDestructibleObject('tree', tree, { x: 1, z: 0, radius: 2 });
+  world.registerDestructibleObject('wall', wall, { x: 2, z: 0, radius: 3 });
+  world.registerDestructibleObject('building', building, { x: 3, z: 0, radius: 6 });
+
+  // Lv.0 Melee breaks crate only
+  assert.equal(world.destroyInRadius(0, 0, 10, { power: 0 }), 1);
+  assert.equal(crate.visible, false);
+  assert.equal(tree.visible, true);
+  assert.equal(wall.visible, true);
+  assert.equal(building.visible, true);
+
+  // Lv.1 Arcane breaks tree, spares wall & building
+  assert.equal(world.destroyInRadius(0, 0, 10, { power: 1 }), 1);
+  assert.equal(tree.visible, false);
+  assert.equal(wall.visible, true);
+  assert.equal(building.visible, true);
+
+  // Lv.2 Siege breaks wall, spares building
+  assert.equal(world.destroyInRadius(0, 0, 10, { power: 2 }), 1);
+  assert.equal(wall.visible, false);
+  assert.equal(building.visible, true);
+
+  // Lv.3 Cataclysmic levels building
+  assert.equal(world.destroyInRadius(0, 0, 10, { power: 3 }), 1);
+  assert.equal(building.visible, false);
 });

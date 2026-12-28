@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261228-113";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261228-114";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-113";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-114";
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
 import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial, createPressureDomeMaterial, createClockworkDialMaterial, createSpectralAuraMaterial, createHexBarrierDomeMaterial, createTectonicFissureMaterial } from "./anime-magic-vfx.js?v=20261228-113";
 
@@ -895,25 +895,28 @@ export class MagicEffects {
           opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
       }
       halo.userData = { chibakuCore: true, chibakuHalo: true };
-      const planetInner = mesh(new THREE.SphereGeometry(13.5, reduced ? 8 : 12, reduced ? 6 : 10), 0, 6, 0);
-      planetInner.material = new THREE.MeshBasicMaterial({ color: 0x4a3222, transparent: true,
-        opacity: 0.97, depthWrite: true, fog: false, toneMapped: false });
-      planetInner.userData = { chibakuPlanet: 1 };
-      const planetCrust = mesh(new THREE.SphereGeometry(14.4, reduced ? 7 : 9, reduced ? 5 : 7), 0, 6, 0);
-      planetCrust.material = new THREE.MeshBasicMaterial({ color: 0x362317, transparent: true,
-        opacity: 0.94, depthWrite: true, fog: false, toneMapped: false });
+      const hasCrackedRock = typeof createPressureDomeMaterial === "function";
+      const planetInner = mesh(new THREE.SphereGeometry(12.6, reduced ? 10 : 18, reduced ? 8 : 14), 0, 6, 0);
+      planetInner.material = hasCrackedRock
+        ? createPressureDomeMaterial(THREE, { innerColor: 0x3b1e54, rimColor: 0xd8b4fe })
+        : new THREE.MeshBasicMaterial({ color: 0x4a3222, transparent: true,
+            opacity: 0.97, depthWrite: true, fog: false, toneMapped: false });
+      planetInner.userData = { chibakuPlanet: 1, shaderDome: hasCrackedRock };
+      const planetCrust = mesh(new THREE.SphereGeometry(14.2, reduced ? 8 : 12, reduced ? 6 : 10), 0, 6, 0);
+      planetCrust.material = new THREE.MeshBasicMaterial({ color: 0x2a1a14, wireframe: true,
+        transparent: true, opacity: 0.78, depthWrite: false, fog: false, toneMapped: false });
       planetCrust.userData = { chibakuPlanet: 2 };
       const count = reduced ? 10 : 18;
-      const rockColors = [0x3d281c, 0x543828, 0x694835];
+      const rockColors = [0x2a1b2e, 0x3f2920, 0x1e1326];
       for (let i = 0; i < count; i++) {
         const a = i * Math.PI * 2 / count;
-        const size = 6.8 + (i % 3) * 1.6;
-        const rock = mesh(i % 2 ? new THREE.OctahedronGeometry(size) : new THREE.BoxGeometry(size * 1.2, size, size * 1.1),
+        const size = 5.0 + (i % 3) * 1.1;
+        const rock = mesh(i % 2 ? new THREE.OctahedronGeometry(size) : new THREE.BoxGeometry(size * 1.15, size, size * 1.05),
           Math.cos(a) * radius * 0.95, 2.5, Math.sin(a) * radius * 0.95);
         rock.rotation?.set?.(i * 0.7, a, i * 0.5);
         rock.material = new THREE.MeshBasicMaterial({ color: rockColors[i % rockColors.length],
-          transparent: true, opacity: 0.97, depthWrite: true, fog: false, toneMapped: false });
-        rock.userData = { chibakuRock: a, offset: ((i % 5) - 2) * 3.8 };
+          transparent: true, opacity: 0.94, depthWrite: true, fog: false, toneMapped: false });
+        rock.userData = { chibakuRock: a, offset: ((i % 5) - 2) * 3.2 };
       }
     } else if (kind === "time-rewind") {
       ring(radius);
@@ -1737,6 +1740,10 @@ export class MagicEffects {
           } else if (item.userData?.chibakuPlanet) {
             item.position?.set?.(0, coreY, 0);
             item.scale?.setScalar?.(0.08 + pull * 0.95);
+            if (item.userData?.shaderDome && item.material?.uniforms) {
+              item.material.uniforms.uTime.value = effect.age;
+              item.material.uniforms.uOpacity.value = Math.min(0.95, (1 - t) * 3.5);
+            }
             if (item.rotation) {
               item.rotation.y = (item.rotation.y || 0) + dt * (item.userData.chibakuPlanet === 1 ? 1.8 : -1.4);
               item.rotation.x = (item.rotation.x || 0) + dt * 0.9;

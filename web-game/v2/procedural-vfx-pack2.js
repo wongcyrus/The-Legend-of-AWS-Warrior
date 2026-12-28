@@ -208,40 +208,54 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
 
   if (key === "golden-chain-rain") {
     const chainW = Math.max(0.28, Math.min(0.65, r * 0.02));
-    const chainH = Math.max(12, r * 0.72);
+    const chainH = Math.max(10, r * 0.42);
     const chainGeo = track(resources, new T.BoxBufferGeometry(chainW, chainH, chainW));
     const hasPortal = typeof createGatePortalMaterial === "function" && typeof T.ShaderMaterial === "function";
     const haloGeo = track(resources, hasPortal
-      ? new T.CircleBufferGeometry(Math.max(2.6, r * 0.14), 28)
+      ? new T.CircleBufferGeometry(Math.max(2.6, r * 0.13), 28)
       : new T.TorusBufferGeometry(Math.max(1.8, r * 0.11), 0.18, 6, 20));
+    const groundSealGeo = track(resources, new T.CircleBufferGeometry(r * 0.92, 44));
     const chainMat = makeMat(T, resources, fxColor);
     const haloMat = track(resources, hasPortal
       ? createGatePortalMaterial(T, { primaryColor: 0xf59e0b, rimColor: 0xfff5c0 })
       : makeMat(T, resources, 0xfde047));
+    const groundSealMat = track(resources, hasPortal
+      ? createGatePortalMaterial(T, { primaryColor: 0xd97706, rimColor: 0xfef08a })
+      : makeMat(T, resources, 0xf59e0b, { opacity: 0.65 }));
+    const groundSeal = new T.Mesh(groundSealGeo, groundSealMat);
+    groundSeal.rotation.x = -Math.PI / 2;
+    groundSeal.position.y = 0.16;
+    group.add(groundSeal);
     const items = [];
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2;
-      const dist = r * (0.24 + (i % 4) * 0.22);
+      const dist = r * (0.24 + (i % 4) * 0.20);
+      const portalY = 10.5 + (i % 3) * 2.4;
       const chain = new T.Mesh(chainGeo, chainMat);
-      chain.position.set(Math.cos(a) * dist, 18 + (i % 4) * 3.5, Math.sin(a) * dist);
+      chain.position.set(Math.cos(a) * dist, portalY, Math.sin(a) * dist);
       chain.rotation.z = (i % 2 ? 1 : -1) * 0.28;
       chain.rotation.y = a;
       group.add(chain);
       const halo = new T.Mesh(haloGeo, haloMat);
-      halo.position.set(Math.cos(a) * dist, chainH * 0.7, Math.sin(a) * dist);
+      halo.position.set(Math.cos(a) * dist, portalY + 2.2, Math.sin(a) * dist);
       halo.rotation.x = Math.PI / 2;
       group.add(halo);
-      items.push({ chain, halo, delay: i * 0.035, targetY: 2.6 });
+      items.push({ chain, halo, portalY, delay: i * 0.032, targetY: 3.4 });
     }
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
-      chainMat.opacity = fade * 0.92;
+      chainMat.opacity = fade * 0.94;
       if (haloMat.uniforms) {
         haloMat.uniforms.uTime.value = elapsed;
         haloMat.uniforms.uOpacity.value = fade;
       } else haloMat.opacity = fade * 0.8;
+      if (groundSealMat.uniforms) {
+        groundSealMat.uniforms.uTime.value = elapsed * 1.2;
+        groundSealMat.uniforms.uOpacity.value = fade * 0.88;
+      } else groundSealMat.opacity = fade * 0.65;
+      groundSeal.rotation.z = -elapsed * 0.9;
       for (const it of items) {
-        const local = Math.max(0, Math.min(1, (p - it.delay) / 0.36));
-        it.chain.position.y = (chainH + 10) * (1 - local) + it.targetY * local;
+        const local = Math.max(0, Math.min(1, (p - it.delay) / 0.34));
+        it.chain.position.y = (it.portalY + 3.5) * (1 - local) + it.targetY * local;
         it.halo.rotation.z = elapsed * 2.2;
       }
     });

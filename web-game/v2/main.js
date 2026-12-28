@@ -24,7 +24,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261226-106";
-import { RemotePlayerManager } from "./remote-players.js?v=20261228-113";
+import { RemotePlayerManager } from "./remote-players.js?v=20261228-114";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261228-111";
+import { World } from "./world.js?v=20261228-114";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-106";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261228-111";
@@ -81,15 +81,15 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages } from "./aws-world.js?v=20261226-97";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261226-100";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261228-113";
-import { MagicEffects } from "./magic-effects.js?v=20261228-113";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261228-114";
+import { MagicEffects } from "./magic-effects.js?v=20261228-114";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261228-108";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261228-113";
+import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261228-114";
 
 class BasicCharacterController extends player_entity.BasicCharacterController {
   _DetachEquippedTargets() {

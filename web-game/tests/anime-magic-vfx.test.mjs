@@ -99,4 +99,15 @@ test("28 Cloud Arts follow strict monotonic Rank B < A < S < SS < EX power curve
   for (const art of ANIME_AWS_ARTS) {
     assert.equal(art.radius, COMBO_COVERAGE[art.id].range, `${art.id} visual radius matches COMBO_COVERAGE range`);
   }
+
+  // Verify strict Rank order (B -> A -> S -> SS -> EX) and destruction level scaling
+  const rankIdx = { B: 0, A: 1, S: 2, SS: 3, EX: 4 };
+  for (let i = 1; i < CLOUD_ART_CATALOG.length; i++) {
+    const prev = CLOUD_ART_CATALOG[i - 1];
+    const curr = CLOUD_ART_CATALOG[i];
+    assert.ok(rankIdx[prev.rank] <= rankIdx[curr.rank], `catalog stays strictly sorted by rank (${prev.id} -> ${curr.id})`);
+  }
+  for (const art of byRank.SS) assert.equal(art.destructionLevel, 3, `${art.id} must have Lv.3 Cataclysmic destruction`);
+  for (const art of byRank.S) assert.equal(art.destructionLevel, 2, `${art.id} must have Lv.2 Siege destruction`);
+  assert.equal(byRank.EX[0].destructionLevel, 3, "Ultimate must have Lv.3 Cataclysmic destruction");
 });

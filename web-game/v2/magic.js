@@ -72,38 +72,46 @@ export function canonicalSpellKey(ids) {
 
 export const FULL_RELEASE_RANGE = 128;
 
+export const DESTRUCTION_LEVEL_LABELS = Object.freeze({
+  0: "Lv.0 Melee (Props & Slopes)",
+  1: "Lv.1 Arcane (Trees, Rocks & Pillars)",
+  2: "Lv.2 Siege (Walls, Arches & Fountains)",
+  3: "Lv.3 Cataclysmic (Buildings, Towers & Ships)",
+});
+
 export const COMBO_COVERAGE = {
-  // Rank A — 2-Art Awakening Combos (27–45 MP, 9.0x–13.5x Power)
-  "shield-rho-aegis": { shape: "circle", range: 24, followPlayer: true, duration: 2.8, mult: 3.0, push: 6, pulses: 3, totalMultiplier: 9.0, sound: "magicGravity" },
-  "blade-barrage": { shape: "corridor", range: 58, halfWidth: 13, duration: 2.6, totalMultiplier: 9.6 },
-  "almighty-push": { shape: "circle", range: 32, followPlayer: true, duration: 2.4, totalMultiplier: 10.0 },
-  "cloudtrail-audit-matrix": { shape: "circle", range: 34, duration: 3.0, mult: 3.6, slow: 2.0, pulses: 3, totalMultiplier: 10.8, sound: "magicDomain" },
-  "glacier-deep-archive": { shape: "circle", range: 34, duration: 2.8, mult: 3.8, slow: 2.5, pulses: 3, totalMultiplier: 11.4, sound: "magicFrost" },
-  "omniscience": { shape: "circle", range: 30, duration: 7.0, totalMultiplier: 12.0 },
-  "edge-flash": { shape: "corridor", range: 66, halfWidth: 8, duration: 3.0, totalMultiplier: 12.3 },
-  "kinesis-stream-slash": { shape: "corridor", range: 52, halfWidth: 13, duration: 2.4, mult: 4.3, pulses: 3, totalMultiplier: 12.9, sound: "magicBeam" },
-  "sqs-unlimited-queue": { shape: "circle", range: 34, offset: 14, duration: 2.6, mult: 4.3, pulses: 3, totalMultiplier: 12.9, sound: "magicMeteor" },
-  "kms-golden-chains": { shape: "circle", range: 36, offset: 12, duration: 2.6, mult: 4.5, slow: 2.2, pulses: 3, totalMultiplier: 13.5, sound: "magicTime" },
-  // Rank S — 3-Art Grand Awakening Combos (42–60 MP, 14.4x–19.2x Power)
-  "codepipeline-blade-rain": { shape: "circle", range: 36, offset: 14, duration: 2.6, mult: 4.8, pulses: 3, totalMultiplier: 14.4, sound: "magicMeteor" },
-  "susanoo-mecha": { shape: "circle", range: 42, followPlayer: true, duration: 3.6, totalMultiplier: 15.6 },
-  "guardduty-threat-nova": { shape: "corridor", range: 72, halfWidth: 14, duration: 2.5, mult: 5.2, pulses: 3, totalMultiplier: 15.6, sound: "magicBeam" },
-  "time-rewind": { shape: "circle", range: 38, duration: 4.0, totalMultiplier: 16.4 },
-  "planetary-devastation": { shape: "circle", range: 40, offset: 22, duration: 3.2, totalMultiplier: 17.0 },
-  "titan-meteor": { shape: "circle", range: 36, offset: 22, duration: 2.8, totalMultiplier: 17.5 },
-  "transit-singularity": { shape: "corridor", range: 84, halfWidth: 13, duration: 2.8, mult: 6.1, slow: 2.0, pulses: 3, totalMultiplier: 18.3, sound: "magicGravity" },
-  "direct-connect-laser": { shape: "corridor", range: 92, halfWidth: 8, duration: 2.5, mult: 6.4, pulses: 3, totalMultiplier: 19.2, sound: "magicBeam" },
-  // Rank SS — 4-Art Mythic Awakening Combos (62–75 MP, 22.0x–28.0x Power)
-  "aurora-excalibur": { shape: "corridor", range: 112, halfWidth: 12, duration: 3.2, totalMultiplier: 22.0 },
-  "singularity": { shape: "corridor", range: 118, halfWidth: 14, duration: 2.5, totalMultiplier: 24.0 },
-  "malevolent-shrine": { shape: "circle", range: 48, duration: 4.5, totalMultiplier: 25.6 },
-  "infinite-void": { shape: "circle", range: 52, duration: 6.0, totalMultiplier: 28.0 },
+  // Rank A — 2-Art Awakening Combos (27–45 MP, 9.0x–13.5x Power, Lv.1–Lv.2 Destruction)
+  "shield-rho-aegis": { shape: "circle", range: 24, followPlayer: true, duration: 2.8, mult: 3.0, push: 6, pulses: 3, totalMultiplier: 9.0, destructionLevel: 1, sound: "magicGravity" },
+  "blade-barrage": { shape: "corridor", range: 58, halfWidth: 13, duration: 2.6, totalMultiplier: 9.6, destructionLevel: 2 },
+  "almighty-push": { shape: "circle", range: 32, followPlayer: true, duration: 2.4, totalMultiplier: 10.0, destructionLevel: 2 },
+  "cloudtrail-audit-matrix": { shape: "circle", range: 34, duration: 3.0, mult: 3.6, slow: 2.0, pulses: 3, totalMultiplier: 10.8, destructionLevel: 1, sound: "magicDomain" },
+  "glacier-deep-archive": { shape: "circle", range: 34, duration: 2.8, mult: 3.8, slow: 2.5, pulses: 3, totalMultiplier: 11.4, destructionLevel: 1, sound: "magicFrost" },
+  "omniscience": { shape: "circle", range: 30, duration: 7.0, totalMultiplier: 12.0, destructionLevel: 1 },
+  "edge-flash": { shape: "corridor", range: 66, halfWidth: 8, duration: 3.0, totalMultiplier: 12.3, destructionLevel: 2 },
+  "kinesis-stream-slash": { shape: "corridor", range: 52, halfWidth: 13, duration: 2.4, mult: 4.3, pulses: 3, totalMultiplier: 12.9, destructionLevel: 2, sound: "magicBeam" },
+  "sqs-unlimited-queue": { shape: "circle", range: 34, offset: 14, duration: 2.6, mult: 4.3, pulses: 3, totalMultiplier: 12.9, destructionLevel: 2, sound: "magicMeteor" },
+  "kms-golden-chains": { shape: "circle", range: 36, offset: 12, duration: 2.6, mult: 4.5, slow: 2.2, pulses: 3, totalMultiplier: 13.5, destructionLevel: 2, sound: "magicTime" },
+  // Rank S — 3-Art Grand Awakening Combos (42–60 MP, 14.4x–19.2x Power, Lv.2 Siege Destruction)
+  "codepipeline-blade-rain": { shape: "circle", range: 36, offset: 14, duration: 2.6, mult: 4.8, pulses: 3, totalMultiplier: 14.4, destructionLevel: 2, sound: "magicMeteor" },
+  "susanoo-mecha": { shape: "circle", range: 42, followPlayer: true, duration: 3.6, totalMultiplier: 15.6, destructionLevel: 2 },
+  "guardduty-threat-nova": { shape: "corridor", range: 72, halfWidth: 14, duration: 2.5, mult: 5.2, pulses: 3, totalMultiplier: 15.6, destructionLevel: 2, sound: "magicBeam" },
+  "time-rewind": { shape: "circle", range: 38, duration: 4.0, totalMultiplier: 16.4, destructionLevel: 2 },
+  "planetary-devastation": { shape: "circle", range: 40, offset: 22, duration: 3.2, totalMultiplier: 17.0, destructionLevel: 2 },
+  "titan-meteor": { shape: "circle", range: 36, offset: 22, duration: 2.8, totalMultiplier: 17.5, destructionLevel: 2 },
+  "transit-singularity": { shape: "corridor", range: 84, halfWidth: 13, duration: 2.8, mult: 6.1, slow: 2.0, pulses: 3, totalMultiplier: 18.3, destructionLevel: 2, sound: "magicGravity" },
+  "direct-connect-laser": { shape: "corridor", range: 92, halfWidth: 8, duration: 2.5, mult: 6.4, pulses: 3, totalMultiplier: 19.2, destructionLevel: 2, sound: "magicBeam" },
+  // Rank SS — 4-Art Mythic Awakening Combos (62–75 MP, 22.0x–28.0x Power, Lv.3 Cataclysmic Destruction)
+  "aurora-excalibur": { shape: "corridor", range: 112, halfWidth: 12, duration: 3.2, totalMultiplier: 22.0, destructionLevel: 3 },
+  "singularity": { shape: "corridor", range: 118, halfWidth: 14, duration: 2.5, totalMultiplier: 24.0, destructionLevel: 3 },
+  "malevolent-shrine": { shape: "circle", range: 48, duration: 4.5, totalMultiplier: 25.6, destructionLevel: 3 },
+  "infinite-void": { shape: "circle", range: 52, duration: 6.0, totalMultiplier: 28.0, destructionLevel: 3 },
 };
 
 export function buildCloudArtCatalog() {
   const sumCost = ids => ids.reduce((sum, id) => sum + (SPELLS[id]?.cost || 0), 0);
   const maxCooldown = ids => ids.reduce((max, id) => Math.max(max, SPELLS[id]?.cooldown || 0), 0);
   const rankForCount = n => (n >= 5 ? "EX" : n === 4 ? "SS" : n === 3 ? "S" : n === 2 ? "A" : "B");
+  const rankOrder = { B: 0, A: 1, S: 2, SS: 3, EX: 4 };
 
   const baseArts = Object.entries(SPELLS).map(([id, spell]) => ({
     id,
@@ -119,6 +127,7 @@ export function buildCloudArtCatalog() {
     cooldown: spell.cooldown,
     range: spell.range,
     totalMultiplier: Number((spell.damage / 50).toFixed(1)),
+    destructionLevel: id === "frost" ? 2 : 1,
   })).sort((a, b) => a.cost - b.cost || a.cooldown - b.cooldown);
 
   const cheapestCombos = new Map();
@@ -142,6 +151,7 @@ export function buildCloudArtCatalog() {
       cooldown,
       range: spec?.range ?? 32,
       totalMultiplier: spec?.totalMultiplier ?? Number(((spec?.mult || 3) * (spec?.pulses || 3)).toFixed(1)),
+      destructionLevel: spec?.destructionLevel ?? (spells.length >= 4 ? 3 : spells.length === 3 ? 2 : 1),
     };
     const prev = cheapestCombos.get(combo.id);
     if (!prev ||
@@ -153,7 +163,7 @@ export function buildCloudArtCatalog() {
     }
   }
   const comboArts = [...cheapestCombos.values()].sort(
-    (a, b) => a.cost - b.cost || a.cooldown - b.cooldown || a.id.localeCompare(b.id),
+    (a, b) => (rankOrder[a.rank] - rankOrder[b.rank]) || (a.totalMultiplier - b.totalMultiplier) || (a.cost - b.cost) || (a.cooldown - b.cooldown) || a.id.localeCompare(b.id),
   );
 
   const allSpells = Object.keys(SPELLS);
@@ -171,6 +181,7 @@ export function buildCloudArtCatalog() {
     cooldown: maxCooldown(allSpells),
     range: FULL_RELEASE_RANGE,
     totalMultiplier: 99,
+    destructionLevel: 3,
   };
 
   return [...baseArts, ...comboArts, ultimateArt];
@@ -180,10 +191,18 @@ export const CLOUD_ART_CATALOG = buildCloudArtCatalog();
 
 export function availableCloudArts(balance, infinitiveMagic = false, catalog = CLOUD_ART_CATALOG) {
   const list = Array.isArray(catalog) ? catalog : CLOUD_ART_CATALOG;
+  const rankOrder = { B: 0, A: 1, S: 2, SS: 3, EX: 4 };
   const filtered = infinitiveMagic === true
     ? [...list]
     : list.filter(art => Number(balance) >= art.cost);
-  return filtered.sort((a, b) => a.cost - b.cost || a.cooldown - b.cooldown);
+  return filtered.sort((a, b) => {
+    const rDiff = (rankOrder[a.rank] ?? 9) - (rankOrder[b.rank] ?? 9);
+    if (rDiff) return rDiff;
+    if (a.rank === "B") return (a.cost - b.cost) || (a.cooldown - b.cooldown);
+    return ((a.totalMultiplier ?? 0) - (b.totalMultiplier ?? 0)) ||
+      (a.cost - b.cost) ||
+      (a.cooldown - b.cooldown);
+  });
 }
 
 const MAGIC_CAMERA_PRIORITY = {
@@ -1026,6 +1045,7 @@ export class MagicCombat {
           if (Number.isFinite(pos?.y)) combo.y = pos.y;
         }
       }
+      const dPower = spec?.destructionLevel ?? 2;
       if (combo.id === "blade-barrage") {
         const range = spec?.range ?? 58;
         const halfWidth = spec?.halfWidth ?? 13;
@@ -1034,7 +1054,7 @@ export class MagicCombat {
           this.sound?.("magicBarrage");
           const front = Math.min(range, Math.max(25, combo.age * 42));
           const forward = { x: combo.dx, z: combo.dz };
-          this.destroy?.corridor?.(combo, forward, front, halfWidth, { spell: combo.id });
+          this.destroy?.corridor?.(combo, forward, front, halfWidth, { spell: combo.id, power: dPower });
           const targets = this.enemies(combo, range + 4, this.waveClear, 10)
             .filter(target => inCorridor(combo, forward, target, { minZ: -4, maxZ: front, halfWidth, maxDy: 10 }));
           for (const target of targets) this.damage(target, Math.round(combo.power * 3.2), combo.batch);
@@ -1048,7 +1068,7 @@ export class MagicCombat {
           const shoot = Math.max(0, Math.min(1, (combo.age - 0.35) / Math.max(0.1, combo.duration - 0.35)));
           const orbZ = 5 + shoot * range;
           const forward = { x: combo.dx, z: combo.dz };
-          this.destroy?.corridor?.(combo, forward, Math.min(range + 5, orbZ + 10), halfWidth, { spell: combo.id });
+          this.destroy?.corridor?.(combo, forward, Math.min(range + 5, orbZ + 10), halfWidth, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, range + 10, this.waveClear, 10)) {
             if (inCorridor(combo, forward, target, { minZ: -4, maxZ: Math.min(range + 5, orbZ + 10), halfWidth, maxDy: 10 })) {
               this.damage(target, Math.round(combo.power * 6.0), combo.batch);
@@ -1063,7 +1083,7 @@ export class MagicCombat {
           this.sound?.("magicGravity");
           const fullRange = spec?.range ?? 32;
           const stepRange = combo.step === 1 ? fullRange * 0.55 : fullRange;
-          this.destroy?.circle?.(combo.x, combo.z, stepRange, { spell: combo.id, power: 2 });
+          this.destroy?.circle?.(combo.x, combo.z, stepRange, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, fullRange, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 5.0), combo.batch);
             this.push?.(target, combo, target.boss ? 2.0 : 7);
@@ -1073,7 +1093,7 @@ export class MagicCombat {
         while (combo.step < 6 && combo.age + 1e-8 >= 0.8 + combo.step * 1.0) {
           combo.step++;
           if (combo.step === 1 || combo.step === 4) this.sound?.("magicDomain");
-          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 30, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 30, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, spec?.range ?? 30, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 2.0), combo.batch);
             this.slow?.(target, target.boss ? 0.5 : 1.5);
@@ -1087,7 +1107,7 @@ export class MagicCombat {
           this.sound?.("magicBeam");
           const front = Math.min(range, Math.max(0, combo.age / 1.2) * range);
           const forward = { x: combo.dx, z: combo.dz };
-          this.destroy?.corridor?.(combo, forward, Math.min(range, front + 4), halfWidth, { spell: combo.id });
+          this.destroy?.corridor?.(combo, forward, Math.min(range, front + 4), halfWidth, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, range + 4, this.waveClear, 10)) {
             if (inCorridor(combo, forward, target, { minZ: -4, maxZ: Math.min(range, front + 4), halfWidth, maxDy: 10 }))
               this.damage(target, Math.round(combo.power * 4.1), combo.batch);
@@ -1098,7 +1118,7 @@ export class MagicCombat {
         if (combo.step === 0 && combo.age + 1e-8 >= 1.2) {
           combo.step++;
           this.sound?.("magicMeteor");
-          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 10.5), combo.batch);
             this.push?.(target, combo, target.boss ? 2.0 : 4.5);
@@ -1107,7 +1127,7 @@ export class MagicCombat {
         if (combo.step === 1 && combo.age + 1e-8 >= 1.35) {
           combo.step++;
           this.sound?.("magicMeteor");
-          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 7.0), combo.batch);
             this.push?.(target, combo, target.boss ? 1.2 : 3.0);
@@ -1119,7 +1139,7 @@ export class MagicCombat {
           this.sound?.("magicBarrage");
           const fullRange = spec?.range ?? 42;
           const stepRange = combo.step === 1 ? fullRange * 0.55 : combo.step === 2 ? fullRange * 0.8 : fullRange;
-          this.destroy?.circle?.(combo.x, combo.z, stepRange, { spell: combo.id, power: 3 });
+          this.destroy?.circle?.(combo.x, combo.z, stepRange, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, fullRange, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 3.9), combo.batch);
             this.push?.(target, combo, target.boss ? 1.5 : 4);
@@ -1129,7 +1149,7 @@ export class MagicCombat {
         while (combo.step < 8 && combo.age + 1e-8 >= 0.35 + combo.step * 0.5) {
           combo.step++;
           this.sound?.("magicBarrage");
-          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 48, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 48, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, spec?.range ?? 48, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 3.2), combo.batch);
             this.slow?.(target, target.boss ? 0.6 : 1.8);
@@ -1148,7 +1168,7 @@ export class MagicCombat {
         if (combo.step === 3 && combo.age + 1e-8 >= 1.9) {
           combo.step++;
           this.sound?.("magicMeteor");
-          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, range, this.waveClear, 14)) {
             this.damage(target, Math.round(combo.power * 17.0), combo.batch);
             this.push?.(target, combo, target.boss ? 2.5 : 6.5);
@@ -1158,7 +1178,7 @@ export class MagicCombat {
         while (combo.step < 4 && combo.age + 1e-8 >= 0.4 + combo.step * 0.85) {
           combo.step++;
           this.sound?.("magicTime");
-          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 38, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 38, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, spec?.range ?? 38, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * 4.1), combo.batch);
             this.slow?.(target, target.boss ? 1.0 : 2.8);
@@ -1171,7 +1191,7 @@ export class MagicCombat {
           combo.step++;
           if (combo.step === 1 || combo.step === 3) this.sound?.("magicBeam");
           const forward = { x: combo.dx, z: combo.dz };
-          this.destroy?.corridor?.(combo, forward, range + 2.5, halfWidth, { spell: combo.id });
+          this.destroy?.corridor?.(combo, forward, range + 2.5, halfWidth, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, range + 5, this.waveClear, 10)) {
             if (inCorridor(combo, forward, target, { minZ: -4, maxZ: range + 2.5, halfWidth, maxDy: 10 }))
               this.damage(target, Math.round(combo.power * 5.5), combo.batch);
@@ -1182,7 +1202,7 @@ export class MagicCombat {
           combo.step++;
           if (combo.step === 1) this.sound?.("magicDomain");
           else if (combo.step === 6) this.sound?.("magicMeteor");
-          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 52, { spell: combo.id });
+          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 52, { spell: combo.id, power: dPower });
           for (const target of this.enemies(combo, spec?.range ?? 52, this.waveClear, 10)) {
             this.damage(target, Math.round(combo.power * (combo.step === 6 ? 8.0 : 4.0)), combo.batch);
             this.slow?.(target, target.boss ? 1.2 : 3.0);
@@ -1203,7 +1223,7 @@ export class MagicCombat {
             const destroyFront = combo.id === "guardduty-threat-nova" || combo.id === "kinesis-stream-slash" || combo.id === "transit-singularity"
               ? Math.min(spec.range + 2, spec.range * progress + 6)
               : spec.range + 2;
-            this.destroy?.corridor?.(combo, forward, destroyFront, hw, { spell: combo.id, power: 2 });
+            this.destroy?.corridor?.(combo, forward, destroyFront, hw, { spell: combo.id, power: dPower });
             for (const target of this.enemies(combo, spec.range + 4, this.waveClear, 10)) {
               if (inCorridor(combo, forward, target, { minZ: -2, maxZ: spec.range + 2, halfWidth: hw, maxDy: 10 })) {
                 this.damage(target, dmg, combo.batch);
@@ -1211,7 +1231,7 @@ export class MagicCombat {
               }
             }
           } else {
-            this.destroy?.circle?.(combo.x, combo.z, spec.range, { spell: combo.id, power: 2 });
+            this.destroy?.circle?.(combo.x, combo.z, spec.range, { spell: combo.id, power: dPower });
             for (const target of this.enemies(combo, spec.range, this.waveClear, comboMaxDy)) {
               this.damage(target, dmg, combo.batch);
               if (spec.slow) this.slow?.(target, target.boss ? 0.6 : spec.slow);
