@@ -2,8 +2,9 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261226-97";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-111";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-112";
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
+import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial } from "./anime-magic-vfx.js?v=20261228-112";
 
 export class MagicEffects {
   constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40, domainExpansion = null } = {}) {
@@ -286,6 +287,27 @@ export class MagicEffects {
       const core = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), reduced ? 20 : 56, 0.16, 6, false));
       core.material = new THREE.MeshBasicMaterial({ color: 0xfff3d1, transparent: true,
         opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
+      if (typeof buildBlackFlashGeometry === "function" && typeof createBlackFlashMaterial === "function") {
+        const tx = to.x - from.x, ty = 2.6 + (toY - fromY), tz = to.z - from.z;
+        const bfGeo = buildBlackFlashGeometry(THREE);
+        if (bfGeo) {
+          const bf = mesh(bfGeo, tx, ty, tz);
+          bf.scale?.setScalar?.(reduced ? 3.2 : 4.4);
+          bf.material = createBlackFlashMaterial(THREE, {
+            coreColor: 0x050208, edgeColor: 0x38bdf8, flareColor: 0xfef08a,
+          });
+          bf.renderOrder = 12;
+          bf.userData = { blackFlashBolts: true };
+        }
+        if (typeof createShockwaveRingMaterial === "function") {
+          const bfRing = mesh(new THREE.RingGeometry(0.68, 1.18, segments), tx, 0.32 + (toY - fromY), tz);
+          bfRing.rotation.x = -Math.PI / 2;
+          bfRing.material = createShockwaveRingMaterial(THREE, { color: 0x38bdf8 });
+          bfRing.scale?.setScalar?.(4.8);
+          bfRing.renderOrder = 11;
+          bfRing.userData = { blackFlashRing: true };
+        }
+      }
     } else if (kind === "domain" || kind === "ward") {
       if (kind === "domain" && hasDomainRenderer) {
         // Full Shibuya Rumble S3 Eclipse Domain Expansion renders sky, mirror floor, barrier & monoliths
@@ -323,13 +345,19 @@ export class MagicEffects {
       if (kind === "clone") {
         const yaw = Math.atan2(from.dx, from.dz);
         model.rotation.set(0, yaw, 0);
-        const auraRing = mesh(new THREE.RingGeometry(1.6, 2.35, segments), 0, 0.22, 0);
+        const hasShadowPool = typeof createShadowPoolMaterial === "function";
+        const auraRing = mesh(
+          hasShadowPool ? new THREE.CircleGeometry(2.6, segments) : new THREE.RingGeometry(1.6, 2.35, segments),
+          0, 0.18, 0,
+        );
         auraRing.rotation.x = -Math.PI / 2;
-        auraRing.material = new THREE.MeshBasicMaterial({
-          color: 0xffd166, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
-          depthWrite: false, fog: false, toneMapped: false,
-        });
-        auraRing.userData = { cloneRing: true };
+        auraRing.material = hasShadowPool
+          ? createShadowPoolMaterial(THREE, { edgeColor: 0xff9900 })
+          : new THREE.MeshBasicMaterial({
+              color: 0xffd166, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+              depthWrite: false, fog: false, toneMapped: false,
+            });
+        auraRing.userData = { cloneRing: true, shaderTime: hasShadowPool };
         const scaleBeam = mesh(new THREE.BoxGeometry(1.1, 14, 1.1), 0, 7, 0);
         scaleBeam.material = new THREE.MeshBasicMaterial({
           color: 0xff9900, transparent: true, opacity: 0.72,
@@ -414,13 +442,20 @@ export class MagicEffects {
       object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
       const halfW = comboHalfWidth("blade-barrage", 14);
       corridorGuide(halfW, radius, 0xffb400, 0xffe082, 0);
+      const hasGatePortal = typeof createGatePortalMaterial === "function";
       const count = reduced ? 8 : 18;
       for (let i = 0; i < count; i++) {
         const arc = (i / Math.max(1, count - 1) - 0.5) * Math.PI * 0.9;
         const x = Math.sin(arc) * (halfW - 1), y = 5 + Math.cos(arc) * 8 + (i % 3) * 1.5, z = -3 - (i % 3) * 1.5;
-        const portal = mesh(new THREE.RingGeometry(1.1, 1.45, segments), x, y, z);
-        portal.material = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true,
-          opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+        const portal = mesh(
+          hasGatePortal ? new THREE.CircleGeometry(1.85, segments) : new THREE.RingGeometry(1.1, 1.45, segments),
+          x, y, z,
+        );
+        portal.material = hasGatePortal
+          ? createGatePortalMaterial(THREE, { primaryColor: 0xf59e0b, rimColor: 0xfff3b0 })
+          : new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true,
+              opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
+        portal.userData = { gatePortal: true, shaderTime: hasGatePortal };
         const sword = mesh(new THREE.BoxGeometry(0.32, 0.32, 5.2), x, y, z + 1);
         sword.material = new THREE.MeshBasicMaterial({ color: 0xfff5c0, transparent: true,
           opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
@@ -608,6 +643,18 @@ export class MagicEffects {
       head.material = new THREE.MeshBasicMaterial({ color: 0xfff0b3, transparent: true,
         opacity: 0.95, depthWrite: false, fog: false, toneMapped: false });
       head.userData = { dragonHead: true };
+      if (typeof buildBlackFlashGeometry === "function" && typeof createBlackFlashMaterial === "function") {
+        const bfGeo = buildBlackFlashGeometry(THREE);
+        if (bfGeo) {
+          const bf = mesh(bfGeo, 0, 3.5, 4);
+          bf.scale?.setScalar?.(reduced ? 3.0 : 4.2);
+          bf.material = createBlackFlashMaterial(THREE, {
+            coreColor: 0x050105, edgeColor: 0xff2244, flareColor: 0xffd700,
+          });
+          bf.renderOrder = 12;
+          bf.userData = { dragonHead: true, blackFlashBolts: true };
+        }
+      }
       const count = reduced ? 4 : 8;
       for (let i = 1; i <= count; i++) {
         const z = i * radius / count;
@@ -621,23 +668,57 @@ export class MagicEffects {
       skyPortal.rotation.x = -Math.PI / 2;
       skyPortal.material = new THREE.MeshBasicMaterial({ color: 0x3b1d14, transparent: true,
         opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
-      const meteor = mesh(new THREE.OctahedronGeometry(8.2, reduced ? 0 : 1), 0, 36, 0);
-      meteor.material = new THREE.MeshBasicMaterial({ color: 0x3d281c, transparent: true,
-        opacity: 0.98, depthWrite: true, fog: false, toneMapped: false });
-      meteor.userData = { meteor: 1 };
-      const rockMantle = mesh(new THREE.BoxGeometry(10.6, 10.6, 10.6), 0, 36, 0);
-      rockMantle.rotation?.set?.(0.6, 0.8, 0.4);
-      rockMantle.material = new THREE.MeshBasicMaterial({ color: 0x543828, transparent: true,
-        opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
-      rockMantle.userData = { meteor: 1 };
-      const crust = mesh(new THREE.OctahedronGeometry(8.8, reduced ? 0 : 1), 0, 36, 0);
+      const hasMolten = typeof createMoltenMeteorMaterial === "function";
+      const hasCrater = typeof createMagmaCraterMaterial === "function";
+      const meteor = mesh(
+        hasMolten ? new THREE.SphereGeometry(8.6, reduced ? 16 : 28, reduced ? 12 : 20) : new THREE.OctahedronGeometry(8.2, reduced ? 0 : 1),
+        0, 36, 0,
+      );
+      meteor.material = hasMolten
+        ? createMoltenMeteorMaterial(THREE)
+        : new THREE.MeshBasicMaterial({ color: 0x3d281c, transparent: true,
+            opacity: 0.98, depthWrite: true, fog: false, toneMapped: false });
+      meteor.userData = { meteor: 1, shaderTime: hasMolten };
+      if (!hasMolten) {
+        const rockMantle = mesh(new THREE.BoxGeometry(10.6, 10.6, 10.6), 0, 36, 0);
+        rockMantle.rotation?.set?.(0.6, 0.8, 0.4);
+        rockMantle.material = new THREE.MeshBasicMaterial({ color: 0x543828, transparent: true,
+          opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
+        rockMantle.userData = { meteor: 1 };
+      }
+      const crust = mesh(new THREE.OctahedronGeometry(9.2, reduced ? 0 : 1), 0, 36, 0);
       crust.material = new THREE.MeshBasicMaterial({ color: 0xff5500, wireframe: true,
-        transparent: true, opacity: 0.85, depthWrite: false, fog: false, toneMapped: false });
+        transparent: true, opacity: hasMolten ? 0.38 : 0.85, depthWrite: false, fog: false, toneMapped: false });
       crust.userData = { meteor: 1 };
-      const secondRock = mesh(new THREE.OctahedronGeometry(6.8, reduced ? 0 : 1), 0, 46, 0);
-      secondRock.material = new THREE.MeshBasicMaterial({ color: 0x2e1d14, transparent: true,
-        opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
-      secondRock.userData = { meteor: 2 };
+      const secondRock = mesh(
+        hasMolten ? new THREE.SphereGeometry(6.8, reduced ? 14 : 22, reduced ? 10 : 16) : new THREE.OctahedronGeometry(6.8, reduced ? 0 : 1),
+        0, 46, 0,
+      );
+      secondRock.material = hasMolten
+        ? createMoltenMeteorMaterial(THREE)
+        : new THREE.MeshBasicMaterial({ color: 0x2e1d14, transparent: true,
+            opacity: 0.96, depthWrite: true, fog: false, toneMapped: false });
+      secondRock.userData = { meteor: 2, shaderTime: hasMolten };
+      if (hasCrater) {
+        const crater = mesh(new THREE.CircleGeometry(radius * 0.95, segments), 0, 0.24, 0);
+        crater.rotation.x = -Math.PI / 2;
+        crater.material = createMagmaCraterMaterial(THREE);
+        crater.scale?.setScalar?.(0.001);
+        crater.renderOrder = 8;
+        crater.userData = { magmaCrater: true };
+      }
+      if (typeof buildBlackFlashGeometry === "function" && typeof createBlackFlashMaterial === "function") {
+        const bfGeo = buildBlackFlashGeometry(THREE);
+        if (bfGeo) {
+          const bf = mesh(bfGeo, 0, 3.2, 0);
+          bf.material = createBlackFlashMaterial(THREE, {
+            coreColor: 0x050205, edgeColor: 0xff3b14, flareColor: 0xffe066,
+          });
+          bf.scale?.setScalar?.(0.001);
+          bf.renderOrder = 12;
+          bf.userData = { meteorFlash: true };
+        }
+      }
       const shock = mesh(new THREE.RingGeometry(radius * 0.85, radius, segments), 0, 0.5, 0);
       shock.rotation.x = -Math.PI / 2;
       shock.userData = { impactWave: true };
@@ -838,11 +919,20 @@ export class MagicEffects {
         ringItem.userData = { excaliburGatherRing: i + 1, baseY: 12 + i * 18 };
       }
 
-      const outerBeam = mesh(new THREE.BoxGeometry(18, 7.5, radius), 0, 3.8, radius / 2 + 2.5);
-      outerBeam.material = new THREE.MeshBasicMaterial({ color: 0x64ffda, transparent: true,
-        opacity: 0.82, depthWrite: false, fog: false, toneMapped: false });
+      const hasSpiralBeam = typeof createSpiralBeamMaterial === "function";
+      const outerBeam = mesh(
+        hasSpiralBeam
+          ? new THREE.CylinderGeometry(5.6, 5.6, radius, reduced ? 16 : 28, 1, true)
+          : new THREE.BoxGeometry(18, 7.5, radius),
+        0, 3.8, radius / 2 + 2.5,
+      );
+      if (hasSpiralBeam) outerBeam.rotation.x = Math.PI / 2;
+      outerBeam.material = hasSpiralBeam
+        ? createSpiralBeamMaterial(THREE, { coreColor: 0xfff9c4, spiralColor: 0x06d6a0 })
+        : new THREE.MeshBasicMaterial({ color: 0x64ffda, transparent: true,
+            opacity: 0.82, depthWrite: false, fog: false, toneMapped: false });
       outerBeam.scale?.setScalar?.(0.001);
-      outerBeam.userData = { excaliburBeam: true };
+      outerBeam.userData = { excaliburBeam: true, shaderTime: hasSpiralBeam };
 
       const innerBeam = mesh(new THREE.BoxGeometry(8.5, 4.5, radius), 0, 3.8, radius / 2 + 2.5);
       innerBeam.material = new THREE.MeshBasicMaterial({ color: 0xfff9c4, transparent: true,
@@ -1271,6 +1361,8 @@ export class MagicEffects {
             if (item.userData?.cloneRing) {
               item.rotation.z = effect.age * 4.2;
               item.scale?.setScalar?.(0.95 + Math.sin(effect.age * 10) * 0.14 + strikePulse * 0.35);
+              if (item.material?.uniforms?.uTime) item.material.uniforms.uTime.value = effect.age;
+              if (item.material?.uniforms?.uOpacity) item.material.uniforms.uOpacity.value = Math.min(1, (1 - t) * 3.5);
             } else if (item.userData?.clonePillar) {
               const beamFade = Math.max(0, 1 - effect.age / 0.65);
               if (item.scale?.set) item.scale.set(0.7 + beamFade * 0.8, Math.max(0.01, beamFade), 0.7 + beamFade * 0.8);
@@ -1380,6 +1472,9 @@ export class MagicEffects {
             const activeAge = Math.max(0, effect.age - item.userData.delay);
             item.position.z = item.userData.baseZ + Math.min(effect.radius, activeAge * item.userData.speed);
             if (item.rotation) item.rotation.z = activeAge * 10;
+          } else if (item.userData?.gatePortal && item.material?.uniforms) {
+            item.material.uniforms.uTime.value = effect.age;
+            item.material.uniforms.uOpacity.value = Math.min(1, (1 - t) * 3.5);
           }
         });
       } else if (effect.kind === "singularity") {
@@ -1460,25 +1555,57 @@ export class MagicEffects {
       } else if (effect.kind === "edge-flash") {
         const progress = Math.min(1, effect.age / 1.2);
         effect.object.children.forEach(item => {
-          if (item.userData?.dragonHead) item.position.z = progress * effect.radius;
-          else if (item.userData?.stepPillar !== undefined)
+          if (item.userData?.dragonHead) {
+            item.position.z = progress * effect.radius;
+            if (item.userData?.blackFlashBolts && item.material?.uniforms) {
+              item.material.uniforms.uAge.value = (effect.age * 1.45) % 1.0;
+              item.material.uniforms.uDrive.value = Math.min(1, (1 - t) * 2.2);
+              if (item.rotation) item.rotation.z += dt * 4.5;
+            }
+          } else if (item.userData?.stepPillar !== undefined)
             item.scale?.setScalar?.(effect.age >= item.userData.stepPillar * 1.1 ? 1 : 0.01);
         });
       } else if (effect.kind === "titan-meteor") {
         const fall = Math.min(1, effect.age / 1.2);
         const fall2 = Math.min(1, Math.max(0, (effect.age - 0.25) / 1.1));
         const impacted = effect.age >= 1.2;
+        const postImpact = Math.max(0, effect.age - 1.2);
         effect.object.children.forEach(item => {
           if (item.userData?.meteor === 1) {
             item.position?.set?.(0, 36 * (1 - fall) + 4.5 * fall, 0);
             if (item.rotation) { item.rotation.y += dt * 3.2; item.rotation.x = (item.rotation.x || 0) + dt * 2.1; }
+            if (item.material?.uniforms?.uTime) item.material.uniforms.uTime.value = effect.age;
           } else if (item.userData?.meteor === 2) {
             item.position?.set?.(0, 46 * (1 - fall2) + 9.5 * fall2, 0);
             if (item.rotation) { item.rotation.y -= dt * 2.6; item.rotation.z = (item.rotation.z || 0) + dt * 1.8; }
+            if (item.material?.uniforms?.uTime) item.material.uniforms.uTime.value = effect.age + 1.3;
+          } else if (item.userData?.magmaCrater) {
+            if (impacted) {
+              const p = Math.min(1, postImpact / 0.55);
+              item.scale?.setScalar?.(0.2 + p * 0.85);
+              if (item.material?.uniforms) {
+                item.material.uniforms.uTime.value = effect.age;
+                item.material.uniforms.uProgress.value = Math.min(1, postImpact / Math.max(0.4, effect.duration - 1.2));
+              }
+            } else {
+              item.scale?.setScalar?.(0.001);
+            }
+          } else if (item.userData?.meteorFlash) {
+            if (impacted && postImpact < 1.1) {
+              const ft = postImpact / 1.1;
+              item.scale?.setScalar?.((effect.reduced ? 5.2 : 7.4) * (0.7 + ft * 0.8));
+              if (item.rotation) item.rotation.y += dt * 3.0;
+              if (item.material?.uniforms) {
+                item.material.uniforms.uAge.value = ft;
+                item.material.uniforms.uDrive.value = 1 - ft * 0.65;
+              }
+            } else {
+              item.scale?.setScalar?.(0.001);
+            }
           } else if (item.userData?.impactWave) {
-            item.scale?.setScalar?.(impacted ? Math.min(1.0, (effect.age - 1.2) * 2.5) : 0.01);
+            item.scale?.setScalar?.(impacted ? Math.min(1.0, postImpact * 2.5) : 0.01);
           } else if (item.userData?.impactSpire) {
-            item.position.y = impacted ? Math.min(5.5, (effect.age - 1.2) * 18) : -6;
+            item.position.y = impacted ? Math.min(5.5, postImpact * 18) : -6;
           }
         });
       } else if (effect.kind === "susanoo-mecha") {
@@ -1597,9 +1724,19 @@ export class MagicEffects {
           } else if (item.userData?.excaliburBeam) {
             if (hasImpacted) {
               const roarPulse = 1 + Math.sin((effect.age - cutEnd) * 22) * 0.14;
-              if (item.scale?.set) item.scale.set(roarPulse, roarPulse, 1);
-              else item.scale?.setScalar?.(roarPulse);
-              if (item.material) item.material.opacity = Math.max(0, Math.min(0.96, (effect.duration - effect.age) / 0.6));
+              const fadeOp = Math.max(0, Math.min(0.96, (effect.duration - effect.age) / 0.6));
+              if (item.userData?.shaderTime) {
+                if (item.scale?.set) item.scale.set(roarPulse, 1, roarPulse);
+                else item.scale?.setScalar?.(roarPulse);
+                if (item.material?.uniforms) {
+                  item.material.uniforms.uTime.value = effect.age;
+                  item.material.uniforms.uOpacity.value = fadeOp;
+                }
+              } else {
+                if (item.scale?.set) item.scale.set(roarPulse, roarPulse, 1);
+                else item.scale?.setScalar?.(roarPulse);
+                if (item.material) item.material.opacity = fadeOp;
+              }
             } else {
               item.scale?.setScalar?.(0.001);
             }
@@ -1640,7 +1777,19 @@ export class MagicEffects {
             if (item.material) item.material.opacity = (1 - t) * 0.95;
           }
         });
-      } else if (effect.kind !== "lightning") {
+      } else if (effect.kind === "lightning") {
+        effect.object.children.forEach(item => {
+          if (item.userData?.blackFlashBolts && item.material?.uniforms) {
+            item.material.uniforms.uAge.value = t;
+            item.material.uniforms.uDrive.value = Math.max(0.2, 1 - t * 0.6);
+            if (item.rotation) item.rotation.y += dt * 3.8;
+          } else if (item.userData?.blackFlashRing && item.material?.uniforms) {
+            item.material.uniforms.uAge.value = effect.age;
+            item.material.uniforms.uPower.value = Math.max(0, 1 - t);
+            item.scale?.setScalar?.(2.6 + t * 5.2);
+          }
+        });
+      } else {
         effect.object.scale.setScalar(Math.max(0.2, effect.radius * t));
       }
     }

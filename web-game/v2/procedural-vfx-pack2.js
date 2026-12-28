@@ -17,6 +17,7 @@
 import * as THREE from "./vendor/three/build/three.module.js";
 
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial } from "./convergence-vfx.js?v=20261228-110";
+import { buildBlackFlashGeometry, createBlackFlashMaterial, createMagmaCraterMaterial, createGetsugaCrescentMaterial, createUkiyoWaterWaveMaterial, createGatePortalMaterial, createRhoAiasPetalMaterial, createSpiralBeamMaterial, createFrostPrismMaterial } from "./anime-magic-vfx.js?v=20261228-112";
 
 export const ANIME_AWS_ARTS = Object.freeze([
   Object.freeze({
@@ -209,9 +210,14 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const chainW = Math.max(0.28, Math.min(0.65, r * 0.02));
     const chainH = Math.max(12, r * 0.72);
     const chainGeo = track(resources, new T.BoxBufferGeometry(chainW, chainH, chainW));
-    const haloGeo = track(resources, new T.TorusBufferGeometry(Math.max(1.8, r * 0.11), 0.18, 6, 20));
+    const hasPortal = typeof createGatePortalMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const haloGeo = track(resources, hasPortal
+      ? new T.CircleBufferGeometry(Math.max(2.6, r * 0.14), 28)
+      : new T.TorusBufferGeometry(Math.max(1.8, r * 0.11), 0.18, 6, 20));
     const chainMat = makeMat(T, resources, fxColor);
-    const haloMat = makeMat(T, resources, 0xfde047);
+    const haloMat = track(resources, hasPortal
+      ? createGatePortalMaterial(T, { primaryColor: 0xf59e0b, rimColor: 0xfff5c0 })
+      : makeMat(T, resources, 0xfde047));
     const items = [];
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2;
@@ -229,7 +235,10 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     }
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
       chainMat.opacity = fade * 0.92;
-      haloMat.opacity = fade * 0.8;
+      if (haloMat.uniforms) {
+        haloMat.uniforms.uTime.value = elapsed;
+        haloMat.uniforms.uOpacity.value = fade;
+      } else haloMat.opacity = fade * 0.8;
       for (const it of items) {
         const local = Math.max(0, Math.min(1, (p - it.delay) / 0.36));
         it.chain.position.y = (chainH + 10) * (1 - local) + it.targetY * local;
@@ -239,46 +248,61 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   }
 
   if (key === "aegis-weave") {
-    const ringGeo = track(resources, new T.RingBufferGeometry(r * 0.5, r * 0.62, 6));
+    const hasPetal = typeof createRhoAiasPetalMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const ringGeo = track(resources, hasPetal
+      ? new T.CircleBufferGeometry(r * 0.62, 36)
+      : new T.RingBufferGeometry(r * 0.5, r * 0.62, 6));
     const coreGeo = track(resources, new T.IcosahedronBufferGeometry(r * 0.32, 0));
     const rings = [];
     const ringMats = [];
     for (let i = 0; i < 7; i++) {
-      const mat = makeMat(T, resources, i % 2 === 0 ? fxColor : 0x38bdf8, { opacity: 0.78 });
+      const mat = track(resources, hasPetal
+        ? createRhoAiasPetalMaterial(T, { petalColor: i % 2 === 0 ? fxColor : 0x38bdf8, rimColor: 0xffe4ec })
+        : makeMat(T, resources, i % 2 === 0 ? fxColor : 0x38bdf8, { opacity: 0.78 }));
       const mesh = new T.Mesh(ringGeo, mat);
-      mesh.position.set(0, 1.4 + i * 0.55, 0);
+      mesh.position.set(0, 2.2 + i * 0.75, 0);
       mesh.rotation.x = Math.PI / 2 - 0.18 * (i - 3) * 0.25;
       group.add(mesh);
       rings.push(mesh);
       ringMats.push(mat);
     }
-    const coreMat = makeMat(T, resources, 0xfda4af, { opacity: 0.58 });
+    const coreMat = makeMat(T, resources, 0xfda4af, { opacity: 0.52 });
     const core = new T.Mesh(coreGeo, coreMat);
-    core.position.y = 2.6;
+    core.position.y = 3.2;
     group.add(core);
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
       core.rotation.y = elapsed * 1.5;
       core.scale?.setScalar?.(0.75 + Math.sin(p * Math.PI) * 0.55);
-      coreMat.opacity = fade * 0.45;
+      coreMat.opacity = fade * 0.42;
       for (let i = 0; i < rings.length; i++) {
-        const spread = 0.55 + p * (0.45 + i * 0.08);
+        const spread = 0.55 + p * (0.48 + i * 0.07);
         rings[i].scale?.setScalar?.(spread);
-        rings[i].rotation.z = elapsed * (i % 2 === 0 ? 1.8 : -1.8);
-        ringMats[i].opacity = fade * 0.72;
+        rings[i].rotation.z = elapsed * (i % 2 === 0 ? 1.5 : -1.5);
+        if (ringMats[i].uniforms) {
+          ringMats[i].uniforms.uTime.value = elapsed + i * 0.4;
+          ringMats[i].uniforms.uOpacity.value = fade * 0.92;
+        } else ringMats[i].opacity = fade * 0.72;
       }
     });
   }
 
   if (key === "tidal-surge") {
-    const arcR = Math.min(12, r * 0.36);
-    const arcGeo = track(resources, new T.TorusBufferGeometry(arcR, 0.42, 8, 36, Math.PI * 1.15));
-    const waveGeo = track(resources, new T.RingBufferGeometry(arcR * 0.55, arcR * 1.05, 32));
-    const arcMat = makeMat(T, resources, fxColor);
-    const waveMat = makeMat(T, resources, 0x06b6d4, { opacity: 0.78 });
+    const hasWater = typeof createUkiyoWaterWaveMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const arcR = Math.min(12.5, r * 0.38);
+    const arcGeo = track(resources, hasWater
+      ? new T.TorusBufferGeometry(arcR, 1.35, 10, 40, Math.PI * 1.2)
+      : new T.TorusBufferGeometry(arcR, 0.42, 8, 36, Math.PI * 1.15));
+    const waveGeo = track(resources, new T.RingBufferGeometry(arcR * 0.52, arcR * 1.08, 36));
+    const arcMat = track(resources, hasWater
+      ? createUkiyoWaterWaveMaterial(T)
+      : makeMat(T, resources, fxColor));
+    const waveMat = track(resources, hasWater
+      ? createUkiyoWaterWaveMaterial(T)
+      : makeMat(T, resources, 0x06b6d4, { opacity: 0.78 }));
     const arcs = [];
     for (let i = 0; i < 3; i++) {
       const mesh = new T.Mesh(arcGeo, arcMat);
-      mesh.position.set(0, 1.6 + i * 0.85, 2 + i * 3.5);
+      mesh.position.set(0, 2.2 + i * 1.1, 2 + i * 3.5);
       mesh.rotation.x = Math.PI / 2 - 0.25 + i * 0.2;
       mesh.rotation.z = -Math.PI * 0.58;
       group.add(mesh);
@@ -286,17 +310,23 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     }
     const wave = new T.Mesh(waveGeo, waveMat);
     wave.rotation.x = -Math.PI / 2;
-    wave.position.set(0, 0.14, 4);
+    wave.position.set(0, 0.16, 4);
     group.add(wave);
     return makeEffect(T, resources, group, dur, (p, fade, elapsed, step) => {
-      arcMat.opacity = fade * 0.9;
-      waveMat.opacity = fade * 0.75;
+      if (arcMat.uniforms) {
+        arcMat.uniforms.uTime.value = elapsed;
+        arcMat.uniforms.uOpacity.value = fade;
+      } else arcMat.opacity = fade * 0.9;
+      if (waveMat.uniforms) {
+        waveMat.uniforms.uTime.value = elapsed;
+        waveMat.uniforms.uOpacity.value = fade * 0.92;
+      } else waveMat.opacity = fade * 0.75;
       wave.position.z = 4 + p * (r * 0.78);
-      wave.scale?.setScalar?.(0.75 + p * 0.55);
+      wave.scale?.setScalar?.(0.75 + p * 0.58);
       for (let i = 0; i < arcs.length; i++) {
         arcs[i].position.z = Math.max(0, p * r - i * 4.5);
         arcs[i].rotation.z += step * (2.6 + i * 0.6);
-        arcs[i].scale?.setScalar?.(0.85 + Math.sin(p * Math.PI) * 0.35);
+        arcs[i].scale?.setScalar?.(0.88 + Math.sin(p * Math.PI) * 0.35);
       }
     });
   }
@@ -305,13 +335,18 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     const scale = Math.max(1, Math.min(2.4, r / 14));
     const shaftGeo = track(resources, new T.CylinderBufferGeometry(0.12 * scale, 0.22 * scale, 5.2 * scale, 5));
     const tipGeo = track(resources, new T.ConeBufferGeometry(0.36 * scale, 1.1 * scale, 5));
-    const ringGeo = track(resources, new T.RingBufferGeometry(r * 0.72, r * 0.9, 32));
+    const hasPortal = typeof createGatePortalMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const ringGeo = track(resources, hasPortal
+      ? new T.CircleBufferGeometry(r * 0.92, 40)
+      : new T.RingBufferGeometry(r * 0.72, r * 0.9, 32));
     const arrowMat = makeMat(T, resources, fxColor);
     const tipMat = makeMat(T, resources, 0xfacc15);
-    const ringMat = makeMat(T, resources, fxColor, { opacity: 0.65 });
+    const ringMat = track(resources, hasPortal
+      ? createGatePortalMaterial(T, { primaryColor: 0xea580c, rimColor: 0xfef08a })
+      : makeMat(T, resources, fxColor, { opacity: 0.65 }));
     const ground = new T.Mesh(ringGeo, ringMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = 0.1;
+    ground.position.y = 0.14;
     group.add(ground);
     const arrows = [];
     for (let i = 0; i < 18; i++) {
@@ -332,7 +367,10 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
       arrowMat.opacity = fade * 0.95;
       tipMat.opacity = fade;
-      ringMat.opacity = fade * 0.65;
+      if (ringMat.uniforms) {
+        ringMat.uniforms.uTime.value = elapsed;
+        ringMat.uniforms.uOpacity.value = fade * 0.85;
+      } else ringMat.opacity = fade * 0.65;
       ground.rotation.z = elapsed * 1.4;
       for (const it of arrows) {
         const local = Math.max(0, Math.min(1, (p - it.delay) / 0.32));
@@ -343,37 +381,51 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
 
   if (key === "radiant-beam") {
     const beamLen = Math.max(24, r);
-    const coreGeo = track(resources, new T.CylinderBufferGeometry(1.4, 2.2, beamLen, 12));
-    const outerGeo = track(resources, new T.CylinderBufferGeometry(3.6, 4.6, beamLen, 12));
-    const spiralGeo = track(resources, new T.TorusBufferGeometry(5.2, 0.32, 6, 24));
-    const coreMat = makeMat(T, resources, 0xe879f9);
-    const outerMat = makeMat(T, resources, fxColor, { opacity: 0.72 });
-    const spiralMat = makeMat(T, resources, 0xc084fc, { opacity: 0.88 });
+    const hasSpiral = typeof createSpiralBeamMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const coreGeo = track(resources, new T.CylinderBufferGeometry(1.5, 2.2, beamLen, 16, 1, true));
+    const outerGeo = track(resources, new T.CylinderBufferGeometry(4.2, 5.2, beamLen, 20, 1, true));
+    const spiralGeo = track(resources, hasSpiral
+      ? new T.RingBufferGeometry(0.68, 1.18, 32)
+      : new T.TorusBufferGeometry(5.2, 0.32, 6, 24));
+    const coreMat = makeMat(T, resources, 0xfef08a);
+    const outerMat = track(resources, hasSpiral
+      ? createSpiralBeamMaterial(T, { coreColor: 0xfef08a, spiralColor: fxColor })
+      : makeMat(T, resources, fxColor, { opacity: 0.72 }));
+    const spiralMat = track(resources, hasSpiral && typeof createShockwaveRingMaterial === "function"
+      ? createShockwaveRingMaterial(T, { color: 0xc084fc })
+      : makeMat(T, resources, 0xc084fc, { opacity: 0.88 }));
     const core = new T.Mesh(coreGeo, coreMat);
     core.rotation.x = Math.PI / 2;
-    core.position.set(0, 2.8, beamLen * 0.5);
+    core.position.set(0, 3.2, beamLen * 0.5);
     group.add(core);
     const outer = new T.Mesh(outerGeo, outerMat);
     outer.rotation.x = Math.PI / 2;
-    outer.position.set(0, 2.8, beamLen * 0.5);
+    outer.position.set(0, 3.2, beamLen * 0.5);
     group.add(outer);
     const spirals = [];
     for (let i = 0; i < 6; i++) {
       const s = new T.Mesh(spiralGeo, spiralMat);
-      s.position.set(0, 2.8, (i + 0.5) * (beamLen / 6));
+      s.position.set(0, 3.2, (i + 0.5) * (beamLen / 6));
+      if (hasSpiral) s.scale?.setScalar?.(6.2);
       group.add(s);
       spirals.push(s);
     }
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
       const pulse = 0.88 + Math.sin(elapsed * 18) * 0.2;
       coreMat.opacity = fade * 0.96;
-      outerMat.opacity = fade * 0.72;
-      spiralMat.opacity = fade * 0.85;
+      if (outerMat.uniforms) {
+        outerMat.uniforms.uTime.value = elapsed;
+        outerMat.uniforms.uOpacity.value = fade;
+      } else outerMat.opacity = fade * 0.72;
+      if (spiralMat.uniforms) {
+        spiralMat.uniforms.uAge.value = elapsed;
+        spiralMat.uniforms.uPower.value = fade * 1.1;
+      } else spiralMat.opacity = fade * 0.85;
       core.scale?.set?.(pulse, 1, pulse);
       outer.scale?.set?.(pulse * 1.15, 1, pulse * 1.15);
       for (let i = 0; i < spirals.length; i++) {
         spirals[i].rotation.z = elapsed * (i % 2 ? 4 : -4);
-        spirals[i].scale?.setScalar?.(0.8 + p * 0.9);
+        spirals[i].scale?.setScalar?.((hasSpiral ? 5.2 : 0.8) + p * (hasSpiral ? 3.5 : 0.9));
       }
     });
   }
@@ -419,13 +471,18 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
 
   if (key === "ice-pillar-skill") {
     const pScale = Math.max(1, Math.min(2.6, r / 12));
-    const discGeo = track(resources, new T.CircleBufferGeometry(r * 0.94, 32));
-    const pillarGeo = track(resources, new T.ConeBufferGeometry(1.1 * pScale, 7.5 * pScale, 5));
-    const discMat = makeMat(T, resources, fxColor, { opacity: 0.55 });
-    const pillarMat = makeMat(T, resources, 0x38bdf8, { opacity: 0.9 });
+    const hasIce = typeof createFrostPrismMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const discGeo = track(resources, new T.CircleBufferGeometry(r * 0.94, 36));
+    const pillarGeo = track(resources, new T.ConeBufferGeometry(1.25 * pScale, 8.2 * pScale, 5));
+    const discMat = track(resources, hasIce && typeof createMagmaCraterMaterial === "function"
+      ? createMagmaCraterMaterial(T, { hotColor: 0x38bdf8, coolColor: 0x062c4a })
+      : makeMat(T, resources, fxColor, { opacity: 0.55 }));
+    const pillarMat = track(resources, hasIce
+      ? createFrostPrismMaterial(T)
+      : makeMat(T, resources, 0x38bdf8, { opacity: 0.9 }));
     const disc = new T.Mesh(discGeo, discMat);
     disc.rotation.x = -Math.PI / 2;
-    disc.position.y = 0.08;
+    disc.position.y = 0.10;
     group.add(disc);
     const pillars = [];
     for (let i = 0; i < 12; i++) {
@@ -437,9 +494,15 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
       group.add(mesh);
       pillars.push({ mesh, delay: i * 0.03 });
     }
-    return makeEffect(T, resources, group, dur, (p, fade) => {
-      discMat.opacity = fade * 0.45;
-      pillarMat.opacity = fade * 0.88;
+    return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
+      if (discMat.uniforms) {
+        discMat.uniforms.uTime.value = elapsed;
+        discMat.uniforms.uProgress.value = p;
+      } else discMat.opacity = fade * 0.45;
+      if (pillarMat.uniforms) {
+        pillarMat.uniforms.uTime.value = elapsed;
+        pillarMat.uniforms.uOpacity.value = fade * 0.94;
+      } else pillarMat.opacity = fade * 0.88;
       for (const pl of pillars) {
         const rise = Math.max(0, Math.min(1, (p - pl.delay) / 0.25));
         pl.mesh.position.y = -3 * (1 - rise) + (3.2 * pScale) * rise;
@@ -448,30 +511,56 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
   }
 
   if (key === "dark-annihilation-beam") {
-    const waveR = Math.max(10, Math.min(18, r * 0.28));
-    const crescentGeo = track(resources, new T.TorusBufferGeometry(waveR, 0.85, 8, 32, Math.PI));
-    const coreGeo = track(resources, new T.CylinderBufferGeometry(1.4, 2.8, Math.max(18, r * 0.45), 10));
-    const cresMat = makeMat(T, resources, fxColor);
-    const coreMat = makeMat(T, resources, 0x09040e, { opacity: 0.92 });
+    const hasGetsuga = typeof createGetsugaCrescentMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const waveR = Math.max(11, Math.min(18, r * 0.30));
+    const crescentGeo = track(resources, new T.TorusBufferGeometry(waveR, hasGetsuga ? 2.1 : 0.85, 10, 36, Math.PI));
+    const coreGeo = track(resources, new T.CylinderBufferGeometry(1.1, 2.2, Math.max(18, r * 0.42), 14, 1, true));
+    const cresMat = track(resources, hasGetsuga
+      ? createGetsugaCrescentMaterial(T, { coreColor: 0x09020a, edgeColor: 0xff1436 })
+      : makeMat(T, resources, fxColor));
+    const coreMat = track(resources, hasGetsuga && typeof createSpiralBeamMaterial === "function"
+      ? createSpiralBeamMaterial(T, { coreColor: 0xff1e42, spiralColor: 0x16031c })
+      : makeMat(T, resources, 0x09040e, { opacity: 0.72 }));
     const crescents = [];
     for (let i = 0; i < 4; i++) {
       const c = new T.Mesh(crescentGeo, cresMat);
-      c.position.y = 3.2;
-      c.rotation.z = (i - 1.5) * 0.28;
+      c.position.y = 4.2;
+      c.rotation.z = (i - 1.5) * 0.26;
       group.add(c);
       crescents.push(c);
     }
     const core = new T.Mesh(coreGeo, coreMat);
     core.rotation.x = Math.PI / 2;
-    core.position.set(0, 3.2, r * 0.25);
+    core.position.set(0, 3.8, r * 0.22);
     group.add(core);
-    return makeEffect(T, resources, group, dur, (p, fade) => {
-      cresMat.opacity = fade * 0.95;
-      coreMat.opacity = fade * 0.85;
-      core.scale?.set?.(0.75 + p * 1.15, 1, 0.75 + p * 1.15);
+
+    let flashBolts = null;
+    if (hasGetsuga && typeof buildBlackFlashGeometry === "function" && typeof createBlackFlashMaterial === "function") {
+      const bfGeo = track(resources, buildBlackFlashGeometry(T));
+      const bfMat = track(resources, createBlackFlashMaterial(T, { coreColor: 0x05010a, edgeColor: 0xff0d32, flareColor: 0xffc88a }));
+      flashBolts = new T.Mesh(bfGeo, bfMat);
+      flashBolts.position.set(0, 4.5, 4);
+      flashBolts.scale?.setScalar?.(7.2);
+      group.add(flashBolts);
+    }
+
+    return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
+      if (cresMat.uniforms) {
+        cresMat.uniforms.uTime.value = elapsed;
+        cresMat.uniforms.uOpacity.value = fade;
+      } else cresMat.opacity = fade * 0.95;
+      if (coreMat.uniforms) {
+        coreMat.uniforms.uTime.value = elapsed * 1.4;
+        coreMat.uniforms.uOpacity.value = fade * 0.85;
+      } else coreMat.opacity = fade * 0.72;
+      core.scale?.set?.(0.75 + p * 0.85, 1, 0.75 + p * 0.85);
       for (let i = 0; i < crescents.length; i++) {
-        crescents[i].position.z = p * r - i * 4.2;
-        crescents[i].scale?.setScalar?.(0.85 + p * 0.7);
+        crescents[i].position.z = p * r - i * 4.4;
+        crescents[i].scale?.setScalar?.(0.85 + p * 0.72);
+      }
+      if (flashBolts) {
+        flashBolts.position.z = Math.min(r, p * r + 3);
+        if (flashBolts.material?.uniforms?.uAge) flashBolts.material.uniforms.uAge.value = p;
       }
     });
   }
