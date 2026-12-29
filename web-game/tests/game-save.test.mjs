@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { GameSave, initialGameSave, safeGameSave } from "../v2/game-save.js";
 import { MAPS, isMapWalkable, isSafePosition } from "../v2/maps.js";
 
@@ -235,4 +236,32 @@ test("mission filter schema accepts both legacy ProjectTestsLib filters and stat
     "stateful:game01:104_secretsmanager_beginner",
     "test=ProjectTestsLib.T02_VpcTest.Test01_VpcExist",
   ]);
+});
+test("backend game-save.json accepts every playable realm and client falls back gracefully if backend rejects a newer realm", async () => {
+  const cfg = JSON.parse(readFileSync(new URL("../../src/VoicePractice/game-save.json", import.meta.url), "utf8"));
+  for (const mapId of Object.keys(MAPS)) {
+    assert.ok(cfg.maps.includes(mapId), `src/VoicePractice/game-save.json missing map ${mapId}`);
+  }
+  const legacyAllowed = new Set(["village", "mountains", "desert", "dungeon"]);
+  const backend = { revision: 0, state: initialGameSave() };
+  const f = fixture({
+    backend,
+    fetcher: async (_url, options) => {
+      if (options.method === "POST") {
+        const body = JSON.parse(options.body);
+        if (!legacyAllowed.has(body.state.checkpoint)) return { ok: false, status: 400 };
+        Object.assign(backend, { revision: body.revision + 1, requestId: body.requestId, state: body.state });
+      }
+      return { ok: true, json: async () => clone(backend) };
+    },
+  });
+  await f.save.selectAccount("alice");
+  const next = equip("Spear");
+  next.checkpoint = "foundry";
+  f.save.update(next);
+  await f.save.flush();
+  assert.equal(f.save.status, "saved");
+  assert.equal(backend.revision, 1);
+  assert.equal(backend.state.equipment.weapon, "Spear");
+  assert.equal(backend.state.checkpoint, "village");
 });

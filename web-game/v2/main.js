@@ -48,7 +48,7 @@ import {
   describeVoiceActivity,
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261229-136";
 import { World } from "./world.js?v=20261229-128";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-126";
@@ -4772,9 +4772,9 @@ class Game {
     }
     bindServiceReader(this, THREE);
     document.getElementById("game-save-retry").onclick = () =>
-      this.gameSave.status === "conflict" ? this.gameSave.load({ discard: true }) :
-        this.gameSave.status === "blocked" ? this.gameSave.load() :
-        this.gameSave.pending ? this.gameSave.flush() : this.gameSave.load();
+      (this.gameSave.status === "conflict" || this.gameSave.status === "blocked")
+        ? this.gameSave.load({ discard: true })
+        : (this.gameSave.document && this.gameSave.pending ? this.gameSave.flush() : this.gameSave.load());
     window.addEventListener("online", () => {
       if (this.gameSave.status === "offline")
         this.gameSave.document ? this.gameSave.flush() : this.gameSave.load();

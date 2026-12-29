@@ -31,6 +31,7 @@ export function safeGameSave(value) {
         filter.split("||").every(part => /^test=(ProjectTestsLib\.[\w.]+)$|^test=="(ProjectTestsLib\.[\w.]+)"$/.test(part)))))].sort().slice(0, 100);
   return state;
 }
+const LEGACY_BACKEND_MAPS = new Set(["village", "mountains", "desert", "dungeon"]);
 const copy = value => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -173,7 +174,8 @@ export class GameSave {
     return true;
   }
   async flush() {
-    if (!this.key || this.busy || !this.document || ["conflict", "blocked", "loading"].includes(this.status)) return;
+    if (!this.key || this.busy || ["conflict", "blocked", "loading"].includes(this.status)) return;
+    if (!this.document) return this.load();
     if (this.status === "offline" && !this.pending && same(this.desired, this.document.state)) return this.load();
     this.cancel(this.timer);
     if (!this.pending && !same(this.desired, this.document.state))
@@ -184,9 +186,30 @@ export class GameSave {
     this.busy = true;
     this.notify("saving");
     try {
-      const remote = await this.request("POST", key, pending);
+      let remote;
+      try {
+        remote = await this.request("POST", key, pending);
+      } catch (postErr) {
+        // Older backend deploys only accept the original 4 checkpoints; fall back to "village"
+        // while keeping all equipment, chests, boss, and mission progress intact.
+        if (postErr?.status === 400 && pending?.state?.checkpoint && !LEGACY_BACKEND_MAPS.has(pending.state.checkpoint)) {
+          const fallbackPending = {
+            revision: pending.revision,
+            requestId: this.uuid(),
+            state: { ...copy(pending.state), checkpoint: "village" },
+          };
+          remote = await this.request("POST", key, fallbackPending);
+          if (generation === this.generation && this.desired?.checkpoint === pending.state.checkpoint) {
+            this.desired = { ...copy(this.desired), checkpoint: "village" };
+          }
+        } else {
+          throw postErr;
+        }
+      }
       if (generation !== this.generation) return;
-      const unchanged = same(this.desired, pending.state);
+      const unchanged = same(this.desired, pending.state) ||
+        (pending.state?.checkpoint && !LEGACY_BACKEND_MAPS.has(pending.state.checkpoint) &&
+          same(this.desired, { ...pending.state, checkpoint: "village" }));
       this.document = remote; this.pending = null;
       if (unchanged) this.desired = remote.state;
       if (!this.persist()) return;
