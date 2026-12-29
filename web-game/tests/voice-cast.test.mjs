@@ -159,16 +159,20 @@ test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends phonetic sys
   });
   assert.equal(await ai.resolveMagicCommand('zap the monster'), null); // not ready yet
   await ai.startBackgroundLoad();
-  assert.deepEqual(await ai.resolveMagicCommand('zap the monster', ['zap the monster', 'lamp da']), {
+  assert.deepEqual(await ai.resolveMagicCommand('zap the monster', ['zap the monster', 'lamp da'], 'en-US'), {
     tool: 'cast_cloud_art',
     spells: ['lightning'],
   });
-  assert.deepEqual(await ai.resolveMagicCommand('seven rings shield'), {
+  assert.deepEqual(await ai.resolveMagicCommand('seven rings shield', [], 'yue-Hant-HK'), {
     tool: 'cast_anime_art',
     artId: 'shield-rho-aegis',
   });
-  assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('PRONUNCIATION'), 'passes pronunciation-priority systemPrompt');
-  assert.ok(!seenCalls[0]?.opts?.systemPrompt?.includes('藍打'), 'does not hardcode pronunciation lookup examples in Gemma prompt');
+  await ai.resolveMagicCommand('hello', [], 'zh-CN');
+  assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('English (en-US)'), 'en-US uses dedicated pure-English prompt');
+  assert.ok(!/[\u4e00-\u9fff]/.test(seenCalls[0]?.opts?.systemPrompt || ''), 'en-US prompt contains zero CJK noise');
+  assert.ok(seenCalls[1]?.opts?.systemPrompt?.includes('Cantonese'), 'yue-Hant-HK uses dedicated Cantonese prompt');
+  assert.ok(seenCalls[2]?.opts?.systemPrompt?.includes('Mandarin'), 'zh-CN uses dedicated Mandarin prompt');
+  assert.ok(!seenCalls[1]?.opts?.systemPrompt?.includes('藍打'), 'does not hardcode pronunciation lookup examples in Gemma prompt');
   assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('cast_anime_art'), 'includes anime arts in systemPrompt');
   assert.ok(seenCalls[0]?.prompt?.includes('lamp da'), 'forwards extra ASR phonetic candidates');
   assert.equal(await ai.resolveMagicCommand('hallucinate'), null);

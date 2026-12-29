@@ -234,7 +234,21 @@ function fuzzyMatchEnglishVoiceCommand(text) {
   return { ...best };
 }
 
-function includesPattern(text, pattern) {
+const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
+
+function normalizeLangBucket(lang) {
+  const s = String(lang || "").trim().toLowerCase();
+  if (!s || s === "auto") return "auto";
+  if (s.startsWith("en")) return "en";
+  if (s.startsWith("yue") || s === "zh-hk" || s.includes("hant")) return "zh-HK";
+  if (s.startsWith("zh")) return "zh-CN";
+  return "auto";
+}
+
+function includesPattern(text, pattern, langBucket = "auto") {
+  if (langBucket === "en" && typeof pattern === "string" && CJK_RE.test(pattern)) {
+    return false;
+  }
   if (pattern instanceof RegExp) return pattern.test(text);
   return text.includes(pattern);
 }
@@ -285,21 +299,22 @@ export function parseMagicToolCall(raw) {
   return null;
 }
 
-export function matchVoiceCommand(transcript) {
+export function matchVoiceCommand(transcript, lang = "auto") {
   const raw = String(transcript || "").trim();
   if (!raw) return null;
   const text = raw.toLowerCase();
+  const langBucket = normalizeLangBucket(lang);
 
   // 0. Anime x AWS procedural arts
   for (const art of ANIME_AWS_PATTERNS) {
-    if (art.patterns.some(p => includesPattern(text, p))) {
+    if (art.patterns.some(p => includesPattern(text, p, langBucket))) {
       return { tool: "cast_anime_art", artId: art.artId };
     }
   }
 
   // 1. Named combos / ultimates take priority (so "aurora excalibur" returns 4 spells directly).
   for (const combo of COMBO_PATTERNS) {
-    if (combo.patterns.some(p => includesPattern(text, p))) {
+    if (combo.patterns.some(p => includesPattern(text, p, langBucket))) {
       return { tool: "cast_cloud_art", spells: [...combo.spells] };
     }
   }
@@ -307,7 +322,7 @@ export function matchVoiceCommand(transcript) {
   // 2. Multi-spell & base spell matching (preserves spoken order, deduplicated).
   const matchedSpells = [];
   for (const spec of BASE_SPELL_PATTERNS) {
-    if (spec.patterns.some(p => includesPattern(text, p))) {
+    if (spec.patterns.some(p => includesPattern(text, p, langBucket))) {
       if (!matchedSpells.includes(spec.id)) matchedSpells.push(spec.id);
     }
   }
@@ -317,14 +332,14 @@ export function matchVoiceCommand(transcript) {
 
   // 3. Weapons
   for (const spec of WEAPON_PATTERNS) {
-    if (spec.patterns.some(p => includesPattern(text, p))) {
+    if (spec.patterns.some(p => includesPattern(text, p, langBucket))) {
       return { tool: "switch_weapon", weapon: spec.weapon };
     }
   }
 
   // 4. Defensive / movement actions
   for (const spec of ACTION_PATTERNS) {
-    if (spec.patterns.some(p => includesPattern(text, p))) {
+    if (spec.patterns.some(p => includesPattern(text, p, langBucket))) {
       return { tool: spec.tool };
     }
   }
@@ -422,14 +437,14 @@ export function createVoiceCastController({
     } catch {
       // Ignore UI callback errors.
     }
-    const fast = matchVoiceCommand(clean);
+    const fast = matchVoiceCommand(clean, currentLang);
     if (fast) {
       dispatchCommand(fast, clean, "keyword");
       return;
     }
     if (isFinal && localAi && typeof localAi.resolveMagicCommand === "function" &&
         localAi.getStatus?.()?.status === "ready") {
-      Promise.resolve(localAi.resolveMagicCommand(clean, alternatives))
+      Promise.resolve(localAi.resolveMagicCommand(clean, alternatives, currentLang))
         .then(cmd => {
           if (disposed || !active || isSuppressed() || !cmd) return;
           dispatchCommand(cmd, clean, "gemma4");
@@ -566,7 +581,7 @@ export function createVoiceCastController({
           const cand = String(result?.[a]?.transcript || "").trim();
           if (!cand) continue;
           if (!alts.includes(cand)) alts.push(cand);
-          if (!matched && matchVoiceCommand(cand)) {
+          if (!matched && matchVoiceCommand(cand, currentLang)) {
             bestAlt = cand;
             matched = true;
           }
@@ -707,6 +722,7 @@ export function createVoiceCastController({
     resume,
     toggle,
     setLang,
+    getLang: () => currentLang,
     isActive: () => active,
     isPaused: () => pauseReasons.size > 0,
     isSupported: () => Boolean(resolveCtor()),

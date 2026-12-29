@@ -429,25 +429,57 @@ export function createLocalAiManager({
     return { text: safeFallback, source: "fallback" };
   }
 
-  async function resolveMagicCommand(transcript, alternatives = []) {
+  async function resolveMagicCommand(transcript, alternatives = [], lang = "en-US") {
     const clean = String(transcript || "").trim();
     if (!clean || disposed || status !== "ready" || !engine) return null;
     const altList = Array.isArray(alternatives)
       ? [...new Set(alternatives.map(a => String(a || "").trim()).filter(Boolean))].slice(0, 5)
       : [];
-    const systemPrompt = [
-      "You are a fast multilingual voice-command router for the 3D RPG 'AWS Warrior'.",
-      "The transcript comes from noisy browser speech recognition (English, Cantonese/粵語, or Mandarin/普通話).",
-      "Match by spoken PRONUNCIATION / phonetic similarity (Cantonese Jyutping, Mandarin Pinyin, or English sound-alikes), even when ASR outputs wrong homophone characters or misspelled English words.",
-      "Reply with ONLY ONE compact JSON object and zero explanation:",
-      '- Base/Combo/Ultimate Cloud Arts: {"tool":"cast_cloud_art","spells":[...]} using ["lightning","fireball","frost","storm","shockwave"]:',
-      "  Base: lightning=Lambda/雷切/閃電, fireball=AutoScaling/EC2/影分身/火球, frost=S3/Storage/冰/凍, storm=VPC/Barrier/結界/開盾, shockwave=Recovery/補血/回血/heal",
-      "  Combos: Fargate/千刃=[lightning,fireball], ALB/AlmightyPush/神羅=[fireball,storm], CloudFront/炎呼吸/瞬閃=[lightning,shockwave], CloudWatch/Amaterasu/天照=[frost,storm], EKS/Susanoo/須佐=[lightning,fireball,frost], EBS/TimeRewind/時空回溯=[fireball,frost,storm], LakeFormation/地爆天星=[lightning,fireball,shockwave], Bedrock/Meteor/基岩/隕石=[lightning,storm,shockwave], Aurora/Excalibur/極光聖劍=[lightning,fireball,frost,storm], DynamoDB/HollowPurple/虛式茈=[lightning,fireball,storm,shockwave], StepFunctions/Shrine/伏魔御廚子=[lightning,fireball,frost,shockwave], SageMaker/Void/無量空處/黑洞=[fireball,frost,storm,shockwave], Ultimate/GlobalDeployment/Rumbling/全域部署/地鳴/大招=[lightning,fireball,frost,storm,shockwave]",
-      '- Anime AWS Arts: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains=KMS/金鑰鎖鏈/寶庫, shield-rho-aegis=Shield/Aegis/神盾/七圓環, kinesis-stream-slash=Kinesis/水呼吸/串流, sqs-unlimited-queue=SQS/無限箭製/箭雨, direct-connect-laser=DirectConnect/光纖/魔貫/雷射, cloudtrail-audit-matrix=CloudTrail/六眼/審計, glacier-deep-archive=Glacier/冰川/冰河, guardduty-threat-nova=GuardDuty/月牙天衝, transit-singularity=Transit/萬象天引/蟲洞, codepipeline-blade-rain=CodePipeline/千本櫻/部署陣)',
-      '- Weapon: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"}',
-      '- Action: {"tool":"block"} (格擋/舉盾/parry) or {"tool":"dodge"} (閃避/翻滾/roll)',
-      '- Unrelated speech with no phonetic or semantic match: {"tool":"none"}',
-    ].join("\n");
+    const normLang = String(lang || "en-US").toLowerCase();
+    const isCantonese = normLang.startsWith("yue") || normLang === "zh-hk" || normLang.includes("hant");
+    const isMandarin = !isCantonese && normLang.startsWith("zh");
+
+    let systemPrompt;
+    if (isCantonese) {
+      systemPrompt = [
+        "You are a fast Cantonese (粵語 / 繁體中文) + AWS voice-command router for the 3D RPG 'AWS Warrior'.",
+        "The browser ASR runs in Cantonese (yue-Hant-HK). Match by Cantonese pronunciation (Jyutping sound-alikes) or spoken AWS service names, even when ASR writes wrong homophone characters.",
+        "Reply with ONLY ONE compact JSON object and zero prose:",
+        '- Cloud Arts: {"tool":"cast_cloud_art","spells":[...]} from ["lightning","fireball","frost","storm","shockwave"]:',
+        "  基礎: lightning=雷切/閃電/打雷/電佢/Lambda, fireball=影分身/火球/彈性/EC2/AutoScaling, frost=無量儲存/凍住/冰封/S3, storm=結界/私有雲/開盾/VPC, shockwave=跨區復甦/補血/回血/加血",
+        "  連攜: 千刃/Fargate=[lightning,fireball], 神羅/ALB=[fireball,storm], 炎呼吸/瞬閃/CloudFront=[lightning,shockwave], 天照/CloudWatch=[frost,storm], 須佐/EKS=[lightning,fireball,frost], 時空回溯/快照/EBS=[fireball,frost,storm], 地爆天星/LakeFormation=[lightning,fireball,shockwave], 基岩/隕石/Bedrock=[lightning,storm,shockwave], 極光/聖劍/Aurora=[lightning,fireball,frost,storm], 虛式茈/DynamoDB=[lightning,fireball,storm,shockwave], 伏魔御廚子/StepFunctions=[lightning,fireball,frost,shockwave], 無量空處/黑洞/SageMaker=[fireball,frost,storm,shockwave], 全域部署/地鳴/大招/絕招/奧義=[lightning,fireball,frost,storm,shockwave]",
+        '- 動漫雲術: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains=金鑰鎖鏈/寶庫/KMS, shield-rho-aegis=神盾/七圓環/Shield, kinesis-stream-slash=水呼吸/串流/Kinesis, sqs-unlimited-queue=無限箭製/箭雨/SQS, direct-connect-laser=魔貫光殺/光纖/DirectConnect, cloudtrail-audit-matrix=六眼/審計/CloudTrail, glacier-deep-archive=冰川/冰河/Glacier, guardduty-threat-nova=月牙天衝/GuardDuty, transit-singularity=萬象天引/蟲洞/Transit, codepipeline-blade-rain=千本櫻/部署陣/CodePipeline)',
+        '- 武器: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"} (劍/刀, 斧, 拳)',
+        '- 動作: {"tool":"block"} (格擋/舉盾/防禦) or {"tool":"dodge"} (閃避/翻滾/躲開)',
+        '- 無關語句: {"tool":"none"}',
+      ].join("\n");
+    } else if (isMandarin) {
+      systemPrompt = [
+        "You are a fast Mandarin (普通话 / 简体中文) + AWS voice-command router for the 3D RPG 'AWS Warrior'.",
+        "The browser ASR runs in Mandarin (zh-CN). Match by Mandarin pronunciation (Pinyin sound-alikes) or spoken AWS service names, even when ASR writes wrong homophone characters.",
+        "Reply with ONLY ONE compact JSON object and zero prose:",
+        '- Cloud Arts: {"tool":"cast_cloud_art","spells":[...]} from ["lightning","fireball","frost","storm","shockwave"]:',
+        "  基础: lightning=雷切/闪电/打雷/Lambda, fireball=影分身/火球/弹性/EC2/AutoScaling, frost=无量存储/冻住/冰封/S3, storm=结界/私有云/开盾/VPC, shockwave=跨区复苏/补血/回血/加血",
+        "  连携: 千刃/Fargate=[lightning,fireball], 神罗/ALB=[fireball,storm], 炎呼吸/瞬闪/CloudFront=[lightning,shockwave], 天照/CloudWatch=[frost,storm], 须佐/EKS=[lightning,fireball,frost], 时空回溯/快照/EBS=[fireball,frost,storm], 地爆天星/LakeFormation=[lightning,fireball,shockwave], 基岩/陨石/Bedrock=[lightning,storm,shockwave], 极光/圣剑/Aurora=[lightning,fireball,frost,storm], 虚式茈/DynamoDB=[lightning,fireball,storm,shockwave], 伏魔御厨子/StepFunctions=[lightning,fireball,frost,shockwave], 无量空处/黑洞/SageMaker=[fireball,frost,storm,shockwave], 全域部署/地鸣/大招/绝招/奥义=[lightning,fireball,frost,storm,shockwave]",
+        '- 动漫云术: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains=密钥锁链/宝库/KMS, shield-rho-aegis=神盾/七圆环/Shield, kinesis-stream-slash=水呼吸/串流/Kinesis, sqs-unlimited-queue=无限箭制/箭雨/SQS, direct-connect-laser=魔贯光杀/光纤/DirectConnect, cloudtrail-audit-matrix=六眼/审计/CloudTrail, glacier-deep-archive=冰川/冰河/Glacier, guardduty-threat-nova=月牙天冲/GuardDuty, transit-singularity=万象天引/虫洞/Transit, codepipeline-blade-rain=千本樱/部署阵/CodePipeline)',
+        '- 武器: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"} (剑/刀, 斧, 拳)',
+        '- 动作: {"tool":"block"} (格挡/举盾/防御) or {"tool":"dodge"} (闪避/翻滚/躲开)',
+        '- 无关语句: {"tool":"none"}',
+      ].join("\n");
+    } else {
+      systemPrompt = [
+        "You are a fast English voice-command router for the 3D RPG 'AWS Warrior'.",
+        "The browser ASR runs in English (en-US). Match by English pronunciation / sound-alikes even when ASR mishears or misspells AWS or combat words.",
+        "Reply with ONLY ONE compact JSON object and zero prose:",
+        '- Cloud Arts: {"tool":"cast_cloud_art","spells":[...]} from ["lightning","fireball","frost","storm","shockwave"]:',
+        "  Base: lightning=Lambda/Lightning/Thunder/Zap, fireball=AutoScaling/EC2/Fireball/Clone, frost=S3/Storage/Frost/Freeze/Ice, storm=VPC/Barrier/Ward, shockwave=Recovery/CrossRegion/Heal",
+        "  Combos: Fargate/ECS/Barrage=[lightning,fireball], ALB/AlmightyPush=[fireball,storm], CloudFront/EdgeFlash=[lightning,shockwave], CloudWatch/Amaterasu=[frost,storm], EKS/Susanoo=[lightning,fireball,frost], EBS/TimeRewind=[fireball,frost,storm], LakeFormation/PlanetaryDevastation=[lightning,fireball,shockwave], Bedrock/TitanMeteor/Meteor=[lightning,storm,shockwave], Aurora/Excalibur=[lightning,fireball,frost,storm], DynamoDB/Singularity/HollowPurple=[lightning,fireball,storm,shockwave], StepFunctions/Shrine=[lightning,fireball,frost,shockwave], SageMaker/InfiniteVoid/BlackHole=[fireball,frost,storm,shockwave], Ultimate/GlobalDeployment/Rumbling=[lightning,fireball,frost,storm,shockwave]",
+        '- Anime AWS Arts: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains=KMS/GoldenChain, shield-rho-aegis=ShieldAdvanced/Aegis, kinesis-stream-slash=Kinesis/WaterBreathing, sqs-unlimited-queue=SQS/ArrowRain, direct-connect-laser=DirectConnect/Laser/FiberBeam, cloudtrail-audit-matrix=CloudTrail/SixEyes, glacier-deep-archive=Glacier/DeepArchive, guardduty-threat-nova=GuardDuty/ThreatNova, transit-singularity=TransitGateway/Wormhole, codepipeline-blade-rain=CodePipeline/BladeRain)',
+        '- Weapon: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"}',
+        '- Action: {"tool":"block"} (block/parry/guard) or {"tool":"dodge"} (dodge/roll/evade)',
+        '- Unrelated speech: {"tool":"none"}',
+      ].join("\n");
+    }
     const extraAlts = altList.filter(a => a !== clean);
     const prompt = extraAlts.length
       ? `Spoken transcript: ${JSON.stringify(clean.slice(0, 160))}\nOther ASR phonetic candidates: ${JSON.stringify(extraAlts.slice(0, 4))}\nJSON:`

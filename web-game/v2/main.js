@@ -87,9 +87,9 @@ import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, Magic
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-131";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
-import { createLocalAiManager } from "./local-ai.js?v=20261229-135";
+import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261229-135";
+import { createVoiceCastController } from "./voice-cast.js?v=20261229-137";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -2939,6 +2939,7 @@ class Game {
     }
     this._updateSoundUI?.();
     this.refreshMultiplayerUI?.();
+    this.syncVoiceCastLanguage?.();
     if (this._marksState && document.getElementById("marks-dialog")?.open) {
       this.renderInGameMarks?.();
     }
@@ -10080,6 +10081,14 @@ class Game {
     this.initVoiceCast?.();
   }
 
+  syncVoiceCastLanguage() {
+    const uiLang = typeof getLanguage === "function" ? getLanguage() : "en";
+    const speechLang = uiLang === "zh-HK" ? "yue-Hant-HK" : uiLang === "zh-CN" ? "zh-CN" : "en-US";
+    this.voiceCast?.setLang?.(speechLang);
+    this._renderVoiceCastButton?.();
+    return speechLang;
+  }
+
   initVoiceCast() {
     if (this._voiceCastInitDone) return;
     this._voiceCastInitDone = true;
@@ -10090,6 +10099,36 @@ class Game {
       : null;
     let btn = null;
     let pill = null;
+    let lastStatusInfo = { status: "stopped", active: false, paused: false, lang: speechLang };
+    const renderBtn = (info = lastStatusInfo) => {
+      if (!btn) return;
+      lastStatusInfo = info || lastStatusInfo;
+      const st = typeof info === "string" ? info : info?.status;
+      const paused = st === "paused" || Boolean(info?.paused);
+      const active = typeof info === "object" && info !== null && "active" in info
+        ? Boolean(info.active)
+        : st === "listening";
+      const curUiLang = typeof getLanguage === "function" ? getLanguage() : "en";
+      const tag = curUiLang === "zh-HK" ? "粵" : curUiLang === "zh-CN" ? "普" : "EN";
+      const labelBase = curUiLang === "zh-HK" ? "語音施法" : curUiLang === "zh-CN" ? "语音施法" : "Voice Cast";
+      const naLabel = curUiLang === "zh-HK" ? "🎤 不支援語音" : curUiLang === "zh-CN" ? "🎤 不支持语音" : "🎤 Voice N/A";
+      const deniedLabel = curUiLang === "zh-HK" ? "🎤 麥克風被拒" : curUiLang === "zh-CN" ? "🎤 麦克风被拒" : "🎤 Mic Denied";
+      btn.classList.toggle("is-active", active && !paused);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.textContent = paused
+        ? `⏸ ${labelBase} (${tag})`
+        : st === "reconnecting"
+          ? `🟡 ${labelBase} (${tag})…`
+          : active
+            ? `🔴 ${labelBase} (${tag})`
+            : st === "unsupported"
+              ? naLabel
+              : st === "denied"
+                ? deniedLabel
+                : `🎤 ${labelBase} (${tag})`;
+      if ((!active || paused) && pill) pill.hidden = true;
+    };
+    this._renderVoiceCastButton = () => renderBtn(lastStatusInfo);
     if (typeof document !== "undefined" && document.body && !document.getElementById("voice-cast-wrap")) {
       const wrap = document.createElement("div");
       wrap.id = "voice-cast-wrap";
@@ -10099,7 +10138,6 @@ class Game {
       btn.id = "voice-cast-btn";
       btn.className = "voice-cast-btn";
       btn.setAttribute("aria-pressed", "false");
-      btn.textContent = "🎤 Voice Cast";
       pill = document.createElement("div");
       pill.id = "voice-cast-pill";
       pill.className = "voice-cast-pill";
@@ -10107,6 +10145,7 @@ class Game {
       wrap.appendChild(btn);
       wrap.appendChild(pill);
       document.body.appendChild(wrap);
+      renderBtn(lastStatusInfo);
     }
     this.voiceCast = createVoiceCastController({
       SpeechRecognitionCtor,
@@ -10128,32 +10167,16 @@ class Game {
           pill.hidden = true;
           return;
         }
+        const curUiLang = typeof getLanguage === "function" ? getLanguage() : "en";
         pill.hidden = false;
-        pill.textContent = `Heard: "${clean.slice(0, 42)}"`;
+        pill.textContent = curUiLang === "zh-HK"
+          ? `聽到：「${clean.slice(0, 42)}」`
+          : curUiLang === "zh-CN"
+            ? `听到：“${clean.slice(0, 42)}”`
+            : `Heard: "${clean.slice(0, 42)}"`;
         pill.classList.toggle("is-final", Boolean(isFinal));
       },
-      onStatus: info => {
-        if (!btn) return;
-        const st = typeof info === "string" ? info : info?.status;
-        const paused = st === "paused" || Boolean(info?.paused);
-        const active = typeof info === "object" && info !== null && "active" in info
-          ? Boolean(info.active)
-          : st === "listening";
-        btn.classList.toggle("is-active", active && !paused);
-        btn.setAttribute("aria-pressed", String(active));
-        btn.textContent = paused
-          ? "⏸ Voice Paused"
-          : st === "reconnecting"
-            ? "🟡 Reconnecting..."
-            : active
-              ? "🔴 Voice Cast ON"
-              : st === "unsupported"
-                ? "🎤 Voice N/A"
-                : st === "denied"
-                  ? "🎤 Mic Denied"
-                  : "🎤 Voice Cast";
-        if ((!active || paused) && pill) pill.hidden = true;
-      },
+      onStatus: info => renderBtn(info),
       onCommand: (cmd, meta) => {
         if (!cmd || !this.ready) return;
         if (pill && meta?.transcript) {
