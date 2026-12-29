@@ -1,4 +1,4 @@
-## The Legend of AWS Warrior - 11-Part Technical Blog Series
+## The Legend of AWS Warrior - 12-Part Technical Blog Series
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -70,3 +70,9 @@ Welcome to the **11-part technical deep dive** into **The Legend of AWS Warrior 
 
 - **Cover Image**: `docs/images/aws_warrior_v2_blog_part11_cover.jpg` (`1200×630`, `< 2 MB`)
 - **Forensic FinOps, Fail-Fast Pricing & Hands-On Voice Q&A Playbook**: 60-day Cost Explorer audit (`$135.39` across 4 Bedrock services, AWS Credits `$0.00` Net vs. pre-credit Usage, honest Dec 9 `accumulated_usage` `$46.99 → $6.83` reconciliation, multi-service `bedrock_cost_report.py --include-credits`), strict fail-fast live AWS Price List API across both JS & Python (`"Amazon Ergo 1.0"`, strict `global.` vs. `us.` 10% tier isolation, `TitanEmbeddingsV2-Text-input`, Nova `$0.00` cache-write SKU), Ergo `97%` cache math (`800K` tokens `$0.800 → $0.1216`) + 3 Bedrock Converse `ValidationException` traps, live `zh-HK` Cantonese probe (`946` vs. `112` tokens → hybrid `Ergo + Qwen3-Next-80B + Nova 2 Lite` default `ergo` profile), Voice Q&A anti-doc-recitation & URL-memoization guardrails, step-by-step `question-bank.mjs` generation/review/publish walkthrough (**`12/12` at `$0.3032/Q`**, `0` Read-Aloud clones, `0` duplicate URL re-reads), and `343/343` combined verification summary.
+
+### 12. [Part 12 - Local WebAI: Hands-Free Voice Cast & Live NPC Chat with On-Device Gemma 4 WebGPU](PART12_VOICE_CAST_AND_LOCAL_WEBAI_GEMMA4.md) *(Draft — Ready for AWS Builder Center)*
+
+- **Cover Image**: `docs/images/aws_warrior_v2_blog_part12_cover.jpg` (`1200×630`, `< 200 KB`)
+- **Architecture Diagram & Live Screenshot**: `docs/images/part12_voice_cast_local_webai_architecture.jpg` (`1920×1080`), `docs/images/part12_screen_01_gemma4_npc_chat.jpg`
+- **Two-Tier Hybrid Local Voice & On-Device Gemma 4 WebGPU**: Full vanilla-JS guide to running `gemma-4-E2B-it-web.litertlm` (`@litert-lm/core@0.15.0` WebGPU + OPFS cache-first `TransformStream` fixing `model_data.cc:368`, `enable_thinking: false`, `SamplerType.GREEDY`, `conv.delete()` VRAM cleanup), dedicated single-language phonetic prompts (`en-US` / `yue-Hant-HK` / `zh-CN`), strict JSON tool allowlists, the 6-bug live demo debug story (`onStatus`, Chrome keep-alive/watchdog, distinct battle-cry phrases, `pause("voice-practice")` mic isolation, `firedInterimSlots` single-fire locking), `520/520` GPU-free unit tests, and Zero-Free-Tier FinOps (`$0.00/mo` inference, `≈$0.05/mo` 100-student pilot).
