@@ -61,7 +61,7 @@ test('matchVoiceCommand supports English, Cantonese, Mandarin, multi-spell, comb
   });
   assert.deepEqual(matchVoiceCommand('基岩星隕'), {
     tool: 'cast_cloud_art',
-    spells: ['frost', 'shockwave'],
+    spells: ['lightning', 'storm', 'shockwave'],
   });
   assert.deepEqual(matchVoiceCommand('almighty push'), {
     tool: 'cast_cloud_art',
@@ -98,7 +98,11 @@ test('matchVoiceCommand supports English, Cantonese, Mandarin, multi-spell, comb
   assert.deepEqual(matchVoiceCommand('加血'), { tool: 'cast_cloud_art', spells: ['shockwave'] });
   assert.deepEqual(matchVoiceCommand('隕石'), {
     tool: 'cast_cloud_art',
-    spells: ['frost', 'shockwave'],
+    spells: ['lightning', 'storm', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('虛式茈'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball', 'storm', 'shockwave'],
   });
   assert.deepEqual(matchVoiceCommand('須佐'), {
     tool: 'cast_cloud_art',
@@ -117,7 +121,7 @@ test('matchVoiceCommand supports English, Cantonese, Mandarin, multi-spell, comb
   assert.deepEqual(matchVoiceCommand('cast lamdba'), { tool: 'cast_cloud_art', spells: ['lightning'] });
   assert.deepEqual(matchVoiceCommand('forgate attack'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball'] });
   assert.deepEqual(matchVoiceCommand('arora blade'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm'] });
-  assert.deepEqual(matchVoiceCommand('drop metior'), { tool: 'cast_cloud_art', spells: ['frost', 'shockwave'] });
+  assert.deepEqual(matchVoiceCommand('drop metior'), { tool: 'cast_cloud_art', spells: ['lightning', 'storm', 'shockwave'] });
   assert.deepEqual(matchVoiceCommand('glacer wall'), { tool: 'cast_anime_art', artId: 'glacier-deep-archive' });
   assert.deepEqual(matchVoiceCommand('excaliber'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm'] });
   assert.deepEqual(matchVoiceCommand('rumblin now'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm', 'shockwave'] });
