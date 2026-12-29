@@ -64,6 +64,9 @@ test('combat manual lists live weapon stats, all spell powers and shields, and p
   assert.match(html, /id="combat-manual"[^>]+aria-labelledby="manual-title"/);
   assert.match(html, /id="manual-combos"[\s\S]*?Fargate Blade Barrage[\s\S]*?Bedrock Titan Meteor/);
   assert.match(html, /id="manual-ultimates"[\s\S]*?Global Deployment[\s\S]*?Hyperscale Rumbling/);
+  const manualSlice = html.slice(html.indexOf('id="combat-manual"'), html.indexOf('</dialog>', html.indexOf('id="combat-manual"')));
+  assert.doesNotMatch(manualSlice, /data-aws-service=/, 'AWS Theme cells in Combat Guide must not be clickable service links');
+  assert.doesNotMatch(manualSlice, /manual-service-link/, 'Combat Guide must use static manual-service-badge spans, not clickable buttons');
   assert.doesNotMatch(html, /id="attack-voice-preview"/);
 });
 

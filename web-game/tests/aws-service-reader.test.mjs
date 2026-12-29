@@ -195,6 +195,17 @@ test('icon clicks check current voice availability without marking completion fr
     assert.equal(get('service-title').textContent, 'Amazon DynamoDB');
     get('service-close').onclick();
 
+    // Combat Guide (#combat-manual) entries must never click-open the service dialog
+    listeners.get('click')({
+      target: {
+        closest: selector => selector === '[data-aws-service]'
+          ? { dataset: { awsService: 'dynamodb' }, closest: s => (s === '#combat-manual' ? {} : null) }
+          : null,
+      },
+    });
+    frames.splice(0).forEach(fn => fn());
+    assert.equal(get('service-dialog').open, false);
+
     // Far-away 3D service plaques (> 24 units) cannot be clicked to open the dialog
     const statusMessages = [];
     game.status = msg => statusMessages.push(msg);

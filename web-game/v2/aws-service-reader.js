@@ -118,6 +118,7 @@ export function bindServiceReader(game, THREE, { bindVoice = bindVoicePractice }
   document.addEventListener("click", event => {
     const badge = event.target.closest?.("[data-aws-service]");
     if (badge?.dataset?.awsService) {
+      if (badge.closest?.("#combat-manual")) return;
       showService(badge.dataset.awsService);
       return;
     }
