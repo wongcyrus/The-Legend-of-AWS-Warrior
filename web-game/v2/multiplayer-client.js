@@ -1065,10 +1065,6 @@ export class MultiplayerClient {
     }
   }
 
-  setDisplayName(name) {
-    this.displayName = typeof name === "string" ? name.trim().slice(0, 20) : "";
-  }
-
   setHeroColor(colorHex) {
     this.heroColor = typeof colorHex === "string" && /^#[0-9a-fA-F]{6}$/.test(colorHex)
       ? colorHex.toLowerCase()

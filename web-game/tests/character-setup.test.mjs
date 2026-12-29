@@ -10,6 +10,7 @@ import {
   applyHeroColorTint,
   createCharacterSetupModal,
 } from '../v2/character-setup.js';
+import { MultiplayerClient, MP_NAME_KEY, validateDisplayNameInput } from '../v2/multiplayer-client.js';
 
 function makeColor(r, g, b) {
   return {
@@ -196,6 +197,103 @@ test('createCharacterSetupModal degrades gracefully without WebGL while keeping 
 
     assert.doesNotThrow(() => modal.close());
     assert.doesNotThrow(() => modal.dispose());
+  } finally {
+    if (prevDoc !== undefined) globalThis.document = prevDoc;
+    else delete globalThis.document;
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('MultiplayerClient.setDisplayName persists sanitized name to MP_NAME_KEY storage', () => {
+  const map = new Map();
+  const store = {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: k => map.delete(k),
+  };
+  const client = new MultiplayerClient({
+    baseUrl: 'https://example.invalid/Prod/',
+    enabled: true,
+    storage: store,
+  });
+  const saved = client.setDisplayName('  Neo Hero  ');
+  assert.equal(saved, 'Neo Hero');
+  assert.equal(client.displayName, 'Neo Hero');
+  assert.equal(client.getDisplayName(), 'Neo Hero');
+  assert.equal(store.getItem(MP_NAME_KEY), 'Neo Hero');
+
+  client.setDisplayName('');
+  assert.equal(client.displayName, '');
+  assert.equal(store.getItem(MP_NAME_KEY), null);
+});
+
+test('createCharacterSetupModal rejects invalid display names via validateName instead of wiping to empty', () => {
+  const listeners = new Map();
+  const makeEl = tag => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      children: [],
+      dataset: {},
+      style: {},
+      attrs: {},
+      value: '',
+      focused: false,
+      classList: {
+        _set: new Set(),
+        toggle(c, on) { if (on) this._set.add(c); else this._set.delete(c); },
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); },
+      },
+      appendChild(child) { this.children.push(child); return child; },
+      addEventListener(type, fn) {
+        const bag = listeners.get(this) || {};
+        bag[type] = fn;
+        listeners.set(this, bag);
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      hasAttribute(k) { return k in this.attrs; },
+      focus() { this.focused = true; },
+      remove() {},
+    };
+    return el;
+  };
+  const body = makeEl('body');
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  try {
+    globalThis.document = { createElement: makeEl, body };
+    delete globalThis.requestAnimationFrame;
+    const confirmed = [];
+    const modal = createCharacterSetupModal({
+      heroes: { daodun: { id: 'daodun', label: 'Hero A' } },
+      validateName: raw => validateDisplayNameInput(raw),
+      onConfirm: p => confirmed.push(p),
+    });
+    modal.open({ profile: { name: 'Cyrus', heroId: 'daodun', colorId: 'original' }, editing: true });
+    const dialog = body.children[0];
+    const form = dialog.children[0];
+    const nameLabel = form.children.find(c => c.tagName === 'LABEL');
+    const nameInput = nameLabel.children.find(c => c.tagName === 'INPUT');
+    const nameHint = nameLabel.children.find(c => c.tagName === 'SMALL');
+
+    // Invalid symbol name must keep modal open and NOT confirm empty name
+    nameInput.value = 'Bad@Name!';
+    listeners.get(form).submit({ preventDefault() {} });
+    assert.equal(confirmed.length, 0);
+    assert.equal(modal.isOpen(), true);
+    assert.equal(nameHint.classList.contains('is-invalid'), true);
+    assert.equal(nameInput.focused, true);
+
+    // Valid new name closes modal and passes normalized name
+    nameInput.value = 'Cloud Knight';
+    listeners.get(form).submit({ preventDefault() {} });
+    assert.equal(confirmed.length, 1);
+    assert.equal(confirmed[0].name, 'Cloud Knight');
+    assert.equal(modal.isOpen(), false);
+    modal.dispose();
   } finally {
     if (prevDoc !== undefined) globalThis.document = prevDoc;
     else delete globalThis.document;

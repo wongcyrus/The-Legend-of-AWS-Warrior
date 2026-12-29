@@ -20,11 +20,12 @@ import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito
 import {
   MultiplayerClient,
   MP_EMOTES,
+  MP_NAME_KEY,
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261226-106";
-import { RemotePlayerManager } from "./remote-players.js?v=20261229-119";
+} from "./multiplayer-client.js?v=20261229-132";
+import { RemotePlayerManager } from "./remote-players.js?v=20261229-132";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -85,7 +86,7 @@ import { bindServiceReader } from "./aws-service-reader.js?v=20261229-115";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-131";
-import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
+import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-130";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
 import { createVoiceCastController } from "./voice-cast.js?v=20261229-130";
@@ -4978,11 +4979,13 @@ class Game {
         try {
           localStorage.removeItem("aws_warrior_character_v2");
           localStorage.removeItem("aws_warrior_hero_v2");
+          localStorage.removeItem(MP_NAME_KEY);
           localStorage.removeItem("aws-warrior:v2:quality");
           localStorage.removeItem("aws-warrior:v2:task-font-size");
         } catch {}
         this.characterProfile = null;
         this.displayName = "";
+        this.multiplayer?.setDisplayName?.("");
         this.heroColorId = "original";
         this.heroColor = null;
         this.quality = "medium";
@@ -9915,15 +9918,25 @@ class Game {
 
   openCharacterSetup({ editing = false } = {}) {
     if (typeof document === "undefined" || !document.body) return;
+    this._characterSetupEditing = Boolean(editing);
+    const currentDisplayName =
+      this.displayName ||
+      this.characterProfile?.name ||
+      this.multiplayer?.displayName ||
+      this.multiplayer?.getDisplayName?.() ||
+      "";
     if (!this.characterModal) {
       this.characterModal = createCharacterSetupModal({
         heroes: HEROES,
-        initialProfile: this.characterProfile || {
-          name: this.displayName || "",
-          heroId: this.hero || DEFAULT_HERO,
-          colorId: this.heroColorId || "original",
+        validateName: raw => (typeof validateDisplayNameInput === "function" ? validateDisplayNameInput(raw) : { ok: true, normalized: raw, error: "" }),
+        initialProfile: {
+          name: currentDisplayName,
+          heroId: this.characterProfile?.heroId || this.hero || DEFAULT_HERO,
+          colorId: this.characterProfile?.colorId || this.heroColorId || "original",
         },
         onConfirm: profile => {
+          const isEditing = Boolean(this._characterSetupEditing);
+          const prevMpName = this.multiplayer?.displayName || this.multiplayer?.getDisplayName?.() || "";
           const saved = saveCharacterProfile(profile);
           this.characterProfile = saved;
           this.displayName = saved.name;
@@ -9932,16 +9945,61 @@ class Game {
           this.selectHero(saved.heroId);
           const ctrl = this.player?.GetComponent?.("BasicCharacterController");
           if (ctrl?._target) applyHeroColorTint(ctrl._target, this.heroColor);
-          this.multiplayer?.setDisplayName?.(saved.name);
+          const cleanMpName = saved.name ? (this.multiplayer?.setDisplayName?.(saved.name) ?? saved.name) : "";
           this.multiplayer?.setHeroColor?.(this.heroColor);
+          const mpNameInput = document.getElementById("mp-display-name");
+          if (mpNameInput && cleanMpName) mpNameInput.value = cleanMpName;
           this.syncMultiplayerEquipState?.(true);
-          if (!editing && !this.promptForKeyIfMissing()) {
+          this.refreshMultiplayerUI?.();
+          // Push display name change live to the Co-op server so room roster, nameplates, and DynamoDB profile update immediately.
+          if (
+            cleanMpName &&
+            this.multiplayer &&
+            !this.sessionLocked &&
+            !this.mpSafeMode &&
+            !this.standaloneForced &&
+            this.multiplayer.isPreferenceEnabled?.() &&
+            this.getAuthToken?.() &&
+            (cleanMpName !== prevMpName || !this.multiplayer.welcomed)
+          ) {
+            this.multiplayer.connect(this.getMultiplayerLocalState() || {}, { displayName: cleanMpName }).then(connected => {
+              if (connected) {
+                const approved = this.multiplayer.displayName || cleanMpName;
+                this.displayName = approved;
+                this.characterProfile = saveCharacterProfile({
+                  name: approved,
+                  heroId: this.hero || saved.heroId,
+                  colorId: this.heroColorId || saved.colorId,
+                });
+                const inputEl = document.getElementById("mp-display-name");
+                if (inputEl) inputEl.value = approved;
+                this.refreshMultiplayerUI?.();
+                this.showCoopToast?.(`Display name updated to "${approved}".`);
+              } else if (this.multiplayer.lastJoinError?.nameRejected) {
+                const fallback = this.multiplayer.lastJoinError.displayName || prevMpName;
+                this.displayName = fallback;
+                this.multiplayer.setDisplayName?.(fallback);
+                this.characterProfile = saveCharacterProfile({
+                  name: fallback,
+                  heroId: this.hero || saved.heroId,
+                  colorId: this.heroColorId || saved.colorId,
+                });
+                const inputEl = document.getElementById("mp-display-name");
+                if (inputEl) inputEl.value = fallback;
+                this.refreshMultiplayerUI?.();
+                const errMsg = this.multiplayer.lastJoinError.message || "Display name update was rejected.";
+                this.showCoopToast?.(errMsg);
+                this.status?.(errMsg);
+              }
+            }).catch(() => {});
+          }
+          if (!isEditing && !this.promptForKeyIfMissing()) {
             this.checkAwsCredentialStatus?.({ alertOnExpired: true });
           }
           this.renderer?.domElement?.focus?.();
         },
         onCancel: prior => {
-          if (editing && prior) {
+          if (this._characterSetupEditing && prior) {
             this.heroColorId = prior.colorId || "original";
             this.heroColor = colorPresetById(this.heroColorId).hex;
             if (prior.heroId && prior.heroId !== this.hero) {
@@ -9955,10 +10013,10 @@ class Game {
       });
     }
     this.characterModal.open({
-      profile: this.characterProfile || {
-        name: this.displayName || "",
-        heroId: this.hero || DEFAULT_HERO,
-        colorId: this.heroColorId || "original",
+      profile: {
+        name: currentDisplayName,
+        heroId: this.characterProfile?.heroId || this.hero || DEFAULT_HERO,
+        colorId: this.characterProfile?.colorId || this.heroColorId || "original",
       },
       editing,
       onPreview: ({ heroId, colorHex }) => {
@@ -10327,6 +10385,17 @@ class Game {
             this.refreshMultiplayerUI();
           },
           onWelcome: msg => this.guardMultiplayer("welcome", () => {
+            if (this.multiplayer?.displayName) {
+              if (!this.displayName) {
+                this.displayName = this.multiplayer.displayName;
+                if (this.characterProfile && !this.characterProfile.name) {
+                  this.characterProfile = saveCharacterProfile({
+                    ...this.characterProfile,
+                    name: this.displayName,
+                  });
+                }
+              }
+            }
             if (msg?.spawnPosition && msg.mapId === this.map?.id) {
               this.applyCoopSpawnPosition(msg.spawnPosition, msg.mapId);
             }
@@ -10401,6 +10470,15 @@ class Game {
           onMonsterRespawn: evt => this.guardMultiplayer("monsterRespawn", () => this.onCoopMonsterRespawn(evt)),
         },
       });
+      // Keep local character display name and Co-op display name in sync on startup
+      if (this.displayName) {
+        this.multiplayer.setDisplayName(this.displayName);
+      } else if (this.multiplayer.displayName) {
+        this.displayName = this.multiplayer.displayName;
+      }
+      if (this.heroColor) {
+        this.multiplayer.setHeroColor?.(this.heroColor);
+      }
     } catch (error) {
       this.multiplayer = null;
       this.mpSafeMode = true;
@@ -10754,8 +10832,16 @@ class Game {
       return false;
     }
 
-    if (nameInput && this.multiplayer.displayName) {
-      nameInput.value = this.multiplayer.displayName;
+    if (this.multiplayer.displayName) {
+      if (nameInput) nameInput.value = this.multiplayer.displayName;
+      if (connected) {
+        this.displayName = this.multiplayer.displayName;
+        this.characterProfile = saveCharacterProfile({
+          name: this.displayName,
+          heroId: this.hero || DEFAULT_HERO,
+          colorId: this.heroColorId || "original",
+        });
+      }
     }
     this.refreshMultiplayerUI();
     document.getElementById("mp-dialog")?.close?.();

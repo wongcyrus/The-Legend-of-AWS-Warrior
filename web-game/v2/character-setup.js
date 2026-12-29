@@ -145,6 +145,7 @@ export function applyHeroColorTint(rootObject, colorHex = null) {
 export function createCharacterSetupModal({
   heroes = {},
   initialProfile = null,
+  validateName = null,
   onConfirm = null,
   onCancel = null,
 } = {}) {
@@ -498,16 +499,36 @@ export function createCharacterSetupModal({
     }
   }
 
+  function checkNameInput(rawValue) {
+    const raw = String(rawValue || "").trim();
+    if (!raw) return { ok: true, name: "", error: "" };
+    if (typeof validateName === "function") {
+      const res = validateName(raw);
+      if (res && typeof res === "object") {
+        if (!res.ok) return { ok: false, name: "", error: res.error || "Enter 2–20 characters" };
+        const norm = normalizeCharacterName(res.normalized ?? raw);
+        return norm
+          ? { ok: true, name: norm, error: "" }
+          : { ok: false, name: "", error: "Enter 2–20 characters" };
+      }
+    }
+    const norm = normalizeCharacterName(raw);
+    return norm
+      ? { ok: true, name: norm, error: "" }
+      : { ok: false, name: "", error: "Enter 2–20 characters" };
+  }
+
   function updateNameHint() {
     const raw = String(nameInput.value || "").trim();
     if (!raw) {
       nameHint.textContent = "2–20 characters";
       nameHint.classList.remove("is-invalid");
-      return;
+      return true;
     }
-    const valid = Boolean(normalizeCharacterName(raw));
-    nameHint.textContent = valid ? "Looks good!" : "Enter 2–20 characters";
-    nameHint.classList.toggle("is-invalid", !valid);
+    const checked = checkNameInput(raw);
+    nameHint.textContent = checked.ok ? "Looks good!" : (checked.error || "Enter 2–20 characters");
+    nameHint.classList.toggle("is-invalid", !checked.ok);
+    return checked.ok;
   }
 
   function handleCancel() {
@@ -530,8 +551,14 @@ export function createCharacterSetupModal({
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
+    const checked = checkNameInput(nameInput.value);
+    if (!checked.ok) {
+      updateNameHint();
+      nameInput.focus?.();
+      return;
+    }
     const profile = {
-      name: normalizeCharacterName(nameInput.value),
+      name: checked.name,
       heroId: selectedHeroId,
       colorId: selectedColorId,
       colorHex: colorPresetById(selectedColorId).hex,

@@ -17,8 +17,8 @@ import {
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
-import { MP_EMOTES } from "./multiplayer-client.js?v=20261226-106";
-import { applyHeroColorTint } from "./character-setup.js?v=20261224-90";
+import { MP_EMOTES } from "./multiplayer-client.js?v=20261229-132";
+import { applyHeroColorTint } from "./character-setup.js?v=20261229-132";
 
 function shortestAngleLerp(current, target, alpha) {
   const diff = ((((target - current) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
