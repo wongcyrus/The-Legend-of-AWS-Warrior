@@ -12,6 +12,7 @@ const SURFACE_ANCHOR_KINDS = new Set([
   "kms-golden-chains", "glacier-deep-archive", "cloudtrail-audit-matrix", "guardduty-threat-nova",
   "domain", "frost", "planetary-devastation", "edge-flash", "infinite-void",
   "malevolent-shrine", "susanoo-mecha", "time-rewind", "omniscience", "seal",
+  "blade-barrage", "almighty-push",
 ]);
 
 function resolveMagicAnchorMode(kind) {
@@ -20,16 +21,35 @@ function resolveMagicAnchorMode(kind) {
   return "caster";
 }
 
-function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null) {
+function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null, opts = null) {
   const cy = Number.isFinite(Number(casterY)) ? Number(casterY) : 0;
   const mode = resolveMagicAnchorMode(kind);
   if (mode === "caster" || typeof querySurface !== "function") return cy;
   const probeY = mode === "terrain" ? 2.0 : Math.max(2.0, cy + 1.5);
-  try {
-    const res = querySurface(x ?? 0, z ?? 0, probeY);
-    const sy = Number(res?.y);
-    if (Number.isFinite(sy)) return Math.max(0, sy);
-  } catch {}
+  const sample = (sx, sz) => {
+    try {
+      const res = querySurface(sx, sz, probeY);
+      const sy = Number(res?.y);
+      return Number.isFinite(sy) ? Math.max(0, sy) : null;
+    } catch { return null; }
+  };
+  const cx = x ?? 0, cz = z ?? 0;
+  const centerY = sample(cx, cz);
+  let bestY = centerY;
+  // For wide ground-sweeping AoEs / corridors cast from narrow peaks or rooftops,
+  // sample around the footprint so the ground ring/field anchors to the terrain below instead of floating in mid-air.
+  const radius = Number(opts?.radius) || 0;
+  if (mode === "surface" && radius >= 8 && (bestY ?? cy) > 2.0) {
+    const r = Math.min(22, radius * 0.65);
+    const probes = [[cx + r, cz], [cx - r, cz], [cx, cz + r], [cx, cz - r]];
+    const dx = Number(opts?.dx) || 0, dz = Number(opts?.dz) || 0;
+    if (dx || dz) probes.push([cx + dx * r, cz + dz * r]);
+    for (const [px, pz] of probes) {
+      const py = sample(px, pz);
+      if (py !== null && (bestY === null || py < bestY)) bestY = py;
+    }
+  }
+  if (bestY !== null) return bestY;
   return mode === "terrain" ? 0 : cy;
 }
 
@@ -43,8 +63,8 @@ export class MagicEffects {
       _lastProcTime: null,
     });
   }
-  _resolveAnchorY(kind, x, z, casterY = 0) {
-    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface);
+  _resolveAnchorY(kind, x, z, casterY = 0, opts = null) {
+    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface, opts);
   }
   spawnProcedural(fx, x = 0, y = 0, z = 0) {
     if (!fx?.group || !this.scene) return null;
@@ -78,7 +98,11 @@ export class MagicEffects {
     fx.duration = dur;
     const ox = origin?.x ?? 0;
     const oz = origin?.z ?? 0;
-    const originY = this._resolveAnchorY(fx.kind, ox, oz, Number(origin?.y) || 0);
+    const originY = this._resolveAnchorY(fx.kind, ox, oz, Number(origin?.y) || 0, {
+      radius: opts.radius ?? desc?.radius ?? 14,
+      dx: opts.dx,
+      dz: opts.dz,
+    });
     fx.from = origin ? { x: ox, y: originY, z: oz } : { x: 0, y: 0, z: 0 };
     if (opts.dx !== undefined || opts.dz !== undefined) {
       fx.source = { dx: opts.dx || 0, dz: opts.dz || 0 };
@@ -249,7 +273,7 @@ export class MagicEffects {
       typeof this.domainExpansion.spawn === "function",
     );
     if (hasDomainRenderer) {
-      const domY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0);
+      const domY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0, { radius, dx: from.dx ?? to?.dx, dz: from.dz ?? to?.dz });
       this.domainExpansion.spawn(kind, {
         x: from.x,
         y: domY,
@@ -1255,9 +1279,9 @@ export class MagicEffects {
       ring(1);
       mesh(new THREE.OctahedronGeometry(1), 0, 2, 0);
     }
-    const spawnY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0);
+    const spawnY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0, { radius, dx: from.dx ?? to?.dx, dz: from.dz ?? to?.dz });
     const baseY = kind === "almighty-push"
-      ? (this._resolveCharacter(to)?._target?.position?.y ?? spawnY)
+      ? (this._resolveCharacter(to)?._target?.position?.y ?? (Number(from?.y) || 0))
       : spawnY;
     object.position.set(from.x, spawnY, from.z);
     if (this.active.length >= this.maxActive) this.remove(this.active[0]);
@@ -1625,14 +1649,16 @@ export class MagicEffects {
         const descend = effect.age > effect.duration - 0.5 ? Math.max(0, (effect.duration - effect.age) / 0.5) : 1;
         const flyY = 18 * ascend * descend + (ascend >= 1 && descend >= 1 ? Math.sin(effect.age * 6) * 0.6 : 0);
         const pushBaseY = Number(effect.source?.y ?? effect.baseY) || 0;
+        const pushGroundY = Number(effect.from?.y);
+        const groundAnchorY = Number.isFinite(pushGroundY) ? pushGroundY : pushBaseY;
         const charTarget = this._resolveCharacter(effect)?._target;
         if (charTarget?.position) {
           charTarget.position.y = pushBaseY + flyY;
-          effect.object.position?.set?.(charTarget.position.x, pushBaseY, charTarget.position.z);
+          effect.object.position?.set?.(charTarget.position.x, groundAnchorY, charTarget.position.z);
         } else {
-          effect.object.position?.set?.(effect.object.position.x, pushBaseY, effect.object.position.z);
+          effect.object.position?.set?.(effect.object.position.x, groundAnchorY, effect.object.position.z);
         }
-        const centerY = flyY + 3.2;
+        const centerY = (pushBaseY - groundAnchorY) + flyY + 3.2;
         const pulseAge = Math.max(0, effect.age - 0.35);
         const inPulse = effect.age >= 0.35 && effect.age < 2.05;
         const wave = inPulse ? (pulseAge % 0.85) / 0.85 : 0;
