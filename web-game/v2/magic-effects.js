@@ -1,8 +1,8 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261228-114";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261229-117";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
-import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261228-114";
+import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261229-117";
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
 import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial, createPressureDomeMaterial, createClockworkDialMaterial, createSpectralAuraMaterial, createHexBarrierDomeMaterial, createTectonicFissureMaterial } from "./anime-magic-vfx.js?v=20261228-113";
 
@@ -100,11 +100,38 @@ export class MagicEffects {
     }
     const angle = Math.atan2(forward.x, forward.z);
     const originY = Number(origin?.y) || 0;
-    for (let i = 0; i < 4; i++) {
-      const heading = angle + i * Math.PI / 2;
-      const dx = Math.sin(heading), dz = Math.cos(heading);
-      this.spawn("titan", { x: origin.x + dx * 12, y: originY, z: origin.z + dz * 12, originX: origin.x, originY, originZ: origin.z, dx, dz },
-        { color: 0xdc2626, range: 128, duration: 6, ownerId, character }, 1);
+    const reduced = this.low();
+    const ranks = reduced
+      ? [{ count: 8, startDist: 14, angleOffset: 0 }]
+      : [
+          { count: 8, startDist: 12, angleOffset: 0 },
+          { count: 8, startDist: 30, angleOffset: Math.PI / 8 },
+        ];
+    let idx = 0;
+    for (const rank of ranks) {
+      for (let i = 0; i < rank.count; i++, idx++) {
+        const heading = angle + rank.angleOffset + (i * Math.PI * 2) / rank.count;
+        const dx = Math.sin(heading), dz = Math.cos(heading);
+        const startDist = rank.startDist;
+        const stompPhase = idx * 0.65;
+        this.spawn(
+          "titan",
+          {
+            x: origin.x + dx * startDist,
+            y: originY,
+            z: origin.z + dz * startDist,
+            originX: origin.x,
+            originY,
+            originZ: origin.z,
+            dx,
+            dz,
+            startDist,
+            stompPhase,
+          },
+          { color: idx % 2 === 0 ? 0xdc2626 : 0xea580c, range: 128, duration: 6, ownerId, character },
+          1,
+        );
+      }
     }
   }
   spawn(kind, from, to, level = 1) {
@@ -143,7 +170,8 @@ export class MagicEffects {
       const giants = this.active.filter(
         effect => (effect.kind === "avatar" || effect.kind === "titan") && (effect.ownerId || "local") === ownerId,
       );
-      if (giants.length >= 4) this.remove(giants[0]);
+      const maxGiants = kind === "titan" ? 16 : 4;
+      if (giants.length >= maxGiants) this.remove(giants[0]);
     }
     const color = to?.color || ({ domain: SPELLS.frost.color, ward: SPELLS.storm.color,
       anchor: SPELLS.shockwave.color, recall: SPELLS.shockwave.color,
@@ -1357,8 +1385,12 @@ export class MagicEffects {
             item.material.uniforms.uRumbling.value = effect.rumbling ? 1.0 : 0.0;
             item.material.uniforms.uOpacity.value = Math.min(1, (effect.duration - effect.age) / 0.6);
           } else if (item.userData?.destroyPillar !== undefined) {
-            const active = effect.age >= 0.7 && waveFront + 0.15 >= item.userData.rRatio;
-            item.scale?.setScalar?.(active ? 0.65 + Math.abs(Math.sin(effect.age * 12 + item.userData.destroyPillar)) * 0.55 : 0.15);
+            if (effect.rumbling) {
+              item.scale?.setScalar?.(0.001);
+            } else {
+              const active = effect.age >= 0.7 && waveFront + 0.15 >= item.userData.rRatio;
+              item.scale?.setScalar?.(active ? 0.65 + Math.abs(Math.sin(effect.age * 12 + item.userData.destroyPillar)) * 0.55 : 0.15);
+            }
           } else if (item.userData?.destroyDebris !== undefined) {
             const active = effect.age >= 0.7 && waveFront + 0.1 >= item.userData.rRatio;
             item.position.y = active ? 4.5 + Math.abs(Math.sin(effect.age * 7 + item.userData.destroyDebris)) * 7.5 : -6;
@@ -1373,11 +1405,16 @@ export class MagicEffects {
       } else if (effect.kind === "clone" || effect.kind === "avatar" || effect.kind === "titan") {
         if (effect.kind === "titan" && effect.source) {
           const march = Math.min(1, effect.age / 5.2);
-          const dist = 12 + march * (effect.radius - 12);
-          const stomp = Math.abs(Math.sin(effect.age * 6.5));
+          const startDist = Number(effect.source.startDist) || 12;
+          const stompPhase = Number(effect.source.stompPhase) || 0;
+          const dist = startDist + march * (effect.radius - startDist);
+          const stomp = Math.abs(Math.sin(effect.age * 6.0 + stompPhase));
           const titanBaseY = Number(effect.source.originY ?? effect.source.y ?? effect.baseY) || 0;
           effect.object.position.set((effect.source.originX ?? effect.source.x) + effect.source.dx * dist,
             titanBaseY + stomp * 1.6, (effect.source.originZ ?? effect.source.z) + effect.source.dz * dist);
+          if (effect.object.rotation) {
+            effect.object.rotation.z = Math.sin(effect.age * 6.0 + stompPhase) * 0.045;
+          }
           effect.object.children.forEach(item => {
             if (item.userData?.titanSteam) {
               const rise = item.userData.steamRise || 10;

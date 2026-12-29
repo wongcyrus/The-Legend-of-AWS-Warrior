@@ -99,6 +99,16 @@ test("28 Cloud Arts follow strict monotonic Rank B < A < S < SS < EX power curve
   for (const art of ANIME_AWS_ARTS) {
     assert.equal(art.radius, COMBO_COVERAGE[art.id].range, `${art.id} visual radius matches COMBO_COVERAGE range`);
   }
+  // Verify Seven Rings of Aegis stands vertically forward (+Z), never tilted flat toward the sky
+  assert.equal(COMBO_COVERAGE["shield-rho-aegis"].shape, "corridor", "shield-rho-aegis is a frontal shield corridor attack");
+  const aegisFx = createAnimeAwsVfx("aegis-weave", { radius: 28, duration: 2.8, THREE });
+  aegisFx.update(0.7);
+  const aegisPetals = aegisFx.group.children.slice(0, 7);
+  for (const petal of aegisPetals) {
+    assert.equal(petal.rotation.x, 0, "Rho Aias petal shield must stand vertically facing forward, not tilted toward sky");
+    assert.ok(petal.position.z > 2.5, "Rho Aias petal shield must project in front of caster (+Z)");
+  }
+  aegisFx.dispose();
 
   // Verify strict Rank order (B -> A -> S -> SS -> EX) and destruction level scaling
   const rankIdx = { B: 0, A: 1, S: 2, SS: 3, EX: 4 };

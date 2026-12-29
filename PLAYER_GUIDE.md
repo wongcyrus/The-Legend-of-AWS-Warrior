@@ -82,7 +82,7 @@ When you launch the game, the **Choose Your Warrior** start screen lets you pick
 | **`🦊 靈狐` (CC0 Quaternius)** | **`🤖 機甲` (CC0 Quaternius)** | **`🛡️ 騎士` (Cloud Knight)** |
 | ![Fox hero with Sword and Shield](docs/images/hero_fox.jpg) | ![Cloud Robot Mecha hero with Sword and Shield](docs/images/hero_robot.jpg) | ![Cloud Knight hero with Sword and Shield](docs/images/hero_knight.jpg) |
 
-- **Hero-Aware Magic & Quadruped Forward Attacks**: Casting **`Auto Scaling Army`** spawns 5 animated shadow clones of your equipped hero, while **`EKS Susanoo Mecha`** (`3.8×` cyan spectral avatar), **`Global Deployment`** (four `6×` Cloud Avatars), and **`Hyperscale Rumbling`** (four `7.5×` Colossal Titans) dynamically clone your active hero, render attached non-skinned weapons/shields separately from skinned meshes, and align VFX armor/ribs/skulls proportionally around every hero height. During melee attacks, **`🐕 柴犬`**, **`🐺 哈士奇`**, and **`🦊 靈狐`** leap forward and whip a chest-height horizontal forward blade cleave across the front arc.
+- **Hero-Aware Magic & Quadruped Forward Attacks**: Casting **`Auto Scaling Army`** spawns 5 animated shadow clones of your equipped hero, while **`EKS Susanoo Mecha`** (`3.8×` cyan spectral avatar), **`Global Deployment`** (four `6×` Cloud Avatars), and **`Hyperscale Rumbling`** (a 2-rank legion of sixteen `7.5×` Colossal Titans) dynamically clone your active hero, render attached non-skinned weapons/shields separately from skinned meshes, and align VFX proportionally around every hero height. During melee attacks, **`🐕 柴犬`**, **`🐺 哈士奇`**, and **`🦊 靈狐`** leap forward and whip a chest-height horizontal forward blade cleave across the front arc.
 
 ---
 
@@ -139,7 +139,7 @@ Every Cloud Art now follows a **strict monotonic Rank → Power → Destruction 
 #### Rank `A` — 2-Art Awakening Combos (`27–45 MP`, 10 unique pairs · `9.0×`–`13.5×` Power)
 | Keys | Cost / CD | Art & AWS Theme | Coverage, Power & Destruction | Distinct Anime Shader |
 |---|---|---|---|---|
-| **`3 + 6`** | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (`Seven Rings of Aegis` · AWS Shield) | `24u` follow circle · **`9.0×` (`450`)** + push · **`Lv.1`** | 7-petal rose-gold *Rho Aias* hexagonal barrier |
+| **`3 + 6`** | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (`Seven Rings of Aegis` · AWS Shield) | `28u × ±10u` frontal shield wall · **`9.0×` (`450`)** + push · **`Lv.1`** | 7 upright forward-surging rose-gold *Rho Aias* petal shields + repulsion waves |
 | **`3 + 4`** | `27 MP` / `20s` | **千刃・容器萬解** (`Fargate Blade Barrage` · AWS Fargate) | `58u × ±13u` corridor · **`9.6×` (`480`)** · **`Lv.2`** | *Gate of Babylon* liquid-gold portals + 18-blade volley |
 | **`4 + 6`** | `30 MP` / `25s` | **神羅・負載天征** (`ALB Almighty Push` · ELB) | `32u` follow circle · **`10.0×` (`500`)** + push · **`Lv.2`** | Levitating hero + Chromatic *Shinra Tensei* pressure dome |
 | **`3 + 5`** | `32 MP` / `45s` | **六眼審計・萬象追蹤陣** (`CloudTrail Audit Matrix` · CloudTrail) | `34u` circle · **`10.8×` (`540`)** + slow · **`Lv.1`** | *Six Eyes* sacred-geometry cyber-rune circle + radar sweep |
@@ -171,7 +171,7 @@ Every Cloud Art now follows a **strict monotonic Rank → Power → Destruction 
 | **`4 + 5 + 6 + 7`** | `75 MP` / `60s` | **無量空處・全知星圖** (`SageMaker Infinite Void` · SageMaker) | `52u` circle · **`28.0×` (`1400`)** + heavy slow · **`Lv.3`** | Full-Reality Gravitational Black Hole Cosmic Domain Expansion + mirror water floor |
 
 #### Rank `EX` — 5-Art Cataclysmic Ultimate (`87 MP` / `60s`, Alternating · **`Lv.3 Cataclysmic`**)
-Select **all 5 Cloud Arts (`3`–`7`)** to alternate between **全域部署 / `Global Deployment`** (four `6×` Cloud Avatars) and **地鳴・超大規模踏境 / `Hyperscale Rumbling`** (Founding Titan ribcage + marching `7.5×` Colossal Titans) across a **`128u` Cracked Magma Tectonic Fissure floor**, leveling structures at **`Lv.3 Cataclysmic`** and defeating ordinary monsters and bosses on contact across 3 execution waves.
+Select **all 5 Cloud Arts (`3`–`7`)** to alternate between **全域部署 / `Global Deployment`** (four `6×` Cloud Avatars) and **地鳴・超大規模踏境 / `Hyperscale Rumbling`** (Founding Titan ribcage + **16 marching `7.5×` Colossal Titans** in 2 staggered wall ranks) across a **`128u` Cracked Magma Tectonic Fissure floor**, leveling structures at **`Lv.3 Cataclysmic`** and defeating ordinary monsters and bosses on contact across 3 execution waves.
 
 *Visual VFX powered by procedural shaders adapted under the MIT License from [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (also powering the swirling **Astral Gate** portals, **Prism Parry** shield bursts, and **Thunder Strike** lightning).*
 

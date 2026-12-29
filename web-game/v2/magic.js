@@ -81,7 +81,7 @@ export const DESTRUCTION_LEVEL_LABELS = Object.freeze({
 
 export const COMBO_COVERAGE = {
   // Rank A — 2-Art Awakening Combos (27–45 MP, 9.0x–13.5x Power, Lv.1–Lv.2 Destruction)
-  "shield-rho-aegis": { shape: "circle", range: 24, followPlayer: true, duration: 2.8, mult: 3.0, push: 6, pulses: 3, totalMultiplier: 9.0, destructionLevel: 1, sound: "magicGravity" },
+  "shield-rho-aegis": { shape: "corridor", range: 28, halfWidth: 10, duration: 2.8, mult: 3.0, push: 7, pulses: 3, totalMultiplier: 9.0, destructionLevel: 1, sound: "magicGravity" },
   "blade-barrage": { shape: "corridor", range: 58, halfWidth: 13, duration: 2.6, totalMultiplier: 9.6, destructionLevel: 2 },
   "almighty-push": { shape: "circle", range: 32, followPlayer: true, duration: 2.4, totalMultiplier: 10.0, destructionLevel: 2 },
   "cloudtrail-audit-matrix": { shape: "circle", range: 34, duration: 3.0, mult: 3.6, slow: 2.0, pulses: 3, totalMultiplier: 10.8, destructionLevel: 1, sound: "magicDomain" },
@@ -474,11 +474,13 @@ export function computeMagicCameraPose(activeEffects = [], {
     fovOffset = 6;
   } else if (kind === "cloudtrail-audit-matrix" || kind === "glacier-deep-archive" || kind === "shield-rho-aegis") {
     w = envelope(age, duration, 0.22, 0.55);
-    rawFraming = kind === "shield-rho-aegis" ? 54 : 64;
-    yawOffset = (kind === "glacier-deep-archive" ? -0.50 : 0.52) * Math.sin(progress * Math.PI);
-    pitchOffset = 0.20;
-    lookAhead = kind === "shield-rho-aegis" ? 0 : 8;
-    lookYOffset = 4;
+    rawFraming = kind === "shield-rho-aegis" ? 50 : 64;
+    yawOffset = kind === "shield-rho-aegis"
+      ? 0.72 * Math.sin(progress * Math.PI)
+      : (kind === "glacier-deep-archive" ? -0.50 : 0.52) * Math.sin(progress * Math.PI);
+    pitchOffset = kind === "shield-rho-aegis" ? 0.10 : 0.20;
+    lookAhead = kind === "shield-rho-aegis" ? 11 : 8;
+    lookYOffset = kind === "shield-rho-aegis" ? 5 : 4;
     fovOffset = 6;
   } else if (kind === "anchor" || kind === "recall") {
     const win = kind === "recall" ? Math.min(duration, 1.4) : 1.4;

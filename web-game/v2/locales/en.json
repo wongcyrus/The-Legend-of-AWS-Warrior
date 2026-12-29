@@ -373,7 +373,7 @@
   "manual.ult.rotOdd": "All 5 Arts: [3]+[4]+[5]+[6]+[7] (1st, 3rd, 5th… cast)",
   "manual.ult.rotEven": "All 5 Arts: [3]+[4]+[5]+[6]+[7] (2nd, 4th, 6th… cast)",
   "manual.ult.global": "Summons four giant Cloud Avatars (6x player size) facing outward in cardinal directions with 24 sky-to-ground judgement pillars, tectonic magma fissures, and erupting rock spires across the 128-unit zone. Unleashes three expanding execution waves that pierce armor and defeat ordinary monsters and bosses on contact.",
-  "manual.ult.rumbling": "Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a ring of 7.5x crimson Colossal Titans marching outward across the 128-unit radius in clouds of scalding steam and molten footsteps. Unleashes three expanding execution waves that pierce armor and defeat all enemies on contact.",
+  "manual.ult.rumbling": "Erects the Founding Titan's colossal white skeletal ribcage and spine at your position and unleashes a 2-rank legion of 16 marching 7.5x crimson Colossal Titans across the 128-unit crimson magma fissure zone (Lv.3 Cataclysmic). Three expanding waves trample and defeat all enemies on contact.",
   "manual.mpSources": "MP comes from passed Voice Practice (5–15 MP read-aloud, 10–30 MP Q&A) and passed AWS missions (+20 MP once per mission), up to 100 MP capacity. Each activity rewards MP once. Reading, repeated passes, kills, and waiting never replenish MP.",
   "manual.realmsHeading": "7 Interconnected Realms & Super Monsters",
   "manual.realmsIntro": "Travel between Cloudhaven Village and 6 expedition realms via glowing road-end portals (walk in or press T). Watch for orange SUPER MONSTER nameplates and shared Boss HP bars.",

@@ -518,6 +518,25 @@ test('MagicEffects scales Global Deployment avatars and Rumbling titans proporti
     `daodun titan overlays (steam=${daodunSteam.position.y}, skull=${daodunSkull.position.y}) scale down proportionally vs knight (${knightSteam.position.y}, ${knightSkull.position.y})`);
   assert.ok(knightSteam.position.y > 20 && knightSkull.position.y > 32,
     `knight titan overlays (steam=${knightSteam.position.y}, skull=${knightSkull.position.y}) fit tall Knight`);
+
+  // Hyperscale Rumbling spawns a 2-rank legion of 16 marching Colossal Titans (8 in low quality)
+  const rumblingFx = new MagicEffects(scene, {
+    character: () => ({ _target: daodun, _animations: {} }),
+    cpuSkinning: () => false,
+  });
+  rumblingFx.spawnRumblingFormation({ x: 0, z: 0 }, { x: 0, z: 1 });
+  assert.equal(rumblingFx.active.filter(e => e.kind === 'titan').length, 16,
+    'Hyperscale Rumbling unleashes 16 marching Colossal Titans across 2 staggered wall ranks');
+  rumblingFx.clear();
+  const rumblingLowFx = new MagicEffects(scene, {
+    low: () => true,
+    character: () => ({ _target: daodun, _animations: {} }),
+    cpuSkinning: () => false,
+  });
+  rumblingLowFx.spawnRumblingFormation({ x: 0, z: 0 }, { x: 0, z: 1 });
+  assert.equal(rumblingLowFx.active.filter(e => e.kind === 'titan').length, 8,
+    'Hyperscale Rumbling scales to 8 marching Colossal Titans in low-quality mode');
+  rumblingLowFx.clear();
 });
 
 test('susanoo-mecha clones active hero cleanly and clearCharacterModels skips pure-VFX effects', () => {

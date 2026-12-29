@@ -39,9 +39,9 @@ export const ANIME_AWS_ARTS = Object.freeze([
     englishLabel: "Seven Rings of Aegis",
     color: 0xf43f5e,
     duration: 2.8,
-    radius: 24,
-    shape: "circle",
-    centerOnPlayer: true,
+    radius: 28,
+    shape: "corridor",
+    halfWidth: 10,
     damage: 450,
     effectKey: "aegis-weave",
   }),
@@ -263,10 +263,13 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
 
   if (key === "aegis-weave") {
     const hasPetal = typeof createRhoAiasPetalMaterial === "function" && typeof T.ShaderMaterial === "function";
+    const shieldR = Math.min(7.8, Math.max(4.8, r * 0.25));
+    const centerY = shieldR * 0.78 + 0.8;
     const ringGeo = track(resources, hasPetal
-      ? new T.CircleBufferGeometry(r * 0.62, 36)
-      : new T.RingBufferGeometry(r * 0.5, r * 0.62, 6));
-    const coreGeo = track(resources, new T.IcosahedronBufferGeometry(r * 0.32, 0));
+      ? new T.CircleBufferGeometry(shieldR, 36)
+      : new T.RingBufferGeometry(shieldR * 0.76, shieldR, 6));
+    const waveGeo = track(resources, new T.TorusBufferGeometry(shieldR * 0.84, 0.26, 8, 36));
+    const coreGeo = track(resources, new T.OctahedronBufferGeometry(1.15, 0));
     const rings = [];
     const ringMats = [];
     for (let i = 0; i < 7; i++) {
@@ -274,28 +277,50 @@ export function createAnimeAwsVfx(effectKey, { color, radius = 6, duration = 2.2
         ? createRhoAiasPetalMaterial(T, { petalColor: i % 2 === 0 ? fxColor : 0x38bdf8, rimColor: 0xffe4ec })
         : makeMat(T, resources, i % 2 === 0 ? fxColor : 0x38bdf8, { opacity: 0.78 }));
       const mesh = new T.Mesh(ringGeo, mat);
-      mesh.position.set(0, 2.2 + i * 0.75, 0);
-      mesh.rotation.x = Math.PI / 2 - 0.18 * (i - 3) * 0.25;
+      // Upright vertical Rho Aias shield layers in front of the caster (+Z), never pointing to the sky
+      mesh.position.set(0, centerY, 3.0 + i * 1.55);
+      mesh.rotation.set(0, 0, i * 0.45);
       group.add(mesh);
       rings.push(mesh);
       ringMats.push(mat);
     }
-    const coreMat = makeMat(T, resources, 0xfda4af, { opacity: 0.52 });
+    const waves = [];
+    for (let i = 0; i < 3; i++) {
+      const wMat = makeMat(T, resources, i % 2 === 0 ? 0xffd1e0 : fxColor, { opacity: 0.82 });
+      const wave = new T.Mesh(waveGeo, wMat);
+      wave.position.set(0, centerY, 4.0 + i * 4.0);
+      group.add(wave);
+      waves.push({ mesh: wave, mat: wMat, phase: i / 3 });
+    }
+    const coreMat = makeMat(T, resources, 0xffe4ec, { opacity: 0.88 });
     const core = new T.Mesh(coreGeo, coreMat);
-    core.position.y = 3.2;
+    core.position.set(0, centerY, 3.0);
     group.add(core);
     return makeEffect(T, resources, group, dur, (p, fade, elapsed) => {
-      core.rotation.y = elapsed * 1.5;
-      core.scale?.setScalar?.(0.75 + Math.sin(p * Math.PI) * 0.55);
-      coreMat.opacity = fade * 0.42;
+      const surge = Math.pow(Math.min(1, Math.max(0, (p - 0.14) / 0.72)), 1.35);
+      const maxPush = Math.max(6, r - 14.5);
+      core.rotation.y = elapsed * 2.2;
+      core.rotation.z = elapsed * 1.4;
+      core.position.z = 3.0 + surge * maxPush * 0.45;
+      core.scale?.setScalar?.(0.8 + Math.sin(p * Math.PI) * 0.45);
+      coreMat.opacity = fade * 0.85;
       for (let i = 0; i < rings.length; i++) {
-        const spread = 0.55 + p * (0.48 + i * 0.07);
-        rings[i].scale?.setScalar?.(spread);
-        rings[i].rotation.z = elapsed * (i % 2 === 0 ? 1.5 : -1.5);
+        const bloom = Math.min(1, Math.max(0.08, (p - i * 0.035) / 0.20));
+        const layerScale = bloom * (0.64 + i * 0.075);
+        rings[i].scale?.setScalar?.(layerScale);
+        rings[i].position.z = 3.0 + i * 1.65 + surge * maxPush * (0.42 + i * 0.095);
+        rings[i].rotation.x = 0;
+        rings[i].rotation.z = i * 0.45 + elapsed * (i % 2 === 0 ? 1.35 : -1.35);
         if (ringMats[i].uniforms) {
-          ringMats[i].uniforms.uTime.value = elapsed + i * 0.4;
-          ringMats[i].uniforms.uOpacity.value = fade * 0.92;
-        } else ringMats[i].opacity = fade * 0.72;
+          ringMats[i].uniforms.uTime.value = elapsed + i * 0.35;
+          ringMats[i].uniforms.uOpacity.value = fade * 0.94;
+        } else ringMats[i].opacity = fade * 0.75;
+      }
+      for (const w of waves) {
+        const wp = (p * 1.6 + w.phase) % 1;
+        w.mesh.position.z = 3.5 + wp * Math.max(10, r - 3.5);
+        w.mesh.scale?.setScalar?.(0.75 + wp * 0.55);
+        w.mat.opacity = fade * (1 - wp) * 0.85;
       }
     });
   }
