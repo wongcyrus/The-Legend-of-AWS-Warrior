@@ -1,7 +1,7 @@
 import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
-import { SPELLS } from "./magic.js?v=20261229-147";
+import { SPELLS } from "./magic.js?v=20261229-148";
 import { MAPS } from "./maps.js?v=20261228-111";
 import { CHESTS } from "./layout.js?v=20261222-62";
 

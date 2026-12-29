@@ -801,6 +801,77 @@ body:has(#mission-result-banner:not([hidden])) #cloud-art-title {
 .magic-bar [aria-pressed="true"] .spell-btn-en::before { content: "✓ "; color: #fff; }
 #magic-selection { font-size: 11px; margin: 6px 0; }
 #cloud-art-title.combo-banner { font-size: clamp(0.92rem, 1.7vw, 1.3rem); letter-spacing: 0.06em; }
+
+.target-lock-hud {
+  position: fixed;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  min-width: 250px;
+  max-width: 360px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 14px rgba(56, 189, 248, 0.18);
+  color: #f8fafc;
+  pointer-events: auto;
+  backdrop-filter: blur(8px);
+}
+.target-lock-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  margin-bottom: 5px;
+}
+.target-lock-top strong { color: #fde047; font-weight: 700; }
+.target-lock-meta {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.04em;
+}
+.target-lock-clear {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+}
+.target-lock-clear:hover { color: #fff; }
+.target-lock-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+#target-lock-bar {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ef4444, #f59e0b);
+  transition: width 120ms ease-out;
+}
+.target-lock-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: #cbd5e1;
+  gap: 10px;
+}
+.target-lock-keys kbd {
+  padding: 1px 4px;
+  font-size: 0.68rem;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
 .key-dialog { width: min(540px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); overflow-y: auto; }
 .key-cred-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(116, 147, 139, 0.35); }
 .key-cred-section label { margin-top: 4px; }

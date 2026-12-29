@@ -7,9 +7,9 @@
   <title>AWS Warrior - V2</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./v2/style.css?v=20261229-147">
+  <link rel="stylesheet" href="./v2/style.css?v=20261229-148">
   <link rel="modulepreload" href="./v2/vendor/three/build/three.module.js">
-  <link rel="modulepreload" href="./v2/main.js?v=20261229-147">
+  <link rel="modulepreload" href="./v2/main.js?v=20261229-148">
   <link rel="modulepreload" href="./v2/assets.js?v=20261229-128">
   <link rel="modulepreload" href="./v2/world.js?v=20261229-147">
   <link rel="modulepreload" href="./v2/physics.js?v=20261229-126">
@@ -91,6 +91,16 @@
     </div>
   </section>
   <div id="cloud-art-title" role="status" aria-live="polite"></div>
+  <div id="target-lock-hud" class="v2-ui target-lock-hud" role="status" aria-live="polite" hidden>
+    <div class="target-lock-top">
+      <span class="target-lock-icon" aria-hidden="true">&#127919;</span>
+      <strong id="target-lock-name"></strong>
+      <span id="target-lock-meta" class="target-lock-meta"></span>
+      <button id="target-lock-clear" type="button" class="target-lock-clear" title="Clear target (Esc / Q)" aria-label="Clear locked target">&times;</button>
+    </div>
+    <div class="target-lock-track"><div id="target-lock-bar"></div></div>
+    <div class="target-lock-bottom"><span id="target-lock-hp"></span><span class="target-lock-keys"><kbd>Tab</kbd> Switch &middot; <kbd>Q</kbd>/<kbd>Esc</kbd> Clear</span></div>
+  </div>
   <div id="mission-result-banner" class="mission-result-banner" role="status" aria-live="polite" hidden>
     <div class="mission-result-lead">
       <span id="mission-result-badge"></span>
@@ -167,7 +177,7 @@
     </div>
     <p id="explore-hint" hidden></p>
   </div>
-  <footer class="v2-ui controls"><span title="Left hand: W A S D to move and turn"><kbd>WASD</kbd> <span data-i18n="controls.move">Move</span></span><span title="Left hand: Hold Shift to run"><kbd>Shift</kbd> <span data-i18n="controls.run">Run</span></span><span data-control-action="jump" role="button" tabindex="0" title="Left hand: Press Space to jump"><kbd>Space</kbd> <span data-i18n="controls.jump">Jump</span></span><span data-control-action="attack" role="button" tabindex="0" title="Right hand: Left-Click canvas or press J to melee attack (smashes small items too)"><kbd>LMB/J</kbd> <span data-i18n="controls.attack">Attack</span></span><span data-control-action="magic" role="button" tabindex="0" title="Right hand: Right-Click canvas or press K to cast Cloud Arts"><kbd>RMB/K</kbd> <span data-i18n="controls.magic">Magic</span></span><span title="Right hand: Hold L to block · Tap on impact to Perfect Parry"><kbd>L</kbd> <span data-i18n="controls.block">Block</span></span><span data-control-action="dodge" role="button" tabindex="0" title="Right hand: Press U to dodge"><kbd>U</kbd> <span data-i18n="controls.dodge">Dodge</span></span><span data-control-action="cycle-art" role="button" tabindex="0" title="Right hand: Press I (or [ ]) to cycle available Cloud Arts (3-7 manual toggle)"><kbd>I</kbd> <span data-i18n="controls.cycleArt">Arts</span></span><span data-control-action="weapon" role="button" tabindex="0" title="Right hand: Press O / P to cycle weapons and shields"><kbd>O/P</kbd> <span data-i18n="controls.cycleGear">Gear</span></span><button type="button" data-control-action="task" title="Press G near a guide to get a task"><kbd>G</kbd> <span data-i18n="controls.getTask">Get task</span></button><span data-control-action="camera" role="button" tabindex="0" title="Press E (Shift+E reverse) or Middle-Click to switch/reset camera views"><kbd>E</kbd> <span id="camera-view-label">View: Default</span></span><span title="Drag canvas to Orbit · Scroll to Zoom · Middle-Click or E to Reset"><kbd>Drag</kbd> <span data-i18n="controls.cameraHint">Orbit</span></span></footer>
+  <footer class="v2-ui controls"><span title="Left hand: W A S D to move and turn"><kbd>WASD</kbd> <span data-i18n="controls.move">Move</span></span><span title="Left hand: Hold Shift to run"><kbd>Shift</kbd> <span data-i18n="controls.run">Run</span></span><span data-control-action="jump" role="button" tabindex="0" title="Left hand: Press Space to jump"><kbd>Space</kbd> <span data-i18n="controls.jump">Jump</span></span><span data-control-action="attack" role="button" tabindex="0" title="Right hand: Left-Click canvas or press J to melee attack (smashes small items too)"><kbd>LMB/J</kbd> <span data-i18n="controls.attack">Attack</span></span><span data-control-action="magic" role="button" tabindex="0" title="Right hand: Right-Click canvas or press K to cast Cloud Arts"><kbd>RMB/K</kbd> <span data-i18n="controls.magic">Magic</span></span><span title="Right hand: Hold L to block · Tap on impact to Perfect Parry"><kbd>L</kbd> <span data-i18n="controls.block">Block</span></span><span data-control-action="dodge" role="button" tabindex="0" title="Right hand: Press U to dodge"><kbd>U</kbd> <span data-i18n="controls.dodge">Dodge</span></span><span data-control-action="cycle-art" role="button" tabindex="0" title="Right hand: Press I (or [ ]) to cycle available Cloud Arts (3-7 manual toggle)"><kbd>I</kbd> <span data-i18n="controls.cycleArt">Arts</span></span><span data-control-action="weapon" role="button" tabindex="0" title="Right hand: Press O / P to cycle weapons and shields"><kbd>O/P</kbd> <span data-i18n="controls.cycleGear">Gear</span></span><button type="button" data-control-action="task" title="Press G near a guide to get a task"><kbd>G</kbd> <span data-i18n="controls.getTask">Get task</span></button><span data-control-action="camera" role="button" tabindex="0" title="Press E (Shift+E reverse) or Middle-Click to switch/reset camera views"><kbd>E</kbd> <span id="camera-view-label">View: Default</span></span><span data-control-action="target" role="button" tabindex="0" title="Click monster or press Tab to switch target · Q lock/unlock · Esc clear"><kbd>Tab/Q</kbd> <span data-i18n="controls.target">Target</span></span><span title="Drag canvas to Orbit · Scroll to Zoom · Middle-Click or E to Reset"><kbd>Drag</kbd> <span data-i18n="controls.cameraHint">Orbit</span></span></footer>
   <div class="v2-ui credits" data-i18n-html="credits.barHtml">Town: <a href="https://kenney.nl/assets/fantasy-town-kit" target="_blank" rel="noopener noreferrer">Kenney / CC0</a> &middot; Nature &amp; creatures: Quaternius &middot; <a href="./v2/assets/aws/NOTICE.txt" data-in-game-doc="1" title="Independent educational game; not endorsed by AWS">AWS icons / notice</a> &middot; <a href="./v2/assets/sources.json" data-in-game-doc="1">VFX &amp; Sources</a></div>
   <section id="loading" class="loading" aria-label="Loading the enhanced world">
     <div class="brand-logos loading-logos">
@@ -607,6 +617,7 @@
               <div class="manual-key-row"><dt><kbd>U</kbd></dt><dd data-i18n="manual.keyDodge">Dodge roll — brief invulnerability</dd></div>
               <div class="manual-key-row"><dt><kbd>I</kbd> <span class="kbd-sep">/</span> <kbd>[</kbd><kbd>]</kbd></dt><dd data-i18n="manual.keySwitchArt">Switch Cloud Art (3–7 toggle Base runes manually)</dd></div>
               <div class="manual-key-row"><dt><kbd>O</kbd> <span class="kbd-sep">/</span> <kbd>P</kbd></dt><dd data-i18n="manual.keySwitchGear">Switch Weapon / Shield (1 Sword &middot; 2 Axe &middot; 0 Unarmed)</dd></div>
+              <div class="manual-key-row"><dt><kbd class="kbd-mouse">Click</kbd> <span class="kbd-sep">/</span> <kbd>Tab</kbd> <span class="kbd-sep">/</span> <kbd>Q</kbd></dt><dd data-i18n="manual.keyTarget">Lock target (Click monster &middot; Tab switch &middot; Q toggle &middot; Esc clear)</dd></div>
               <div class="manual-key-row"><dt><kbd class="kbd-mouse">Drag</kbd> <kbd class="kbd-mouse">Scroll</kbd> <kbd class="kbd-mouse">MMB</kbd></dt><dd data-i18n="manual.keyOrbit">Orbit &middot; Zoom &middot; Middle-Click resets camera</dd></div>
             </dl>
           </article>
@@ -873,7 +884,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261229-147" type="module"></script>
+  <script src="./v2/main.js?v=20261229-148" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

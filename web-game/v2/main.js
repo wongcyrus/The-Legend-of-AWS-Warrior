@@ -83,9 +83,9 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection } from "./magic.js?v=20261229-147";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261229-148";
 import { MagicEffects } from "./magic-effects.js?v=20261229-147";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-138";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
@@ -727,10 +727,25 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._params.game.talkToGuide();
       return;
     }
+    if (!event.repeat && event.code === "Tab" && noMods) {
+      event.preventDefault();
+      this._params.game.cycleLockedTarget?.(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (!event.repeat && noMods && (event.code === "KeyQ" || event.key?.toLowerCase() === "q")) {
+      event.preventDefault();
+      this._params.game.toggleTargetLock?.();
+      return;
+    }
     if (event.code === "Escape" && !event.repeat &&
         typeof document !== "undefined" && document.getElementById?.("rpg-dialogue")?.hidden === false) {
       event.preventDefault();
       this._params.game.closeNpcDialogue?.();
+      return;
+    }
+    if (event.code === "Escape" && !event.repeat && this._params.game.lockedTargetId) {
+      event.preventDefault();
+      this._params.game.clearLockedTarget?.();
       return;
     }
     if (!event.repeat && ["KeyU", "Digit1", "Digit2", "Digit0"].includes(event.code)) {
@@ -3516,12 +3531,193 @@ class Game {
     return true;
   }
 
+  _getValidLockedTarget() {
+    if (!this.lockedTargetId || !this.player?._position || !Array.isArray(this.enemies)) {
+      this.lockedTargetId = null;
+      return null;
+    }
+    const actor = this.enemies.find(a => a && a.Name === this.lockedTargetId);
+    if (!actor || actor._active === false) {
+      this.lockedTargetId = null;
+      return null;
+    }
+    const npc = actor.GetComponent?.("NPCController");
+    const hp = actor.GetComponent?.("HealthComponent");
+    if (!npc?._target?.visible || !hp?.IsAlive?.()) {
+      this.lockedTargetId = null;
+      return null;
+    }
+    const dist = Math.hypot(
+      (actor._position?.x || 0) - this.player._position.x,
+      (actor._position?.z || 0) - this.player._position.z,
+    );
+    if (dist > 125) {
+      this.lockedTargetId = null;
+      return null;
+    }
+    return {
+      id: actor.Name,
+      actor,
+      x: actor._position.x,
+      y: actor._position.y || 0,
+      z: actor._position.z,
+      flying: Boolean(npc._isFlyingMonster?.()),
+      boss: Boolean(npc.elite || npc._params?.boss),
+      label: npc.profile?.label || npc.kind || "Enemy",
+      hp: Math.max(0, Math.ceil(hp._health)),
+      maxHp: Math.max(1, Math.ceil(hp._maxHealth)),
+    };
+  }
+
+  setLockedTarget(actorOrId, { silent = false } = {}) {
+    const id = typeof actorOrId === "string" ? actorOrId : (actorOrId?.id || actorOrId?.Name || null);
+    if (!id) return this.clearLockedTarget();
+    this.lockedTargetId = id;
+    const valid = this._getValidLockedTarget();
+    if (!valid) {
+      this._updateTargetLockHud?.(null);
+      return null;
+    }
+    if (!silent) this.sound?.play?.("uiClick");
+    this._updateTargetLockHud?.(valid);
+    return valid;
+  }
+
+  clearLockedTarget() {
+    this.lockedTargetId = null;
+    if (this._aimLockReticle) this._aimLockReticle.visible = false;
+    this._updateTargetLockHud?.(null);
+    return false;
+  }
+
+  cycleLockedTarget(step = 1) {
+    if (!this.ready || this.traveling || !this.player?._position || !this.player?._rotation) return null;
+    const origin = this.player._position;
+    const baseForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+    const targets = this.magic?.targets ? this.magic.targets() : [];
+    const current = this._getValidLockedTarget()?.id ?? null;
+    const next = typeof cycleLockedTarget === "function"
+      ? cycleLockedTarget(current, origin, baseForward, targets, step, { maxRange: 115 })
+      : null;
+    if (!next) {
+      this.clearLockedTarget();
+      return null;
+    }
+    return this.setLockedTarget(next.id);
+  }
+
+  toggleTargetLock() {
+    if (!this.ready || this.traveling || !this.player?._position || !this.player?._rotation) return null;
+    if (this._getValidLockedTarget()) {
+      this.clearLockedTarget();
+      return null;
+    }
+    const origin = this.player._position;
+    const baseForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+    const targets = this.magic?.targets ? this.magic.targets() : [];
+    const ranked = typeof rankLockableTargets === "function"
+      ? rankLockableTargets(origin, baseForward, targets, { maxRange: 115 })
+      : [];
+    if (!ranked.length) return null;
+    return this.setLockedTarget(ranked[0].id);
+  }
+
+  _pickEnemyAtPointer(event) {
+    if (!event || !this.renderer?.domElement || !this.camera || !Array.isArray(this.enemies) ||
+        typeof THREE?.Raycaster !== "function") return null;
+    const bounds = this.renderer.domElement.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return null;
+    const ndc = (this._enemyPickNdc ??= new THREE.Vector2()).set(
+      ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+      -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+    );
+    const raycaster = (this._enemyRaycaster ??= new THREE.Raycaster());
+    this.camera.updateMatrixWorld?.();
+    raycaster.setFromCamera(ndc, this.camera);
+    const ray = raycaster.ray;
+    const camPos = this.camera.position;
+    const playerPos = this.player?._position;
+    const center = (this._enemyPickCenter ??= new THREE.Vector3());
+    let bestActor = null;
+    let bestRayDist = Infinity;
+
+    for (const actor of this.enemies) {
+      if (!actor || actor._active === false) continue;
+      const npc = actor.GetComponent?.("NPCController");
+      const hp = actor.GetComponent?.("HealthComponent");
+      if (!npc?._target?.visible || !hp?.IsAlive?.()) continue;
+      const ax = actor._position?.x ?? 0;
+      const ay = actor._position?.y ?? 0;
+      const az = actor._position?.z ?? 0;
+      if (playerPos && Math.hypot(ax - playerPos.x, az - playerPos.z) > 125) continue;
+      const flying = Boolean(npc._isFlyingMonster?.());
+      const bossOrElite = Boolean(npc.elite || npc._params?.boss);
+      center.set(ax, ay + (bossOrElite ? 4.2 : flying ? 2.1 : 2.5), az);
+      // Skip enemies behind camera
+      const toCenterX = center.x - ray.origin.x;
+      const toCenterY = center.y - ray.origin.y;
+      const toCenterZ = center.z - ray.origin.z;
+      const alongCam = toCenterX * ray.direction.x + toCenterY * ray.direction.y + toCenterZ * ray.direction.z;
+      if (alongCam <= 0.5) continue;
+      const distCam = camPos ? center.distanceTo(camPos) : alongCam;
+      const pickRadius = (bossOrElite ? 6.4 : flying ? 5.2 : 3.9) + distCam * 0.024;
+      const distSq = ray.distanceSqToPoint(center);
+      if (distSq <= pickRadius * pickRadius && alongCam < bestRayDist) {
+        bestRayDist = alongCam;
+        bestActor = actor;
+      }
+    }
+    return bestActor;
+  }
+
+  _faceTargetYaw(target) {
+    if (!target || !this.player?._position) return;
+    const dx = target.x - this.player._position.x;
+    const dz = target.z - this.player._position.z;
+    if (Math.hypot(dx, dz) < 0.25) return;
+    const yaw = Math.atan2(dx, dz);
+    const ctrl = this.player.GetComponent?.("BasicCharacterController");
+    if (ctrl?._target?.quaternion && typeof THREE?.Quaternion === "function") {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      ctrl._target.quaternion.copy(q);
+      this.player.SetQuaternion?.(q);
+    }
+  }
+
+  _updateTargetLockHud(locked) {
+    if (typeof document === "undefined") return;
+    const hud = document.getElementById("target-lock-hud");
+    if (!hud) return;
+    if (!locked) {
+      hud.hidden = true;
+      return;
+    }
+    hud.hidden = false;
+    const nameEl = document.getElementById("target-lock-name");
+    const metaEl = document.getElementById("target-lock-meta");
+    const hpEl = document.getElementById("target-lock-hp");
+    const barEl = document.getElementById("target-lock-bar");
+    const py = Number(this.player?._position?.y) || 0;
+    const dist = this.player?._position
+      ? Math.round(Math.hypot(locked.x - this.player._position.x, locked.z - this.player._position.z))
+      : 0;
+    const dy = Math.round((Number(locked.y) || 0) - py);
+    const elev = Math.abs(dy) >= 2 ? (dy > 0 ? ` · ↑${dy}m` : ` · ↓${Math.abs(dy)}m`) : "";
+    const tag = locked.flying ? "FLYING" : locked.boss ? "BOSS" : "TARGET";
+    if (nameEl) nameEl.textContent = locked.label;
+    if (metaEl) metaEl.textContent = `${tag} · ${dist}m${elev}`;
+    if (hpEl) hpEl.textContent = `${locked.hp} / ${locked.maxHp} HP`;
+    if (barEl) barEl.style.width = `${Math.max(0, Math.min(100, (locked.hp / locked.maxHp) * 100))}%`;
+  }
+
   _computeMagicAim(origin, baseForward) {
     if (typeof resolveMagicAimDirection !== "function") {
       return { x: baseForward.x, y: 0, z: baseForward.z, pitch: 0, lockedTarget: null };
     }
-    const targets = this.magic?.targets ? this.magic.targets() : [];
-    return resolveMagicAimDirection(origin, baseForward, targets, {
+    const lockedTarget = this._getValidLockedTarget ? this._getValidLockedTarget() : null;
+    return resolveMagicAimDirection(origin, baseForward, [], {
+      lockedTarget,
+      autoLock: false,
       cameraPitch: this.cameraPitch ?? 0.65,
     });
   }
@@ -3530,25 +3726,23 @@ class Game {
     if (!this.scene || !this.player?._position || !this.player?._rotation || this.traveling ||
         typeof THREE?.RingGeometry !== "function") {
       if (this._aimLockReticle) this._aimLockReticle.visible = false;
+      this._updateTargetLockHud?.(null);
       return;
     }
-    const origin = this.player._position;
-    const baseForward = (this._aimTempForward ??= new THREE.Vector3()).set(0, 0, 1).applyQuaternion(this.player._rotation);
-    const aim = this._computeMagicAim(origin, baseForward);
-    const locked = aim?.lockedTarget;
-    const show = Boolean(locked && (locked.flying || Math.abs(aim.pitch) >= 0.08));
-    if (!show) {
+    const locked = this._getValidLockedTarget();
+    this._updateTargetLockHud?.(locked);
+    if (!locked) {
       if (this._aimLockReticle) this._aimLockReticle.visible = false;
       return;
     }
     if (!this._aimLockReticle) {
       const group = new THREE.Group();
       const mat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false, depthTest: false,
+        color: 0x38bdf8, transparent: true, opacity: 0.86, side: THREE.DoubleSide, depthWrite: false, depthTest: false,
       });
-      const outer = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.55, 4), mat);
-      const inner = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.38, 20), new THREE.MeshBasicMaterial({
-        color: 0xfde047, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, depthTest: false,
+      const outer = new THREE.Mesh(new THREE.RingGeometry(2.35, 2.75, 4), mat);
+      const inner = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.46, 20), new THREE.MeshBasicMaterial({
+        color: 0xfde047, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false, depthTest: false,
       }));
       group.add(outer);
       group.add(inner);
@@ -3557,7 +3751,7 @@ class Game {
       this._aimLockReticle = group;
     }
     this._aimLockReticle.visible = true;
-    this._aimLockReticle.position.set(locked.x, (Number(locked.y) || 0) + 2.4, locked.z);
+    this._aimLockReticle.position.set(locked.x, (Number(locked.y) || 0) + (locked.boss ? 4.2 : 2.4), locked.z);
     if (this.camera?.quaternion) this._aimLockReticle.quaternion.copy(this.camera.quaternion);
     this._aimLockReticle.children[0].rotation.z = time * 1.9;
     this._aimLockReticle.children[1].rotation.z = -time * 2.5;
@@ -3572,7 +3766,9 @@ class Game {
     const origin = this.player._position.clone();
     const baseForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
     const aim = (this._computeMagicAim ?? Game.prototype._computeMagicAim).call(this, origin, baseForward);
+    if (aim?.lockedTarget) this._faceTargetYaw?.(aim.lockedTarget);
     const forward = new THREE.Vector3(aim.x, aim.y, aim.z);
+    forward.lockedTargetId = aim?.lockedTarget?.id || null;
     const yaw = Math.atan2(forward.x, forward.z);
     const batch = {};
     const { volley } = blessing;
@@ -3673,7 +3869,9 @@ class Game {
       origin = this.player._position.clone();
       const baseForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
       const aim = (this._computeMagicAim ?? Game.prototype._computeMagicAim).call(this, origin, baseForward);
+      if (aim?.lockedTarget) this._faceTargetYaw?.(aim.lockedTarget);
       forward = new THREE.Vector3(aim.x, aim.y, aim.z);
+      forward.lockedTargetId = aim?.lockedTarget?.id || null;
       return ids.every(id => this.magic.canCast(id, level, origin, forward));
     };
     const free = this.infinitiveMagic === true;
@@ -4661,6 +4859,7 @@ class Game {
     if (action === "weapon") return this.cycleWeapon(1);
     if (action === "shield") return this.cycleShield(1);
     if (action === "camera") return Boolean(this.cycleCameraViewport?.(1));
+    if (action === "target") return Boolean(this.cycleLockedTarget?.(1));
     return false;
   }
 
@@ -5767,7 +5966,14 @@ class Game {
     window.addEventListener("storage", event => {
       if (event.key === MARKS_RESET_KEY) {
         this.syncProgress();
-        this.showQuest();
+        const clearTargetBtn = document.getElementById?.("target-lock-clear");
+    if (clearTargetBtn) {
+      clearTargetBtn.onclick = () => {
+        this.clearLockedTarget?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
+    this.showQuest();
         this.status("Your marks were reset. Press G near a guide to start again.");
       }
     });
@@ -5814,6 +6020,18 @@ class Game {
       if (cancelled || drag.moved || !event || document.querySelector("dialog[open]") || !this.ready || this.traveling) return;
       if (drag.button === 0) {
         if (this._pickServicePlaque?.(event)?.object?.userData?.awsService) return;
+        const clickedEnemy = this._pickEnemyAtPointer?.(event);
+        if (clickedEnemy) {
+          const locked = this.setLockedTarget(clickedEnemy);
+          const dist3d = locked && this.player?._position
+            ? Math.hypot(
+                locked.x - this.player._position.x,
+                (locked.y || 0) - (this.player._position.y || 0),
+                locked.z - this.player._position.z,
+              )
+            : Infinity;
+          if (!locked || locked.flying || dist3d > 11) return;
+        }
         this.triggerControlAction("attack");
       } else if (drag.button === 2) {
         this.triggerControlAction("magic");
@@ -5822,6 +6040,13 @@ class Game {
     viewport?.addEventListener("pointerup", event => endDrag(event, false));
     viewport?.addEventListener("pointercancel", event => endDrag(event, true));
     viewport?.addEventListener("contextmenu", event => event.preventDefault());
+    const clearTargetBtn = document.getElementById?.("target-lock-clear");
+    if (clearTargetBtn) {
+      clearTargetBtn.onclick = () => {
+        this.clearLockedTarget?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
     this.showQuest();
   }
 
@@ -6630,6 +6855,7 @@ class Game {
       }
     });
     this.refreshGuideMarkers();
+    this.clearLockedTarget?.();
     this.enemies.forEach((actor, index) => {
       const position = index === MAPS.village.enemies.length && id === "village" ? [BOSS.x, BOSS.z] : map.enemies[index];
       const active = Boolean(position);
@@ -8932,7 +9158,14 @@ class Game {
       this.updateLastResultPill?.(null);
       this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
       if (taskDialog?.open) taskDialog.close();
-      this.showQuest();
+      const clearTargetBtn = document.getElementById?.("target-lock-clear");
+    if (clearTargetBtn) {
+      clearTargetBtn.onclick = () => {
+        this.clearLockedTarget?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
+    this.showQuest();
       const doneMsg = res?.message || "Task reset. Press G near a guide to start fresh.";
       this.status(doneMsg);
       this.setTabTitle?.("AWS Warrior - V2");
@@ -9022,7 +9255,14 @@ class Game {
       this.updateLastResultPill?.(null);
       this.syncVisitedNpcsFromServer?.(res?.visited_npcs, res?.visited_npc_cooldowns);
       if (taskDialog?.open) taskDialog.close();
-      this.showQuest();
+      const clearTargetBtn = document.getElementById?.("target-lock-clear");
+    if (clearTargetBtn) {
+      clearTargetBtn.onclick = () => {
+        this.clearLockedTarget?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
+    this.showQuest();
       const doneMsg = res?.message || "Task skipped. Press G near a guide for your next mission.";
       this.status(doneMsg);
       this.setTabTitle?.("AWS Warrior - V2");
@@ -9151,7 +9391,14 @@ class Game {
       if (result.isSuccess && (Number(result.mpRewarded) || 0) > 0) {
         this.sound?.play?.("mpGain");
       }
-      this.showQuest();
+      const clearTargetBtn = document.getElementById?.("target-lock-clear");
+    if (clearTargetBtn) {
+      clearTargetBtn.onclick = () => {
+        this.clearLockedTarget?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
+    this.showQuest();
       const link = document.getElementById("result-link");
       const safeLogUrl = this._safeHttpUrl(result.logUrl);
       if (link) {
@@ -9615,7 +9862,14 @@ class Game {
       this.magicEffects.clear();
       sessionStorage.removeItem(QUEST_KEY);
       this.syncProgress();
-      this.showQuest();
+      const clearTargetBtn = document.getElementById?.("target-lock-clear");
+    if (clearTargetBtn) {
+      clearTargetBtn.onclick = () => {
+        this.clearLockedTarget?.();
+        this.renderer?.domElement?.focus?.();
+      };
+    }
+    this.showQuest();
       this.checkAwsCredentialStatus?.({ alertOnExpired: false });
     }
     if (!this.ready && controller._stateMachine._currentState) {

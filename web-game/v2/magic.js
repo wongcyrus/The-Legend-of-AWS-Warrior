@@ -511,7 +511,47 @@ export function computeMagicCameraPose(activeEffects = [], {
   };
 }
 
+export function rankLockableTargets(origin, baseForward, targets = [], { maxRange = 115 } = {}) {
+  const ox = Number(origin?.x) || 0;
+  const oy = Number(origin?.y) || 0;
+  const oz = Number(origin?.z) || 0;
+  const hLen = Math.hypot(baseForward?.x, baseForward?.z) || 1;
+  const fx = (baseForward?.x ?? 0) / hLen;
+  const fz = (baseForward?.z ?? 1) / hLen;
+  if (!Array.isArray(targets)) return [];
+  const scored = [];
+  for (const target of targets) {
+    if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.z)) continue;
+    const dx = target.x - ox;
+    const dz = target.z - oz;
+    const horizDist = Math.hypot(dx, dz);
+    if (horizDist > maxRange) continue;
+    const dy = (Number(target.y) || 0) - oy;
+    const dist3d = Math.hypot(dx, dy, dz);
+    const dot = horizDist > 1e-4 ? (dx * fx + dz * fz) / horizDist : 1;
+    const behindPenalty = dot < 0.15 ? 120 : 0;
+    const score = behindPenalty + (1 - dot) * 28 + dist3d * 0.6;
+    scored.push({ target, score, dist3d, dot });
+  }
+  scored.sort((a, b) => a.score - b.score);
+  return scored.map(s => s.target);
+}
+
+export function cycleLockedTarget(currentId, origin, baseForward, targets = [], step = 1, opts = {}) {
+  const ranked = rankLockableTargets(origin, baseForward, targets, opts);
+  if (!ranked.length) return null;
+  const dir = step < 0 ? -1 : 1;
+  if (currentId === null || currentId === undefined) {
+    return dir > 0 ? ranked[0] : ranked[ranked.length - 1];
+  }
+  const idx = ranked.findIndex(t => t.id === currentId);
+  if (idx < 0) return dir > 0 ? ranked[0] : ranked[ranked.length - 1];
+  return ranked[(idx + dir + ranked.length) % ranked.length];
+}
+
 export function resolveMagicAimDirection(origin, baseForward, targets = [], {
+  lockedTarget = null,
+  autoLock = false,
   cameraPitch = 0.65,
   maxRange = 120,
   minConeDot = 0.72,
@@ -524,9 +564,24 @@ export function resolveMagicAimDirection(origin, baseForward, targets = [], {
   const fx = (baseForward?.x ?? 0) / hLen;
   const fz = (baseForward?.z ?? 1) / hLen;
 
+  // Priority 1: Explicit player-chosen locked target (Click / Tab / Q) -> exact 3D yaw + pitch!
+  if (lockedTarget && Number.isFinite(lockedTarget.x) && Number.isFinite(lockedTarget.z)) {
+    const dx = lockedTarget.x - ox;
+    const dz = lockedTarget.z - oz;
+    const horizDist = Math.max(0.5, Math.hypot(dx, dz));
+    const dy = (Number(lockedTarget.y) || 0) - oy;
+    const rawPitch = Math.atan2(dy, horizDist);
+    const pitch = Math.max(-maxPitch, Math.min(maxPitch, rawPitch));
+    const c = Math.cos(pitch);
+    const bx = dx / horizDist;
+    const bz = dz / horizDist;
+    return { x: bx * c, y: Math.sin(pitch), z: bz * c, pitch, lockedTarget };
+  }
+
+  // Optional soft auto-lock (disabled by default so free-aim never snaps onto a random enemy)
   let best = null;
   let bestScore = Infinity;
-  if (Array.isArray(targets)) {
+  if (autoLock && Array.isArray(targets)) {
     for (const target of targets) {
       if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.z)) continue;
       const dx = target.x - ox;
@@ -557,7 +612,6 @@ export function resolveMagicAimDirection(origin, baseForward, targets = [], {
     const c = Math.cos(pitch);
     const bx = dx / horizDist;
     const bz = dz / horizDist;
-    // Gently steer yaw toward locked target only inside tight cone; keep player's aim responsive
     const blend = horizDist <= 10 ? 0.55 : 0.72;
     let aimX = fx * (1 - blend) + bx * blend;
     let aimZ = fz * (1 - blend) + bz * blend;
@@ -567,8 +621,7 @@ export function resolveMagicAimDirection(origin, baseForward, targets = [], {
     return { x: aimX * c, y: Math.sin(pitch), z: aimZ * c, pitch, lockedTarget: best };
   }
 
-  // Camera-pitch free-aim fallback when no target is inside the forward cone:
-  // cameraPitch < 0.45 (looking up from low camera) angles shots UP; > 0.85 (steep downward camera) angles DOWN.
+  // Free-aim: straight along hero facing + optional camera-pitch up/down tilt
   const camP = Number.isFinite(Number(cameraPitch)) ? Number(cameraPitch) : 0.65;
   let freePitch = 0;
   if (camP < 0.45) {
@@ -957,7 +1010,9 @@ export class MagicCombat {
         this.effect("clone", clone, { duration: 3.2 }, 1);
       }
     } else if (id === "lightning") {
-      let target = enemies.find(inFront), from = castOrigin;
+      const preferredId = direction?.lockedTargetId ?? batch?.lockedTargetId ?? null;
+      let target = (preferredId && enemies.find(enemy => enemy.id === preferredId)) || enemies.find(inFront);
+      let from = castOrigin;
       const hit = new Set();
       for (let i = 0; target && i < 3; i++) {
         hit.add(target.id);

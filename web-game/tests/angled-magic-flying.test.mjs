@@ -8,6 +8,8 @@ import {
   MagicCombat,
   inCorridor,
   resolveMagicAimDirection,
+  rankLockableTargets,
+  cycleLockedTarget,
 } from "../v2/magic.js";
 import {
   MONSTERS,
@@ -17,22 +19,40 @@ import {
   monsterFor,
 } from "../v2/monsters.js";
 
-test("resolveMagicAimDirection auto-pitches UP at flying monsters, DOWN from peaks, and falls back to cameraPitch", () => {
-  // 1. Ground caster locking onto a high-altitude flying wyvern
+test("explicit target lock aims precisely at chosen target (Click/Tab/Q) and never randomly snaps when unlocked", () => {
   const flyer = { id: "wyvern-1", x: 2, y: 14, z: 24, flying: true };
-  const upAim = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [flyer]);
-  assert.equal(upAim.lockedTarget?.id, "wyvern-1", "locks onto flying monster in forward cone");
+  const sideMob = { id: "wolf-2", x: -18, y: 0, z: 20, flying: false };
+  const behindMob = { id: "yeti-3", x: 0, y: 0, z: -25, flying: false };
+
+  // 1. Unlocked default: NEVER randomly grabs a target even when one is right in front
+  const unlocked = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [flyer], { cameraPitch: 0.65 });
+  assert.equal(unlocked.lockedTarget, null, "unlocked free-aim must not randomly snap onto an enemy");
+  assert.equal(unlocked.y, 0, "default unlocked cast fires level");
+
+  // 2. Explicit locked target -> exact 3D yaw + upward pitch toward wyvern
+  const upAim = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [], { lockedTarget: flyer });
+  assert.equal(upAim.lockedTarget?.id, "wyvern-1", "explicitly locks onto chosen flying wyvern");
   assert.ok(upAim.y > 0.45 && upAim.pitch > 0.45, `aim should pitch upward (got y=${upAim.y}, pitch=${upAim.pitch})`);
 
-  // 2. Mountain peak caster (y=38) locking onto a ground monster in the valley (y=0)
+  // 3. Mountain peak caster (y=38) locked onto valley monster (y=0) -> exact downward pitch
   const valleyMob = { id: "yeti-1", x: 0, y: 0, z: 45, flying: false };
-  const downAim = resolveMagicAimDirection({ x: 0, y: 38, z: 0 }, { x: 0, z: 1 }, [valleyMob]);
+  const downAim = resolveMagicAimDirection({ x: 0, y: 38, z: 0 }, { x: 0, z: 1 }, [], { lockedTarget: valleyMob });
   assert.equal(downAim.lockedTarget?.id, "yeti-1", "locks onto valley monster below mountain peak");
   assert.ok(downAim.y < -0.55 && downAim.pitch < -0.6, `aim should pitch downward (got y=${downAim.y}, pitch=${downAim.pitch})`);
 
-  // 3. Camera-pitch free-aim when no enemies are in front
-  const levelFree = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [], { cameraPitch: 0.65 });
-  assert.equal(levelFree.y, 0, "default camera pitch fires level");
+  // 4. Tab cycling + ranking prefers enemies in front before behind and wraps cleanly
+  const ranked = rankLockableTargets({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [behindMob, sideMob, flyer]);
+  assert.equal(ranked[0].id, "wyvern-1", "Q lock prefers forward enemy first");
+  assert.equal(ranked[2].id, "yeti-3", "enemy behind hero ranks last");
+  const c1 = cycleLockedTarget(null, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [behindMob, sideMob, flyer], 1);
+  const c2 = cycleLockedTarget(c1.id, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [behindMob, sideMob, flyer], 1);
+  const c3 = cycleLockedTarget(c2.id, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [behindMob, sideMob, flyer], 1);
+  const cWrap = cycleLockedTarget(c3.id, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [behindMob, sideMob, flyer], 1);
+  assert.deepEqual([c1.id, c2.id, c3.id, cWrap.id], ["wyvern-1", "wolf-2", "yeti-3", "wyvern-1"], "Tab cycles cleanly and wraps");
+  const cRev = cycleLockedTarget(c1.id, { x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [behindMob, sideMob, flyer], -1);
+  assert.equal(cRev.id, "yeti-3", "Shift+Tab cycles in reverse");
+
+  // 5. Camera-pitch free-aim when unlocked
   const upFree = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [], { cameraPitch: 0.2 });
   assert.ok(upFree.y > 0.3, `low upward-looking camera angles shots UP (got y=${upFree.y})`);
   const downFree = resolveMagicAimDirection({ x: 0, y: 38, z: 0 }, { x: 0, z: 1 }, [], { cameraPitch: 1.2 });
@@ -58,8 +78,8 @@ test("3D angled magic easily hits & kills flying monsters overhead and valley mo
     power: () => 60,
   });
 
-  // Upward 3D corridor check directly
-  const upDir = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [flyer]);
+  // Upward 3D corridor check directly using explicit lockedTarget
+  const upDir = resolveMagicAimDirection({ x: 0, y: 0, z: 0 }, { x: 0, z: 1 }, [], { lockedTarget: flyer });
   assert.equal(inCorridor({ x: 0, y: 0, z: 0 }, upDir, flyer, { maxZ: 90, halfWidth: 8 }), true, "3D upward beam hits flying wyvern at y=14");
   assert.equal(inCorridor({ x: 0, y: 0, z: 0 }, upDir, offSide, { maxZ: 90, halfWidth: 8 }), false, "3D upward beam misses off-side flyer");
 
@@ -87,7 +107,7 @@ test("3D angled magic easily hits & kills flying monsters overhead and valley mo
   // 4. Climbing to mountain peak (y=38) and shooting DOWN at valley monster (y=0)
   hits.length = 0;
   activeTargets = [valley];
-  const downDir = resolveMagicAimDirection({ x: 0, y: 38, z: 0 }, { x: 0, z: 1 }, [valley]);
+  const downDir = resolveMagicAimDirection({ x: 0, y: 38, z: 0 }, { x: 0, z: 1 }, [], { lockedTarget: valley });
   assert.equal(inCorridor({ x: 0, y: 38, z: 0 }, downDir, valley, { maxZ: 112, halfWidth: 12 }), true, "3D downward beam hits valley monster 38u below");
   const excalibur = COMBO_ARTS.find(c => c.id === "aurora-excalibur");
   magic.spawnCombo(excalibur, { x: 0, y: 38, z: 0 }, downDir, {});

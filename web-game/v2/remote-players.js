@@ -13,7 +13,7 @@ import {
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261229-147";
+} from "./magic.js?v=20261229-148";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
 import { MagicEffects } from "./magic-effects.js?v=20261229-147";

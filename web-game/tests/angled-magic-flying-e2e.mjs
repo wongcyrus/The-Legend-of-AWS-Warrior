@@ -285,8 +285,8 @@ async function main() {
     }
 
     // We are now on "mountains" (Frostpeak Highlands) with 2 live flying YellowDragons!
-    // TEST 3: Ground hero -> auto-aim UP -> cast Direct Connect Laser -> verify tilted VFX + reticle + kill + death plummet
-    console.log("4. Testing UPWARD 3D angled laser against live flying YellowDragon in Frostpeak Highlands...");
+    // TEST 3: Explicit Target Lock (Click monster on canvas, Tab switch, Q toggle, Esc clear) + UPWARD 3D angled laser
+    console.log("4. Testing Click-to-Target, Tab cycle, Q toggle, Esc clear & UPWARD 3D angled laser...");
     const setupUpward = await page.evaluate(() => {
       const g = globalThis.__game;
       const flyer = g.enemies.find(a =>
@@ -296,7 +296,6 @@ async function main() {
       );
       if (!flyer) return null;
       const npc = flyer.GetComponent("NPCController");
-      // Place flyer cleanly over open valley at (0, 12, 80) and hero at (0, 0, 56) facing +Z
       npc.posY = 12;
       npc.groundY = 0;
       npc._position.set(0, 12, 80);
@@ -305,17 +304,96 @@ async function main() {
       npc._syncFlyShadow(0, 0, 80, true);
       const hp = flyer.GetComponent("HealthComponent");
       hp._health = hp._maxHealth;
+      g.clearLockedTarget();
       return { name: flyer.Name, kind: npc.kind, hp: hp._health, y: flyer._position.y };
     });
     assert.ok(setupUpward, "found live flying wyvern on mountains");
-    await placeHero(page, 0, 0, 56, 0); // yaw = 0 faces +Z straight toward (0, 12, 80)
+    await placeHero(page, 0, 0, 56, 0);
     await page.evaluate(() => {
       const g = globalThis.__game;
-      g.cameraPitch = 0.35; // low heroic angle looking up at the wyvern
-      g.camera.position.set(12, 6, 40);
+      g.cameraPitch = 0.45;
+      g.camera.position.set(8, 8, 36);
     });
     await sleep(350);
 
+    // Verify unlocked default does NOT randomly lock onto the wyvern!
+    const unlockedCheck = await page.evaluate(() => {
+      const g = globalThis.__game;
+      const baseForward = new g.player._position.constructor(0, 0, 1).applyQuaternion(g.player._rotation);
+      const aim = g._computeMagicAim(g.player._position, baseForward);
+      return {
+        lockedId: aim.lockedTarget?.id || null,
+        hudHidden: document.getElementById("target-lock-hud")?.hidden,
+        reticleVisible: Boolean(g._aimLockReticle?.visible),
+      };
+    });
+    console.log("   Unlocked default check:", JSON.stringify(unlockedCheck));
+    assert.equal(unlockedCheck.lockedId, null, "Must NOT randomly pick a target when unlocked");
+    assert.equal(unlockedCheck.hudHidden, true, "Target Lock HUD stays hidden when unlocked");
+    assert.equal(unlockedCheck.reticleVisible, false, "3D reticle stays hidden when unlocked");
+
+    // Project flying wyvern to screen coordinates and LEFT-CLICK directly on it!
+    const wyvernScreen = await page.evaluate(name => {
+      const g = globalThis.__game;
+      const actor = g.enemies.find(a => a.Name === name);
+      const v = actor._position.clone();
+      v.y += 2.1;
+      g.camera.updateMatrixWorld();
+      v.project(g.camera);
+      const rect = g.renderer.domElement.getBoundingClientRect();
+      return {
+        x: rect.left + (v.x + 1) * rect.width / 2,
+        y: rect.top + (1 - v.y) * rect.height / 2,
+      };
+    }, setupUpward.name);
+    await page.mouse.click(wyvernScreen.x, wyvernScreen.y);
+    await sleep(250);
+
+    const clickLockCheck = await page.evaluate(() => {
+      const g = globalThis.__game;
+      const hud = document.getElementById("target-lock-hud");
+      return {
+        lockedTargetId: g.lockedTargetId,
+        hudHidden: hud?.hidden,
+        hudName: document.getElementById("target-lock-name")?.textContent,
+        hudMeta: document.getElementById("target-lock-meta")?.textContent,
+        reticleVisible: Boolean(g._aimLockReticle?.visible),
+      };
+    });
+    console.log("   After clicking flying wyvern:", JSON.stringify(clickLockCheck));
+    assert.equal(clickLockCheck.lockedTargetId, setupUpward.name, "Left-clicking flying wyvern locks onto it");
+    assert.equal(clickLockCheck.hudHidden, false, "Target Lock HUD displays locked flying wyvern");
+    assert.match(clickLockCheck.hudMeta || "", /FLYING/, "HUD labels flying target clearly");
+    assert.equal(clickLockCheck.reticleVisible, true, "3D diamond reticle appears on locked wyvern");
+
+    // Test Tab switches target, Shift+Tab switches back, Q unlocks, Q re-locks, Esc clears!
+    await page.keyboard.press("Tab");
+    await sleep(120);
+    const afterTabId = await page.evaluate(() => globalThis.__game.lockedTargetId);
+    console.log(`   After Tab: ${clickLockCheck.lockedTargetId} -> ${afterTabId}`);
+    assert.ok(afterTabId && afterTabId !== setupUpward.name, "Tab switches to a different enemy");
+
+    await page.keyboard.press("Shift+Tab");
+    await sleep(120);
+    const afterShiftTabId = await page.evaluate(() => globalThis.__game.lockedTargetId);
+    assert.equal(afterShiftTabId, setupUpward.name, "Shift+Tab switches right back to previous target");
+
+    await page.keyboard.press("KeyQ");
+    await sleep(120);
+    assert.equal(await page.evaluate(() => globalThis.__game.lockedTargetId), null, "Q unlocks active target");
+
+    await page.keyboard.press("KeyQ");
+    await sleep(120);
+    const afterQLock = await page.evaluate(() => globalThis.__game.lockedTargetId);
+    assert.ok(afterQLock, "Q locks onto nearest forward enemy");
+
+    await page.keyboard.press("Escape");
+    await sleep(120);
+    assert.equal(await page.evaluate(() => globalThis.__game.lockedTargetId), null, "Esc clears target lock");
+
+    // Re-click the flying wyvern to lock it cleanly for the upward laser test!
+    await page.mouse.click(wyvernScreen.x, wyvernScreen.y);
+    await sleep(200);
     const lockCheck = await page.evaluate(() => {
       const g = globalThis.__game;
       const baseForward = new g.player._position.constructor(0, 0, 1).applyQuaternion(g.player._rotation);
@@ -329,10 +407,10 @@ async function main() {
       };
     });
     console.log("   Upward lock check:", JSON.stringify(lockCheck));
-    assert.equal(lockCheck.lockedId, setupUpward.name, "3D auto-aim locks onto flying wyvern overhead");
+    assert.equal(lockCheck.lockedId, setupUpward.name, "Locked onto clicked flying wyvern");
     assert.equal(lockCheck.lockedFlying, true);
-    assert.ok(lockCheck.aimY > 0.35, `aim pitches UP toward flying wyvern (aimY=${lockCheck.aimY})`);
-    assert.equal(lockCheck.reticleVisible, true, "3D target-lock reticle displays on flying wyvern");
+    assert.ok(lockCheck.aimY > 0.35, `aim pitches UP toward locked flying wyvern (aimY=${lockCheck.aimY})`);
+    assert.equal(lockCheck.reticleVisible, true, "3D target-lock reticle displays on locked flying wyvern");
 
     // Select Direct Connect Laser (frost + storm + shockwave) and cast!
     await page.evaluate(async () => {
@@ -450,6 +528,7 @@ async function main() {
     });
     assert.ok(valleySetup, "found live ground monster for valley target");
     await placeHero(page, 100, 38, -85, 0); // On Frostpeak Crown Peak (y=38), facing +Z toward valley mob at (100, 0, -40)
+    await page.evaluate(name => globalThis.__game.setLockedTarget(name), valleySetup.name);
     await sleep(300);
 
     const downLock = await page.evaluate(() => {
