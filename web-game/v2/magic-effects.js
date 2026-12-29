@@ -241,9 +241,6 @@ export class MagicEffects {
         fissureFloor.renderOrder = 6;
         fissureFloor.userData = { tectonicFloor: true };
       }
-      const dome = mesh(new THREE.SphereGeometry(radius, segments, reduced ? 8 : 14, 0, Math.PI * 2, 0, Math.PI / 2));
-      dome.material = new THREE.MeshBasicMaterial({ color: 0xffb454, wireframe: true,
-        transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false });
       const fissureCount = reduced ? 4 : 8;
       for (let i = 0; i < fissureCount; i++) {
         const fissure = mesh(new THREE.BoxGeometry(1.8, 0.45, radius * 1.94), 0, 0.35, 0);

@@ -826,6 +826,11 @@ test('cloud art visuals reduce detail, expire, remain bounded and dispose shared
     0,
     'release-boundary must not render rectangular block placeholders moving with Rumbling giants',
   );
+  assert.equal(
+    releaseBoundary.object.children.filter(c => c.material?.wireframe).length,
+    0,
+    'release-boundary must not render a wireframe sphere net over Ultimate effects',
+  );
   effects.character = () => ({ _target: playerTarget });
   effects.update(2.2);
   assert.equal(playerTarget.position.y, 0, 'main character returns to ground when almighty-push ends');
