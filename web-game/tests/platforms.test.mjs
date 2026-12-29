@@ -605,16 +605,18 @@ test('instances() clones material(s) and buildExpedition never shares a material
   assert.equal(isInsidePlatformOrRampFootprint(MAPS.village, -75.5, -71.9, 4.5), true);
   assert.equal(isInsidePlatformOrRampFootprint(MAPS.village, -74.5, -84.8, 4.5), true);
 
-  // 4. Edge Archipelago boats and ships are moored inside walkable map bounds with jumpable decks & boarding jetties
+  // 4. Edge Archipelago boats and ships are moored inside walkable map bounds with tapered recessed decks (not flat rectangles) & boarding jetties
   const arcMap = MAPS.archipelago;
   const arcScene = new Group();
   const arcDetail = new Group();
   const registered = [];
+  const solidProps = [];
   const arcWorld = {
     map: arcMap,
     scene: arcScene,
     detail: arcDetail,
     scenery: {},
+    destructibles: [],
     models: new Proxy({}, { get: () => new Mesh(new Geom(), new Mat(0xcccccc)) }),
     material: color => new Mat(color),
     mesh(geo, mat, x = 0, y = 0, z = 0) {
@@ -624,7 +626,11 @@ test('instances() clones material(s) and buildExpedition never shares a material
       return m;
     },
     sign() {},
-    registerDestructibleObject(kind, obj, opts) { registered.push({ kind, opts }); },
+    registerDestructibleObject(kind, obj, opts) {
+      registered.push({ kind, opts });
+      arcWorld.destructibles.push({ kind, ...opts });
+    },
+    registerSolidProp(prop) { solidProps.push(prop); },
     registerDestructibles() {},
   };
   buildExpedition(arcWorld);
@@ -633,9 +639,13 @@ test('instances() clones material(s) and buildExpedition never shares a material
   for (const s of ships) {
     assert.ok(Math.abs(s.opts.x) < arcMap.limit - 10 && Math.abs(s.opts.z) < arcMap.limit - 10,
       `ship at (${s.opts.x}, ${s.opts.z}) must be well inside walkable limit ${arcMap.limit}`);
-    assert.equal(s.opts.collidable, true, `ship at (${s.opts.x}, ${s.opts.z}) must be jumpable/walkable`);
-    assert.ok(s.opts.height >= 1.2 && s.opts.height <= 4.6, `ship deck height ${s.opts.height} must be jumpable`);
+    assert.equal(s.opts.collidable, false, 'ship outer model uses tapered recessed inner decks instead of a flat rectangle');
   }
+  const boatFloors = solidProps.filter(p => p.kind === 'boat-floor');
+  const shipDecks = solidProps.filter(p => p.kind === 'ship-deck');
+  assert.equal(boatFloors.length, 3, 'Rowboat uses 3 low tapered circular inner floor segments so players step inside');
+  assert.ok(boatFloors.every(f => f.height <= 0.5 && f.collisionRadius > 1.0 && !f.halfW), 'Rowboat floor is recessed & non-rectangular');
+  assert.equal(shipDecks.length, 12, 'All 3 tall ships use 4 tapered circular deck zones each');
   const jetties = registered.filter(r => r.kind === 'platform' && r.opts.collidable === true);
   assert.ok(jetties.length >= 6, 'Archipelago registers all 3 tall-ship boarding jetties plus intermediate platform stepping ledges');
 });

@@ -48,9 +48,9 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261229-121";
+import { World } from "./world.js?v=20261229-122";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
-import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-121";
+import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-122";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-106";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261228-111";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";

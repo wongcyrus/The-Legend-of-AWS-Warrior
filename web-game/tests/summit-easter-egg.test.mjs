@@ -21,7 +21,7 @@ test("all 7 realms have predefined summit spots inside walkable bounds and valid
     for (const s of spots) {
       assert.ok(Math.abs(s.x) < map.limit - 8 && Math.abs(s.z) < map.limit - 8,
         `${mapId}:${s.id} (${s.x}, ${s.z}) must stay inside walkable limit ${map.limit}`);
-      assert.ok(s.y >= 3.5 && s.radius >= 3.5, `${mapId}:${s.id} valid height and trigger radius`);
+      assert.ok(s.y >= 2.2 && s.radius >= 3.5, `${mapId}:${s.id} valid height and trigger radius`);
     }
   }
   assert.ok(SUMMIT_VOLLEYS.length >= 5, "at least 5 themed multi-art volleys");

@@ -269,56 +269,54 @@ export function buildPlatformsAndRamps(world, map = world?.map) {
     Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ),
   );
   const rampBoxes = ramps.map(rampBox);
+  const builtStepKeys = new Set();
   for (const p of platforms) {
     const pb = platBox(p);
     const hasDirectRamp = rampBoxes.some(rb => gapBetween(rb, pb) < 0.35 && Math.abs(rb.yEnd - p.y) < 0.35);
     if (hasDirectRamp) continue;
-    let bestLower = null;
-    let bestGap = Infinity;
     for (const other of platforms) {
       if (other === p || other.y >= p.y - 0.5) continue;
-      const g = gapBetween(platBox(other), pb);
-      if (g <= 7.5 && g < bestGap) {
-        bestGap = g;
-        bestLower = other;
+      const lb = platBox(other);
+      const g = gapBetween(lb, pb);
+      if (g < 2.2 || g > 7.5) continue;
+      const key = `${other.id}->${p.id}`;
+      if (builtStepKeys.has(key)) continue;
+      builtStepKeys.add(key);
+      const dxGap = Math.max(0, pb.minX - lb.maxX, lb.minX - pb.maxX);
+      const dzGap = Math.max(0, pb.minZ - lb.maxZ, lb.minZ - pb.maxZ);
+      const midX = dxGap >= dzGap
+        ? (pb.minX >= lb.maxX ? (lb.maxX + pb.minX) / 2 : (pb.maxX + lb.minX) / 2)
+        : (Math.max(lb.minX, pb.minX) + Math.min(lb.maxX, pb.maxX)) / 2;
+      const midZ = dzGap > dxGap
+        ? (pb.minZ >= lb.maxZ ? (lb.maxZ + pb.minZ) / 2 : (pb.maxZ + lb.minZ) / 2)
+        : (Math.max(lb.minZ, pb.minZ) + Math.min(lb.maxZ, pb.maxZ)) / 2;
+      const midY = Math.round(((other.y + p.y) * 0.5) * 20) / 20;
+      const stepW = dxGap >= dzGap ? Math.min(4.2, Math.max(2.6, dxGap - 0.6)) : 4.0;
+      const stepD = dzGap > dxGap ? Math.min(4.2, Math.max(2.6, dzGap - 0.6)) : 4.0;
+      const mats = getMats(p.style);
+      const sGroup = new THREE.Group();
+      sGroup.position.set(midX, 0, midZ);
+      sGroup.userData = { stepBridgeFor: p.id, fromPlatform: other.id, structural: true };
+      root.add(sGroup);
+      if (p.solid === false) {
+        addBox(stepW, 0.55, stepD, mats.deck, 0, midY - 0.275, 0, sGroup, true);
+        addBox(stepW - 0.4, 0.12, stepD - 0.4, mats.accent, 0, midY - 0.6, 0, sGroup, false);
+      } else {
+        addBox(stepW, 0.35, stepD, mats.deck, 0, midY - 0.175, 0, sGroup, true);
+        addBox(Math.max(0.6, stepW - 0.3), midY - 0.35, Math.max(0.6, stepD - 0.3), mats.plinth, 0, (midY - 0.35) / 2, 0, sGroup, true);
+        addBox(stepW + 0.12, 0.12, stepD + 0.12, mats.accent, 0, midY - 0.35, 0, sGroup, false);
       }
+      world.registerDestructibleObject?.("platform", sGroup, {
+        x: midX,
+        y: p.solid === false ? Math.max(0, midY - 0.6) : 0,
+        z: midZ,
+        radius: Math.max(stepW, stepD) * 0.6,
+        collidable: true,
+        halfW: stepW / 2,
+        halfD: stepD / 2,
+        height: p.solid === false ? 0.6 : midY,
+      });
     }
-    if (!bestLower || bestGap < 2.2) continue;
-    const lb = platBox(bestLower);
-    const dxGap = Math.max(0, pb.minX - lb.maxX, lb.minX - pb.maxX);
-    const dzGap = Math.max(0, pb.minZ - lb.maxZ, lb.minZ - pb.maxZ);
-    const midX = dxGap >= dzGap
-      ? (pb.minX >= lb.maxX ? (lb.maxX + pb.minX) / 2 : (pb.maxX + lb.minX) / 2)
-      : (Math.max(lb.minX, pb.minX) + Math.min(lb.maxX, pb.maxX)) / 2;
-    const midZ = dzGap > dxGap
-      ? (pb.minZ >= lb.maxZ ? (lb.maxZ + pb.minZ) / 2 : (pb.maxZ + lb.minZ) / 2)
-      : (Math.max(lb.minZ, pb.minZ) + Math.min(lb.maxZ, pb.maxZ)) / 2;
-    const midY = Math.round(((bestLower.y + p.y) * 0.5) * 20) / 20;
-    const stepW = dxGap >= dzGap ? Math.min(3.4, Math.max(2.4, dxGap - 0.8)) : 3.4;
-    const stepD = dzGap > dxGap ? Math.min(3.4, Math.max(2.4, dzGap - 0.8)) : 3.4;
-    const mats = getMats(p.style);
-    const sGroup = new THREE.Group();
-    sGroup.position.set(midX, 0, midZ);
-    sGroup.userData = { stepBridgeFor: p.id, structural: true };
-    root.add(sGroup);
-    if (p.solid === false) {
-      addBox(stepW, 0.55, stepD, mats.deck, 0, midY - 0.275, 0, sGroup, true);
-      addBox(stepW - 0.4, 0.12, stepD - 0.4, mats.accent, 0, midY - 0.6, 0, sGroup, false);
-    } else {
-      addBox(stepW, 0.35, stepD, mats.deck, 0, midY - 0.175, 0, sGroup, true);
-      addBox(Math.max(0.6, stepW - 0.3), midY - 0.35, Math.max(0.6, stepD - 0.3), mats.plinth, 0, (midY - 0.35) / 2, 0, sGroup, true);
-      addBox(stepW + 0.12, 0.12, stepD + 0.12, mats.accent, 0, midY - 0.35, 0, sGroup, false);
-    }
-    world.registerDestructibleObject?.("platform", sGroup, {
-      x: midX,
-      y: p.solid === false ? Math.max(0, midY - 0.6) : 0,
-      z: midZ,
-      radius: Math.max(stepW, stepD) * 0.6,
-      collidable: true,
-      halfW: stepW / 2,
-      halfD: stepD / 2,
-      height: p.solid === false ? 0.6 : midY,
-    });
   }
 
   return { group: root, platforms: builtPlatforms, ramps: builtRamps };
@@ -437,14 +435,46 @@ export function buildExpedition(world) {
       snow.scale.set(b.width * 0.2, 1, b.depth * 0.2);
       world.registerDestructibleObject?.("obstacle", snow, { x: b.x, z: b.z, y: b.height * 0.7, radius: Math.max(b.width, b.depth) * 0.5, source: b, syncId: `o:${idx}` });
     }
+    // Build climbable stepped sandstone/mountain terraces up the inward-facing slope of every pyramid & mountain peak
+    const dirX = b.x >= 0 ? -1 : 1;
+    const halfSpan = b.width * 0.5;
+    const stepCount = Math.min(6, Math.max(4, Math.floor((b.height * 0.45) / 2.2)));
+    const stepDeckMat = world.material(map.id === "desert" ? 0xd4ad6a : 0x9fc2d4, { roughness: 0.82 });
+    const stepTrimMat = world.material(map.id === "desert" ? 0xffc475 : 0x88d9ff, { emissive: map.id === "desert" ? 0x6b4512 : 0x164e63, emissiveIntensity: 0.35 });
+    for (let s = 0; s < stepCount; s++) {
+      const stepH = Math.round(((s + 1) * 2.2) * 10) / 10;
+      const frac = stepH / b.height;
+      // Place terrace sticking cleanly out from the pyramid/cone face at height stepH so player never clips the steep cone
+      const faceOffset = halfSpan * (1 - frac) + 2.4;
+      const sx = b.x + dirX * faceOffset;
+      const sz = b.z;
+      const isTop = s === stepCount - 1;
+      const sw = isTop ? 7.2 : 5.4;
+      const sd = isTop ? 9.0 : 7.6;
+      const tGroup = new THREE.Group();
+      tGroup.position.set(sx, 0, sz);
+      world.mesh(new THREE.BoxGeometry(sw, stepH, sd), stepDeckMat, 0, stepH / 2, 0, tGroup).castShadow = true;
+      world.mesh(new THREE.BoxGeometry(sw + 0.2, 0.22, sd + 0.2), stepTrimMat, 0, stepH - 0.1, 0, tGroup);
+      world.scene.add(tGroup);
+      world.registerDestructibleObject?.("platform", tGroup, {
+        x: sx,
+        z: sz,
+        radius: Math.max(sw, sd) * 0.6,
+        collidable: true,
+        halfW: sw * 0.5,
+        halfD: sd * 0.5,
+        height: stepH,
+        source: b,
+      });
+    }
   }
   const scenery = mapScenery(map).filter(point =>
     !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9) &&
     !isInsidePlatformOrRampFootprint(map, point.x, point.z, 4.5));
   world.scenery.trees = map.id === "mountains" ? scenery.filter((_, i) => i % 3 === 0) : [];
-  const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.2 : 2), scenery);
-  const rockBaseH = map.id === "desert" ? 1.2 : 2.0;
-  const rockBaseR = map.id === "desert" ? 0.58 : 0.95;
+  const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.6 : 2), scenery);
+  const rockBaseH = map.id === "desert" ? 1.6 : 2.0;
+  const rockBaseR = map.id === "desert" ? 1.15 : 1.35;
   world.registerDestructibles?.("rock", scenery, rockMeshes, {
     collidable: true,
     radius: map.id === "desert" ? 1.4 : 1.5,
@@ -687,12 +717,12 @@ function buildArchipelago(world) {
     });
   }
 
-  // Harbor ships & rowboat moored inside the walkable shoreline with jumpable/walkable decks & boarding jetties
+  // Harbor ships & rowboat moored inside the walkable shoreline with tapered recessed decks & boarding jetties (players step INSIDE the hull/deck!)
   const ships = [
-    { name: "pirate:ship-large", x: -194, z: 120, rot: 0, h: 26, halfW: 5.2, halfD: 14.2, deckH: 4.4, jetty: { x: -186.2, z: 120, w: 5.2, d: 6.0, h: 2.1 } },
-    { name: "pirate:ship-pirate-medium", x: 192, z: 32, rot: 0, h: 22, halfW: 4.4, halfD: 9.6, deckH: 3.8, jetty: { x: 185.0, z: 32, w: 5.0, d: 5.6, h: 1.9 } },
-    { name: "pirate:ship-large", x: -78, z: -192, rot: Math.PI / 2, h: 26, halfW: 5.2, halfD: 14.2, deckH: 4.4, jetty: { x: -78, z: -184.2, w: 6.0, d: 5.2, h: 2.1 } },
-    { name: "pirate:boat-row-small", x: 185, z: 95, rot: -0.6, h: 3.4, halfW: 2.1, halfD: 1.8, deckH: 1.35, jetty: null },
+    { name: "pirate:ship-large", x: -194, z: 120, rot: 0, h: 26, halfW: 3.8, halfD: 12.0, deckH: 2.8, sternH: 3.8, isRowboat: false, jetty: { x: -186.2, z: 120, w: 5.2, d: 6.0, h: 1.4 } },
+    { name: "pirate:ship-pirate-medium", x: 192, z: 32, rot: 0, h: 22, halfW: 3.3, halfD: 8.6, deckH: 2.4, sternH: 3.2, isRowboat: false, jetty: { x: 185.0, z: 32, w: 5.0, d: 5.6, h: 1.2 } },
+    { name: "pirate:ship-large", x: -78, z: -192, rot: Math.PI / 2, h: 26, halfW: 3.8, halfD: 12.0, deckH: 2.8, sternH: 3.8, isRowboat: false, jetty: { x: -78, z: -184.2, w: 6.0, d: 5.2, h: 1.4 } },
+    { name: "pirate:boat-row-small", x: 185, z: 95, rot: -0.6, h: 3.4, halfW: 1.8, halfD: 3.6, deckH: 0.42, sternH: 0.42, isRowboat: true, jetty: null },
   ];
   const jettyDeckMat = world.material(0x9b764e, { roughness: 0.86, metalness: 0.04 });
   const jettyPostMat = world.material(0x6e5135, { roughness: 0.9, metalness: 0.04 });
@@ -705,12 +735,39 @@ function buildArchipelago(world) {
       x: s.x,
       z: s.z,
       radius: s.h * 0.45,
-      collidable: true,
-      halfW: s.halfW,
-      halfD: s.halfD,
-      height: s.deckH,
-      rotationY: s.rot,
+      collidable: false,
     });
+    const shipEntry = world.destructibles?.[world.destructibles.length - 1] || null;
+    const sinR = Math.sin(s.rot);
+    const cosR = Math.cos(s.rot);
+    const toWorld = (lx, lz) => ({ x: s.x + lx * cosR + lz * sinR, z: s.z - lx * sinR + lz * cosR });
+    if (s.isRowboat) {
+      // Tapered curved inner floorboards so players walk/jump INSIDE the hollow wooden rowboat instead of standing on a rectangle
+      for (const [lz, r] of [[0, 1.55], [1.65, 1.15], [-1.65, 1.15]]) {
+        const pt = toWorld(0, lz);
+        world.registerSolidProp?.({
+          x: pt.x, z: pt.z, y: 0, collisionRadius: r, height: s.deckH, parentEntry: shipEntry, kind: "boat-floor",
+        });
+      }
+    } else {
+      // Tapered 3-zone recessed ship deck matching the curved hull: main open deck, narrower bow, raised captain stern
+      const midPt = toWorld(0, 0);
+      world.registerSolidProp?.({
+        x: midPt.x, z: midPt.z, y: 0, collisionRadius: s.halfW * 1.05, height: s.deckH, parentEntry: shipEntry, kind: "ship-deck",
+      });
+      const bowPt = toWorld(0, s.halfD * 0.52);
+      world.registerSolidProp?.({
+        x: bowPt.x, z: bowPt.z, y: 0, collisionRadius: s.halfW * 0.72, height: s.deckH + 0.25, parentEntry: shipEntry, kind: "ship-deck",
+      });
+      const bowTip = toWorld(0, s.halfD * 0.85);
+      world.registerSolidProp?.({
+        x: bowTip.x, z: bowTip.z, y: 0, collisionRadius: s.halfW * 0.42, height: s.deckH + 0.4, parentEntry: shipEntry, kind: "ship-deck",
+      });
+      const sternPt = toWorld(0, -s.halfD * 0.56);
+      world.registerSolidProp?.({
+        x: sternPt.x, z: sternPt.z, y: 0, collisionRadius: s.halfW * 0.88, height: s.sternH, parentEntry: shipEntry, kind: "ship-deck",
+      });
+    }
     if (s.jetty) {
       const j = s.jetty;
       const jGroup = new THREE.Group();
