@@ -155,8 +155,9 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const aegisDestroyFixTag = '20261229-119';
   const desertClimbTag = '20261229-122';
   const colliderAuditTag = '20261229-124';
+  const gateArrivalTag = '20261229-125';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${colliderAuditTag}`, `v2/main.js?v=${colliderAuditTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${gateArrivalTag}`, `v2/main.js?v=${gateArrivalTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
@@ -175,7 +176,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261229-124/);
+  assert.match(sw, /aws-warrior-assets-v20261229-125/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

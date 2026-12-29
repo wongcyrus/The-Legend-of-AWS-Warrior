@@ -870,6 +870,9 @@ test("Rapier3D static-item audit: Village bench/cart/fence/no-phantom-chests, Du
     assert.ok(r.z > 152, `gate portal opening must stay pass-through, got z=${r.z}`);
     const lintelTop = vil.querySurface(0, 150, 12, 48);
     assert.ok(lintelTop.y >= 10.4 && lintelTop.y <= 10.8, `gate lintel top should be at y~10.6, got y=${lintelTop.y}`);
+    // Arrival ground query at gate elevation (fromY=0) must resolve to ground y=0 under the arch, NOT y=10.6 on top of the lintel!
+    const arrivalGround = vil.querySurface(0, 150, 0, 48);
+    assert.ok(arrivalGround.y < 0.1, `arrival at gate center with refY=0 must land on ground (y=0), not lintel, got y=${arrivalGround.y}`);
 
     // No phantom chest colliders at old CHESTS coords (-110, -48)
     const chestCheck = vil.querySurface(-110, -48, 5, 48);

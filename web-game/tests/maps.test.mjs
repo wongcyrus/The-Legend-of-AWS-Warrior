@@ -100,6 +100,12 @@ test('entering a gate automatically travels once, rearming only after leaving th
   game.readingService = false;
   assert.equal(Game.prototype.updateGateTravel.call(game), true);
   assert.equal(Game.prototype.updateGateTravel.call(game), false);
+  // Jumping vertically inside the arrival gate (y >= 4.5) must NOT clear enteredGate or bounce back on landing!
+  game.player._position.y = 6.0;
+  assert.equal(Game.prototype.updateGateTravel.call(game), false);
+  game.player._position.y = 0;
+  assert.equal(Game.prototype.updateGateTravel.call(game), false);
+  // Walking horizontally out of the ring rearms the gate
   game.player._position.z += 10;
   assert.equal(Game.prototype.updateGateTravel.call(game), false);
   game.player._position.z -= 10;

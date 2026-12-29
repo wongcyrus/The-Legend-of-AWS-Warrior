@@ -6262,9 +6262,12 @@ class Game {
   }
 
   updateGateTravel() {
-    const gate = nearbyGate(this.map, this.player._position);
-    if (!gate || Math.hypot(this.player._position.x - gate.x, this.player._position.z - gate.z) >= 4) {
+    const pos = this.player._position;
+    if (this.enteredGate && Math.hypot(pos.x - this.enteredGate.x, pos.z - this.enteredGate.z) >= 4.5) {
       this.enteredGate = null;
+    }
+    const gate = nearbyGate(this.map, pos);
+    if (!gate || Math.hypot(pos.x - gate.x, pos.z - gate.z) >= 4) {
       return false;
     }
     if (this.enteredGate === gate || !this.ready || this.traveling || this.progressChanging ||
@@ -6382,7 +6385,8 @@ class Game {
     };
     this._initPhysics(map, world, arrival);
     this._initSkyRelics?.(map, root);
-    const arrivalY = this.getGroundHeight?.(arrival[0], arrival[1], 20)?.y ?? 0;
+    const arrivalRefY = arrivalGate ? (Number.isFinite(arrivalGate.y) ? arrivalGate.y : 0) : 20;
+    const arrivalY = this.getGroundHeight?.(arrival[0], arrival[1], arrivalRefY)?.y ?? 0;
     register(this.player, true, arrival, arrivalY);
     controller._params.world = world;
     controller._position?.set?.(arrival[0], arrivalY, arrival[1]);
@@ -10748,9 +10752,11 @@ class Game {
     const sz = Number(spawnPosition.z);
     if (!Number.isFinite(sx) || !Number.isFinite(sz)) return false;
     if (this.world?.canWalk && !this.world.canWalk(sx, sz)) return false;
+    const gateAtSpawn = nearbyGate(this.map, sx, sz);
+    const spawnRefY = gateAtSpawn ? (Number.isFinite(gateAtSpawn.y) ? gateAtSpawn.y : 0) : 20;
     const sy = Number.isFinite(Number(spawnPosition.y))
       ? Math.max(0, Number(spawnPosition.y))
-      : (this.getGroundHeight?.(sx, sz, 20)?.y ?? 0);
+      : (this.getGroundHeight?.(sx, sz, spawnRefY)?.y ?? 0);
     const controller = this.player?.GetComponent?.("BasicCharacterController");
     if (!this.player || !controller?._target?.position) {
       this._pendingCoopSpawn = { x: sx, y: sy, z: sz, mapId: mapId || "village" };
