@@ -788,7 +788,7 @@ export class World {
       const dz = entry.z - oz;
       const along = dx * fx + dz * fz;
       const lateral = Math.abs(dx * fz - dz * fx);
-      return along >= -1 && along <= range && lateral <= halfWidth + Math.min(entry.radius || 0, 4) * 0.5;
+      return along >= -2 && along <= range && lateral <= halfWidth + Math.min(entry.radius || 0, 4) * 0.5;
     }, { scorchX, scorchZ, scorchRadius: halfWidth, ...opts });
   }
 

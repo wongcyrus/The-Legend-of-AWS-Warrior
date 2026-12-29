@@ -139,7 +139,7 @@ Every Cloud Art now follows a **strict monotonic Rank → Power → Destruction 
 #### Rank `A` — 2-Art Awakening Combos (`27–45 MP`, 10 unique pairs · `9.0×`–`13.5×` Power)
 | Keys | Cost / CD | Art & AWS Theme | Coverage, Power & Destruction | Distinct Anime Shader |
 |---|---|---|---|---|
-| **`3 + 6`** | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (`Seven Rings of Aegis` · AWS Shield) | `28u × ±10u` frontal shield wall · **`9.0×` (`450`)** + push · **`Lv.1`** | 7 upright forward-surging rose-gold *Rho Aias* petal shields + repulsion waves |
+| **`3 + 6`** | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (`Seven Rings of Aegis` · AWS Shield) | `28u × ±10u` frontal shield wall · **`9.0×` (`450`)** + push · **`Lv.2`** | 7 tightly layered upright rose-gold *Rho Aias* petal shields surging forward + repulsion waves |
 | **`3 + 4`** | `27 MP` / `20s` | **千刃・容器萬解** (`Fargate Blade Barrage` · AWS Fargate) | `58u × ±13u` corridor · **`9.6×` (`480`)** · **`Lv.2`** | *Gate of Babylon* liquid-gold portals + 18-blade volley |
 | **`4 + 6`** | `30 MP` / `25s` | **神羅・負載天征** (`ALB Almighty Push` · ELB) | `32u` follow circle · **`10.0×` (`500`)** + push · **`Lv.2`** | Levitating hero + Chromatic *Shinra Tensei* pressure dome |
 | **`3 + 5`** | `32 MP` / `45s` | **六眼審計・萬象追蹤陣** (`CloudTrail Audit Matrix` · CloudTrail) | `34u` circle · **`10.8×` (`540`)** + slow · **`Lv.1`** | *Six Eyes* sacred-geometry cyber-rune circle + radar sweep |

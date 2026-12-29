@@ -81,7 +81,7 @@ export const DESTRUCTION_LEVEL_LABELS = Object.freeze({
 
 export const COMBO_COVERAGE = {
   // Rank A — 2-Art Awakening Combos (27–45 MP, 9.0x–13.5x Power, Lv.1–Lv.2 Destruction)
-  "shield-rho-aegis": { shape: "corridor", range: 28, halfWidth: 10, duration: 2.8, mult: 3.0, push: 7, pulses: 3, totalMultiplier: 9.0, destructionLevel: 1, sound: "magicGravity" },
+  "shield-rho-aegis": { shape: "corridor", range: 28, halfWidth: 10, duration: 2.8, mult: 3.0, push: 7, pulses: 3, totalMultiplier: 9.0, destructionLevel: 2, sound: "magicGravity" },
   "blade-barrage": { shape: "corridor", range: 58, halfWidth: 13, duration: 2.6, totalMultiplier: 9.6, destructionLevel: 2 },
   "almighty-push": { shape: "circle", range: 32, followPlayer: true, duration: 2.4, totalMultiplier: 10.0, destructionLevel: 2 },
   "cloudtrail-audit-matrix": { shape: "circle", range: 34, duration: 3.0, mult: 3.6, slow: 2.0, pulses: 3, totalMultiplier: 10.8, destructionLevel: 1, sound: "magicDomain" },
@@ -1230,6 +1230,7 @@ export class MagicCombat {
               if (inCorridor(combo, forward, target, { minZ: -2, maxZ: spec.range + 2, halfWidth: hw, maxDy: 10 })) {
                 this.damage(target, dmg, combo.batch);
                 if (spec.slow) this.slow?.(target, target.boss ? 0.6 : spec.slow);
+                if (spec.push) this.push?.(target, combo, target.boss ? 1.5 : spec.push);
               }
             }
           } else {

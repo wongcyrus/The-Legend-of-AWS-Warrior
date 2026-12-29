@@ -13,10 +13,10 @@ import {
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261222-58";
+} from "./magic.js?v=20261229-119";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
-import { MagicEffects } from "./magic-effects.js?v=20261229-118";
+import { MagicEffects } from "./magic-effects.js?v=20261229-119";
 import { MP_EMOTES } from "./multiplayer-client.js?v=20261217-mp-sync-32";
 import { applyHeroColorTint } from "./character-setup.js?v=20261223-85";
 
@@ -985,6 +985,7 @@ export class RemotePlayerManager {
         safeLevel,
       );
       if (this._onImpact) {
+        const dPower = spec.destructionLevel ?? 2;
         if (spec.shape === "corridor") {
           this._onImpact({
             shape: "corridor",
@@ -992,6 +993,7 @@ export class RemotePlayerManager {
             forward,
             range: spec.range,
             halfWidth: spec.halfWidth,
+            power: dPower,
             spell: comboId,
             ownerId,
           });
@@ -1002,6 +1004,7 @@ export class RemotePlayerManager {
             y: center.y,
             z: center.z,
             radius: spec.range,
+            power: dPower,
             spell: comboId,
             ownerId,
           });

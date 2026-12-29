@@ -99,15 +99,19 @@ test("28 Cloud Arts follow strict monotonic Rank B < A < S < SS < EX power curve
   for (const art of ANIME_AWS_ARTS) {
     assert.equal(art.radius, COMBO_COVERAGE[art.id].range, `${art.id} visual radius matches COMBO_COVERAGE range`);
   }
-  // Verify Seven Rings of Aegis stands vertically forward (+Z), never tilted flat toward the sky
+  // Verify Seven Rings of Aegis stands vertically forward (+Z) in 7 tight layers with Lv.2 Siege destruction
   assert.equal(COMBO_COVERAGE["shield-rho-aegis"].shape, "corridor", "shield-rho-aegis is a frontal shield corridor attack");
+  assert.equal(COMBO_COVERAGE["shield-rho-aegis"].destructionLevel, 2, "shield-rho-aegis has Lv.2 Siege destruction");
   const aegisFx = createAnimeAwsVfx("aegis-weave", { radius: 28, duration: 2.8, THREE });
   aegisFx.update(0.7);
   const aegisPetals = aegisFx.group.children.slice(0, 7);
+  assert.equal(aegisPetals.length, 7, "Seven Rings of Aegis has exactly 7 petal layers");
   for (const petal of aegisPetals) {
     assert.equal(petal.rotation.x, 0, "Rho Aias petal shield must stand vertically facing forward, not tilted toward sky");
     assert.ok(petal.position.z > 2.5, "Rho Aias petal shield must project in front of caster (+Z)");
   }
+  const layerSpan = aegisPetals[6].position.z - aegisPetals[0].position.z;
+  assert.ok(layerSpan > 2.5 && layerSpan < 5.0, `7 Rho Aias layers stay tightly stacked (span=${layerSpan})`);
   aegisFx.dispose();
 
   // Verify strict Rank order (B -> A -> S -> SS -> EX) and destruction level scaling
