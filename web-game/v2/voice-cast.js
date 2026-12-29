@@ -353,6 +353,7 @@ export function createVoiceCastController({
   onCommand = null,
   onHeard = null,
   onStatus = null,
+  shouldSuppress = null,
   lang = "yue-Hant-HK",
   debounceMs = 900,
   watchdogMs = 45000,
@@ -374,17 +375,28 @@ export function createVoiceCastController({
   let lastActivityAt = 0;
   let lastSig = "";
   let lastSigAt = -Infinity;
+  const pauseReasons = new Set();
+  let resumeAfterPause = false;
+
+  const isSuppressed = () => {
+    if (pauseReasons.size > 0) return true;
+    try {
+      return Boolean(typeof shouldSuppress === "function" && shouldSuppress());
+    } catch {
+      return false;
+    }
+  };
 
   function emitStatus(status, reason = "") {
     try {
-      onStatus?.({ status, active, lang: currentLang, reason });
+      onStatus?.({ status, active, paused: pauseReasons.size > 0, lang: currentLang, reason });
     } catch {
       // Never break voice loop on listener errors.
     }
   }
 
   function dispatchCommand(cmd, transcript, source) {
-    if (!cmd) return false;
+    if (!cmd || isSuppressed()) return false;
     const sig = commandSignature(cmd);
     const ts = Number(now());
     if (sig && sig === lastSig && ts - lastSigAt < debounceMs) {
@@ -401,6 +413,7 @@ export function createVoiceCastController({
   }
 
   function handleTranscript(transcript, isFinal, alternatives = []) {
+    if (isSuppressed()) return;
     const clean = String(transcript || "").trim();
     if (!clean) return;
     lastActivityAt = Number(now());
@@ -418,7 +431,7 @@ export function createVoiceCastController({
         localAi.getStatus?.()?.status === "ready") {
       Promise.resolve(localAi.resolveMagicCommand(clean, alternatives))
         .then(cmd => {
-          if (disposed || !active || !cmd) return;
+          if (disposed || !active || isSuppressed() || !cmd) return;
           dispatchCommand(cmd, clean, "gemma4");
         })
         .catch(() => {});
@@ -439,13 +452,34 @@ export function createVoiceCastController({
     }
   }
 
+  function teardownRecognition({ abort = true } = {}) {
+    clearRestartTimer();
+    clearWatchdog();
+    const rec = recognition;
+    recognition = null;
+    if (rec) {
+      try {
+        rec.onstart = null;
+        rec.onsoundstart = null;
+        rec.onspeechstart = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        if (abort) rec.abort?.();
+        else rec.stop?.();
+      } catch {
+        // Ignore teardown errors.
+      }
+    }
+  }
+
   function ensureWatchdog() {
     clearWatchdog();
     const interval = Number(watchdogMs);
     if (!Number.isFinite(interval) || interval <= 0) return;
     const tickMs = Math.max(2000, Math.min(15000, Math.floor(interval / 3)));
     watchdogTimer = setInterval(() => {
-      if (!active || disposed) {
+      if (!active || disposed || pauseReasons.size > 0) {
         clearWatchdog();
         return;
       }
@@ -458,14 +492,14 @@ export function createVoiceCastController({
   }
 
   function scheduleRestart({ forceFresh = false } = {}) {
-    if (!active || disposed) return;
+    if (!active || disposed || pauseReasons.size > 0) return;
     clearRestartTimer();
     const delayMs = consecutiveErrors <= 0
       ? 120
       : Math.min(2000, 250 * Math.pow(2, Math.min(3, consecutiveErrors - 1)));
     restartTimer = setTimeout(() => {
       restartTimer = null;
-      if (!active || disposed) return;
+      if (!active || disposed || pauseReasons.size > 0) return;
       const needsFresh = forceFresh || !recognition || lastErrorCode === "network" || lastErrorCode === "audio-capture" || lastErrorCode === "aborted";
       lastErrorCode = "";
       if (!needsFresh) {
@@ -484,6 +518,10 @@ export function createVoiceCastController({
   }
 
   function attachAndStart() {
+    if (pauseReasons.size > 0) {
+      teardownRecognition({ abort: true });
+      return false;
+    }
     const Ctor = resolveCtor();
     if (!Ctor) {
       active = false;
@@ -491,20 +529,7 @@ export function createVoiceCastController({
       emitStatus("unsupported", "SpeechRecognition unavailable");
       return false;
     }
-    if (recognition) {
-      try {
-        recognition.onstart = null;
-        recognition.onsoundstart = null;
-        recognition.onspeechstart = null;
-        recognition.onresult = null;
-        recognition.onerror = null;
-        recognition.onend = null;
-        recognition.abort?.();
-      } catch {
-        // Ignore teardown errors.
-      }
-      recognition = null;
-    }
+    teardownRecognition({ abort: true });
     const rec = new Ctor();
     rec.lang = currentLang;
     rec.continuous = true;
@@ -615,29 +640,41 @@ export function createVoiceCastController({
     consecutiveErrors = 0;
     lastErrorCode = "";
     active = true;
+    if (pauseReasons.size > 0) {
+      resumeAfterPause = true;
+      emitStatus("paused", [...pauseReasons][0] || "paused");
+      return true;
+    }
     return attachAndStart();
   }
 
   function stop() {
     active = false;
-    clearRestartTimer();
-    clearWatchdog();
-    const rec = recognition;
-    recognition = null;
-    if (rec) {
-      try {
-        rec.onstart = null;
-        rec.onsoundstart = null;
-        rec.onspeechstart = null;
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-        rec.stop?.();
-      } catch {
-        // Ignore stop errors.
-      }
-    }
+    resumeAfterPause = false;
+    teardownRecognition({ abort: false });
     if (!disposed) emitStatus("stopped");
+  }
+
+  function pause(reason = "external") {
+    const key = String(reason || "external");
+    pauseReasons.add(key);
+    if (active) {
+      resumeAfterPause = true;
+      teardownRecognition({ abort: true });
+      if (!disposed) emitStatus("paused", key);
+    }
+  }
+
+  function resume(reason = "external") {
+    const key = String(reason || "external");
+    pauseReasons.delete(key);
+    if (pauseReasons.size > 0 || disposed) return;
+    if (active && resumeAfterPause) {
+      resumeAfterPause = false;
+      consecutiveErrors = 0;
+      lastErrorCode = "";
+      attachAndStart();
+    }
   }
 
   function toggle() {
@@ -652,22 +689,26 @@ export function createVoiceCastController({
     const cleaned = String(nextLang || "").trim();
     if (!cleaned || cleaned === currentLang) return;
     currentLang = cleaned;
-    if (active && !disposed) {
+    if (active && !disposed && pauseReasons.size === 0) {
       attachAndStart();
     }
   }
 
   function dispose() {
     disposed = true;
+    pauseReasons.clear();
     stop();
   }
 
   return {
     start,
     stop,
+    pause,
+    resume,
     toggle,
     setLang,
     isActive: () => active,
+    isPaused: () => pauseReasons.size > 0,
     isSupported: () => Boolean(resolveCtor()),
     dispose,
   };

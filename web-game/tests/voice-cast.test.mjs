@@ -164,6 +164,7 @@ test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends phonetic sys
     artId: 'shield-rho-aegis',
   });
   assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('PRONUNCIATION'), 'passes pronunciation-priority systemPrompt');
+  assert.ok(!seenCalls[0]?.opts?.systemPrompt?.includes('藍打'), 'does not hardcode pronunciation lookup examples in Gemma prompt');
   assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('cast_anime_art'), 'includes anime arts in systemPrompt');
   assert.ok(seenCalls[0]?.prompt?.includes('lamp da'), 'forwards extra ASR phonetic candidates');
   assert.equal(await ai.resolveMagicCommand('hallucinate'), null);
@@ -270,6 +271,69 @@ test('createVoiceCastController streams results, debounces, restarts on end, use
   instances[instances.length - 1].onerror({ error: 'not-allowed' });
   assert.equal(controller.isActive(), false);
   assert.ok(statuses.includes('denied'));
+
+  controller.dispose();
+});
+
+test('createVoiceCastController pauses and releases mic cleanly for Voice Practice tasks and resumes after', async () => {
+  const instances = [];
+  class FakeSpeechRecognition {
+    constructor() {
+      this.started = 0;
+      this.aborted = 0;
+      instances.push(this);
+    }
+    start() { this.started++; }
+    stop() { this.aborted++; }
+    abort() { this.aborted++; }
+  }
+
+  let suppressed = false;
+  const commands = [];
+  const statuses = [];
+  const controller = createVoiceCastController({
+    SpeechRecognitionCtor: FakeSpeechRecognition,
+    shouldSuppress: () => suppressed,
+    onCommand: cmd => commands.push(cmd),
+    onStatus: s => statuses.push(s.status),
+  });
+
+  controller.start();
+  const firstRec = instances[0];
+  assert.equal(firstRec.started, 1);
+
+  // Pausing for Voice Practice immediately releases the mic and blocks restarts/commands
+  controller.pause('voice-practice');
+  assert.equal(controller.isPaused(), true);
+  assert.equal(firstRec.aborted, 1);
+  assert.ok(statuses.includes('paused'));
+
+  // Overlapping pause reason keeps it paused until BOTH resume
+  controller.pause('npc-mic');
+  controller.resume('voice-practice');
+  assert.equal(controller.isPaused(), true);
+  assert.equal(instances.length, 1);
+
+  // Final resume restarts a fresh SpeechRecognition instance cleanly
+  controller.resume('npc-mic');
+  assert.equal(controller.isPaused(), false);
+  assert.equal(instances.length, 2);
+  assert.equal(instances[1].started, 1);
+
+  // shouldSuppress safety net blocks accidental spell casts
+  suppressed = true;
+  instances[1].onresult({
+    resultIndex: 0,
+    results: [{ isFinal: false, 0: { transcript: 'lambda' } }],
+  });
+  assert.equal(commands.length, 0);
+
+  suppressed = false;
+  instances[1].onresult({
+    resultIndex: 0,
+    results: [{ isFinal: false, 0: { transcript: 'lambda' } }],
+  });
+  assert.equal(commands.length, 1);
 
   controller.dispose();
 });

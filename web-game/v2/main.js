@@ -82,14 +82,14 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261229-115";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-131";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
-import { createLocalAiManager } from "./local-ai.js?v=20261229-133";
+import { createLocalAiManager } from "./local-ai.js?v=20261229-134";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261229-133";
+import { createVoiceCastController } from "./voice-cast.js?v=20261229-134";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -5344,6 +5344,7 @@ class Game {
             const rec = new SpeechRec();
             this._npcMicRec = rec;
             this._npcMicActive = true;
+            this.voiceCast?.pause?.("npc-mic");
             chatMic.classList.add("is-listening");
             const lang = getLanguage?.() || "en-US";
             rec.lang = lang.startsWith("zh-HK") ? "yue-Hant-HK" : lang.startsWith("zh") ? "zh-CN" : "en-US";
@@ -5361,6 +5362,7 @@ class Game {
               this._npcMicActive = false;
               this._npcMicRec = null;
               chatMic.classList.remove("is-listening");
+              this.voiceCast?.resume?.("npc-mic");
             };
             rec.onerror = done;
             rec.onend = done;
@@ -10110,6 +10112,13 @@ class Game {
       SpeechRecognitionCtor,
       localAi: this.localAi,
       lang: speechLang,
+      shouldSuppress: () => Boolean(
+        this._npcMicActive ||
+        (typeof document !== "undefined" && (
+          document.getElementById("voice-desktop-dialog")?.open ||
+          document.getElementById("rpg-dialogue")?.hidden === false
+        ))
+      ),
       onHeard: (info, isFinalArg) => {
         if (!pill) return;
         const raw = typeof info === "string" ? info : info?.transcript;
@@ -10126,21 +10135,24 @@ class Game {
       onStatus: info => {
         if (!btn) return;
         const st = typeof info === "string" ? info : info?.status;
+        const paused = st === "paused" || Boolean(info?.paused);
         const active = typeof info === "object" && info !== null && "active" in info
           ? Boolean(info.active)
           : st === "listening";
-        btn.classList.toggle("is-active", active);
+        btn.classList.toggle("is-active", active && !paused);
         btn.setAttribute("aria-pressed", String(active));
-        btn.textContent = st === "reconnecting"
-          ? "🟡 Reconnecting..."
-          : active
-            ? "🔴 Voice Cast ON"
-            : st === "unsupported"
-              ? "🎤 Voice N/A"
-              : st === "denied"
-                ? "🎤 Mic Denied"
-                : "🎤 Voice Cast";
-        if (!active && pill) pill.hidden = true;
+        btn.textContent = paused
+          ? "⏸ Voice Paused"
+          : st === "reconnecting"
+            ? "🟡 Reconnecting..."
+            : active
+              ? "🔴 Voice Cast ON"
+              : st === "unsupported"
+                ? "🎤 Voice N/A"
+                : st === "denied"
+                  ? "🎤 Mic Denied"
+                  : "🎤 Voice Cast";
+        if ((!active || paused) && pill) pill.hidden = true;
       },
       onCommand: (cmd, meta) => {
         if (!cmd || !this.ready) return;

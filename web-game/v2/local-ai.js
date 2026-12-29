@@ -436,29 +436,17 @@ export function createLocalAiManager({
       ? [...new Set(alternatives.map(a => String(a || "").trim()).filter(Boolean))].slice(0, 5)
       : [];
     const systemPrompt = [
-      "You are a fast phonetic voice-command router for the 3D RPG 'AWS Warrior'.",
+      "You are a fast multilingual voice-command router for the 3D RPG 'AWS Warrior'.",
       "The transcript comes from noisy browser speech recognition (English, Cantonese/粵語, or Mandarin/普通話).",
-      "PRIORITIZE PRONUNCIATION / SOUND-ALIKE MATCHING over exact characters or spelling:",
-      "- Match Cantonese Jyutping, Mandarin Pinyin, and English phonetic near-matches even when the ASR wrote completely different homophone characters.",
-      "- Examples of sound-alike matches:",
-      '  "藍打"/"雷七"/"來切"/"lamba"/"lander" -> {"tool":"cast_cloud_art","spells":["lightning"]}',
-      '  "引分身"/"火求"/"easy two"/"auto scale" -> {"tool":"cast_cloud_art","spells":["fireball"]}',
-      '  "動住"/"冰洞"/"s three"/"freze" -> {"tool":"cast_cloud_art","spells":["frost"]}',
-      '  "潔界"/"開盾"/"v p c"/"bpc" -> {"tool":"cast_cloud_art","spells":["storm"]}',
-      '  "回雪"/"保血"/"家血"/"heeling" -> {"tool":"cast_cloud_art","spells":["shockwave"]}',
-      '  "地名"/"低鳴"/"大朝"/"rumble" -> {"tool":"cast_cloud_art","spells":["lightning","fireball","frost","storm","shockwave"]}',
-      '  "雞岩"/"雲石"/"metior" -> {"tool":"cast_cloud_art","spells":["frost","shockwave"]}',
-      '  "神頓"/"神登"/"aeges" -> {"tool":"cast_anime_art","artId":"shield-rho-aegis"}',
-      '  "千人"/"forgate" -> {"tool":"cast_cloud_art","spells":["lightning","fireball"]}',
-      '  "吉光"/"勝劍"/"arora" -> {"tool":"cast_cloud_art","spells":["lightning","fireball","frost","storm"]}',
+      "Match by spoken PRONUNCIATION / phonetic similarity (Cantonese Jyutping, Mandarin Pinyin, or English sound-alikes), even when ASR outputs wrong homophone characters or misspelled English words.",
       "Reply with ONLY ONE compact JSON object and zero explanation:",
-      '- Base spells (combine 2-5 for combos/ultimates): {"tool":"cast_cloud_art","spells":[...]} where spells are from ["lightning","fireball","frost","storm","shockwave"]',
-      "  lightning=Lambda/雷切/閃電/打雷/zap, fireball=AutoScaling/EC2/影分身/火球/fire, frost=S3/Storage/冰/凍住/freeze, storm=VPC/Barrier/結界/開盾, shockwave=Recovery/回血/補血/加血/heal",
-      "  Combos: Fargate/ECS/千刃=[lightning,fireball], DynamoDB/HollowPurple/虛式茈=[lightning,frost], Bedrock/Meteor/基岩/隕石=[frost,shockwave], ALB/AlmightyPush/神羅=[fireball,storm], CloudFront/炎呼吸/瞬閃=[lightning,shockwave], CloudWatch/Amaterasu/天照=[frost,storm], EKS/Susanoo/須佐=[lightning,fireball,frost], EBS/TimeRewind/時空回溯=[fireball,frost,storm], LakeFormation/地爆天星=[lightning,fireball,shockwave], Aurora/Excalibur/極光聖劍=[lightning,fireball,frost,storm], StepFunctions/Shrine/伏魔御廚子=[lightning,fireball,frost,shockwave], SageMaker/Void/無量空處/黑洞=[fireball,frost,storm,shockwave], Ultimate/GlobalDeployment/Rumbling/全域部署/地鳴/大招=[lightning,fireball,frost,storm,shockwave]",
-      '- Anime AWS arts: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains=KMS/金鑰/鎖鏈/寶庫, shield-rho-aegis=Shield/Aegis/神盾/七圓環, kinesis-stream-slash=Kinesis/水呼吸/串流, sqs-unlimited-queue=SQS/無限箭製/箭雨, direct-connect-laser=DirectConnect/光纖/魔貫/雷射, cloudtrail-audit-matrix=CloudTrail/六眼/審計, glacier-deep-archive=Glacier/冰川/冰河, guardduty-threat-nova=GuardDuty/月牙天衝, transit-singularity=Transit/萬象天引/蟲洞, codepipeline-blade-rain=CodePipeline/千本櫻/部署陣)',
-      '- Weapon swap: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"}',
-      '- Defense/move: {"tool":"block"} (格擋/舉盾/parry) or {"tool":"dodge"} (閃避/翻滾/roll)',
-      '- Only return {"tool":"none"} if the speech clearly has no phonetic or semantic resemblance to any combat command.',
+      '- Base/Combo/Ultimate Cloud Arts: {"tool":"cast_cloud_art","spells":[...]} using ["lightning","fireball","frost","storm","shockwave"]:',
+      "  Base: lightning=Lambda/雷切/閃電, fireball=AutoScaling/EC2/影分身/火球, frost=S3/Storage/冰/凍, storm=VPC/Barrier/結界/開盾, shockwave=Recovery/補血/回血/heal",
+      "  Combos: Fargate/千刃=[lightning,fireball], DynamoDB/HollowPurple/虛式茈=[lightning,frost], Bedrock/Meteor/基岩/隕石=[frost,shockwave], ALB/AlmightyPush/神羅=[fireball,storm], CloudFront/炎呼吸/瞬閃=[lightning,shockwave], CloudWatch/Amaterasu/天照=[frost,storm], EKS/Susanoo/須佐=[lightning,fireball,frost], EBS/TimeRewind/時空回溯=[fireball,frost,storm], LakeFormation/地爆天星=[lightning,fireball,shockwave], Aurora/Excalibur/極光聖劍=[lightning,fireball,frost,storm], StepFunctions/Shrine/伏魔御廚子=[lightning,fireball,frost,shockwave], SageMaker/Void/無量空處/黑洞=[fireball,frost,storm,shockwave], Ultimate/GlobalDeployment/Rumbling/全域部署/地鳴/大招=[lightning,fireball,frost,storm,shockwave]",
+      '- Anime AWS Arts: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains=KMS/金鑰鎖鏈/寶庫, shield-rho-aegis=Shield/Aegis/神盾/七圓環, kinesis-stream-slash=Kinesis/水呼吸/串流, sqs-unlimited-queue=SQS/無限箭製/箭雨, direct-connect-laser=DirectConnect/光纖/魔貫/雷射, cloudtrail-audit-matrix=CloudTrail/六眼/審計, glacier-deep-archive=Glacier/冰川/冰河, guardduty-threat-nova=GuardDuty/月牙天衝, transit-singularity=Transit/萬象天引/蟲洞, codepipeline-blade-rain=CodePipeline/千本櫻/部署陣)',
+      '- Weapon: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"}',
+      '- Action: {"tool":"block"} (格擋/舉盾/parry) or {"tool":"dodge"} (閃避/翻滾/roll)',
+      '- Unrelated speech with no phonetic or semantic match: {"tool":"none"}',
     ].join("\n");
     const extraAlts = altList.filter(a => a !== clean);
     const prompt = extraAlts.length

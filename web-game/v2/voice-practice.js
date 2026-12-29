@@ -675,6 +675,7 @@ export function bindVoicePractice(game) {
     }
     if (!dialog.open) dialog.showModal();
     game.bgm?.setVoiceDuck?.(true);
+    game.voiceCast?.pause?.("voice-practice");
     game.readingService = true;
     (start.hidden ? check : start).focus();
     const epoch = generation;
@@ -821,6 +822,7 @@ export function bindVoicePractice(game) {
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     game.bgm?.setVoiceDuck?.(false);
+    game.voiceCast?.resume?.("voice-practice");
     speech.suspend();
     const serviceDialog = document.getElementById("service-dialog");
     const shouldRestore = restoreServiceOnClose && suspendedServiceDialog;
