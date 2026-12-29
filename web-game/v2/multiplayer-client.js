@@ -1131,9 +1131,11 @@ export class MultiplayerClient {
     return this._send({ type: "attack", weapon, yaw });
   }
 
-  sendMagic({ spells, comboId = null, rumbling = false, x, y = 0, z, yaw, level = 1 } = {}) {
+  sendMagic({ spells, comboId = null, rumbling = false, x, y = 0, z, yaw, dy = 0, level = 1 } = {}) {
     if (!this.isCoopActive() || !Array.isArray(spells) || !spells.length) return false;
-    return this._send({ type: "magic", spells, comboId, rumbling, level, x, y: round2(y), z, yaw });
+    const payload = { type: "magic", spells, comboId, rumbling, level, x, y: round2(y), z, yaw };
+    if (Number.isFinite(Number(dy)) && Math.abs(Number(dy)) > 1e-3) payload.dy = Math.round(Number(dy) * 1000) / 1000;
+    return this._send(payload);
   }
 
   sendEmote(emote) {

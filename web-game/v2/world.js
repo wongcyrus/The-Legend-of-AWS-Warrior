@@ -794,9 +794,12 @@ export class World {
     if (!Number.isFinite(ox) || !Number.isFinite(oz) || !Number.isFinite(range) || range <= 0 ||
         !Number.isFinite(halfWidth) || halfWidth <= 0) return 0;
     const oy = Number.isFinite(Number(origin?.y)) ? Number(origin.y) : 0;
-    const len = Math.hypot(forward?.x, forward?.z) || 1;
-    const fx = (forward?.x ?? 0) / len;
-    const fz = (forward?.z ?? 1) / len;
+    const fyRaw = Number.isFinite(Number(forward?.y)) ? Number(forward.y) : 0;
+    const len3 = Math.hypot(forward?.x ?? 0, fyRaw, forward?.z ?? 0) || 1;
+    const fy = fyRaw / len3;
+    const lenH = Math.hypot(forward?.x, forward?.z) || 1;
+    const fx = (forward?.x ?? 0) / lenH;
+    const fz = (forward?.z ?? 1) / lenH;
     const scorchX = ox + fx * Math.min(range * 0.5, 18);
     const scorchZ = oz + fz * Math.min(range * 0.5, 18);
     return this._destroyMatching(entry => {
@@ -805,14 +808,18 @@ export class World {
       const along = dx * fx + dz * fz;
       const lateral = Math.abs(dx * fz - dz * fx);
       if (along < -2 || along > range || lateral > halfWidth + Math.min(entry.radius || 0, 4) * 0.5) return false;
-      if (oy > 0.8) {
-        const baseY = Number.isFinite(entry.y) ? entry.y : 0;
-        const topY = Number.isFinite(entry.source?.height)
-          ? Math.max(baseY, entry.source.height)
-          : baseY + (Number.isFinite(entry.height) ? entry.height : (DESTRUCTIBLE_HEIGHTS[entry.kind] ?? 4));
-        if (topY <= oy + 0.8) return false;
-        if (Math.hypot(dx, dz) <= (entry.radius || 0) + 1.5 && baseY <= oy + 0.5) return false;
+      const baseY = Number.isFinite(entry.y) ? entry.y : 0;
+      const topY = Number.isFinite(entry.source?.height)
+        ? Math.max(baseY, entry.source.height)
+        : baseY + (Number.isFinite(entry.height) ? entry.height : (DESTRUCTIBLE_HEIGHTS[entry.kind] ?? 4));
+      if (oy > 0.8 && Math.hypot(dx, dz) <= (entry.radius || 0) + 1.5 && baseY <= oy + 0.5) return false;
+      if (Math.abs(fy) > 0.06) {
+        const horizCos = Math.max(0.2, Math.sqrt(Math.max(0, 1 - fy * fy)));
+        const beamY = oy + (fy / horizCos) * Math.max(0, along);
+        if (fy > 0) return topY >= beamY - 2.5;
+        return beamY <= topY + 3.5 && beamY >= baseY - 4.0;
       }
+      if (oy > 0.8 && topY <= oy + 0.8) return false;
       return true;
     }, { scorchX, scorchZ, scorchRadius: halfWidth, ...opts });
   }

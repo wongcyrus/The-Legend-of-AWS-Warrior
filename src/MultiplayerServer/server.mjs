@@ -990,6 +990,7 @@ export function createMultiplayerServer({
               level,
               origin,
               yaw: Number.isFinite(Number(msg.yaw)) ? Number(msg.yaw) : player.yaw,
+              dy: Number.isFinite(Number(msg.dy)) ? Math.max(-0.92, Math.min(0.92, Number(msg.dy))) : 0,
             },
             playerId,
             mapCount > crowdedMapPlayers ? { origin, maxRange: eventAoiRange } : {},

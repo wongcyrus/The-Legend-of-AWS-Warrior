@@ -13,11 +13,11 @@ import {
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261229-119";
+} from "./magic.js?v=20261229-147";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
-import { MagicEffects } from "./magic-effects.js?v=20261229-119";
-import { MP_EMOTES } from "./multiplayer-client.js?v=20261229-132";
+import { MagicEffects } from "./magic-effects.js?v=20261229-147";
+import { MP_EMOTES } from "./multiplayer-client.js?v=20261229-147";
 import { applyHeroColorTint } from "./character-setup.js?v=20261229-132";
 
 function shortestAngleLerp(current, target, alpha) {
@@ -910,6 +910,7 @@ export class RemotePlayerManager {
     level = 1,
     origin = { x: 0, z: 0 },
     yaw = 0,
+    dy = 0,
   } = {}) {
     const entry = playerId ? this.players.get(playerId) : null;
     const ox = Number.isFinite(Number(origin?.x)) ? Number(origin.x) : (entry?.x ?? 0);
@@ -918,12 +919,14 @@ export class RemotePlayerManager {
       : (entry?.y ?? 0);
     const oz = Number.isFinite(Number(origin?.z)) ? Number(origin.z) : (entry?.z ?? 0);
     const facingYaw = Number.isFinite(Number(yaw)) ? Number(yaw) : (entry?.yaw ?? 0);
+    const aimDy = Number.isFinite(Number(dy)) ? Math.max(-0.92, Math.min(0.92, Number(dy))) : 0;
     if (entry) {
       if (Number.isFinite(Number(yaw))) entry.targetYaw = facingYaw;
       entry.attackRemaining = Math.max(entry.attackRemaining, 0.45);
     }
 
-    const forward = { x: Math.sin(facingYaw), z: Math.cos(facingYaw) };
+    const horizCos = Math.sqrt(Math.max(0.04, 1 - aimDy * aimDy));
+    const forward = { x: Math.sin(facingYaw) * horizCos, y: aimDy, z: Math.cos(facingYaw) * horizCos };
     const ownerId = playerId || "remote";
     const character = playerId ? this._characterAdapter(playerId) : null;
     const safeLevel = Math.max(1, Math.min(3, Math.round(Number(level) || 1)));
@@ -975,7 +978,7 @@ export class RemotePlayerManager {
         comboId,
         center,
         {
-          ...(spec.shape === "corridor" ? { dx: forward.x, dz: forward.z, halfWidth: spec.halfWidth } : {}),
+          ...(spec.shape === "corridor" ? { dx: forward.x, dy: forward.y, dz: forward.z, halfWidth: spec.halfWidth } : {}),
           range: spec.range,
           duration: spec.duration,
           color,

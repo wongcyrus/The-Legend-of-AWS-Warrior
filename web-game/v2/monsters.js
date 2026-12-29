@@ -15,18 +15,18 @@ export const MONSTERS = {
     acceleration: 0, range: 38, reach: 38, windup: 1, cooldown: 2.4,
     ranged: true, behavior: "ranged" },
   Bat: { ...ordinary, label: "Vault bat", health: 45, damage: 5,
-    acceleration: 65, scale: 0.022, windup: 0.5, cooldown: 0.9, hover: 2.2, bob: true },
+    acceleration: 65, scale: 0.022, windup: 0.5, cooldown: 0.9, hover: 2.2, bob: true, flyAltitude: 9.5 },
   Tree: { ...ordinary, label: "Whispering treant", health: 145, damage: 13,
     acceleration: 26, scale: 0.03, range: 6.5, reach: 6.2, windup: 1, cooldown: 1.7,
     behavior: "bomber", emissive: 0x5c3a14 },
   Crab: { ...ordinary, label: "Mirrorwater crab", health: 110, damage: 9,
     acceleration: 35, scale: 0.025, windup: 0.75, cooldown: 1.3 },
   Bee: { ...ordinary, label: "Cloud hornet", health: 55, damage: 7,
-    acceleration: 60, scale: 0.022, windup: 0.55, cooldown: 1, hover: 2, bob: true },
+    acceleration: 60, scale: 0.022, windup: 0.55, cooldown: 1, hover: 2, bob: true, flyAltitude: 10.0 },
   Demon: { ...ordinary, label: "Crimson demon", health: 130, damage: 15,
     acceleration: 42, scale: 0.028, range: 6.5, reach: 6, windup: 0.85, cooldown: 1.5 },
   YellowDragon: { ...ordinary, label: "Sunspire wyvern", health: 160, damage: 17,
-    acceleration: 46, scale: 0.028, range: 6.5, reach: 6.2, windup: 0.9, cooldown: 1.6, hover: 1.8, bob: true,
+    acceleration: 46, scale: 0.028, range: 6.5, reach: 6.2, windup: 0.9, cooldown: 1.6, hover: 1.8, bob: true, flyAltitude: 11.5,
     behavior: "charger", element: "fire", tint: 0xffecd2, emissive: 0xd95f18 },
   Alien: { ...ordinary, label: "Void stalker", health: 95, damage: 11,
     acceleration: 52, scale: 0.025, windup: 0.65, cooldown: 1.2,
@@ -109,7 +109,7 @@ export const MONSTERS = {
     behavior: "charger", element: "frost", emissive: 0x0369a1, emissiveIntensity: 0.08 },
   MantaRay: { ...ordinary, label: "CloudFront ray", format: "gltf",
     modelPath: "./resources/monsters/GLTF/Manta_ray.glb",
-    health: 100, damage: 12, acceleration: 44, scale: 0.85, hover: 2.2, bob: true,
+    health: 100, damage: 12, acceleration: 44, scale: 0.85, hover: 2.2, bob: true, flyAltitude: 11.0,
     deathRoll: Math.PI, deathRestY: 0.55,
     range: 28, reach: 28, windup: 0.95, cooldown: 2.1,
     ranged: true, behavior: "ranged", element: "frost", emissive: 0x0284c7, emissiveIntensity: 0.08 },
@@ -160,21 +160,35 @@ export function superMonsterProfile(name, map) {
     reach: base.ranged ? base.reach : base.reach + 2 };
 }
 
+export const FLYING_MONSTER_KINDS = Object.freeze(new Set(["YellowDragon", "Bat", "Bee", "MantaRay"]));
+
+export function isFlyingMonsterInMap(kind, mapId = "village") {
+  // First map (Cloudlands Village) intentionally has zero flying monsters so new players learn on ground first.
+  if (mapId === "village") return false;
+  return FLYING_MONSTER_KINDS.has(kind);
+}
+
+export function flyingAltitudeFor(kind, mapId = "village", elite = false) {
+  if (!isFlyingMonsterInMap(kind, mapId)) return 0;
+  const base = MONSTERS[kind]?.flyAltitude || 10.5;
+  return elite ? Math.min(16, base + 2.5) : base;
+}
+
 const rosters = {
   village: ["Ghost", "GreenDemon", "Cyclops", "Skull",
-    "Tree", "Crab", "Bee", "Demon", "Panda", "Deer", "YellowDragon", "Alien",
-    "Pig", "Chicken", "Mushroom", "Alien_Tall", "Tree", "Crab", "Bee", "Pig",
+    "Tree", "Crab", "Wolf", "Demon", "Panda", "Deer", "Pig", "Alien",
+    "Pig", "Chicken", "Mushroom", "Alien_Tall", "Tree", "Crab", "Deer", "Pig",
     "Chicken", "Mushroom", "Panda", "Deer"],
   mountains: ["Yeti", "Yeti", "Wolf", "Yeti", "Penguin", "Yeti", "Yeti", "Triceratops",
-    "Wolf", "Penguin", "Panda", "Deer", "YellowDragon", "Ghost", "Yeti"],
+    "YellowDragon", "Penguin", "Panda", "Deer", "YellowDragon", "Ghost", "Yeti"],
   desert: ["Cactus", "Velociraptor", "Cactus", "Cactus", "Snake", "Cactus", "Cactus", "Trex",
-    "Triceratops", "Snake", "Velociraptor", "YellowDragon", "Bee", "Demon", "Cactus"],
+    "Triceratops", "YellowDragon", "Velociraptor", "YellowDragon", "Bee", "Demon", "Cactus"],
   dungeon: ["Bat", "Bat", "Spider", "Bat", "SkeletonMage", "Bat", "Bat", "Mushroom",
     "Spider", "Alien", "Alien_Tall", "SkeletonWarrior", "Skull", "Ghost", "Bat"],
-  citadel: ["SkeletonWarrior", "CitadelKnight", "SkeletonMage", "Demon", "SkeletonWarrior",
+  citadel: ["SkeletonWarrior", "CitadelKnight", "SkeletonMage", "Demon", "Bat",
     "CitadelKnight", "Cyclops", "SkeletonMage", "Ghost", "Alien_Tall",
-    "CitadelKnight", "SkeletonWarrior", "Skull", "Demon", "SkeletonWarrior"],
-  foundry: ["FoundryDrone", "FoundryMech", "Alien", "FoundryDrone", "Alien_Tall",
+    "YellowDragon", "SkeletonWarrior", "Skull", "Demon", "SkeletonWarrior"],
+  foundry: ["FoundryDrone", "FoundryMech", "Alien", "YellowDragon", "Alien_Tall",
     "FoundryMech", "FoundryDrone", "YellowDragon", "Demon", "FoundryMech",
     "Alien", "FoundryDrone", "Cyclops", "Alien_Tall", "FoundryMech"],
   archipelago: ["Shark", "MantaRay", "Cthulhu", "Crab", "Frog",

@@ -1,5 +1,5 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261229-119";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261229-147";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261229-119";
@@ -17,6 +17,23 @@ const TERRAIN_ANCHOR_KINDS = new Set([
 ]);
 // Targeted point strikes snap to the exact surface at the target (tx, tz).
 const SURFACE_ANCHOR_KINDS = new Set(["lightning", "bolt", "edge-flash", "seal"]);
+const ANGLED_CORRIDOR_KINDS = new Set([
+  "blade-barrage", "aurora-excalibur", "edge-flash", "singularity",
+  "shield-rho-aegis", "kinesis-stream-slash", "guardduty-threat-nova",
+  "direct-connect-laser", "transit-singularity",
+]);
+
+function applyAimRotation(obj, dx = 0, dy = 0, dz = 1, fallbackYaw = undefined) {
+  if (!obj?.rotation) return;
+  const hx = Number(dx) || 0;
+  const hz = Number(dz) || 0;
+  const horiz = Math.hypot(hx, hz);
+  const yaw = horiz > 1e-6 ? Math.atan2(hx, hz) : (Number.isFinite(fallbackYaw) ? fallbackYaw : 0);
+  const pitch = Math.atan2(Number(dy) || 0, Math.max(1e-6, horiz > 1e-6 ? horiz : 1));
+  obj.rotation.order = "YXZ";
+  obj.rotation.y = yaw;
+  obj.rotation.x = -pitch;
+}
 
 function resolveMagicAnchorMode(kind) {
   if (TERRAIN_ANCHOR_KINDS.has(kind)) return "terrain";
@@ -24,8 +41,10 @@ function resolveMagicAnchorMode(kind) {
   return "caster";
 }
 
-function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null) {
+function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null, opts = null) {
   const cy = Number.isFinite(Number(casterY)) ? Number(casterY) : 0;
+  // Angled 3D corridor beams (shooting up at flying monsters or down from a peak) originate at caster elevation
+  if (ANGLED_CORRIDOR_KINDS.has(kind) && Math.abs(Number(opts?.dy) || 0) > 0.04) return cy;
   const mode = resolveMagicAnchorMode(kind);
   if (mode === "terrain") return 0;
   if (mode === "caster" || typeof querySurface !== "function") return cy;
@@ -48,8 +67,8 @@ export class MagicEffects {
       _lastProcTime: null,
     });
   }
-  _resolveAnchorY(kind, x, z, casterY = 0) {
-    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface);
+  _resolveAnchorY(kind, x, z, casterY = 0, opts = null) {
+    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface, opts);
   }
   spawnProcedural(fx, x = 0, y = 0, z = 0) {
     if (!fx?.group || !this.scene) return null;
@@ -86,15 +105,18 @@ export class MagicEffects {
     const originY = this._resolveAnchorY(fx.kind, ox, oz, Number(origin?.y) || 0, {
       radius: opts.radius ?? desc?.radius ?? 14,
       dx: opts.dx,
+      dy: opts.dy,
       dz: opts.dz,
     });
     fx.from = origin ? { x: ox, y: originY, z: oz } : { x: 0, y: 0, z: 0 };
-    if (opts.dx !== undefined || opts.dz !== undefined) {
-      fx.source = { dx: opts.dx || 0, dz: opts.dz || 0 };
+    if (opts.dx !== undefined || opts.dz !== undefined || opts.dy !== undefined) {
+      fx.source = { dx: opts.dx || 0, dy: opts.dy || 0, dz: opts.dz || 0 };
     } else if (opts.yaw !== undefined) {
-      fx.source = { dx: Math.sin(opts.yaw), dz: Math.cos(opts.yaw) };
+      fx.source = { dx: Math.sin(opts.yaw), dy: opts.dy || 0, dz: Math.cos(opts.yaw) };
     }
-    if (opts.yaw !== undefined && fx.group?.rotation) fx.group.rotation.y = opts.yaw;
+    if (fx.group?.rotation && (opts.yaw !== undefined || opts.dx !== undefined || opts.dz !== undefined || opts.dy !== undefined)) {
+      applyAimRotation(fx.group, opts.dx, opts.dy, opts.dz, opts.yaw);
+    }
     return this.spawnProcedural(fx, ox, opts.y ?? (originY + 0.2), oz);
   }
   _resolveCharacter(targetOrEffect) {
@@ -178,15 +200,19 @@ export class MagicEffects {
   }
   spawn(kind, from, to, level = 1) {
     if (typeof ANIME_AWS_ARTS !== "undefined" && Array.isArray(ANIME_AWS_ARTS) && ANIME_AWS_ARTS.some(a => a.id === kind)) {
-      const yaw = to?.dx !== undefined || to?.dz !== undefined
-        ? Math.atan2(to.dx || 0, to.dz || 0)
+      const dx = to?.dx ?? from?.dx;
+      const dy = to?.dy ?? from?.dy ?? 0;
+      const dz = to?.dz ?? from?.dz;
+      const yaw = dx !== undefined || dz !== undefined
+        ? Math.atan2(dx || 0, dz || 0)
         : undefined;
       return this.spawnAnimeAwsArt(kind, from, {
         color: to?.color,
         radius: to?.range,
         duration: to?.duration,
-        dx: to?.dx,
-        dz: to?.dz,
+        dx,
+        dy,
+        dz,
         yaw,
       });
     }
@@ -195,7 +221,10 @@ export class MagicEffects {
       try {
         const tx = to?.x ?? from?.x ?? 0;
         const tz = to?.z ?? from?.z ?? 0;
-        const ty = this._resolveAnchorY(kind, tx, tz, Number(to?.y ?? from?.y) || 0);
+        const rawToY = Number(to?.y);
+        const ty = (to?.flying || to?.id) && Number.isFinite(rawToY)
+          ? Math.max(0, rawToY)
+          : this._resolveAnchorY(kind, tx, tz, Number(to?.y ?? from?.y) || 0);
         const r = Math.max(3, Math.min(8, Number(to?.range) || 4));
         this.spawnProcedural(createThunderStrikeFx({ color: to?.color || SPELLS.lightning.color, radius: r, height: 22, THREE }), tx, ty, tz);
       } catch {}
@@ -506,7 +535,7 @@ export class MagicEffects {
         }
       }
     } else if (kind === "blade-barrage") {
-      object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      applyAimRotation(object, to?.dx ?? from?.dx ?? 0, to?.dy ?? from?.dy ?? 0, to?.dz ?? from?.dz ?? 1);
       const halfW = comboHalfWidth("blade-barrage", 14);
       corridorGuide(halfW, radius, 0xffb400, 0xffe082, 0);
       const hasGatePortal = typeof createGatePortalMaterial === "function";
@@ -530,7 +559,7 @@ export class MagicEffects {
         mesh(new THREE.OctahedronGeometry(0.6), x, y, z - 0.4);
       }
     } else if (kind === "singularity") {
-      object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      applyAimRotation(object, to?.dx ?? from?.dx ?? 0, to?.dy ?? from?.dy ?? 0, to?.dz ?? from?.dz ?? 1);
       const halfW = comboHalfWidth("singularity", 11);
       corridorGuide(halfW, radius, 0x9333ea, 0xe879f9, 0);
       const hasConvShader = typeof createConvergenceOrbMaterial === "function";
@@ -706,7 +735,7 @@ export class MagicEffects {
         tongue.userData = { blackFlame: i + 0.5, baseY: h * 0.75 };
       }
     } else if (kind === "edge-flash") {
-      object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      applyAimRotation(object, to?.dx ?? from?.dx ?? 0, to?.dy ?? from?.dy ?? 0, to?.dz ?? from?.dz ?? 1);
       const halfW = comboHalfWidth("edge-flash", 7);
       corridorGuide(halfW, radius, 0xff5500, 0xffd700, 0);
       const pointsA = [], pointsB = [];
@@ -1003,7 +1032,7 @@ export class MagicEffects {
         tick.rotation.y = -a;
       }
     } else if (kind === "aurora-excalibur") {
-      object.rotation.y = Math.atan2(to?.dx || 0, to?.dz || 1);
+      applyAimRotation(object, to?.dx ?? from?.dx ?? 0, to?.dy ?? from?.dy ?? 0, to?.dz ?? from?.dz ?? 1);
       const halfW = comboHalfWidth("aurora-excalibur", 10);
       corridorGuide(halfW, radius, 0x64ffda, 0xfff59d, 2.5, 0.10, 0.45, "excaliburLane");
       const skyBeam = mesh(new THREE.BoxGeometry(4.8, 92, 4.8), 0, 46, 2.5);
@@ -1264,7 +1293,9 @@ export class MagicEffects {
       ring(1);
       mesh(new THREE.OctahedronGeometry(1), 0, 2, 0);
     }
-    const spawnY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0, { radius, dx: from.dx ?? to?.dx, dz: from.dz ?? to?.dz });
+    const spawnY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0, {
+      radius, dx: from.dx ?? to?.dx, dy: from.dy ?? to?.dy, dz: from.dz ?? to?.dz,
+    });
     const baseY = kind === "almighty-push"
       ? (this._resolveCharacter(to)?._target?.position?.y ?? (Number(from?.y) || 0))
       : spawnY;

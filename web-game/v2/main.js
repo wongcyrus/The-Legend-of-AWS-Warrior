@@ -24,8 +24,8 @@ import {
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261229-132";
-import { RemotePlayerManager } from "./remote-players.js?v=20261229-132";
+} from "./multiplayer-client.js?v=20261229-147";
+import { RemotePlayerManager } from "./remote-players.js?v=20261229-147";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -49,7 +49,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261229-136";
-import { World } from "./world.js?v=20261229-145";
+import { World } from "./world.js?v=20261229-147";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-146";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
@@ -76,15 +76,15 @@ import { applyRealmMood } from "./mood.js?v=20261226-106";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js?v=20261222-62";
-import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots, HazardZones } from "./monsters.js?v=20261226-106";
+import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots, HazardZones, isFlyingMonsterInMap, flyingAltitudeFor } from "./monsters.js?v=20261229-147";
 import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261229-128";
 import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
-import { MagicEffects } from "./magic-effects.js?v=20261229-145";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection } from "./magic.js?v=20261229-147";
+import { MagicEffects } from "./magic-effects.js?v=20261229-147";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-138";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
@@ -1107,10 +1107,11 @@ class NPCController extends npc_entity.NPCController {
     const spawnX = this._parent?._position?.x || 0;
     const spawnZ = this._parent?._position?.z || 0;
     const initGroundY = game?.getGroundHeight?.(spawnX, spawnZ, 20)?.y ?? (Number(this._parent?._position?.y) || 0);
+    const flyAlt = this._getFlyingAltitude();
     this.groundY = Math.max(0, initGroundY);
-    this.posY = this.groundY;
+    this.posY = this.groundY + flyAlt;
     this.vy = 0;
-    this.grounded = true;
+    this.grounded = flyAlt <= 0;
     this._stallTime = 0;
     this._rampTarget = null;
     this._knockVx = 0;
@@ -1121,6 +1122,7 @@ class NPCController extends npc_entity.NPCController {
     this.jumpY = 0;
     this.jumpVy = 0;
     this._jumpCooldown = 1.2 + Math.random() * 2.4;
+    this._syncFlyShadow(spawnX, this.groundY, spawnZ, flyAlt > 0 && Boolean(this._target?.visible));
     if (this._position?.set) this._position.set(spawnX, this.posY, spawnZ);
     if (this._parent?._position) this._parent._position.y = this.posY;
     delete this._animations.hit;
@@ -1139,12 +1141,60 @@ class NPCController extends npc_entity.NPCController {
     super._OnPosition(message);
     if (this._target && this.profile && this._stateMachine?._currentState?.Name !== "death") {
       const baseY = Number.isFinite(message?.value?.y) ? message.value.y : (this.posY || 0);
-      this._target.position.y = baseY + (this.profile.hover || 0);
+      const hoverOffset = this._isFlyingMonster() ? 0 : (this.profile.hover || 0);
+      this._target.position.y = baseY + hoverOffset;
     }
+  }
+
+  _getFlyingAltitude() {
+    if (this._params?.boss) return 0;
+    const mapId = this._params?.game?.map?.id || "village";
+    return typeof flyingAltitudeFor === "function"
+      ? flyingAltitudeFor(this.kind, mapId, Boolean(this.elite))
+      : 0;
+  }
+
+  _isFlyingMonster() {
+    return this._getFlyingAltitude() > 0;
+  }
+
+  _syncFlyShadow(x, surfaceY, z, visible) {
+    const scene = this._params?.scene || this._params?.game?.scene;
+    if (!visible) {
+      if (this._flyShadow) this._flyShadow.visible = false;
+      return;
+    }
+    if (!scene || typeof THREE?.CircleGeometry !== "function") return;
+    if (!this._flyShadow) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x0b1220,
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), mat);
+      disc.rotation.x = -Math.PI / 2;
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const halo = new THREE.Mesh(new THREE.RingGeometry(2.65, 3.05, 24), ringMat);
+      halo.position.z = 0.02;
+      disc.add(halo);
+      scene.add(disc);
+      this._flyShadow = disc;
+    }
+    this._flyShadow.visible = true;
+    this._flyShadow.position.set(x, (Number(surfaceY) || 0) + 0.14, z);
   }
 
   _isHoveringMonster() {
     return Boolean(
+      this._isFlyingMonster() ||
       this.profile?.bob ||
       (this.profile?.hover || 0) >= 0.8 ||
       /^(Bat|Bee|YellowDragon|Cthulhu|Shark|MantaRay)$/.test(this.kind || "")
@@ -1309,20 +1359,37 @@ class NPCController extends npc_entity.NPCController {
         this._knockVx *= damp;
         this._knockVz *= damp;
       }
-      const surf = game?.getGroundHeight?.(curX, curZ, (this.posY || 0) + 6) || { y: 0 };
+      const surf = game?.getGroundHeight?.(curX, curZ, Math.max((this.posY || 0) + 6, 48)) || { y: 0 };
       const surfaceY = Math.max(0, Number(surf.y) || 0);
       this.groundY = surfaceY;
-      const effHover = hover || 1.5;
-      const desiredMeshY = Math.min(surfaceY + 14, Math.max(surfaceY + effHover, playerY + Math.min(effHover, 1.5)));
-      const desiredPosY = Math.max(surfaceY, desiredMeshY - hover);
-      const lerpT = 1 - Math.exp(-5 * Math.max(0, dt));
-      this.posY = this.posY + (desiredPosY - this.posY) * lerpT;
-      this.vy = 0;
-      this.grounded = false;
-      this._position?.set?.(curX, this.posY, curZ);
-      this._parent?.SetPosition?.(this._position || { x: curX, y: this.posY, z: curZ });
-      const bob = Math.sin((game?.clock?.elapsedTime || 0) * 7) * 0.35;
-      this._target.position.set(curX, this.posY + hover + bob, curZ);
+      const flyAlt = this._getFlyingAltitude();
+      if (flyAlt > 0) {
+        const minAirY = surfaceY + flyAlt;
+        const maxAirY = Math.min(surfaceY + 26, 56);
+        const desiredPosY = Math.min(maxAirY, Math.max(minAirY, playerY + Math.min(flyAlt * 0.55, 5.5)));
+        const lerpT = 1 - Math.exp(-3.6 * Math.max(0, dt));
+        this.posY = this.posY + (desiredPosY - this.posY) * lerpT;
+        this.vy = 0;
+        this.grounded = false;
+        this._position?.set?.(curX, this.posY, curZ);
+        this._parent?.SetPosition?.(this._position || { x: curX, y: this.posY, z: curZ });
+        const bob = Math.sin((game?.clock?.elapsedTime || 0) * 3.1 + (curX * 0.1)) * 0.85;
+        this._target.position.set(curX, this.posY + bob, curZ);
+        this._syncFlyShadow(curX, surfaceY, curZ, Boolean(this._target?.visible));
+      } else {
+        const effHover = hover || 1.5;
+        const desiredMeshY = Math.min(surfaceY + 14, Math.max(surfaceY + effHover, playerY + Math.min(effHover, 1.5)));
+        const desiredPosY = Math.max(surfaceY, desiredMeshY - hover);
+        const lerpT = 1 - Math.exp(-5 * Math.max(0, dt));
+        this.posY = this.posY + (desiredPosY - this.posY) * lerpT;
+        this.vy = 0;
+        this.grounded = false;
+        this._position?.set?.(curX, this.posY, curZ);
+        this._parent?.SetPosition?.(this._position || { x: curX, y: this.posY, z: curZ });
+        const bob = Math.sin((game?.clock?.elapsedTime || 0) * 7) * 0.35;
+        this._target.position.set(curX, this.posY + hover + bob, curZ);
+        this._syncFlyShadow(curX, surfaceY, curZ, false);
+      }
       this._prevStepX = curX;
       this._prevStepZ = curZ;
       return;
@@ -1444,12 +1511,14 @@ class NPCController extends npc_entity.NPCController {
   _OnAIWalk(dt) {
     const dirToPlayer = this._FindPlayer();
     const player = dirToPlayer.length() ? this.FindEntity("player") : null;
-    if (this.profile.ranged) {
+    const isAerial = this._isFlyingMonster();
+    if (this.profile.ranged || isAerial) {
       const distXZ = player
         ? Math.hypot(this._parent._position.x - player._position.x, this._parent._position.z - player._position.z)
         : Infinity;
+      const holdDist = isAerial ? 22 : (this.profile.range || 24) * 0.85;
       const holdPosition = !(this.profile.acceleration > 0) ||
-        !player || distXZ <= (this.profile.range || 24) * 0.85;
+        !player || distXZ <= holdDist;
       if (holdPosition) {
         this._velocity.set(0, 0, 0);
         this._input._keys.forward = false;
@@ -1575,7 +1644,7 @@ class NPCController extends npc_entity.NPCController {
     }
 
     this._position.set(finalX, curY, finalZ);
-    controlObject.position.set(finalX, curY + (this.profile.hover || 0), finalZ);
+    controlObject.position.set(finalX, curY + (this._isFlyingMonster() ? 0 : (this.profile.hover || 0)), finalZ);
     this._parent.SetPosition(this._position);
     this._parent.SetQuaternion(controlObject.quaternion);
   }
@@ -1706,6 +1775,7 @@ class NPCController extends npc_entity.NPCController {
       this._target.quaternion.copy(this._parent._rotation);
     }
     this._flinchApplied = false;
+    this._syncFlyShadow(0, 0, 0, false);
     this._deathProgress = 0;
     this._deathStartY = this._target?.position?.y ?? ((this.posY || 0) + (this.profile?.hover || 0));
     const px = this._parent?._position?.x ?? 0;
@@ -1757,7 +1827,8 @@ class NPCController extends npc_entity.NPCController {
     if (isSafePosition(this._params.game.map, player._position.x, player._position.z)) {
       return new THREE.Vector3();
     }
-    if (Math.hypot(player._position.x - this._parent._position.x, player._position.z - this._parent._position.z) > 36) {
+    const aggroDist = this._isFlyingMonster() ? 54 : 36;
+    if (Math.hypot(player._position.x - this._parent._position.x, player._position.z - this._parent._position.z) > aggroDist) {
       return new THREE.Vector3();
     }
     return super._FindPlayer();
@@ -1871,9 +1942,11 @@ class EnemyAttackController extends entity.Component {
     const playerY = Number(player._position.y) || 0;
     const distXZ = Math.hypot(player._position.x - selfPos.x, player._position.z - selfPos.z);
     const dy = Math.abs(playerY - selfY);
-    const isRangedLike = Boolean(profile.ranged || behavior === "ranged" || behavior === "bomber" || behavior === "artillery" || behavior === "spawner");
+    const isAerial = Boolean(controller._isFlyingMonster?.());
+    const isRangedLike = Boolean(isAerial || profile.ranged || behavior === "ranged" || behavior === "bomber" || behavior === "artillery" || behavior === "spawner");
     const isBossOrElite = Boolean(controller.elite || controller._params?.boss || this.boss);
-    const maxAttackDy = isRangedLike ? 18 : (isBossOrElite ? 5.5 : 4.2);
+    const maxAttackDy = isAerial ? 36 : (isRangedLike ? 18 : (isBossOrElite ? 5.5 : 4.2));
+    const effectiveRange = isAerial ? Math.max(profile.range || 24, 34) : profile.range;
     const distance = distXZ;
     const safe = isSafePosition(this.game.map, player._position.x, player._position.z);
     if (safe) { this.reset(); return; }
@@ -1910,7 +1983,7 @@ class EnemyAttackController extends entity.Component {
     const surfaceAt = (x, z, fromY) => this.game.getGroundHeight?.(x, z, fromY)?.y ?? fromY;
     if (this.remaining === null) {
       if (this.cooldown > 0 || dy > maxAttackDy || !clear()) return;
-      if (distance > profile.range) {
+      if (distance > effectiveRange) {
         const canBlink = (controller.elite && this.game.map?.id === "dungeon" && distance <= 22) ||
           (profile.element === "void" && distance <= 20 && (this.voidCooldown || 0) <= 0);
         if (canBlink) {
@@ -1960,9 +2033,9 @@ class EnemyAttackController extends entity.Component {
         this.game.magicEffects?.spawn("ward", this._parent._position,
           { range: Math.max(8, profile.range || 10), duration: profile.windup, color: profile.emissive || 0x168aad }, 1);
       }
-      if (profile.ranged || behavior === "charger" || behavior === "artillery" || behavior === "spawner") {
+      if (isAerial || profile.ranged || behavior === "charger" || behavior === "artillery" || behavior === "spawner") {
         let tx = this.aim.x, tz = this.aim.z, ty = this.aim.y;
-        if (behavior === "charger") {
+        if (!isAerial && behavior === "charger") {
           const dx = this.aim.x - this._parent._position.x;
           const dz = this.aim.z - this._parent._position.z;
           const len = Math.hypot(dx, dz) || 1;
@@ -2057,7 +2130,7 @@ class EnemyAttackController extends entity.Component {
         const chill = Boolean((controller.elite && this.game.map?.id === "mountains") || profile.element === "frost");
         const burn = profile.element === "fire";
         const poison = profile.element === "poison";
-        if (profile.ranged || behavior === "spawner") {
+        if (isAerial || profile.ranged || behavior === "spawner") {
           const fired = controller.elite && this.game.spikes.fireFan
             ? this.game.spikes.fireFan(this._parent._position, this.aim, health._params.strength, this._parent)
             : this.game.spikes.fire(this._parent._position, this.aim, health._params.strength, this._parent);
@@ -3443,6 +3516,53 @@ class Game {
     return true;
   }
 
+  _computeMagicAim(origin, baseForward) {
+    if (typeof resolveMagicAimDirection !== "function") {
+      return { x: baseForward.x, y: 0, z: baseForward.z, pitch: 0, lockedTarget: null };
+    }
+    const targets = this.magic?.targets ? this.magic.targets() : [];
+    return resolveMagicAimDirection(origin, baseForward, targets, {
+      cameraPitch: this.cameraPitch ?? 0.65,
+    });
+  }
+
+  _updateAimLockReticle(time) {
+    if (!this.scene || !this.player?._position || !this.player?._rotation || this.traveling ||
+        typeof THREE?.RingGeometry !== "function") {
+      if (this._aimLockReticle) this._aimLockReticle.visible = false;
+      return;
+    }
+    const origin = this.player._position;
+    const baseForward = (this._aimTempForward ??= new THREE.Vector3()).set(0, 0, 1).applyQuaternion(this.player._rotation);
+    const aim = this._computeMagicAim(origin, baseForward);
+    const locked = aim?.lockedTarget;
+    const show = Boolean(locked && (locked.flying || Math.abs(aim.pitch) >= 0.08));
+    if (!show) {
+      if (this._aimLockReticle) this._aimLockReticle.visible = false;
+      return;
+    }
+    if (!this._aimLockReticle) {
+      const group = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false, depthTest: false,
+      });
+      const outer = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.55, 4), mat);
+      const inner = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.38, 20), new THREE.MeshBasicMaterial({
+        color: 0xfde047, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, depthTest: false,
+      }));
+      group.add(outer);
+      group.add(inner);
+      group.renderOrder = 25;
+      this.scene.add(group);
+      this._aimLockReticle = group;
+    }
+    this._aimLockReticle.visible = true;
+    this._aimLockReticle.position.set(locked.x, (Number(locked.y) || 0) + 2.4, locked.z);
+    if (this.camera?.quaternion) this._aimLockReticle.quaternion.copy(this.camera.quaternion);
+    this._aimLockReticle.children[0].rotation.z = time * 1.9;
+    this._aimLockReticle.children[1].rotation.z = -time * 2.5;
+  }
+
   castSummitBlessing() {
     if (!this.summitEasterEggs?.hasActiveBlessing?.()) return false;
     if (!this.canCastMagic({ ignoreCooldown: true })) return false;
@@ -3450,7 +3570,9 @@ class Game {
     this._activeSummitBlessing = null;
     if (!blessing?.volley?.arts?.length) return false;
     const origin = this.player._position.clone();
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+    const baseForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+    const aim = (this._computeMagicAim ?? Game.prototype._computeMagicAim).call(this, origin, baseForward);
+    const forward = new THREE.Vector3(aim.x, aim.y, aim.z);
     const yaw = Math.atan2(forward.x, forward.z);
     const batch = {};
     const { volley } = blessing;
@@ -3481,7 +3603,7 @@ class Game {
           comboId: null,
           rumbling,
           level: this.magicLevel,
-          x: origin.x, y: origin.y || 0, z: origin.z, yaw,
+          x: origin.x, y: origin.y || 0, z: origin.z, yaw, dy: forward.y,
         });
         firedCount++;
         continue;
@@ -3494,7 +3616,7 @@ class Game {
         comboId: comboDef.id,
         rumbling: false,
         level: this.magicLevel,
-        x: origin.x, y: origin.y || 0, z: origin.z, yaw,
+        x: origin.x, y: origin.y || 0, z: origin.z, yaw, dy: forward.y,
       });
       firedCount++;
     }
@@ -3549,7 +3671,9 @@ class Game {
       if (this.map !== map || !this.canCastMagic()) return false;
       if (this.infinitiveMagic && this.magic.cooldown > 0) this.magic.cooldown = 0;
       origin = this.player._position.clone();
-      forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+      const baseForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+      const aim = (this._computeMagicAim ?? Game.prototype._computeMagicAim).call(this, origin, baseForward);
+      forward = new THREE.Vector3(aim.x, aim.y, aim.z);
       return ids.every(id => this.magic.canCast(id, level, origin, forward));
     };
     const free = this.infinitiveMagic === true;
@@ -3598,6 +3722,7 @@ class Game {
         y: origin.y || 0,
         z: origin.z,
         yaw: Math.atan2(forward.x, forward.z),
+        dy: forward.y,
       });
       this.magicStatus(`${chineseName} cast! ${healNotice}${free ? "Infinitive Magic Mode - no MP spent." : `Spent ${cost} MP.`}`);
       this._syncMissionBannerOffset?.();
@@ -3658,8 +3783,12 @@ class Game {
       sound: cue => this.sound?.play?.(cue),
       targets: () => this.enemies.filter(actor => actor._active !== false &&
         actor.GetComponent("NPCController")._target?.visible && actor.GetComponent("HealthComponent").IsAlive())
-        .map(actor => ({ id: actor.Name, actor, x: actor._position.x, y: actor._position.y || 0, z: actor._position.z,
-          boss: actor.GetComponent("NPCController").elite || actor.GetComponent("NPCController")._params.boss })),
+        .map(actor => {
+          const npc = actor.GetComponent("NPCController");
+          return { id: actor.Name, actor, x: actor._position.x, y: actor._position.y || 0, z: actor._position.z,
+            flying: Boolean(npc?._isFlyingMonster?.()),
+            boss: npc.elite || npc._params.boss };
+        }),
       canWalk: (x, z) => this.world.canWalk(x, z),
       querySurface: (x, z, fromY) => this.getGroundHeight?.(x, z, fromY) || { y: 0, ny: 1, nx: 0, nz: 0, hit: false },
       clear: (from, to) => isMagicWaveClear(this.map, from, to),
@@ -3731,7 +3860,7 @@ class Game {
         }
         if (npc) {
           npc._position?.copy?.(position);
-          npc._target?.position?.set?.(position.x, position.y + (npc.profile?.hover || 0), position.z);
+          npc._target?.position?.set?.(position.x, position.y + (npc._isFlyingMonster?.() ? 0 : (npc.profile?.hover || 0)), position.z);
         }
         target.actor.SetPosition(position);
       },
@@ -6288,13 +6417,15 @@ class Game {
     controller.jumpY = 0;
     controller.jumpVy = 0;
     controller._jumpCooldown = 1.2 + Math.random() * 2.2;
-    const spawnY = Number.isFinite(Number(position.y))
+    const spawnGroundY = Number.isFinite(Number(position.y))
       ? Math.max(0, Number(position.y))
       : (this.getGroundHeight?.(position.x, position.z, 20)?.y ?? 0);
+    const flyAlt = controller._getFlyingAltitude?.() || 0;
+    const spawnY = spawnGroundY + flyAlt;
     controller.posY = spawnY;
-    controller.groundY = spawnY;
+    controller.groundY = spawnGroundY;
     controller.vy = 0;
-    controller.grounded = true;
+    controller.grounded = flyAlt <= 0;
     controller._stallTime = 0;
     controller._rampTarget = null;
     controller._knockVx = 0;
@@ -6302,6 +6433,7 @@ class Game {
     controller._prevStepX = position.x;
     controller._prevStepZ = position.z;
     controller._dropStartY = spawnY;
+    controller._syncFlyShadow?.(position.x, spawnGroundY, position.z, flyAlt > 0 && Boolean(controller._target?.visible));
     monster.GetComponent("EnemyAttackController").reset();
     controller._stateMachine.SetState("idle");
     controller._animations.idle.action.reset().play();
@@ -6508,6 +6640,7 @@ class Game {
       if (active) npc.setMonster(index === MAPS.village.enemies.length ? "Cyclops" : monsterFor(id, index),
         id !== "village" && index === map.enemies.length - 1);
       npc._target.visible = active;
+      if (!active) npc._syncFlyShadow?.(0, 0, 0, false);
       const label = actor.GetComponent("EnemyAttackController").superLabel;
       if (label) label.visible = false;
       actor.GetComponent("EnemyAttackController").reset();
@@ -9618,6 +9751,7 @@ class Game {
         }
       });
     }
+    this._updateAimLockReticle?.(time);
     if (this._pendingTempRemovals?.length) {
       for (let i = this._pendingTempRemovals.length - 1; i >= 0; i--) {
         this._pendingTempRemovals[i].remaining -= simDt;

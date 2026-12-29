@@ -852,7 +852,7 @@ export class CoopWorldSim {
     const distance = Math.hypot(monster.x - player.x, monster.z - player.z);
     const verticalDiff = Math.abs((monster.y || 0) - (player.y || 0));
     const maxRange = kind === "melee" ? 16 : 140;
-    const maxVertical = kind === "ultimate" ? 30 : kind === "magic" ? 24 : 5.0;
+    const maxVertical = kind === "ultimate" ? 60 : kind === "magic" ? 55 : 5.0;
     if (distance > maxRange || verticalDiff > maxVertical) {
       return { ok: false, reason: "OUT_OF_RANGE" };
     }

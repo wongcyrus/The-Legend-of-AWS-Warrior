@@ -835,3 +835,25 @@ test('destroyInCorridor from an elevated perch (mountain peak / platform) never 
   assert.equal(groundTree.visible, false, 'Lv.2 beam from ground breaks the ground tree');
   assert.equal(mountain.visible, true, 'Lv.2 beam spares giant climbable mountain');
 });
+
+test('destroyInCorridor respects 3D upward and downward beam pitch', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE);
+  const lowCrate = { visible: true, userData: {} };
+  const valleyCrate = { visible: true, userData: {} };
+  const mountain = { visible: true, userData: {} };
+  world.registerDestructibleObject('crate', lowCrate, { x: 0, z: 24, radius: 2, height: 2 });
+  world.registerDestructibleObject('crate', valleyCrate, { x: 0, z: 45, radius: 2, height: 2 });
+  world.registerDestructibleObject('obstacle', mountain, { x: 0, z: 0, radius: 32, source: { height: 38 } });
+
+  // Shooting UP (+30 deg) from ground flies high over lowCrate at z=24 (beamY ~ 13.8 > topY 2)
+  assert.equal(world.destroyInCorridor({ x: 0, y: 0, z: 0 }, { x: 0, y: 0.5, z: 0.866 }, 80, 10, { power: 2 }), 0);
+  assert.equal(lowCrate.visible, true, 'upward angled beam spares ground crate underneath');
+
+  // Shooting DOWN from mountain peak (y=38) toward valleyCrate at z=45 hits valleyCrate while sparing mountain under feet
+  const len = Math.hypot(0, -38, 45);
+  const brokenDown = world.destroyInCorridor({ x: 0, y: 38, z: 0 }, { x: 0, y: -38 / len, z: 45 / len }, 90, 10, { power: 3 });
+  assert.equal(brokenDown, 1, 'downward beam from peak hits valley crate at impact point');
+  assert.equal(valleyCrate.visible, false, 'valley crate struck by downward beam breaks');
+  assert.equal(mountain.visible, true, 'mountain under caster feet stays intact');
+});
