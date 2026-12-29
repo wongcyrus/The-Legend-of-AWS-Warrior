@@ -51,7 +51,7 @@ import {
 import { GameSave, initialGameSave } from "./game-save.js?v=20261229-136";
 import { World } from "./world.js?v=20261229-141";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
-import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-142";
+import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-143";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261228-111";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -84,7 +84,7 @@ import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionS
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
-import { MagicEffects } from "./magic-effects.js?v=20261229-119";
+import { MagicEffects } from "./magic-effects.js?v=20261229-143";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-138";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
@@ -3650,6 +3650,7 @@ class Game {
       cpuSkinning: () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
       domainExpansion: this.domainExpansion || null,
+      querySurface: (x, z, fromY) => this.getGroundHeight?.(x, z, fromY) || { y: 0, ny: 1, nx: 0, nz: 0, hit: false },
     });
     this.magic = new MagicCombat({
       power: () => Math.round(this.player.GetComponent("HealthComponent")._params.strength * (this.skyRelics?.powerMultiplier || 1)),

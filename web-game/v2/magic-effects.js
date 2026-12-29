@@ -6,15 +6,45 @@ import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=2
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
 import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial, createPressureDomeMaterial, createClockworkDialMaterial, createSpectralAuraMaterial, createHexBarrierDomeMaterial, createTectonicFissureMaterial } from "./anime-magic-vfx.js?v=20261228-113";
 
+const TERRAIN_ANCHOR_KINDS = new Set(["titan", "avatar", "release-boundary", "release-wave"]);
+const SURFACE_ANCHOR_KINDS = new Set([
+  "titan-meteor", "lightning", "bolt", "aurora-excalibur", "codepipeline-blade-rain",
+  "kms-golden-chains", "glacier-deep-archive", "cloudtrail-audit-matrix", "guardduty-threat-nova",
+  "domain", "frost", "planetary-devastation", "edge-flash", "infinite-void",
+  "malevolent-shrine", "susanoo-mecha", "time-rewind", "omniscience", "seal",
+]);
+
+function resolveMagicAnchorMode(kind) {
+  if (TERRAIN_ANCHOR_KINDS.has(kind)) return "terrain";
+  if (SURFACE_ANCHOR_KINDS.has(kind)) return "surface";
+  return "caster";
+}
+
+function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null) {
+  const cy = Number.isFinite(Number(casterY)) ? Number(casterY) : 0;
+  const mode = resolveMagicAnchorMode(kind);
+  if (mode === "caster" || typeof querySurface !== "function") return cy;
+  const probeY = mode === "terrain" ? 2.0 : Math.max(2.0, cy + 1.5);
+  try {
+    const res = querySurface(x ?? 0, z ?? 0, probeY);
+    const sy = Number(res?.y);
+    if (Number.isFinite(sy)) return Math.max(0, sy);
+  } catch {}
+  return mode === "terrain" ? 0 : cy;
+}
+
 export class MagicEffects {
-  constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40, domainExpansion = null } = {}) {
+  constructor(scene, { low = () => false, character = () => null, cpuSkinning = () => false, maxActive = 40, domainExpansion = null, querySurface = null } = {}) {
     Object.assign(this, {
-      scene, low, character, cpuSkinning, domainExpansion,
+      scene, low, character, cpuSkinning, domainExpansion, querySurface,
       maxActive: Math.max(40, Number(maxActive) || 40),
       active: [],
       procVfx: [],
       _lastProcTime: null,
     });
+  }
+  _resolveAnchorY(kind, x, z, casterY = 0) {
+    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface);
   }
   spawnProcedural(fx, x = 0, y = 0, z = 0) {
     if (!fx?.group || !this.scene) return null;
@@ -46,15 +76,17 @@ export class MagicEffects {
     fx.kind = desc?.id || artIdOrKey;
     fx.age = 0;
     fx.duration = dur;
-    const originY = Number(origin?.y) || 0;
-    fx.from = origin ? { x: origin.x ?? 0, y: originY, z: origin.z ?? 0 } : { x: 0, y: 0, z: 0 };
+    const ox = origin?.x ?? 0;
+    const oz = origin?.z ?? 0;
+    const originY = this._resolveAnchorY(fx.kind, ox, oz, Number(origin?.y) || 0);
+    fx.from = origin ? { x: ox, y: originY, z: oz } : { x: 0, y: 0, z: 0 };
     if (opts.dx !== undefined || opts.dz !== undefined) {
       fx.source = { dx: opts.dx || 0, dz: opts.dz || 0 };
     } else if (opts.yaw !== undefined) {
       fx.source = { dx: Math.sin(opts.yaw), dz: Math.cos(opts.yaw) };
     }
     if (opts.yaw !== undefined && fx.group?.rotation) fx.group.rotation.y = opts.yaw;
-    return this.spawnProcedural(fx, origin?.x ?? 0, opts.y ?? (originY + 0.2), origin?.z ?? 0);
+    return this.spawnProcedural(fx, ox, opts.y ?? (originY + 0.2), oz);
   }
   _resolveCharacter(targetOrEffect) {
     const ch = targetOrEffect?.character;
@@ -71,11 +103,12 @@ export class MagicEffects {
       }
     }
     const angle = Math.atan2(forward.x, forward.z);
-    const originY = Number(origin?.y) || 0;
     for (let i = 0; i < 4; i++) {
       const heading = angle + i * Math.PI / 2;
       const dx = Math.sin(heading), dz = Math.cos(heading);
-      this.spawn("avatar", { x: origin.x + dx * 12, y: originY, z: origin.z + dz * 12, dx, dz },
+      const ax = origin.x + dx * 12, az = origin.z + dz * 12;
+      const ay = this._resolveAnchorY("avatar", ax, az, Number(origin?.y) || 0);
+      this.spawn("avatar", { x: ax, y: ay, z: az, dx, dz },
         { color: SPELLS.storm.color, duration: 6, ownerId, character }, 1);
     }
   }
@@ -99,7 +132,7 @@ export class MagicEffects {
       });
     }
     const angle = Math.atan2(forward.x, forward.z);
-    const originY = Number(origin?.y) || 0;
+    const originY = this._resolveAnchorY("titan", origin.x, origin.z, Number(origin?.y) || 0);
     const reduced = this.low();
     const ranks = reduced
       ? [{ count: 8, startDist: 14, angleOffset: 0 }]
@@ -152,8 +185,8 @@ export class MagicEffects {
     if (!this.low() && typeof createThunderStrikeFx === "function" && (kind === "lightning" || kind === "bolt")) {
       try {
         const tx = to?.x ?? from?.x ?? 0;
-        const ty = Number(to?.y ?? from?.y) || 0;
         const tz = to?.z ?? from?.z ?? 0;
+        const ty = this._resolveAnchorY(kind, tx, tz, Number(to?.y ?? from?.y) || 0);
         const r = Math.max(3, Math.min(8, Number(to?.range) || 4));
         this.spawnProcedural(createThunderStrikeFx({ color: to?.color || SPELLS.lightning.color, radius: r, height: 22, THREE }), tx, ty, tz);
       } catch {}
@@ -216,9 +249,10 @@ export class MagicEffects {
       typeof this.domainExpansion.spawn === "function",
     );
     if (hasDomainRenderer) {
+      const domY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0);
       this.domainExpansion.spawn(kind, {
         x: from.x,
-        y: Number(from?.y) || 0,
+        y: domY,
         z: from.z,
         dx: from.dx ?? to?.dx,
         dz: from.dz ?? to?.dz,
@@ -1221,7 +1255,7 @@ export class MagicEffects {
       ring(1);
       mesh(new THREE.OctahedronGeometry(1), 0, 2, 0);
     }
-    const spawnY = Number(from?.y) || 0;
+    const spawnY = this._resolveAnchorY(kind, from.x, from.z, Number(from?.y) || 0);
     const baseY = kind === "almighty-push"
       ? (this._resolveCharacter(to)?._target?.position?.y ?? spawnY)
       : spawnY;
@@ -1406,9 +1440,10 @@ export class MagicEffects {
           const stompPhase = Number(effect.source.stompPhase) || 0;
           const dist = startDist + march * (effect.radius - startDist);
           const stomp = Math.abs(Math.sin(effect.age * 6.0 + stompPhase));
-          const titanBaseY = Number(effect.source.originY ?? effect.source.y ?? effect.baseY) || 0;
-          effect.object.position.set((effect.source.originX ?? effect.source.x) + effect.source.dx * dist,
-            titanBaseY + stomp * 1.6, (effect.source.originZ ?? effect.source.z) + effect.source.dz * dist);
+          const titanX = (effect.source.originX ?? effect.source.x) + effect.source.dx * dist;
+          const titanZ = (effect.source.originZ ?? effect.source.z) + effect.source.dz * dist;
+          const titanBaseY = this._resolveAnchorY("titan", titanX, titanZ, Number(effect.source.originY ?? effect.source.y ?? effect.baseY) || 0);
+          effect.object.position.set(titanX, titanBaseY + stomp * 1.6, titanZ);
           if (effect.object.rotation) {
             effect.object.rotation.z = Math.sin(effect.age * 6.0 + stompPhase) * 0.045;
           }

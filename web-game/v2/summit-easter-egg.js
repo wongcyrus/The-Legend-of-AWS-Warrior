@@ -46,11 +46,11 @@ export const SUMMIT_SPOTS = Object.freeze({
   foundry: Object.freeze([
     Object.freeze({ id: "fnd-reactor-apex", x: 12, z: 20, y: 9.5, radius: 5.2, label: "Reactor Apex Pod", zhLabel: "反應爐最高懸浮艙" }),
     Object.freeze({ id: "fnd-west-pod", x: -14, z: 9, y: 7.0, radius: 4.8, label: "West Reactor Pod", zhLabel: "西側懸浮艙" }),
-    Object.freeze({ id: "fnd-bay-north", x: 0, z: -140, y: 19.6, radius: 14.0, yMinOffset: 1.5, label: "Core Foundry Bay Roof", zhLabel: "核心工坊最高台頂" }),
-    Object.freeze({ id: "fnd-bay-nw", x: -105, z: -25, y: 16.8, radius: 12.0, yMinOffset: 1.5, label: "Northwest Foundry Roof", zhLabel: "西北工坊台頂" }),
-    Object.freeze({ id: "fnd-bay-ne", x: 105, z: -25, y: 16.8, radius: 12.0, yMinOffset: 1.5, label: "Northeast Foundry Roof", zhLabel: "東北工坊台頂" }),
-    Object.freeze({ id: "fnd-bay-sw", x: -90, z: 95, y: 14.0, radius: 12.0, yMinOffset: 1.5, label: "Southwest Foundry Roof", zhLabel: "西南工坊台頂" }),
-    Object.freeze({ id: "fnd-bay-se", x: 90, z: 95, y: 14.0, radius: 12.0, yMinOffset: 1.5, label: "Southeast Foundry Roof", zhLabel: "東南工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-north", x: 24.5, z: -149.6, y: 19.6, radius: 6.5, yMinOffset: 1.8, label: "Core Foundry Bay Roof", zhLabel: "核心工坊最高台頂" }),
+    Object.freeze({ id: "fnd-bay-nw", x: -85.5, z: -32.2, y: 16.8, radius: 6.5, yMinOffset: 1.8, label: "Northwest Foundry Roof", zhLabel: "西北工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-ne", x: 124.5, z: -32.2, y: 16.8, radius: 6.5, yMinOffset: 1.8, label: "Northeast Foundry Roof", zhLabel: "東北工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-sw", x: -71.5, z: 90.2, y: 14.0, radius: 6.5, yMinOffset: 1.8, label: "Southwest Foundry Roof", zhLabel: "西南工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-se", x: 108.5, z: 90.2, y: 14.0, radius: 6.5, yMinOffset: 1.8, label: "Southeast Foundry Roof", zhLabel: "東南工坊台頂" }),
   ]),
   archipelago: Object.freeze([
     Object.freeze({ id: "arc-west-stack", x: -14, z: -6, y: 6.5, radius: 4.8, label: "West Sea-Stack", zhLabel: "西海蝕柱之巔" }),
