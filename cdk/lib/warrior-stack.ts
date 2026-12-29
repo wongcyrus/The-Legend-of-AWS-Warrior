@@ -577,6 +577,7 @@ export class WarriorStack extends Stack {
         memorySize: 512,
         timeout: Duration.seconds(config.Timeout ?? 29),
         tracing: lambda.Tracing.ACTIVE,
+        logGroup: this.lambdaLogGroup(name),
         environment,
       });
       logicalId(fn, name);
@@ -1080,6 +1081,7 @@ export class WarriorStack extends Stack {
       memorySize: 512,
       timeout: Duration.seconds(29),
       tracing: lambda.Tracing.ACTIVE,
+      logGroup: this.lambdaLogGroup('AuthSessionFunction'),
       environment: {
         GAME_SESSION_TABLE: throttleTable.tableName,
       },
@@ -1107,6 +1109,7 @@ export class WarriorStack extends Stack {
       timeout: Duration.seconds(900),
       durableConfig: { executionTimeout: Duration.hours(1) },
       tracing: lambda.Tracing.ACTIVE,
+      logGroup: this.lambdaLogGroup('StatefulGameCommandFunction'),
       layers: [statefulLayer],
       environment: {
         AwsAccountTable: tables.AwsAccountTable.tableName,
@@ -1146,6 +1149,7 @@ export class WarriorStack extends Stack {
       memorySize: 512,
       timeout: Duration.seconds(29),
       tracing: lambda.Tracing.ACTIVE,
+      logGroup: this.lambdaLogGroup('StatefulGameWebSocketHandlerFunction'),
       layers: [statefulLayer],
       environment: {
         GraderConfigTable: graderConfigTable.tableName,
@@ -1165,6 +1169,7 @@ export class WarriorStack extends Stack {
       memorySize: 512,
       timeout: Duration.seconds(29),
       tracing: lambda.Tracing.ACTIVE,
+      logGroup: this.lambdaLogGroup('GraderConfigFunction'),
       environment: {
         GraderConfigTable: graderConfigTable.tableName,
         GameSourceTable: gameSourceTable.tableName,
@@ -1557,6 +1562,7 @@ export class WarriorStack extends Stack {
       memorySize: 512,
       timeout: Duration.seconds(29),
       tracing: lambda.Tracing.ACTIVE,
+      logGroup: this.lambdaLogGroup('MultiplayerControlFunction'),
       layers: [statefulLayer],
       environment: {
         EXAM_MODE: 'false',
@@ -1712,6 +1718,7 @@ export class WarriorStack extends Stack {
       memorySize: 1024,
       timeout: Duration.seconds(29),
       tracing: lambda.Tracing.ACTIVE,
+      logGroup: this.lambdaLogGroup('TeacherAdminFunction'),
       layers: [cfg.statefulLayer],
       environment: {
         STACK_NAME: this.stackName,
@@ -1896,5 +1903,12 @@ export class WarriorStack extends Stack {
       new CfnOutput(this, `${name}Output`, { value }).overrideLogicalId(name);
     }
     return auditTable;
+  }
+
+  private lambdaLogGroup(id: string): logs.LogGroup {
+    return new logs.LogGroup(this, `${id}LogGroup`, {
+      retention: logs.RetentionDays.TWO_WEEKS,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
   }
 }

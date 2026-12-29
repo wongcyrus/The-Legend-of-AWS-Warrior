@@ -1396,3 +1396,41 @@ test('WarriorStack enforces host-account AssumeRole deny, ExternalIdSecret, attr
   const corsStr = JSON.stringify(json.Resources.GameSourceBucket.Properties.CorsConfiguration);
   assert.ok(!corsStr.includes('"*"'), 'GameSourceBucket CORS must not use wildcard * origin');
 });
+
+test('WarriorStack attaches 14-day CloudWatch LogGroup retention to every application Lambda function', () => {
+  const json = synth(false, true, true, true).toJSON();
+  const logGroups = Object.entries(json.Resources)
+    .filter(([, res]) => (res as { Type?: string }).Type === 'AWS::Logs::LogGroup')
+    .reduce<Record<string, { Properties?: { RetentionInDays?: number }; DeletionPolicy?: string }>>((acc, [id, res]) => {
+      acc[id] = res as { Properties?: { RetentionInDays?: number }; DeletionPolicy?: string };
+      return acc;
+    }, {});
+
+  // Every CDK-managed AWS::Logs::LogGroup must have bounded retention (14 days)
+  for (const [lgId, lgRes] of Object.entries(logGroups)) {
+    assert.equal(lgRes.Properties?.RetentionInDays, 14, `${lgId} must set RetentionInDays=14`);
+  }
+
+  // Every application Lambda function (excluding CDK internal custom-resource singleton helpers & voice CfnFunction)
+  // must explicitly bind LoggingConfig.LogGroup to a 14-day AWS::Logs::LogGroup
+  const expectedAppLambdas = [
+    'AuthSessionFunction',
+    'StatefulGameCommandFunction',
+    'StatefulGameWebSocketHandlerFunction',
+    'GraderConfigFunction',
+    'MultiplayerControlFunction',
+    'TeacherAdminFunction',
+    'AwsAccountFunction',
+    'GetPassedTestFunction',
+    'GetTheLastFailedTestFunction',
+  ];
+  for (const fnId of expectedAppLambdas) {
+    const fnRes = json.Resources[fnId] as {
+      Properties?: { LoggingConfig?: { LogGroup?: { Ref?: string } } };
+    } | undefined;
+    assert.ok(fnRes, `Expected Lambda ${fnId} in synthesized template`);
+    const lgRef = fnRes.Properties?.LoggingConfig?.LogGroup?.Ref;
+    assert.ok(lgRef && logGroups[lgRef], `${fnId} must bind LoggingConfig.LogGroup to a managed AWS::Logs::LogGroup`);
+    assert.equal(logGroups[lgRef].Properties?.RetentionInDays, 14, `${fnId} log group must have 14-day retention`);
+  }
+});
