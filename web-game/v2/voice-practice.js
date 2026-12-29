@@ -2,7 +2,7 @@ import { baseUrl } from "../src/constant.js";
 import { getStoredTokens, getTokenIdentity, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
 import { AWS_SERVICES } from "./aws-theme.js?v=20261222-58";
 import { qrcode } from "./vendor/qrcode-generator.mjs";
-import { t } from "./i18n.js?v=20261229-117";
+import { t } from "./i18n.js?v=20261229-129";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";

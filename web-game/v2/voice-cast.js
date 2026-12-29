@@ -34,6 +34,26 @@ const COMBO_PATTERNS = [
     patterns: ["aurora", "excalibur", "極光聖劍", "极光圣剑"],
   },
   {
+    spells: ["fireball", "frost", "storm", "shockwave"],
+    patterns: ["sagemaker", "infinite void", "無量空處", "无量空处"],
+  },
+  {
+    spells: ["lightning", "fireball", "frost", "shockwave"],
+    patterns: ["step functions", "malevolent shrine", "伏魔御廚子", "伏魔御厨子"],
+  },
+  {
+    spells: ["lightning", "fireball", "frost"],
+    patterns: [/\beks\b/, "susanoo", "須佐能乎", "须佐能乎"],
+  },
+  {
+    spells: ["fireball", "frost", "storm"],
+    patterns: [/\bebs\b/, "time rewind", "時空回溯", "时空回溯"],
+  },
+  {
+    spells: ["lightning", "fireball", "shockwave"],
+    patterns: ["lake formation", "planetary devastation", "地爆天星"],
+  },
+  {
     spells: ["lightning", "fireball"],
     patterns: ["fargate", "千刃", "blade barrage"],
   },

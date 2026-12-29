@@ -84,11 +84,11 @@ import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-115";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-117";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-129";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
 import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261223-83";
+import { createVoiceCastController } from "./voice-cast.js?v=20261229-129";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -2947,6 +2947,9 @@ class Game {
     if (this.api?.quest && document.getElementById("task-dialog")?.open) {
       this.updateTaskMarksBar?.("task", this.api.quest);
     }
+    if (document.getElementById("combat-manual")?.open) {
+      this.showCombatManual?.();
+    }
     if (this._lastGameSaveState) {
       const save = this._lastGameSaveState;
       const labels = {
@@ -4704,17 +4707,27 @@ class Game {
       "Weapon damage below uses your current Power ({strength}). Damage = Power x weapon multiplier; speed is an animation multiplier, not attacks per second. Reach and spell ranges use world units.",
     );
     table("manual-weapons", Object.entries(WEAPONS).map(([name, weapon]) => [
-      weapon.label, Math.round(strength * (name === "Unarmed" ? 1 : weapon.damage)),
+      Game.tr(`manual.weapon.${name}`, null, weapon.label),
+      Math.round(strength * (name === "Unarmed" ? 1 : weapon.damage)),
       `${name === "Unarmed" ? 1 : weapon.damage}x`,
-      `${weapon.speed}x`, weapon.reach || 5, weapon.style,
+      `${weapon.speed}x`,
+      weapon.reach || 5,
+      Game.tr(`manual.style.${weapon.style.replace(/\s+/g, "_")}`, null, weapon.style),
     ]));
     table("manual-spells", Object.entries(SPELLS).map(([id, spell]) => [
-      `${spell.label} (${spell.service})`, spellDamage(id, 1, strength),
-      spell.range, `${spell.cost} MP / ${spell.cooldown}s`, spell.tradeoff, spell.bestFor,
+      Game.tr(`manual.spell.${id}.name`, null, `${spell.label} (${spell.service})`),
+      spellDamage(id, 1, strength),
+      spell.range,
+      `${spell.cost} MP / ${spell.cooldown}s`,
+      Game.tr(`manual.spell.${id}.effect`, null, spell.tradeoff),
+      Game.tr(`manual.spell.${id}.bestFor`, null, spell.bestFor),
     ]));
+    const localizedShields = Object.entries(SHIELDS)
+      .map(([id, label]) => Game.tr(`manual.shield.${id}`, null, label))
+      .join(", ");
     document.getElementById("manual-shields").textContent = Game.tr(
       "manual.shieldsText",
-      { shields: Object.values(SHIELDS).join(", ") },
+      { shields: localizedShields },
       "{shields}. All five have the same protection; appearance differs. Hold L to block frontal hits within 60 degrees of facing. Sides and rear remain exposed. Heavy hits deal half damage (rounded up), break guard for 1.5 seconds, and require a fresh L press. Timed Perfect Parry: pressing L within 0.25 seconds of a frontal hit negates all damage without breaking guard, reflects ranged spikes for 2x damage, and staggers melee attackers (+25% bonus damage taken for 2.5 seconds).",
     );
     this.guard.release();
@@ -4733,7 +4746,7 @@ class Game {
   }
 
   selectManualTab(tabId) {
-    if (!["controls", "combat", "arts", "world"].includes(tabId)) return false;
+    if (!["controls", "combat", "arts", "voice", "world"].includes(tabId)) return false;
     this.manualTab = tabId;
     if (typeof document?.querySelectorAll !== "function") return true;
     document.querySelectorAll("[data-manual-tab]").forEach(btn => {
