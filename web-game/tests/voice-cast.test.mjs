@@ -250,11 +250,14 @@ test('createVoiceCastController streams results, debounces, restarts on end, use
   assert.equal(commands.length, 2);
   assert.deepEqual(commands[1], { tool: 'cast_anime_art', artId: 'shield-rho-aegis' });
 
-  // Non-keyword final falls back to Gemma 4 after debounce window
+  // Non-keyword final on next utterance slot falls back to Gemma 4 after debounce window
   clock += 2000;
   rec.onresult({
-    resultIndex: 0,
-    results: [{ isFinal: true, 0: { transcript: 'please zap it now' } }],
+    resultIndex: 1,
+    results: [
+      { isFinal: true, 0: { transcript: '神盾' } },
+      { isFinal: true, 0: { transcript: 'please zap it now' } },
+    ],
   });
   await new Promise(r => setTimeout(r, 10));
   assert.equal(commands.length, 3);
