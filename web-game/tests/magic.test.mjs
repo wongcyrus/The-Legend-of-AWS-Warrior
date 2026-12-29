@@ -821,6 +821,11 @@ test('cloud art visuals reduce detail, expire, remain bounded and dispose shared
   effects.character = () => null;
   effects.spawnRumblingFormation({ x: 0, z: 0 }, { x: 0, z: 1 });
   assert.equal(releaseBoundary.rumbling, true, 'spawnRumblingFormation activates The Rumbling on release-boundary');
+  assert.equal(
+    releaseBoundary.object.children.filter(c => c.userData?.rumblingTitan !== undefined).length,
+    0,
+    'release-boundary must not render rectangular block placeholders moving with Rumbling giants',
+  );
   effects.character = () => ({ _target: playerTarget });
   effects.update(2.2);
   assert.equal(playerTarget.position.y, 0, 'main character returns to ground when almighty-push ends');

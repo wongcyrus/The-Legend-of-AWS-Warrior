@@ -252,16 +252,6 @@ export class MagicEffects {
         opacity: 0.95, depthWrite: true, fog: false, toneMapped: false });
       spine.scale?.setScalar?.(0.001);
       spine.userData = { founderBone: 99 };
-      const wallCount = reduced ? 4 : 8;
-      for (let i = 0; i < wallCount; i++) {
-        const a = (i + 0.5) * Math.PI * 2 / wallCount;
-        const titanBody = mesh(new THREE.BoxGeometry(11, 28, 7), Math.cos(a) * 14, 14, Math.sin(a) * 14);
-        titanBody.rotation.y = Math.atan2(Math.sin(a), Math.cos(a));
-        titanBody.material = new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true,
-          opacity: 0.88, depthWrite: true, fog: false, toneMapped: false });
-        titanBody.scale?.setScalar?.(0.001);
-        titanBody.userData = { rumblingTitan: a };
-      }
     } else if (kind === "release-wave") {
       const slash = mesh(new THREE.RingGeometry(0.88, 1, segments, 1, -Math.PI / 4, Math.PI / 2 - 0.04), 0, 0.02, 0);
       slash.rotation.x = -Math.PI / 2;
@@ -425,11 +415,6 @@ export class MagicEffects {
           blade.material = new THREE.MeshBasicMaterial({ color: 0xffb454, transparent: true,
             opacity: 0.7, depthWrite: false });
         } else if (kind === "titan") {
-          const ribs = mesh(
-            new THREE.BoxGeometry(Math.max(w * 1.10, h * 0.36), Math.max(h * 0.52, 10), Math.max(d * 1.10, h * 0.23)),
-            0, baseY + h * 0.53, 0);
-          ribs.material = new THREE.MeshBasicMaterial({ color: 0xff4500, wireframe: true,
-            transparent: true, opacity: 0.55, depthWrite: false, fog: false, toneMapped: false });
           const skull = mesh(new THREE.OctahedronGeometry(Math.max(h * 0.072, 1.8)),
             0, baseY + h * 0.80, Math.max(bounds.maxZ * 0.72, d * 0.42));
           skull.material = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true,
@@ -1383,15 +1368,6 @@ export class MagicEffects {
             }
           } else if (item.userData?.founderBone !== undefined) {
             item.scale?.setScalar?.(effect.rumbling ? Math.min(1, effect.age * 2.2) : 0.001);
-          } else if (item.userData?.rumblingTitan !== undefined) {
-            if (effect.rumbling) {
-              const a = item.userData.rumblingTitan;
-              const r = 14 + march * (effect.radius * 0.98 - 14);
-              item.scale?.setScalar?.(1);
-              item.position?.set?.(Math.cos(a) * r, 14 + stomp * 1.8, Math.sin(a) * r);
-            } else {
-              item.scale?.setScalar?.(0.001);
-            }
           }
         });
       } else if (effect.kind === "clone" || effect.kind === "avatar" || effect.kind === "titan") {

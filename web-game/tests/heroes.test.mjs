@@ -508,14 +508,16 @@ test('MagicEffects scales Global Deployment avatars and Rumbling titans proporti
   const knightTitan = spawnFor(tallKnight, 'titan');
   assert.equal(daodunTitan.model.scale.x, 7.5);
   assert.equal(knightTitan.model.scale.x, 7.5);
-  const daodunRibs = daodunTitan.object.children.find(c => c.material?.wireframe);
-  const knightRibs = knightTitan.object.children.find(c => c.material?.wireframe);
+  assert.equal(daodunTitan.object.children.find(c => c.material?.wireframe), undefined,
+    'Rumbling titans must not render a rectangular wireframe box around the giant');
+  const daodunSteam = daodunTitan.object.children.find(c => c.userData?.titanSteam === 2);
+  const knightSteam = knightTitan.object.children.find(c => c.userData?.titanSteam === 2);
   const daodunSkull = daodunTitan.object.children.find(c => c.material?.color?.getHex?.() === 0xfef08a);
   const knightSkull = knightTitan.object.children.find(c => c.material?.color?.getHex?.() === 0xfef08a);
-  assert.ok(daodunRibs.position.y < knightRibs.position.y - 5 && daodunSkull.position.y < knightSkull.position.y - 8,
-    `daodun titan overlays (ribs=${daodunRibs.position.y}, skull=${daodunSkull.position.y}) scale down proportionally vs knight (${knightRibs.position.y}, ${knightSkull.position.y})`);
-  assert.ok(knightRibs.position.y > 20 && knightSkull.position.y > 32,
-    `knight titan overlays (ribs=${knightRibs.position.y}, skull=${knightSkull.position.y}) fit tall Knight`);
+  assert.ok(daodunSteam.position.y < knightSteam.position.y - 5 && daodunSkull.position.y < knightSkull.position.y - 8,
+    `daodun titan overlays (steam=${daodunSteam.position.y}, skull=${daodunSkull.position.y}) scale down proportionally vs knight (${knightSteam.position.y}, ${knightSkull.position.y})`);
+  assert.ok(knightSteam.position.y > 20 && knightSkull.position.y > 32,
+    `knight titan overlays (steam=${knightSteam.position.y}, skull=${knightSkull.position.y}) fit tall Knight`);
 });
 
 test('susanoo-mecha clones active hero cleanly and clearCharacterModels skips pure-VFX effects', () => {
