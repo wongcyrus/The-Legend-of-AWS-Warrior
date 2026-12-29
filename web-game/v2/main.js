@@ -49,7 +49,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261229-136";
-import { World } from "./world.js?v=20261229-128";
+import { World } from "./world.js?v=20261229-140";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-126";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
@@ -2274,14 +2274,20 @@ class HealthComponent extends health_component.HealthComponent {
         if (dot > 0.35) {
           const rawValue = message.value;
           message = { ...message, value: Math.max(1, Math.round(rawValue * (1 - npc.profile.frontArmor))) };
+          const attackerHealth = message.attacker.GetComponent?.("HealthComponent");
           if (npc.profile.behavior === "reflector" && !message.reflected &&
-              message.attacker.GetComponent?.("HealthComponent")?.IsAlive?.()) {
-            const reflectDmg = Math.max(2, Math.round(rawValue * 0.25));
-            game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "REFLECTED", "#f4a261");
-            game.sound.play("block");
-            message.attacker.Broadcast({
-              topic: "health.damage", value: reflectDmg, attacker: this._parent, reflected: true,
-            });
+              attackerHealth?.IsAlive?.()) {
+            const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+            const lastReflect = Number(attackerHealth._lastReflectAt) || 0;
+            if (nowMs - lastReflect >= 850) {
+              attackerHealth._lastReflectAt = nowMs;
+              const reflectDmg = Math.min(10, Math.max(2, Math.round(rawValue * 0.15)));
+              game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "REFLECTED", "#f4a261");
+              game.sound.play("block");
+              message.attacker.Broadcast({
+                topic: "health.damage", value: reflectDmg, attacker: this._parent, reflected: true,
+              });
+            }
           } else {
             game.feedback.show(position.clone().add(new THREE.Vector3(0, 2.2, 0)), "ARMORED", "#c6d7eb");
           }

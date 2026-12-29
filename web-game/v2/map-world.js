@@ -484,21 +484,55 @@ function buildCitadel(world) {
   plaza.rotation.x = -Math.PI / 2;
 
   // Castle keeps & towers on every obstacle footprint
+  const keepStepStoneMat = world.material(0xd6c7ae, { roughness: 0.88, metalness: 0.04 });
+  const keepStepTrimMat = world.material(0xb4845a, { roughness: 0.85, metalness: 0.06 });
   for (const [idx, b] of map.obstacles.entries()) {
-    const base = normalized(world.models["castle:tower-square-base"], b.height * 0.65);
+    const baseH = b.height * 0.65;
+    const base = normalized(world.models["castle:tower-square-base"], baseH);
     base.position.set(b.x, 0, b.z);
     const baseSize = new THREE.Box3().setFromObject(base).getSize(new THREE.Vector3());
     base.scale.x *= b.width / Math.max(baseSize.x, 0.01);
     base.scale.z *= b.depth / Math.max(baseSize.z, 0.01);
     world.scene.add(base);
     const roof = normalized(world.models["castle:tower-square-top-roof-high"], b.height * 0.45);
-    roof.position.set(b.x, b.height * 0.65, b.z);
+    roof.position.set(b.x, baseH, b.z);
     const roofSize = new THREE.Box3().setFromObject(roof).getSize(new THREE.Vector3());
     roof.scale.x *= (b.width * 1.05) / Math.max(roofSize.x, 0.01);
     roof.scale.z *= (b.depth * 1.05) / Math.max(roofSize.z, 0.01);
     world.scene.add(roof);
     world.registerDestructibleObject?.("tower", base, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
+    const keepEntry = world.destructibles?.[world.destructibles.length - 1] || null;
     world.registerDestructibleObject?.("tower", roof, { x: b.x, z: b.z, y: b.height * 0.6, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
+
+    // Stepped stone buttress ledges along the south (+Z) face so players can jump up onto the keep battlements & roof
+    const stepHeights = baseH > 15.0 ? [3.8, 7.6, 11.4, 15.0] : [3.8, 7.6, 11.4];
+    const stepW = 5.4;
+    const stepD = 4.6;
+    const stepZ = b.z + b.depth / 2 + stepD / 2 + 0.1;
+    const startX = b.x - ((stepHeights.length - 1) * stepW) / 2;
+    for (let si = 0; si < stepHeights.length; si++) {
+      const sh = stepHeights[si];
+      const sx = startX + si * stepW;
+      const stepGroup = new THREE.Group();
+      stepGroup.position.set(sx, 0, stepZ);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(stepW - 0.15, sh - 0.35, stepD - 0.15), keepStepStoneMat);
+      body.position.y = (sh - 0.35) / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      stepGroup.add(body);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(stepW + 0.15, 0.35, stepD + 0.15), keepStepTrimMat);
+      cap.position.y = sh - 0.175;
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      stepGroup.add(cap);
+      world.scene.add(stepGroup);
+      world.registerDestructibleObject?.("tower", stepGroup, {
+        x: sx, z: stepZ, radius: stepW * 0.7, source: b, syncId: `o:${idx}`, collidable: false,
+      });
+      world.registerSolidProp?.({
+        x: sx, z: stepZ, y: 0, halfW: stepW / 2, halfD: stepD / 2, height: sh, parentEntry: keepEntry, kind: "keep-step",
+      });
+    }
   }
   // Outer curtain walls & corner towers (instanced)
   const wallSegs = [];
@@ -663,20 +697,86 @@ function buildArchipelago(world) {
   ew.rotation.x = -Math.PI / 2;
 
   // Lighthouse / watchtower fortresses on obstacles
+  const towerStepDeckMat = world.material(0x9b764e, { roughness: 0.86, metalness: 0.04 });
+  const towerStepBeamMat = world.material(0x6e5135, { roughness: 0.9, metalness: 0.04 });
   for (const [idx, b] of map.obstacles.entries()) {
-    const tower = normalized(world.models[idx % 2 === 0 ? "pirate:tower-complete-large" : "pirate:tower-watch"], b.height * 1.15);
+    const towerH = b.height * 1.15;
+    const isWatch = idx % 2 === 1;
+    const towerR = isWatch ? Math.max(b.width, b.depth) * 0.50 : towerH * 0.175;
+    const tower = normalized(world.models[isWatch ? "pirate:tower-watch" : "pirate:tower-complete-large"], towerH);
     tower.position.set(b.x, 0, b.z);
     world.scene.add(tower);
     world.registerDestructibleObject?.("tower", tower, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
+    const towerEntry = world.destructibles?.[world.destructibles.length - 1] || null;
     const rockOff = idx % 2 === 0 ? 5.5 : 10;
     const rockH = b.height * 0.45;
-    const rockR = (idx % 2 === 0 ? 0.68 : 0.56) * rockH;
-    const rock = normalized(world.models[idx % 2 === 0 ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], rockH);
-    rock.position.set(b.x + rockOff, 0, b.z + rockOff);
+    const isRockA = idx % 2 === 0;
+    const rockR = (isRockA ? 0.68 : 0.56) * rockH;
+    const rockX = b.x + rockOff;
+    const rockZ = b.z + rockOff;
+    const rock = normalized(world.models[isRockA ? "pirate:rocks-sand-a" : "pirate:rocks-sand-b"], rockH);
+    rock.position.set(rockX, 0, rockZ);
     world.scene.add(rock);
     world.registerDestructibleObject?.("rock", rock, {
-      x: b.x + rockOff, z: b.z + rockOff, radius: Math.max(4, rockR), collidable: true, collisionRadius: rockR, height: rockH,
+      x: rockX, z: rockZ, radius: Math.max(4, rockR), collidable: false,
     });
+    const rockEntry = world.destructibles?.[world.destructibles.length - 1] || null;
+    // Exact GLB-measured 3-tier stepped colliders so players can jump up each visible sandstone ledge
+    const rockTiers = isRockA
+      ? [
+        { ox: -0.07, oz: 0.05, r: 0.66, h: 0.42 },
+        { ox: 0.19, oz: -0.02, r: 0.36, h: 0.68 },
+        { ox: -0.12, oz: 0.18, r: 0.34, h: 0.98 },
+      ]
+      : [
+        { ox: 0.08, oz: 0.01, r: 0.54, h: 0.43 },
+        { ox: -0.33, oz: 0.18, r: 0.27, h: 0.68 },
+        { ox: 0.03, oz: 0.03, r: 0.29, h: 0.98 },
+      ];
+    for (const t of rockTiers) {
+      world.registerSolidProp?.({
+        x: rockX + t.ox * rockH,
+        z: rockZ + t.oz * rockH,
+        y: 0,
+        collisionRadius: t.r * rockH,
+        height: t.h * rockH,
+        parentEntry: rockEntry,
+        kind: "rock-step",
+      });
+    }
+
+    // Spiral wooden watchtower ledges climbing from the 3-tier rock peak up to the tower roof
+    const spiralHeights = [];
+    for (let y = Math.min(11.6, rockH + 2.8); y < towerH - 2.2; y += 3.5) {
+      spiralHeights.push(Number(y.toFixed(2)));
+    }
+    const baseAngle = Math.PI / 4; // faces the sandstone rock at (+rockOff, +rockOff)
+    const stepOrbitR = towerR + 1.9;
+    const stepRad = 2.4;
+    for (let si = 0; si < spiralHeights.length; si++) {
+      const sh = spiralHeights[si];
+      const ang = baseAngle + si * 0.68;
+      const sx = b.x + Math.cos(ang) * stepOrbitR;
+      const sz = b.z + Math.sin(ang) * stepOrbitR;
+      const sGroup = new THREE.Group();
+      sGroup.position.set(sx, 0, sz);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(stepRad * 1.9, 0.5, stepRad * 1.9), towerStepDeckMat);
+      deck.position.y = sh - 0.25;
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      sGroup.add(deck);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.65, sh - 0.4, 0.65), towerStepBeamMat);
+      beam.position.y = (sh - 0.4) / 2;
+      beam.castShadow = true;
+      sGroup.add(beam);
+      world.scene.add(sGroup);
+      world.registerDestructibleObject?.("tower", sGroup, {
+        x: sx, z: sz, radius: stepRad + 0.5, source: b, syncId: `o:${idx}`, collidable: false,
+      });
+      world.registerSolidProp?.({
+        x: sx, z: sz, y: 0, collisionRadius: stepRad, height: sh, parentEntry: towerEntry, kind: "tower-step",
+      });
+    }
   }
 
   // Harbor ships & rowboat moored inside the walkable shoreline with exact GLB-measured deck heights & 2-step gangway boarding docks
