@@ -12,16 +12,16 @@ const VALID_SPELL_SET = new Set(VALID_SPELLS);
 const VALID_WEAPON_MAP = new Map(VALID_WEAPONS.map(w => [w.toLowerCase(), w]));
 
 const ANIME_AWS_PATTERNS = [
-  { artId: "kms-golden-chains", patterns: [/\bkms\b/, /\bk\s*m\s*s\b/, "golden chain", "gold chain", "金鑰", "金钥", "鎖鏈", "锁链", "王之寶庫", "王之宝库", "寶庫", "宝库", "天之鎖", "天之锁"] },
-  { artId: "shield-rho-aegis", patterns: ["shield advanced", "rho aegis", "aegis", "神盾", "神頓", "神顿", "熾天覆七圓環", "炽天覆七圆环", "七圓環", "七圆环", "七環", "七环", "圓環", "圆环"] },
-  { artId: "kinesis-stream-slash", patterns: ["kinesis", "stream slash", "water breathing", "串流", "水呼吸", "水之呼吸", "串流斬", "串流斩", "墨浪"] },
-  { artId: "sqs-unlimited-queue", patterns: [/\bsqs\b/, /\bs\s*q\s*s\b/, "unlimited queue", "queue volley", "arrow rain", "佇列", "队列", "無限箭製", "无限箭制", "箭製", "箭制", "箭雨"] },
-  { artId: "direct-connect-laser", patterns: ["direct connect", "fiber beam", "special beam", "laser", "光纖", "光纤", "魔貫", "魔贯", "光殺", "光杀", "雷射", "激光"] },
-  { artId: "cloudtrail-audit-matrix", patterns: ["cloudtrail", "cloud trail", "audit matrix", "six eyes", "審計", "审计", "六眼", "追蹤陣", "追踪阵"] },
-  { artId: "glacier-deep-archive", patterns: ["glacier", "deep archive", "冰川", "冰穿", "氷河", "冰河", "千年封存", "封存"] },
-  { artId: "guardduty-threat-nova", patterns: ["guardduty", "guard duty", "threat nova", "getsuga", "月牙", "月芽", "天衝", "天冲", "威脅斷罪", "威胁断罪"] },
-  { artId: "transit-singularity", patterns: ["transit gateway", "transit", "singularity hub", "wormhole", "中轉", "中转", "萬象天引", "万象天引", "天引", "星樞", "星枢", "蟲洞", "虫洞"] },
-  { artId: "codepipeline-blade-rain", patterns: ["codepipeline", "code pipeline", "blade rain", "senbonzakura", "千本", "千本櫻", "千本樱", "萬象一閃", "万象一闪", "部署陣", "部署阵"] },
+  { artId: "kms-golden-chains", patterns: [/\bkms\b/, /\bk\s*m\s*s\b/, "golden chain", "gold chain", "金鑰", "金钥", "金藥", "金药", "鎖鏈", "锁链", "所鏈", "王之寶庫", "王之宝库", "寶庫", "宝库", "保庫", "天之鎖", "天之锁"] },
+  { artId: "shield-rho-aegis", patterns: ["shield advanced", "rho aegis", "aegis", "神盾", "神頓", "神顿", "神登", "新盾", "熾天覆七圓環", "炽天覆七圆环", "七圓環", "七圆环", "七環", "七环", "圓環", "圆环"] },
+  { artId: "kinesis-stream-slash", patterns: ["kinesis", "stream slash", "water breathing", "串流", "穿流", "水呼吸", "水之呼吸", "水夫吸", "串流斬", "串流斩", "墨浪"] },
+  { artId: "sqs-unlimited-queue", patterns: [/\bsqs\b/, /\bs\s*q\s*s\b/, "unlimited queue", "queue volley", "arrow rain", "佇列", "队列", "無限箭製", "无限箭制", "箭製", "箭制", "箭雨", "見雨"] },
+  { artId: "direct-connect-laser", patterns: ["direct connect", "fiber beam", "special beam", "laser", "光纖", "光纤", "光線", "光线", "魔貫", "魔贯", "魔館", "光殺", "光杀", "雷射", "激光"] },
+  { artId: "cloudtrail-audit-matrix", patterns: ["cloudtrail", "cloud trail", "audit matrix", "six eyes", "審計", "审计", "審記", "六眼", "陸眼", "追蹤陣", "追踪阵"] },
+  { artId: "glacier-deep-archive", patterns: ["glacier", "deep archive", "冰川", "冰穿", "兵川", "餅川", "氷河", "冰河", "千年封存", "封存"] },
+  { artId: "guardduty-threat-nova", patterns: ["guardduty", "guard duty", "threat nova", "getsuga", "月牙", "月芽", "越牙", "天衝", "天冲", "威脅斷罪", "威胁断罪"] },
+  { artId: "transit-singularity", patterns: ["transit gateway", "transit", "singularity hub", "wormhole", "中轉", "中转", "萬象天引", "万象天引", "萬像天引", "天引", "天影", "星樞", "星枢", "蟲洞", "虫洞"] },
+  { artId: "codepipeline-blade-rain", patterns: ["codepipeline", "code pipeline", "blade rain", "senbonzakura", "千本", "千笨", "千本櫻", "千本樱", "萬象一閃", "万象一闪", "部署陣", "部署阵", "步數陣"] },
 ];
 
 const VALID_ANIME_ART_SET = new Set(ANIME_AWS_PATTERNS.map(a => a.artId));
@@ -29,78 +29,78 @@ const VALID_ANIME_ART_SET = new Set(ANIME_AWS_PATTERNS.map(a => a.artId));
 const COMBO_PATTERNS = [
   {
     spells: [...VALID_SPELLS],
-    patterns: ["global deployment", "rumbling", "ultimate", "全域部署", "全域", "地鳴", "地鸣", "地名", "地明", "大招", "絕招", "绝招", "終極", "终极", "奧義", "奥义"],
+    patterns: ["global deployment", "rumbling", "rumble", "ultimate", /\bult\b/, "全域部署", "全域", "全玉", "地鳴", "地鸣", "地名", "地明", "低鳴", "弟鳴", "大招", "大朝", "絕招", "绝招", "終極", "终极", "奧義", "奥义", "澳義"],
   },
   {
     spells: ["lightning", "fireball", "frost", "storm"],
-    patterns: ["aurora", "excalibur", "極光", "极光", "吉光", "聖劍", "圣剑", "誓約勝利", "誓约胜利"],
+    patterns: ["aurora", "excalibur", "極光", "极光", "吉光", "急光", "擊光", "聖劍", "圣剑", "勝劍", "盛劍", "誓約勝利", "誓约胜利"],
   },
   {
     spells: ["fireball", "frost", "storm", "shockwave"],
-    patterns: ["sagemaker", "sage maker", "infinite void", "black hole", "無量空處", "无量空处", "空處", "空处", "黑洞"],
+    patterns: ["sagemaker", "sage maker", "infinite void", "black hole", "無量空處", "无量空处", "無量", "无量", "冇量", "武量", "空處", "空处", "空出", "黑洞"],
   },
   {
     spells: ["lightning", "fireball", "frost", "shockwave"],
-    patterns: ["step functions", "step function", "malevolent shrine", "shrine", "伏魔", "御廚子", "御厨子", "神殿", "斬界", "斩界"],
+    patterns: ["step functions", "step function", "malevolent shrine", "shrine", "伏魔", "服魔", "福魔", "御廚子", "御厨子", "神殿", "斬界", "斩界"],
   },
   {
     spells: ["lightning", "fireball", "frost"],
-    patterns: [/\beks\b/, /\be\s*k\s*s\b/, "susanoo", "須佐", "须佐", "書佐", "魔神"],
+    patterns: [/\beks\b/, /\be\s*k\s*s\b/, "susanoo", "須佐", "须佐", "書佐", "輸佐", "虛佐", "魔神"],
   },
   {
     spells: ["fireball", "frost", "storm"],
-    patterns: [/\bebs\b/, /\be\s*b\s*s\b/, "time rewind", "rewind", "clock", "時空", "时空", "回溯", "快照", "時間暫停", "时间暂停"],
+    patterns: [/\bebs\b/, /\be\s*b\s*s\b/, "time rewind", "rewind", "clock", "時空", "时空", "事空", "回溯", "回數", "快照", "時間暫停", "时间暂停"],
   },
   {
     spells: ["lightning", "fireball", "shockwave"],
-    patterns: ["lake formation", "planetary devastation", "chibaku", "地爆", "天星", "資料湖", "数据湖"],
+    patterns: ["lake formation", "planetary devastation", "chibaku", "地爆", "地報", "天星", "添星", "資料湖", "数据湖"],
   },
   {
     spells: ["lightning", "fireball"],
-    patterns: ["fargate", /\becs\b/, /\be\s*c\s*s\b/, "千刃", "千人", "容器萬解", "容器万解", "blade barrage", "barrage"],
+    patterns: ["fargate", /\becs\b/, /\be\s*c\s*s\b/, "千刃", "千人", "簽刃", "天刃", "容器萬解", "容器万解", "blade barrage", "barrage"],
   },
   {
     spells: ["lightning", "frost"],
-    patterns: ["dynamo", "dynamodb", "singularity", "hollow purple", "purple", "虛式", "虚式", "茈", "毫秒"],
+    patterns: ["dynamo", "dynamodb", "singularity", "hollow purple", "purple", "虛式", "虚式", "虛飾", "茈", "毫秒"],
   },
   {
     spells: ["frost", "shockwave"],
-    patterns: ["bedrock", "titan meteor", "meteor", "基岩", "雞岩", "星隕", "星陨", "隕石", "陨石", "流星", "天礙震星", "天碍震星"],
+    patterns: ["bedrock", "titan meteor", "meteor", "基岩", "雞岩", "機岩", "計岩", "星隕", "星陨", "隕石", "陨石", "雲石", "允石", "流星", "天礙震星", "天碍震星"],
   },
   {
     spells: ["lightning", "shockwave"],
-    patterns: ["cloudfront", "cloud front", "edge flash", "炎呼吸", "炎之呼吸", "邊緣瞬閃", "边缘瞬闪", "瞬閃", "瞬闪"],
+    patterns: ["cloudfront", "cloud front", "edge flash", "炎呼吸", "炎之呼吸", "鹽呼吸", "邊緣瞬閃", "边缘瞬闪", "瞬閃", "瞬闪", "順閃"],
   },
   {
     spells: ["frost", "storm"],
-    patterns: ["cloudwatch", "cloud watch", "omniscience", "amaterasu", "sharingan", "天照", "天造", "全知", "寫輪眼", "写轮眼"],
+    patterns: ["cloudwatch", "cloud watch", "omniscience", "amaterasu", "sharingan", "天照", "天造", "添照", "全知", "寫輪眼", "写轮眼"],
   },
   {
     spells: ["fireball", "storm"],
-    patterns: ["almighty push", "shinra", /\balb\b/, /\ba\s*l\s*b\b/, /\belb\b/, "神羅", "神罗", "神落", "天征", "負載天征", "负载天征"],
+    patterns: ["almighty push", "shinra", /\balb\b/, /\ba\s*l\s*b\b/, /\belb\b/, "神羅", "神罗", "神落", "新羅", "身羅", "天征", "負載天征", "负载天征"],
   },
 ];
 
 const BASE_SPELL_PATTERNS = [
   {
     id: "lightning",
-    patterns: ["lambda", "lamda", "lamba", "藍達", "蘭達", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "雷切", "雷七", "雷砌", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他"],
+    patterns: ["lambda", "lamda", "lamba", "lander", "ramda", "藍達", "蘭達", "藍打", "爛打", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "雷切", "雷七", "雷砌", "雷車", "來切", "類切", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他", "電擊", "电击"],
   },
   {
     id: "fireball",
-    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bec2\b/, /\be\s*c\s*2\b/, "fireball", "fire", "clone", "army", "影分身", "引分身", "分身", "彈性", "弹性", "軍勢", "军势", "火球", "火求", "放火"],
+    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bscaling\b/, /\bec2\b/, /\be\s*c\s*2\b/, "easy 2", "easy to", "fireball", "fire", "clone", "army", "影分身", "引分身", "應分身", "營分身", "分身", "粉身", "彈性", "弹性", "彈星", "軍勢", "军势", "火球", "火求", "貨球", "放火", "噴火", "喷火"],
   },
   {
     id: "frost",
-    patterns: [/\bs3\b/, /\bs\s*3\b/, "s three", "storage", "frost", "freeze", "ice", "儲存", "储存", "無量儲存", "无量储存", "凍住", "冻住", "冰凍", "冰冻", "冰封", "結冰", "结冰", "冰"],
+    patterns: [/\bs3\b/, /\bs\s*3\b/, "s three", "es three", "storage", "frost", "freeze", "frozen", "ice", "儲存", "储存", "無量儲存", "无量储存", "凍住", "冻住", "動住", "洞住", "冰凍", "冰冻", "冰封", "結冰", "结冰", "冰"],
   },
   {
     id: "storm",
-    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, "barrier", "ward", "私有雲", "私有云", "結界", "结界", "盾界", "開盾", "开盾", "防護", "防护"],
+    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, /\bbpc\b/, "barrier", "ward", "私有雲", "私有云", "私雲", "結界", "结界", "潔界", "節界", "盾界", "開盾", "开盾", "防護", "防护"],
   },
   {
     id: "shockwave",
-    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "復甦", "复苏", "補血", "补血", "回血", "回雪", "加血", "治療", "治疗", "救命"],
+    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "revive", "復甦", "复苏", "福蘇", "補血", "补血", "保血", "寶血", "布血", "回血", "回雪", "加血", "家血", "治療", "治疗", "救命"],
   },
 ];
 
@@ -111,9 +111,128 @@ const WEAPON_PATTERNS = [
 ];
 
 const ACTION_PATTERNS = [
-  { tool: "block", patterns: [/\bblock\b/, /\bparry\b/, "guard", "格擋", "格挡", "舉盾", "举盾", "擋住", "挡住", "防禦", "防御"] },
-  { tool: "dodge", patterns: [/\bdodge\b/, /\broll\b/, "evade", "閃避", "闪避", "翻滾", "翻滚", "躲開", "躲开", "閃開", "闪开"] },
+  { tool: "block", patterns: [/\bblock\b/, /\bparry\b/, "guard", "格擋", "格挡", "隔擋", "革擋", "舉盾", "举盾", "擋住", "挡住", "防禦", "防御"] },
+  { tool: "dodge", patterns: [/\bdodge\b/, /\broll\b/, "evade", "閃避", "闪避", "審避", "山避", "翻滾", "翻滚", "躲開", "躲开", "閃開", "闪开"] },
 ];
+
+// Phonetic / pronunciation-similarity targets for English words (>= 5 chars, distinct from common filler words).
+const PHONETIC_FUZZY_TARGETS = [
+  { key: "lambda", cmd: { tool: "cast_cloud_art", spells: ["lightning"] } },
+  { key: "lightning", cmd: { tool: "cast_cloud_art", spells: ["lightning"] } },
+  { key: "thunder", cmd: { tool: "cast_cloud_art", spells: ["lightning"] } },
+  { key: "fireball", cmd: { tool: "cast_cloud_art", spells: ["fireball"] } },
+  { key: "autoscaling", cmd: { tool: "cast_cloud_art", spells: ["fireball"] } },
+  { key: "scaling", cmd: { tool: "cast_cloud_art", spells: ["fireball"] } },
+  { key: "storage", cmd: { tool: "cast_cloud_art", spells: ["frost"] } },
+  { key: "freeze", cmd: { tool: "cast_cloud_art", spells: ["frost"] } },
+  { key: "frost", cmd: { tool: "cast_cloud_art", spells: ["frost"] } },
+  { key: "barrier", cmd: { tool: "cast_cloud_art", spells: ["storm"] } },
+  { key: "recovery", cmd: { tool: "cast_cloud_art", spells: ["shockwave"] } },
+  { key: "healing", cmd: { tool: "cast_cloud_art", spells: ["shockwave"] } },
+  { key: "rumbling", cmd: { tool: "cast_cloud_art", spells: [...VALID_SPELLS] } },
+  { key: "ultimate", cmd: { tool: "cast_cloud_art", spells: [...VALID_SPELLS] } },
+  { key: "aurora", cmd: { tool: "cast_cloud_art", spells: ["lightning", "fireball", "frost", "storm"] } },
+  { key: "excalibur", cmd: { tool: "cast_cloud_art", spells: ["lightning", "fireball", "frost", "storm"] } },
+  { key: "sagemaker", cmd: { tool: "cast_cloud_art", spells: ["fireball", "frost", "storm", "shockwave"] } },
+  { key: "shrine", cmd: { tool: "cast_cloud_art", spells: ["lightning", "fireball", "frost", "shockwave"] } },
+  { key: "susanoo", cmd: { tool: "cast_cloud_art", spells: ["lightning", "fireball", "frost"] } },
+  { key: "rewind", cmd: { tool: "cast_cloud_art", spells: ["fireball", "frost", "storm"] } },
+  { key: "fargate", cmd: { tool: "cast_cloud_art", spells: ["lightning", "fireball"] } },
+  { key: "barrage", cmd: { tool: "cast_cloud_art", spells: ["lightning", "fireball"] } },
+  { key: "dynamo", cmd: { tool: "cast_cloud_art", spells: ["lightning", "frost"] } },
+  { key: "dynamodb", cmd: { tool: "cast_cloud_art", spells: ["lightning", "frost"] } },
+  { key: "singularity", cmd: { tool: "cast_cloud_art", spells: ["lightning", "frost"] } },
+  { key: "purple", cmd: { tool: "cast_cloud_art", spells: ["lightning", "frost"] } },
+  { key: "bedrock", cmd: { tool: "cast_cloud_art", spells: ["frost", "shockwave"] } },
+  { key: "meteor", cmd: { tool: "cast_cloud_art", spells: ["frost", "shockwave"] } },
+  { key: "cloudfront", cmd: { tool: "cast_cloud_art", spells: ["lightning", "shockwave"] } },
+  { key: "cloudwatch", cmd: { tool: "cast_cloud_art", spells: ["frost", "storm"] } },
+  { key: "amaterasu", cmd: { tool: "cast_cloud_art", spells: ["frost", "storm"] } },
+  { key: "almighty", cmd: { tool: "cast_cloud_art", spells: ["fireball", "storm"] } },
+  { key: "aegis", cmd: { tool: "cast_anime_art", artId: "shield-rho-aegis" } },
+  { key: "kinesis", cmd: { tool: "cast_anime_art", artId: "kinesis-stream-slash" } },
+  { key: "glacier", cmd: { tool: "cast_anime_art", artId: "glacier-deep-archive" } },
+  { key: "cloudtrail", cmd: { tool: "cast_anime_art", artId: "cloudtrail-audit-matrix" } },
+  { key: "guardduty", cmd: { tool: "cast_anime_art", artId: "guardduty-threat-nova" } },
+  { key: "getsuga", cmd: { tool: "cast_anime_art", artId: "guardduty-threat-nova" } },
+  { key: "transit", cmd: { tool: "cast_anime_art", artId: "transit-singularity" } },
+  { key: "wormhole", cmd: { tool: "cast_anime_art", artId: "transit-singularity" } },
+  { key: "codepipeline", cmd: { tool: "cast_anime_art", artId: "codepipeline-blade-rain" } },
+  { key: "senbonzakura", cmd: { tool: "cast_anime_art", artId: "codepipeline-blade-rain" } },
+  { key: "laser", cmd: { tool: "cast_anime_art", artId: "direct-connect-laser" } },
+  { key: "sword", cmd: { tool: "switch_weapon", weapon: "Sword" } },
+  { key: "unarmed", cmd: { tool: "switch_weapon", weapon: "Unarmed" } },
+  { key: "parry", cmd: { tool: "block" } },
+  { key: "dodge", cmd: { tool: "dodge" } },
+];
+
+function phoneticNormalizeEn(word) {
+  return String(word || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/ph/g, "f")
+    .replace(/ck/g, "k")
+    .replace(/qu/g, "kw")
+    .replace(/ee|ea/g, "i")
+    .replace(/oo/g, "u")
+    .replace(/([a-z])\1+/g, "$1");
+}
+
+function editDistanceBounded(a, b, maxDist) {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  if (a === b) return 0;
+  const rows = a.length + 1;
+  const cols = b.length + 1;
+  const d = Array.from({ length: rows }, () => new Array(cols).fill(0));
+  for (let i = 0; i < rows; i++) d[i][0] = i;
+  for (let j = 0; j < cols; j++) d[0][j] = j;
+  for (let i = 1; i < rows; i++) {
+    let rowMin = maxDist + 1;
+    for (let j = 1; j < cols; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let val = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, d[i - 2][j - 2] + 1);
+      }
+      d[i][j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return d[a.length][b.length];
+}
+
+const PRECOMPUTED_FUZZY = PHONETIC_FUZZY_TARGETS.map(entry => ({
+  ...entry,
+  norm: phoneticNormalizeEn(entry.key),
+}));
+
+function fuzzyMatchEnglishVoiceCommand(text) {
+  const words = text.split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+  if (!words.length) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const w of words) {
+    const nw = phoneticNormalizeEn(w);
+    if (nw.length < 4) continue;
+    for (const target of PRECOMPUTED_FUZZY) {
+      const maxDist = target.norm.length >= 8 ? 2 : 1;
+      if (Math.abs(nw.length - target.norm.length) > maxDist) continue;
+      // Require same starting letter for short (<= 6) targets to avoid filler-word false positives.
+      if (target.norm.length <= 6 && nw[0] !== target.norm[0]) continue;
+      const d = editDistanceBounded(nw, target.norm, maxDist);
+      if (d <= maxDist && d < bestDist) {
+        bestDist = d;
+        best = target.cmd;
+        if (d === 0) break;
+      }
+    }
+    if (bestDist === 0) break;
+  }
+  if (!best) return null;
+  if (best.tool === "cast_cloud_art") return { tool: "cast_cloud_art", spells: [...best.spells] };
+  return { ...best };
+}
 
 function includesPattern(text, pattern) {
   if (pattern instanceof RegExp) return pattern.test(text);
@@ -210,7 +329,8 @@ export function matchVoiceCommand(transcript) {
     }
   }
 
-  return null;
+  // 5. Phonetic / pronunciation-similarity fuzzy fallback for slightly misheard English words
+  return fuzzyMatchEnglishVoiceCommand(text);
 }
 
 function commandSignature(cmd) {
@@ -235,6 +355,7 @@ export function createVoiceCastController({
   onStatus = null,
   lang = "yue-Hant-HK",
   debounceMs = 900,
+  watchdogMs = 45000,
   now = () => Date.now(),
 } = {}) {
   const resolveCtor = () => {
@@ -247,6 +368,10 @@ export function createVoiceCastController({
   let active = false;
   let disposed = false;
   let restartTimer = null;
+  let watchdogTimer = null;
+  let consecutiveErrors = 0;
+  let lastErrorCode = "";
+  let lastActivityAt = 0;
   let lastSig = "";
   let lastSigAt = -Infinity;
 
@@ -275,9 +400,10 @@ export function createVoiceCastController({
     return true;
   }
 
-  function handleTranscript(transcript, isFinal) {
+  function handleTranscript(transcript, isFinal, alternatives = []) {
     const clean = String(transcript || "").trim();
     if (!clean) return;
+    lastActivityAt = Number(now());
     try {
       onHeard?.({ transcript: clean, isFinal });
     } catch {
@@ -290,7 +416,7 @@ export function createVoiceCastController({
     }
     if (isFinal && localAi && typeof localAi.resolveMagicCommand === "function" &&
         localAi.getStatus?.()?.status === "ready") {
-      Promise.resolve(localAi.resolveMagicCommand(clean))
+      Promise.resolve(localAi.resolveMagicCommand(clean, alternatives))
         .then(cmd => {
           if (disposed || !active || !cmd) return;
           dispatchCommand(cmd, clean, "gemma4");
@@ -306,15 +432,70 @@ export function createVoiceCastController({
     }
   }
 
+  function clearWatchdog() {
+    if (watchdogTimer) {
+      clearInterval(watchdogTimer);
+      watchdogTimer = null;
+    }
+  }
+
+  function ensureWatchdog() {
+    clearWatchdog();
+    const interval = Number(watchdogMs);
+    if (!Number.isFinite(interval) || interval <= 0) return;
+    const tickMs = Math.max(2000, Math.min(15000, Math.floor(interval / 3)));
+    watchdogTimer = setInterval(() => {
+      if (!active || disposed) {
+        clearWatchdog();
+        return;
+      }
+      if (Number(now()) - lastActivityAt >= interval) {
+        lastActivityAt = Number(now());
+        attachAndStart();
+      }
+    }, tickMs);
+    watchdogTimer.unref?.();
+  }
+
+  function scheduleRestart({ forceFresh = false } = {}) {
+    if (!active || disposed) return;
+    clearRestartTimer();
+    const delayMs = consecutiveErrors <= 0
+      ? 120
+      : Math.min(2000, 250 * Math.pow(2, Math.min(3, consecutiveErrors - 1)));
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!active || disposed) return;
+      const needsFresh = forceFresh || !recognition || lastErrorCode === "network" || lastErrorCode === "audio-capture" || lastErrorCode === "aborted";
+      lastErrorCode = "";
+      if (!needsFresh) {
+        try {
+          recognition.start();
+          lastActivityAt = Number(now());
+          emitStatus("listening");
+          return;
+        } catch {
+          // Fall through to creating a clean recognition instance.
+        }
+      }
+      attachAndStart();
+    }, delayMs);
+    restartTimer.unref?.();
+  }
+
   function attachAndStart() {
     const Ctor = resolveCtor();
     if (!Ctor) {
       active = false;
+      clearWatchdog();
       emitStatus("unsupported", "SpeechRecognition unavailable");
       return false;
     }
     if (recognition) {
       try {
+        recognition.onstart = null;
+        recognition.onsoundstart = null;
+        recognition.onspeechstart = null;
         recognition.onresult = null;
         recognition.onerror = null;
         recognition.onend = null;
@@ -330,25 +511,42 @@ export function createVoiceCastController({
     rec.interimResults = true;
     rec.maxAlternatives = 5;
 
+    rec.onstart = () => {
+      if (!active || disposed) return;
+      consecutiveErrors = 0;
+      lastActivityAt = Number(now());
+      emitStatus("listening");
+    };
+
+    rec.onsoundstart = () => { lastActivityAt = Number(now()); };
+    rec.onspeechstart = () => { lastActivityAt = Number(now()); };
+
     rec.onresult = event => {
       if (!active || disposed || !event?.results) return;
+      consecutiveErrors = 0;
+      lastActivityAt = Number(now());
       const start = Number.isInteger(event.resultIndex) ? event.resultIndex : 0;
       for (let i = start; i < event.results.length; i++) {
         const result = event.results[i];
         const isFinal = Boolean(result?.isFinal);
         const primary = String(result?.[0]?.transcript || "").trim();
         if (!primary) continue;
-        // Check all speech recognition alternatives (up to 5) so Cantonese/Mandarin homophones match immediately
+        // Collect up to 5 speech recognition alternatives so homophones match immediately
+        // and Gemma 4 receives all phonetic candidates when falling back.
+        const alts = [];
         let bestAlt = primary;
+        let matched = false;
         const altCount = Math.min(5, Number(result?.length) || 1);
         for (let a = 0; a < altCount; a++) {
           const cand = String(result?.[a]?.transcript || "").trim();
-          if (cand && matchVoiceCommand(cand)) {
+          if (!cand) continue;
+          if (!alts.includes(cand)) alts.push(cand);
+          if (!matched && matchVoiceCommand(cand)) {
             bestAlt = cand;
-            break;
+            matched = true;
           }
         }
-        handleTranscript(bestAlt, isFinal);
+        handleTranscript(bestAlt, isFinal, alts);
       }
     };
 
@@ -357,9 +555,24 @@ export function createVoiceCastController({
       if (code === "not-allowed" || code === "service-not-allowed") {
         active = false;
         clearRestartTimer();
+        clearWatchdog();
         emitStatus("denied", code);
-      } else if (code && code !== "no-speech" && code !== "aborted") {
-        emitStatus("error", code);
+      } else if (code === "no-speech" || code === "aborted") {
+        // Expected silence / recycle pause: keep listening seamlessly when onend fires.
+        lastErrorCode = code;
+      } else if (code) {
+        lastErrorCode = code;
+        consecutiveErrors += 1;
+        // Keep active = true and auto-recover instead of halting voice input.
+        emitStatus("reconnecting", code);
+        if (consecutiveErrors >= 6) {
+          active = false;
+          clearRestartTimer();
+          clearWatchdog();
+          emitStatus("error", code);
+        } else {
+          scheduleRestart({ forceFresh: true });
+        }
       }
     };
 
@@ -368,26 +581,25 @@ export function createVoiceCastController({
         if (!disposed) emitStatus("stopped");
         return;
       }
-      clearRestartTimer();
-      restartTimer = setTimeout(() => {
-        restartTimer = null;
-        if (!active || disposed) return;
-        try {
-          rec.start();
-        } catch {
-          attachAndStart();
-        }
-      }, 120);
-      restartTimer.unref?.();
+      scheduleRestart({ forceFresh: false });
     };
 
     recognition = rec;
     try {
       rec.start();
+      lastActivityAt = Number(now());
+      ensureWatchdog();
       emitStatus("listening");
       return true;
     } catch (err) {
+      consecutiveErrors += 1;
+      if (active && !disposed && consecutiveErrors < 6) {
+        emitStatus("reconnecting", String(err?.message || err || "restarting"));
+        scheduleRestart({ forceFresh: true });
+        return true;
+      }
       active = false;
+      clearWatchdog();
       emitStatus("error", String(err?.message || err || "start failed"));
       return false;
     }
@@ -400,6 +612,8 @@ export function createVoiceCastController({
       emitStatus("unsupported", "SpeechRecognition unavailable");
       return false;
     }
+    consecutiveErrors = 0;
+    lastErrorCode = "";
     active = true;
     return attachAndStart();
   }
@@ -407,10 +621,14 @@ export function createVoiceCastController({
   function stop() {
     active = false;
     clearRestartTimer();
+    clearWatchdog();
     const rec = recognition;
     recognition = null;
     if (rec) {
       try {
+        rec.onstart = null;
+        rec.onsoundstart = null;
+        rec.onspeechstart = null;
         rec.onresult = null;
         rec.onerror = null;
         rec.onend = null;

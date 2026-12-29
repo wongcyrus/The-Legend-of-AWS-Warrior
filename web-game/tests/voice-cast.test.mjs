@@ -112,15 +112,39 @@ test('matchVoiceCommand supports English, Cantonese, Mandarin, multi-spell, comb
   assert.deepEqual(matchVoiceCommand('v p c'), { tool: 'cast_cloud_art', spells: ['storm'] });
   assert.deepEqual(matchVoiceCommand('e c 2'), { tool: 'cast_cloud_art', spells: ['fireball'] });
   assert.deepEqual(matchVoiceCommand('k m s'), { tool: 'cast_anime_art', artId: 'kms-golden-chains' });
+
+  // Phonetic / pronunciation-similarity matching (English sound-alikes & Cantonese/Mandarin near-homophones)
+  assert.deepEqual(matchVoiceCommand('cast lamdba'), { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.deepEqual(matchVoiceCommand('forgate attack'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball'] });
+  assert.deepEqual(matchVoiceCommand('arora blade'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm'] });
+  assert.deepEqual(matchVoiceCommand('drop metior'), { tool: 'cast_cloud_art', spells: ['frost', 'shockwave'] });
+  assert.deepEqual(matchVoiceCommand('glacer wall'), { tool: 'cast_anime_art', artId: 'glacier-deep-archive' });
+  assert.deepEqual(matchVoiceCommand('excaliber'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm'] });
+  assert.deepEqual(matchVoiceCommand('rumblin now'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm', 'shockwave'] });
+  assert.deepEqual(matchVoiceCommand('aeges shield'), { tool: 'cast_anime_art', artId: 'shield-rho-aegis' });
+  assert.deepEqual(matchVoiceCommand('藍打'), { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.deepEqual(matchVoiceCommand('來切'), { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.deepEqual(matchVoiceCommand('保血'), { tool: 'cast_cloud_art', spells: ['shockwave'] });
+  assert.deepEqual(matchVoiceCommand('動住'), { tool: 'cast_cloud_art', spells: ['frost'] });
+  assert.deepEqual(matchVoiceCommand('潔界'), { tool: 'cast_cloud_art', spells: ['storm'] });
+  assert.deepEqual(matchVoiceCommand('神登'), { tool: 'cast_anime_art', artId: 'shield-rho-aegis' });
+  assert.deepEqual(matchVoiceCommand('急光'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm'] });
+  assert.deepEqual(matchVoiceCommand('服魔'), { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'shockwave'] });
+
+  // Zero false positives on ordinary conversation
+  assert.equal(matchVoiceCommand('hello how are you doing today'), null);
+  assert.equal(matchVoiceCommand('please wait a second'), null);
+  assert.equal(matchVoiceCommand('where should we walk right now'), null);
+  assert.equal(matchVoiceCommand('你好嗎今天天氣不錯'), null);
 });
 
-test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends combat systemPrompt, and rejects invalid output', async () => {
-  const seenOpts = [];
+test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends phonetic systemPrompt + alternatives, and rejects invalid output', async () => {
+  const seenCalls = [];
   const ai = createLocalAiManager({
     navigator: { gpu: { requestAdapter: async () => ({}) } },
     loadEngine: async () => ({
       async generate(prompt, opts) {
-        seenOpts.push(opts);
+        seenCalls.push({ prompt, opts });
         if (prompt.includes('zap the monster')) return '{"tool":"cast_cloud_art","spells":["lightning"]}';
         if (prompt.includes('seven rings shield')) return '{"tool":"cast_anime_art","artId":"shield-rho-aegis"}';
         if (prompt.includes('hallucinate')) return '{"tool":"cast_cloud_art","spells":["nuke"]}';
@@ -131,7 +155,7 @@ test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends combat syste
   });
   assert.equal(await ai.resolveMagicCommand('zap the monster'), null); // not ready yet
   await ai.startBackgroundLoad();
-  assert.deepEqual(await ai.resolveMagicCommand('zap the monster'), {
+  assert.deepEqual(await ai.resolveMagicCommand('zap the monster', ['zap the monster', 'lamp da']), {
     tool: 'cast_cloud_art',
     spells: ['lightning'],
   });
@@ -139,8 +163,9 @@ test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends combat syste
     tool: 'cast_anime_art',
     artId: 'shield-rho-aegis',
   });
-  assert.ok(seenOpts[0]?.systemPrompt?.includes('homophones'), 'passes expanded combat router systemPrompt');
-  assert.ok(seenOpts[0]?.systemPrompt?.includes('cast_anime_art'), 'includes anime arts in systemPrompt');
+  assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('PRONUNCIATION'), 'passes pronunciation-priority systemPrompt');
+  assert.ok(seenCalls[0]?.opts?.systemPrompt?.includes('cast_anime_art'), 'includes anime arts in systemPrompt');
+  assert.ok(seenCalls[0]?.prompt?.includes('lamp da'), 'forwards extra ASR phonetic candidates');
   assert.equal(await ai.resolveMagicCommand('hallucinate'), null);
   assert.equal(await ai.resolveMagicCommand('hello'), null);
   ai.dispose();
@@ -232,8 +257,17 @@ test('createVoiceCastController streams results, debounces, restarts on end, use
   await new Promise(r => setTimeout(r, 160));
   assert.ok(rec.started >= 2);
 
+  // Transient network error auto-recovers with a fresh recognition instance instead of halting
+  const beforeCount = instances.length;
+  rec.onerror({ error: 'network' });
+  assert.equal(controller.isActive(), true);
+  assert.ok(statuses.includes('reconnecting'));
+  await new Promise(r => setTimeout(r, 320));
+  assert.ok(instances.length > beforeCount, 'creates fresh SpeechRecognition instance after network error');
+  assert.equal(controller.isActive(), true);
+
   // Permission denied stops cleanly
-  rec.onerror({ error: 'not-allowed' });
+  instances[instances.length - 1].onerror({ error: 'not-allowed' });
   assert.equal(controller.isActive(), false);
   assert.ok(statuses.includes('denied'));
 

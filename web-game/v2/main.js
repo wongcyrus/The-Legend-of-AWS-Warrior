@@ -87,9 +87,9 @@ import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, Magic
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-131";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
-import { createLocalAiManager } from "./local-ai.js?v=20261229-130";
+import { createLocalAiManager } from "./local-ai.js?v=20261229-133";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261229-130";
+import { createVoiceCastController } from "./voice-cast.js?v=20261229-133";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -10126,16 +10126,20 @@ class Game {
       onStatus: info => {
         if (!btn) return;
         const st = typeof info === "string" ? info : info?.status;
-        const active = st === "listening";
+        const active = typeof info === "object" && info !== null && "active" in info
+          ? Boolean(info.active)
+          : st === "listening";
         btn.classList.toggle("is-active", active);
         btn.setAttribute("aria-pressed", String(active));
-        btn.textContent = active
-          ? "🔴 Voice Cast ON"
-          : st === "unsupported"
-            ? "🎤 Voice N/A"
-            : st === "denied"
-              ? "🎤 Mic Denied"
-              : "🎤 Voice Cast";
+        btn.textContent = st === "reconnecting"
+          ? "🟡 Reconnecting..."
+          : active
+            ? "🔴 Voice Cast ON"
+            : st === "unsupported"
+              ? "🎤 Voice N/A"
+              : st === "denied"
+                ? "🎤 Mic Denied"
+                : "🎤 Voice Cast";
         if (!active && pill) pill.hidden = true;
       },
       onCommand: (cmd, meta) => {
