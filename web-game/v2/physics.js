@@ -98,7 +98,7 @@ export function buildPyramidRoofHullVertices(width, depth, baseY, apexY) {
   ]);
 }
 
-export function buildConeHullVertices(width, height, depth, segments = 7, rotateY = 0) {
+export function buildConeHullVertices(width, height, depth, segments = 7, rotateY = 0, topRadius = 0) {
   const base = [];
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < segments; i++) {
@@ -115,15 +115,26 @@ export function buildConeHullVertices(width, height, depth, segments = 7, rotate
   const cz = -(minZ + maxZ) / 2;
   const sx = width / Math.max(maxX - minX, 0.001);
   const sz = depth / Math.max(maxZ - minZ, 0.001);
-  const verts = new Float32Array((segments + 1) * 3);
-  // Apex at top of cone (matches Three.js ConeGeometry translate + scale)
-  verts[0] = cx * sx;
-  verts[1] = height;
-  verts[2] = cz * sz;
+  const capR = Math.max(0, Number(topRadius) || 0);
+  const topCount = capR > 0 ? segments : 1;
+  const verts = new Float32Array((segments + topCount) * 3);
+  if (capR > 0) {
+    // Tiny flat summit crown so players who climb the slope can stand steadily on the very peak
+    for (let i = 0; i < segments; i++) {
+      verts[i * 3] = cx * sx + base[i][0] * capR;
+      verts[i * 3 + 1] = height;
+      verts[i * 3 + 2] = cz * sz + base[i][1] * capR;
+    }
+  } else {
+    // Pointed apex at top of cone (matches Three.js ConeGeometry translate + scale)
+    verts[0] = cx * sx;
+    verts[1] = height;
+    verts[2] = cz * sz;
+  }
   for (let i = 0; i < segments; i++) {
-    verts[(i + 1) * 3] = (base[i][0] + cx) * sx;
-    verts[(i + 1) * 3 + 1] = -0.2;
-    verts[(i + 1) * 3 + 2] = (base[i][1] + cz) * sz;
+    verts[(topCount + i) * 3] = (base[i][0] + cx) * sx;
+    verts[(topCount + i) * 3 + 1] = -0.2;
+    verts[(topCount + i) * 3 + 2] = (base[i][1] + cz) * sz;
   }
   return verts;
 }
@@ -153,8 +164,12 @@ export class WorldPhysics {
     this.controller.enableAutostep(1.6, 0.6, true);
     this.controller.enableSnapToGround(0.8);
     this.controller.setSlideEnabled(true);
-    this.controller.setMaxSlopeClimbAngle(MAX_CLIMB_ANGLE_RAD);
-    this.controller.setMinSlopeSlideAngle(MIN_SLIDE_ANGLE_RAD);
+    const climbableSlopes = map?.id === "desert" || map?.id === "mountains";
+    this._maxClimbAngle = climbableSlopes ? (60 * Math.PI) / 180 : MAX_CLIMB_ANGLE_RAD;
+    this._minSlideAngle = climbableSlopes ? (62 * Math.PI) / 180 : MIN_SLIDE_ANGLE_RAD;
+    this._minWalkableNy = Math.cos(this._maxClimbAngle);
+    this.controller.setMaxSlopeClimbAngle(this._maxClimbAngle);
+    this.controller.setMinSlopeSlideAngle(this._minSlideAngle);
 
     this._tracked = [];
     this._fountainDestroyed = false;
@@ -368,7 +383,7 @@ export class WorldPhysics {
         const halfH = height / 2;
         let desc = null;
         if ((isMountain || isPyramid) && typeof RAPIER.ColliderDesc.convexHull === "function") {
-          const verts = buildConeHullVertices(b.width, height, b.depth, isPyramid ? 4 : 7, isPyramid ? Math.PI / 4 : 0);
+          const verts = buildConeHullVertices(b.width, height, b.depth, isPyramid ? 4 : 7, isPyramid ? Math.PI / 4 : 0, 1.5);
           desc = RAPIER.ColliderDesc.convexHull(verts);
           if (desc) desc.setTranslation(b.x, 0, b.z);
         }
@@ -537,7 +552,7 @@ export class WorldPhysics {
     if (walk.insideSolid || (walk.hit && walk.ny < 0.01)) {
       // Target is inside a solid at walking height; probe from above maxJumpH to see if it's a jumpable ledge
       const jump = this._castDown(tx, tz, fromY + maxJumpH + 0.8, maxJumpH + 4);
-      if (jump.hit && !jump.insideSolid && jump.ny >= MIN_WALKABLE_NY) {
+      if (jump.hit && !jump.insideSolid && jump.ny >= this._minWalkableNy) {
         const dy = jump.y - fromY;
         if (dy > maxStepUp && dy <= maxJumpH && !isHorizontalBlocked(jump.y + 1.0)) {
           return { status: "jumpable", y: jump.y, dy, ny: jump.ny };
@@ -549,7 +564,7 @@ export class WorldPhysics {
       return { status: "blocked", y: fromY, dy: 0, ny: 0 };
     }
 
-    if (walk.hit && walk.ny < MIN_WALKABLE_NY) {
+    if (walk.hit && walk.ny < this._minWalkableNy) {
       return { status: "blocked", y: walk.y, dy: walk.y - fromY, ny: walk.ny };
     }
 
@@ -671,7 +686,7 @@ export class WorldPhysics {
     }
     const surf = this.querySurface(this.feetPosition.x, this.feetPosition.z, this.feetPosition.y, 48);
     const onSurface = this.feetPosition.y <= 0.05 ||
-      (surf.hit && surf.ny >= MIN_WALKABLE_NY && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
+      (surf.hit && surf.ny >= this._minWalkableNy && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
     this.grounded = onSurface;
     this._airPeakY = this.feetPosition.y;
     this._ledgeHighY = this.feetPosition.y;
@@ -751,7 +766,7 @@ export class WorldPhysics {
       const col = this.controller.computedCollision(i);
       const n = col?.normal1;
       if (!n) continue;
-      if (n.y >= MIN_WALKABLE_NY) {
+      if (n.y >= this._minWalkableNy) {
         hasWalkableContact = true;
       } else if (n.y >= 0.35) {
         const horizLen = Math.hypot(n.x, n.z);

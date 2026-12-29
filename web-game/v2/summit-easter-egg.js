@@ -17,12 +17,19 @@ export const SUMMIT_SPOTS = Object.freeze({
   mountains: Object.freeze([
     Object.freeze({ id: "mtn-glacier-summit", x: -19, z: 15, y: 8.5, radius: 5.2, label: "Glacier Switchback Summit", zhLabel: "冰川絕嶺之巔" }),
     Object.freeze({ id: "mtn-ridge-step", x: 14, z: 15, y: 7.5, radius: 4.8, label: "Frostpeak Ridge Step", zhLabel: "霜峰高脊台" }),
+    Object.freeze({ id: "mtn-peak-ne", x: 100, z: -85, y: 38, radius: 6.5, yMinOffset: 3.5, label: "Frostpeak Crown Peak", zhLabel: "霜峰最高絕頂" }),
+    Object.freeze({ id: "mtn-peak-w", x: -110, z: -30, y: 35, radius: 6.5, yMinOffset: 3.5, label: "West Glacier Peak", zhLabel: "西冰川山巔" }),
+    Object.freeze({ id: "mtn-peak-se", x: 85, z: 75, y: 28, radius: 6.0, yMinOffset: 3.5, label: "Highland East Peak", zhLabel: "東高地山巔" }),
+    Object.freeze({ id: "mtn-peak-sw", x: -80, z: 100, y: 25, radius: 6.0, yMinOffset: 3.5, label: "South Glacier Peak", zhLabel: "南冰川山巔" }),
+    Object.freeze({ id: "mtn-peak-n", x: -40, z: -150, y: 25, radius: 6.0, yMinOffset: 3.5, label: "North Summit Peak", zhLabel: "北嶺山巔" }),
   ]),
   desert: Object.freeze([
     Object.freeze({ id: "des-ziggurat-crest", x: 0, z: 121, y: 7.5, radius: 5.2, label: "Sunspire Ziggurat Crest", zhLabel: "日冕金字塔頂" }),
     Object.freeze({ id: "des-mesa-pillar", x: 0, z: -15, y: 6.5, radius: 4.8, label: "Canyon Mesa Pillar", zhLabel: "峽谷高岩柱" }),
-    Object.freeze({ id: "des-great-pyramid-terrace", x: 72.9, z: -60, y: 13.2, radius: 5.5, label: "Great Pyramid Overlook", zhLabel: "大金字塔高台" }),
-    Object.freeze({ id: "des-west-pyramid-terrace", x: -70.8, z: 75, y: 13.2, radius: 5.5, label: "West Pyramid Overlook", zhLabel: "西金字塔高台" }),
+    Object.freeze({ id: "des-great-pyramid-peak", x: 100, z: -60, y: 45, radius: 6.5, yMinOffset: 3.5, label: "Great Pyramid Peak", zhLabel: "大金字塔之巔" }),
+    Object.freeze({ id: "des-west-pyramid-peak", x: -95, z: 75, y: 40, radius: 6.5, yMinOffset: 3.5, label: "West Pyramid Peak", zhLabel: "西金字塔之巔" }),
+    Object.freeze({ id: "des-north-pyramid-peak", x: -75, z: -130, y: 32, radius: 6.0, yMinOffset: 3.5, label: "North Pyramid Peak", zhLabel: "北金字塔之巔" }),
+    Object.freeze({ id: "des-east-pyramid-peak", x: 130, z: 130, y: 28, radius: 6.0, yMinOffset: 3.5, label: "East Pyramid Peak", zhLabel: "東金字塔之巔" }),
   ]),
   dungeon: Object.freeze([
     Object.freeze({ id: "dng-archive-sanctum", x: 3, z: -2, y: 6.5, radius: 4.8, label: "Archive Sanctum Summit", zhLabel: "秘庫聖壇高台" }),
@@ -255,7 +262,8 @@ export class SummitEasterEggManager {
     let matched = null;
     for (const spot of this.spots) {
       const dist = Math.hypot(playerPos.x - spot.x, playerPos.z - spot.z);
-      if (dist <= spot.radius && py >= spot.y - 0.85 && py <= spot.y + 4.5) {
+      const yMinOffset = Number.isFinite(spot.yMinOffset) ? spot.yMinOffset : 0.85;
+      if (dist <= spot.radius && py >= spot.y - yMinOffset && py <= spot.y + 4.5) {
         matched = spot;
         break;
       }

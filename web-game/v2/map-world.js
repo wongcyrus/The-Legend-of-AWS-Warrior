@@ -431,38 +431,6 @@ export function buildExpedition(world) {
       snow.scale.set(b.width * 0.2, 1, b.depth * 0.2);
       world.registerDestructibleObject?.("obstacle", snow, { x: b.x, z: b.z, y: b.height * 0.7, radius: Math.max(b.width, b.depth) * 0.5, source: b, syncId: `o:${idx}` });
     }
-    // Build climbable stepped sandstone/mountain terraces up the inward-facing slope of every pyramid & mountain peak
-    const dirX = b.x >= 0 ? -1 : 1;
-    const halfSpan = b.width * 0.5;
-    const stepCount = Math.min(6, Math.max(4, Math.floor((b.height * 0.45) / 2.2)));
-    const stepDeckMat = world.material(map.id === "desert" ? 0xd4ad6a : 0x9fc2d4, { roughness: 0.82 });
-    const stepTrimMat = world.material(map.id === "desert" ? 0xffc475 : 0x88d9ff, { emissive: map.id === "desert" ? 0x6b4512 : 0x164e63, emissiveIntensity: 0.35 });
-    for (let s = 0; s < stepCount; s++) {
-      const stepH = Math.round(((s + 1) * 2.2) * 10) / 10;
-      const frac = stepH / b.height;
-      // Place terrace sticking cleanly out from the pyramid/cone face at height stepH so player never clips the steep cone
-      const faceOffset = halfSpan * (1 - frac) + 2.4;
-      const sx = b.x + dirX * faceOffset;
-      const sz = b.z;
-      const isTop = s === stepCount - 1;
-      const sw = isTop ? 7.2 : 5.4;
-      const sd = isTop ? 9.0 : 7.6;
-      const tGroup = new THREE.Group();
-      tGroup.position.set(sx, 0, sz);
-      world.mesh(new THREE.BoxGeometry(sw, stepH, sd), stepDeckMat, 0, stepH / 2, 0, tGroup).castShadow = true;
-      world.mesh(new THREE.BoxGeometry(sw + 0.2, 0.22, sd + 0.2), stepTrimMat, 0, stepH - 0.1, 0, tGroup);
-      world.scene.add(tGroup);
-      world.registerDestructibleObject?.("platform", tGroup, {
-        x: sx,
-        z: sz,
-        radius: Math.max(sw, sd) * 0.6,
-        collidable: true,
-        halfW: sw * 0.5,
-        halfD: sd * 0.5,
-        height: stepH,
-        source: b,
-      });
-    }
   }
   const scenery = mapScenery(map).filter(point =>
     !AWS_LANDMARKS[map.id].some(landmark => Math.hypot(point.x - landmark.x, point.z - landmark.z) < 9) &&

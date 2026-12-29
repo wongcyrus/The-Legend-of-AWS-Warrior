@@ -140,29 +140,34 @@ test("Rapier3D builds 3D cone colliders for Mountains and jumpable altar for Dun
       }
       return false;
     };
+    // Walking into the South, North, and East flanks climbs smoothly UP the solid mountain slope (never clipping inside at y=0!)
     mtn.setPlayerFeetPosition(peak.x, 0, peak.z + 35);
+    let southRes = null;
     for (let i = 0; i < 40; i++) {
-      const southRes = mtn.movePlayer(0, -0.5, 0.02);
-      assert.equal(isOutsidePeak(southRes.x, southRes.z, peak), true,
-        `step ${i}: hero entered mountain south flank at (${southRes.x.toFixed(1)}, ${southRes.z.toFixed(1)})`);
+      southRes = mtn.movePlayer(0, -0.5, 0.02);
+      assert.ok(isOutsidePeak(southRes.x, southRes.z, peak) || southRes.y > 0.2,
+        `step ${i}: hero clipped inside mountain south flank at (${southRes.x.toFixed(1)}, y=${southRes.y.toFixed(2)}, ${southRes.z.toFixed(1)})`);
     }
+    assert.ok(southRes.y > 5.0, `hero should climb up mountain south slope, got y=${southRes.y.toFixed(2)}`);
 
-    // Walking straight into the LONG North flank (z = peak.z - 30) stays outside the mountain
     mtn.setPlayerFeetPosition(peak.x, 0, peak.z - 35);
+    let northRes = null;
     for (let i = 0; i < 40; i++) {
-      const northRes = mtn.movePlayer(0, 0.5, 0.02);
-      assert.equal(isOutsidePeak(northRes.x, northRes.z, peak), true,
-        `hero entered mountain north flank at (${northRes.x.toFixed(1)}, ${northRes.z.toFixed(1)})`);
+      northRes = mtn.movePlayer(0, 0.5, 0.02);
+      assert.ok(isOutsidePeak(northRes.x, northRes.z, peak) || northRes.y > 0.2,
+        `hero clipped inside mountain north flank at (${northRes.x.toFixed(1)}, y=${northRes.y.toFixed(2)}, ${northRes.z.toFixed(1)})`);
     }
+    assert.ok(northRes.y > 5.0, `hero should climb up mountain north slope, got y=${northRes.y.toFixed(2)}`);
 
-    // Walking straight into the LONG East flank of peak 1 (x=85, z=75, w=55, d=45 -> rx=27.5) stays outside the mountain
     const peak1 = MAPS.mountains.obstacles[1];
     mtn.setPlayerFeetPosition(peak1.x + 33, 0, peak1.z);
+    let eastRes = null;
     for (let i = 0; i < 40; i++) {
-      const eastRes = mtn.movePlayer(-0.5, 0, 0.02);
-      assert.equal(isOutsidePeak(eastRes.x, eastRes.z, peak1), true,
-        `hero entered mountain east flank at (${eastRes.x.toFixed(1)}, ${eastRes.z.toFixed(1)})`);
+      eastRes = mtn.movePlayer(-0.5, 0, 0.02);
+      assert.ok(isOutsidePeak(eastRes.x, eastRes.z, peak1) || eastRes.y > 0.2,
+        `hero clipped inside mountain east flank at (${eastRes.x.toFixed(1)}, y=${eastRes.y.toFixed(2)}, ${eastRes.z.toFixed(1)})`);
     }
+    assert.ok(eastRes.y > 5.0, `hero should climb up mountain east slope, got y=${eastRes.y.toFixed(2)}`);
   } finally {
     mtn.dispose();
   }
@@ -172,8 +177,12 @@ test("Rapier3D builds 3D cone colliders for Mountains and jumpable altar for Dun
     const pyr = MAPS.desert.obstacles[0]; // x=-95, z=75, w=65, d=65, h=40 -> 4-sided pyramid (halfW=32.5)
     desert.setPlayerFeetPosition(pyr.x, 0, pyr.z + 37);
     let pyrRes = null;
-    for (let i = 0; i < 40; i++) pyrRes = desert.movePlayer(0, -0.5, 0.02);
-    assert.ok(pyrRes.z >= pyr.z + 31.5, `hero must NOT walk inside desert pyramid, got z=${pyrRes.z}`);
+    for (let i = 0; i < 40; i++) {
+      pyrRes = desert.movePlayer(0, -0.5, 0.02);
+      assert.ok(pyrRes.z >= pyr.z + 32.0 || pyrRes.y > 0.2,
+        `hero must climb ON TOP of desert pyramid slope, not clip inside at (z=${pyrRes.z.toFixed(1)}, y=${pyrRes.y.toFixed(2)})`);
+    }
+    assert.ok(pyrRes.y > 5.0, `hero should climb up desert pyramid slope, got y=${pyrRes.y.toFixed(2)}`);
   } finally {
     desert.dispose();
   }
@@ -899,6 +908,7 @@ test("Rapier3D static-item audit: Village bench/cart/fence/no-phantom-chests, Du
   }
 
   // 3. Mountains & Desert scenery rocks block horizontally and are cleanly jumpable (H=2.0*s / 1.2*s)
+  //    AND Desert pyramid / Frostpeak mountain slopes are climbable straight up to their peaks!
   const mtn = new WorldPhysics(RAPIER, MAPS.mountains, {
     spawn: MAPS.mountains.spawn,
     solidProps: [{ x: 20, z: 120, y: 0, kind: "rock", collisionRadius: 0.76, height: 1.6 }],
@@ -911,8 +921,41 @@ test("Rapier3D static-item audit: Village bench/cart/fence/no-phantom-chests, Du
     for (let i = 0; i < 65; i++) r = mtn.movePlayer(0, mtn.feetPosition.z > 120.1 ? -0.14 : 0, 0.02);
     assert.equal(r.grounded, true, "hero should land on Mountains rock");
     assert.ok(r.y >= 1.5 && r.y <= 1.85, `expected Mountains rock top y~1.6, got y=${r.y}`);
+
+    // Walk straight up the steepest Frostpeak mountain slope (obstacle[3], H=38) to the peak
+    const peakMtn = MAPS.mountains.obstacles[3];
+    mtn.setPlayerFeetPosition(peakMtn.x - 34, 0, peakMtn.z);
+    mtn.resetJump(0);
+    for (let i = 0; i < 420; i++) {
+      const dx = peakMtn.x - mtn.feetPosition.x;
+      const dz = peakMtn.z - mtn.feetPosition.z;
+      const d = Math.hypot(dx, dz);
+      r = mtn.movePlayer(d > 0.35 ? (dx / d) * 0.28 : 0, d > 0.35 ? (dz / d) * 0.28 : 0, 0.02);
+    }
+    assert.equal(r.grounded, true, "hero should stand solidly on Frostpeak mountain peak");
+    assert.ok(r.y >= peakMtn.height - 1.0, `expected hero at mountain peak y~${peakMtn.height}, got y=${r.y}`);
   } finally {
     mtn.dispose();
+  }
+
+  const des = new WorldPhysics(RAPIER, MAPS.desert, { spawn: MAPS.desert.spawn });
+  try {
+    // Walk straight up the Sunspire Great Pyramid slope (obstacle[1], H=45) to the very peak
+    const pyr = MAPS.desert.obstacles[1];
+    des.setPlayerFeetPosition(pyr.x - 40, 0, pyr.z);
+    des.resetJump(0);
+    let pr = null;
+    for (let i = 0; i < 480; i++) {
+      const dx = pyr.x - des.feetPosition.x;
+      const dz = pyr.z - des.feetPosition.z;
+      const d = Math.hypot(dx, dz);
+      const step = d > 0.35 ? Math.min(0.28, d) : 0;
+      pr = des.movePlayer(d > 0.35 ? (dx / d) * step : 0, d > 0.35 ? (dz / d) * step : 0, 0.02);
+    }
+    assert.equal(pr.grounded, true, "hero should stand solidly on Great Pyramid peak");
+    assert.ok(pr.y >= pyr.height - 0.5, `expected hero at Great Pyramid peak y~${pyr.height}, got y=${pr.y}`);
+  } finally {
+    des.dispose();
   }
 
   // 4. Citadel curtain walls block at limit - 2.1 (192.9) and corner tower blocks before ±189

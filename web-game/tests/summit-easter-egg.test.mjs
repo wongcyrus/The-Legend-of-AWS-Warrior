@@ -97,4 +97,13 @@ test("SummitEasterEggManager triggers after dwell, enforces 90s per-realm cooldo
   const fndSpot = SUMMIT_SPOTS.foundry[0];
   for (let i = 0; i < 10; i++) examMgr.update(0.2, { x: fndSpot.x, y: fndSpot.y, z: fndSpot.z });
   assert.equal(examMgr.hasActiveBlessing(), false, "Exam Mode disables Summit Easter Eggs");
+
+  // Every Desert pyramid peak and every Frostpeak mountain peak has a Summit Easter Egg at its apex
+  for (const mapId of ["desert", "mountains"]) {
+    const spots = summitSpotsForMap(mapId);
+    for (const obs of MAPS[mapId].obstacles) {
+      const peakSpot = spots.find(s => s.x === obs.x && s.z === obs.z && s.y === obs.height);
+      assert.ok(peakSpot, `${mapId} obstacle at (${obs.x}, ${obs.z}, H=${obs.height}) must have a Summit Easter Egg at its peak`);
+    }
+  }
 });
