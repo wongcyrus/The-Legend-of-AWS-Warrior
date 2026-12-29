@@ -355,13 +355,12 @@ export class WorldPhysics {
           continue;
         }
         if (isArchipelago) {
-          // Matches normalized(tower-complete-large | tower-watch, b.height * 1.15)
+          // Matches cylindrical normalized(tower-complete-large | tower-watch, b.height * 1.15) with zero protruding square corners
           const towerH = height * 1.15;
           const isWatch = idx % 2 === 1;
-          const w = isWatch ? Math.max(b.width, towerH * 1.10) : towerH * 0.355;
-          const d = isWatch ? Math.max(b.depth, towerH * 1.10) : towerH * 0.355;
+          const radius = isWatch ? Math.max(b.width, b.depth) * 0.50 : towerH * 0.175;
           this._addStaticCollider(
-            RAPIER.ColliderDesc.cuboid(w / 2, towerH / 2, d / 2).setTranslation(b.x, towerH / 2, b.z),
+            RAPIER.ColliderDesc.cylinder(towerH / 2, radius).setTranslation(b.x, towerH / 2, b.z),
             isDestroyed,
           );
           continue;

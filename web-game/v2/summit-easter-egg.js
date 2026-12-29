@@ -39,9 +39,9 @@ export const SUMMIT_SPOTS = Object.freeze({
     Object.freeze({ id: "arc-west-stack", x: -14, z: -6, y: 6.5, radius: 4.8, label: "West Sea-Stack", zhLabel: "西海蝕柱之巔" }),
     Object.freeze({ id: "arc-east-stack", x: 12, z: -6, y: 6.5, radius: 4.8, label: "East Sea-Stack", zhLabel: "東海蝕柱之巔" }),
     Object.freeze({ id: "arc-harbor-step", x: 12, z: 125, y: 6.5, radius: 4.8, label: "Harbor Pier Lookout", zhLabel: "港灣高台瞭望點" }),
-    Object.freeze({ id: "arc-west-galleon", x: -194, z: 120, y: 2.8, radius: 9.5, label: "West Pirate Galleon Deck", zhLabel: "西岸海盜巨艦甲板" }),
-    Object.freeze({ id: "arc-east-ship", x: 192, z: 32, y: 2.4, radius: 7.8, label: "East Pirate Ship Deck", zhLabel: "東灣海盜船甲板" }),
-    Object.freeze({ id: "arc-north-galleon", x: -78, z: -192, y: 2.8, radius: 9.5, label: "North Pirate Galleon Deck", zhLabel: "北海盜巨艦甲板" }),
+    Object.freeze({ id: "arc-west-galleon", x: -194, z: 120, y: 5.35, radius: 9.5, label: "West Pirate Galleon Deck", zhLabel: "西岸海盜巨艦甲板" }),
+    Object.freeze({ id: "arc-east-ship", x: 192, z: 32, y: 4.5, radius: 7.8, label: "East Pirate Ship Deck", zhLabel: "東灣海盜船甲板" }),
+    Object.freeze({ id: "arc-north-galleon", x: -78, z: -192, y: 5.35, radius: 9.5, label: "North Pirate Galleon Deck", zhLabel: "北海盜巨艦甲板" }),
   ]),
 });
 

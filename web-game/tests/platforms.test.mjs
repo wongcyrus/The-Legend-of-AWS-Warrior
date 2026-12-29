@@ -643,9 +643,12 @@ test('instances() clones material(s) and buildExpedition never shares a material
   }
   const boatFloors = solidProps.filter(p => p.kind === 'boat-floor');
   const shipDecks = solidProps.filter(p => p.kind === 'ship-deck');
-  assert.equal(boatFloors.length, 3, 'Rowboat uses 3 low tapered circular inner floor segments so players step inside');
-  assert.ok(boatFloors.every(f => f.height <= 0.5 && f.collisionRadius > 1.0 && !f.halfW), 'Rowboat floor is recessed & non-rectangular');
-  assert.equal(shipDecks.length, 12, 'All 3 tall ships use 4 tapered circular deck zones each');
+  const boatDiscs = boatFloors.filter(f => Number.isFinite(f.collisionRadius) && !f.halfW);
+  const boatBench = boatFloors.filter(f => Number.isFinite(f.halfW));
+  assert.equal(boatDiscs.length, 3, 'Rowboat uses 3 tapered circular inner floor segments so players step inside');
+  assert.ok(boatDiscs.every(f => f.height >= 1.0 && f.height <= 1.3 && f.collisionRadius >= 1.4), 'Rowboat floor sits at exact GLB inner floor height (y=1.15)');
+  assert.equal(boatBench.length, 1, 'Rowboat includes 1 inner wooden bench seat at y=1.55');
+  assert.equal(shipDecks.length, 17, 'All 3 tall ships use tapered circular deck + stern stair + captain quarterdeck zones (6+6+5)');
   const jetties = registered.filter(r => r.kind === 'platform' && r.opts.collidable === true);
-  assert.ok(jetties.length >= 6, 'Archipelago registers all 3 tall-ship boarding jetties plus intermediate platform stepping ledges');
+  assert.ok(jetties.length >= 9, 'Archipelago registers 2-step gangway boarding docks for all 3 tall ships plus intermediate stepping ledges');
 });

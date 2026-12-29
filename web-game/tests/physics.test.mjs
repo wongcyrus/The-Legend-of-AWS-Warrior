@@ -728,37 +728,40 @@ test("Rapier3D expedition structures (Dungeon walls, Citadel spires, Foundry hol
     citadel.dispose();
   }
 
-  // 3. Foundry 2-tier hologram (console 3.5 + orb 3.5..14), wide display wall (H=12), and rotated props
+  // 3. Foundry 2-tier cylindrical hologram (console r=8.4 H=3.5 + lifted floating orb y=6.8..14 r=4.5), floating display wall (y=2..12), and cylindrical barrels
   const foundry = new WorldPhysics(RAPIER, MAPS.foundry, {
     spawn: MAPS.foundry.spawn,
     solidProps: [
-      { x: 0, z: -45, y: 0, kind: "holo", halfW: 8.75, halfD: 8.75, height: 3.5 },
-      { x: 0, z: -45, y: 3.5, kind: "holo-orb", collisionRadius: 6.6, height: 10.5 },
-      { x: -90, z: 111.8, y: 0, kind: "computer", halfW: 6.51, halfD: 4.17, height: 12.0 },
-      { x: 25, z: 40, y: 0, kind: "container", halfW: 1.42, halfD: 1.42, height: 3.3, rotationY: 0.7 },
+      { x: 0, z: -45, y: 0, kind: "holo", collisionRadius: 8.4, height: 3.5 },
+      { x: 0, z: -45, y: 6.8, kind: "holo-orb", collisionRadius: 4.5, height: 7.2 },
+      { x: -90, z: 111.8, y: 2.0, kind: "computer", halfW: 6.51, halfD: 4.17, height: 10.0 },
+      { x: 25, z: 40, y: 0, kind: "container", collisionRadius: 2.38, height: 5.5 },
     ],
   });
   try {
-    // Jump onto lower hologram console corner (7.2, -37.8) -> y ~ 3.5
-    foundry.setPlayerFeetPosition(10.5, 0, -37.8);
+    // Jump onto cylindrical hologram console deck at (0, -37.2) -> y ~ 3.5, with open headroom under the floating planet
+    foundry.setPlayerFeetPosition(0, 0, -34.2);
     foundry.resetJump(0);
     assert.equal(foundry.startJump(), true);
     let holoRes = null;
     for (let i = 0; i < 70; i++) {
-      const dx = foundry.feetPosition.x > 7.2 ? -0.14 : 0;
-      holoRes = foundry.movePlayer(dx, 0, 0.02);
+      const dz = foundry.feetPosition.z > -37.2 ? -0.14 : 0;
+      holoRes = foundry.movePlayer(0, dz, 0.02);
     }
     assert.equal(holoRes.grounded, true, "hero should stand on Foundry hologram console deck");
     assert.ok(holoRes.y >= 3.4 && holoRes.y <= 3.75, `expected hologram console deck y~3.5, got ${holoRes.y}`);
+    // Old protruding square corner at (7.8, -37.2) (dist=11.0 > 8.4) is now empty air (no invisible corner!)
+    const holoCorner = foundry.querySurface(7.8, -37.2, 6, 48);
+    assert.ok(holoCorner.y < 0.1, `cylindrical hologram console must not protrude into empty corner, got y=${holoCorner.y}`);
 
     const holoOrbTop = foundry.querySurface(0, -45, 18, 48);
     assert.ok(holoOrbTop.y >= 13.8, `foundry hologram upper orb must reach 14u visual height, got ${holoOrbTop.y}`);
 
-    // Wide display wall blocks at z = 111.8 + 4.17 = 115.97
+    // Wide display wall (y=2.0..12.0) blocks standing hero (capsule top 2.7u) outside z=115.97
     foundry.setPlayerFeetPosition(-90, 0, 118.5);
     let wallRes = null;
     for (let i = 0; i < 20; i++) wallRes = foundry.movePlayer(0, -0.35, 0.02);
-    assert.ok(wallRes.z >= 116.8, `wide display wall must block hero outside z=115.97, got z=${wallRes.z}`);
+    assert.ok(wallRes.z >= 116.5, `wide display wall must block hero outside z=115.97, got z=${wallRes.z}`);
 
     // Giant 4-legged Foundry table structures (station:structure) are hollow underneath so hero walks cleanly inside (-90, 95)
     foundry.setPlayerFeetPosition(-64, 0, 95);
@@ -785,9 +788,13 @@ test("Rapier3D expedition structures (Dungeon walls, Citadel spires, Foundry hol
     const t0 = MAPS.archipelago.obstacles[0];
     const t0Top = arch.querySurface(t0.x, t0.z, 28, 48);
     assert.ok(t0Top.y >= t0.height * 1.14, `archipelago lighthouse collider must match 1.15h (${t0.height * 1.15}), got ${t0Top.y}`);
-    // Outside tight lighthouse width (8.16/2 = 4.08) at dx=4.8 stays clear (no giant 11x11 invisible gap!)
+    // Outside tight cylindrical lighthouse (r = 4.025) at dx=4.8 stays clear (no giant 11x11 invisible gap!)
     const t0Outside = arch.querySurface(t0.x + 4.8, t0.z, 28, 48);
     assert.ok(t0Outside.y < 0.1, `tight lighthouse footprint should stay open at dx=4.8, got y=${t0Outside.y}`);
+    // Cylindrical watchtower (idx=1, w=22 -> r=11) has NO protruding invisible square corner at diagonal (+9.5, +9.5) (dist=13.4 > 11)
+    const t1 = MAPS.archipelago.obstacles[1];
+    const t1Corner = arch.querySurface(t1.x + 9.5, t1.z + 9.5, 28, 48);
+    assert.ok(t1Corner.y < 0.1, `cylindrical watchtower must not have protruding square corner, got y=${t1Corner.y}`);
 
     const boulderTop = arch.querySurface(40, 40, 12, 48);
     assert.ok(boulderTop.y >= 8.8 && boulderTop.y <= 9.2, `archipelago giant boulder must respect height=9.0, got ${boulderTop.y}`);

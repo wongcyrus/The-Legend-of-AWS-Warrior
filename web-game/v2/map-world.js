@@ -379,21 +379,17 @@ export function buildExpedition(world) {
         world.registerDestructibleObject?.("lantern", lamp, { x: x - 24, z: z - 24, y: 4, radius: 1.5 });
       }
     }
-    // Carved stone Ancient Vault Altar + access step beneath the North Altar Sky Relic (0, y=3.0, -110)
-    const altarGroup = new THREE.Group();
-    altarGroup.position.set(0, 0, -110);
-    world.mesh(new THREE.BoxGeometry(7.0, 3.0, 5.0), world.material(0x525c70, { roughness: 0.78 }), 0, 1.5, 0, altarGroup).castShadow = true;
-    world.mesh(new THREE.BoxGeometry(7.3, 0.25, 5.3), world.material(0x9e8cff, { emissive: 0x4c3aa6, emissiveIntensity: 0.5 }), 0, 2.95, 0, altarGroup);
-    world.scene.add(altarGroup);
-    world.registerDestructibleObject?.("platform", altarGroup, {
-      x: 0, z: -110, radius: 4.5, collidable: true, halfW: 3.5, halfD: 2.5, height: 3.0,
-    });
+    // Glowing purple rune inlay on top of the 12x12x3 Ancient Vault Altar (0, -110) + front access step outside its z=-104 edge
+    const altarTrim = world.mesh(new THREE.BoxGeometry(7.6, 0.16, 5.6),
+      world.material(0x9e8cff, { emissive: 0x4c3aa6, emissiveIntensity: 0.55 }), 0, 3.04, -110);
+    world.registerDestructibleObject?.("altar", altarTrim, { x: 0, z: -110, y: 3, radius: 4.5, collidable: false });
     const altarStep = new THREE.Group();
-    altarStep.position.set(0, 0, -106.2);
-    world.mesh(new THREE.BoxGeometry(4.4, 1.5, 2.4), world.material(0x68748c, { roughness: 0.8 }), 0, 0.75, 0, altarStep).castShadow = true;
+    altarStep.position.set(0, 0, -102.6);
+    world.mesh(new THREE.BoxGeometry(5.2, 1.5, 2.8), world.material(0x68748c, { roughness: 0.8 }), 0, 0.75, 0, altarStep).castShadow = true;
+    world.mesh(new THREE.BoxGeometry(5.3, 0.14, 2.9), world.material(0x9e8cff, { emissive: 0x4c3aa6, emissiveIntensity: 0.4 }), 0, 1.46, 0, altarStep);
     world.scene.add(altarStep);
     world.registerDestructibleObject?.("platform", altarStep, {
-      x: 0, z: -106.2, radius: 2.6, collidable: true, halfW: 2.2, halfD: 1.2, height: 1.5,
+      x: 0, z: -102.6, radius: 3.0, collidable: true, halfW: 2.6, halfD: 1.4, height: 1.5,
     });
     world.sign(-12, 102, "NINE CHAMBERS / AWS TASKS CONTINUE");
     return;
@@ -473,8 +469,8 @@ export function buildExpedition(world) {
     !isInsidePlatformOrRampFootprint(map, point.x, point.z, 4.5));
   world.scenery.trees = map.id === "mountains" ? scenery.filter((_, i) => i % 3 === 0) : [];
   const rockMeshes = instances(world.scene, normalized(world.models["rock-small"], map.id === "desert" ? 1.6 : 2), scenery);
-  const rockBaseH = map.id === "desert" ? 1.6 : 2.0;
-  const rockBaseR = map.id === "desert" ? 1.15 : 1.35;
+  const rockBaseH = map.id === "desert" ? 1.40 : 1.85;
+  const rockBaseR = map.id === "desert" ? 0.90 : 1.10;
   world.registerDestructibles?.("rock", scenery, rockMeshes, {
     collidable: true,
     radius: map.id === "desert" ? 1.4 : 1.5,
@@ -597,22 +593,22 @@ function buildFoundry(world) {
   const core = world.mesh(new THREE.CircleGeometry(22, 32), world.material(0x22304c), 0, 0.03, 0);
   core.rotation.x = -Math.PI / 2;
 
-  // Hologram planet display centerpiece (floating animated! 2-tier: jumpable 17.5x17.5x3.5 console deck + upper holo orb 3.5..14)
+  // Hologram planet display centerpiece (2-tier cylindrical fit: beveled console deck r=8.4 H=3.5 + floating planet y=6.8..14.0 r=4.5)
   const holo = normalized(world.models["station:table-display-planet"], 14);
   holo.position.set(0, 0, -45);
   world.scene.add(holo);
   world.animated.push({ object: holo, type: "glow" });
-  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, y: 0, radius: 9, collidable: true, halfW: 8.75, halfD: 8.75, height: 3.5 });
+  world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, y: 0, radius: 9, collidable: true, collisionRadius: 8.4, height: 3.5 });
   const holoEntry = world.destructibles?.[world.destructibles.length - 1] || null;
-  world.registerSolidProp?.({ x: 0, z: -45, y: 3.5, collisionRadius: 6.6, height: 10.5, parentEntry: holoEntry, kind: "holo-orb" });
+  world.registerSolidProp?.({ x: 0, z: -45, y: 6.8, collisionRadius: 4.5, height: 7.2, parentEntry: holoEntry, kind: "holo-orb" });
   // Glowing access step right in front of the Hologram Console Deck (0, -37.2, y=3.5) for effortless 0 -> 1.75 -> 3.5 boarding
   const holoStep = new THREE.Group();
-  holoStep.position.set(0, 0, -34.6);
+  holoStep.position.set(0, 0, -35.0);
   world.mesh(new THREE.BoxGeometry(4.6, 1.75, 2.6), world.material(0x3b4863, { roughness: 0.5, metalness: 0.4 }), 0, 0.875, 0, holoStep).castShadow = true;
   world.mesh(new THREE.BoxGeometry(4.7, 0.16, 2.7), world.material(0x72efdd, { emissive: 0x168aad, emissiveIntensity: 0.7 }), 0, 1.7, 0, holoStep);
   world.scene.add(holoStep);
   world.registerDestructibleObject?.("platform", holoStep, {
-    x: 0, z: -34.6, radius: 2.8, collidable: true, halfW: 2.3, halfD: 1.3, height: 1.75,
+    x: 0, z: -35.0, radius: 2.8, collidable: true, halfW: 2.3, halfD: 1.3, height: 1.75,
   });
 
   // Modular AI server bays on obstacles
@@ -628,7 +624,7 @@ function buildFoundry(world) {
     screen.position.set(b.x, 2, b.z + b.depth / 2 + 0.8);
     world.scene.add(screen);
     world.registerDestructibleObject?.("computer", screen, {
-      x: b.x, z: b.z + b.depth / 2 + 0.8, y: 0, radius: 6.5, collidable: true, halfW: 6.51, halfD: 4.17, height: 12.0,
+      x: b.x, z: b.z + b.depth / 2 + 0.8, y: 2.0, radius: 6.5, collidable: true, halfW: 6.51, halfD: 4.17, height: 10.0,
     });
   }
 
@@ -661,10 +657,8 @@ function buildFoundry(world) {
   world.registerDestructibles?.("container", containers, containerMeshes, {
     collidable: true,
     radius: 2.2,
-    halfW: p => 2.36 * (p.scale || 1),
-    halfD: p => 2.36 * (p.scale || 1),
+    collisionRadius: p => 2.38 * (p.scale || 1),
     height: p => 5.5 * (p.scale || 1),
-    rotationY: p => p.rotation || 0,
   });
   const computers = scenery.filter((_, i) => i % 5 === 1);
   const computerMeshes = instances(world.scene, normalized(world.models["station:computer-system"], 4.5), computers);
@@ -717,12 +711,12 @@ function buildArchipelago(world) {
     });
   }
 
-  // Harbor ships & rowboat moored inside the walkable shoreline with tapered recessed decks & boarding jetties (players step INSIDE the hull/deck!)
+  // Harbor ships & rowboat moored inside the walkable shoreline with exact GLB-measured deck heights & 2-step gangway boarding docks
   const ships = [
-    { name: "pirate:ship-large", x: -194, z: 120, rot: 0, h: 26, halfW: 3.8, halfD: 12.0, deckH: 2.8, sternH: 3.8, isRowboat: false, jetty: { x: -186.2, z: 120, w: 5.2, d: 6.0, h: 1.4 } },
-    { name: "pirate:ship-pirate-medium", x: 192, z: 32, rot: 0, h: 22, halfW: 3.3, halfD: 8.6, deckH: 2.4, sternH: 3.2, isRowboat: false, jetty: { x: 185.0, z: 32, w: 5.0, d: 5.6, h: 1.2 } },
-    { name: "pirate:ship-large", x: -78, z: -192, rot: Math.PI / 2, h: 26, halfW: 3.8, halfD: 12.0, deckH: 2.8, sternH: 3.8, isRowboat: false, jetty: { x: -78, z: -184.2, w: 6.0, d: 5.2, h: 1.4 } },
-    { name: "pirate:boat-row-small", x: 185, z: 95, rot: -0.6, h: 3.4, halfW: 1.8, halfD: 3.6, deckH: 0.42, sternH: 0.42, isRowboat: true, jetty: null },
+    { name: "pirate:ship-large", x: -194, z: 120, rot: 0, h: 26, halfD: 14.0, isRowboat: false, isLarge: true, dockSide: 1, gangwayZ: -4.2 },
+    { name: "pirate:ship-pirate-medium", x: 192, z: 32, rot: 0, h: 22, halfD: 10.0, isRowboat: false, isLarge: false, dockSide: -1, gangwayZ: -1.0 },
+    { name: "pirate:ship-large", x: -78, z: -192, rot: Math.PI / 2, h: 26, halfD: 14.0, isRowboat: false, isLarge: true, dockSide: -1, gangwayZ: -4.2 },
+    { name: "pirate:boat-row-small", x: 185, z: 95, rot: -0.6, h: 3.4, halfD: 4.8, isRowboat: true, isLarge: false, dockSide: 0, gangwayZ: 0 },
   ];
   const jettyDeckMat = world.material(0x9b764e, { roughness: 0.86, metalness: 0.04 });
   const jettyPostMat = world.material(0x6e5135, { roughness: 0.9, metalness: 0.04 });
@@ -742,56 +736,88 @@ function buildArchipelago(world) {
     const cosR = Math.cos(s.rot);
     const toWorld = (lx, lz) => ({ x: s.x + lx * cosR + lz * sinR, z: s.z - lx * sinR + lz * cosR });
     if (s.isRowboat) {
-      // Tapered curved inner floorboards so players walk/jump INSIDE the hollow wooden rowboat instead of standing on a rectangle
-      for (const [lz, r] of [[0, 1.55], [1.65, 1.15], [-1.65, 1.15]]) {
+      // Tapered curved inner floorboards (y=1.15) + center wooden bench (y=1.55) so players hop over the low curved hull and stand INSIDE the rowboat
+      for (const [lz, r] of [[0, 2.05], [2.25, 1.55], [-2.25, 1.55]]) {
         const pt = toWorld(0, lz);
         world.registerSolidProp?.({
-          x: pt.x, z: pt.z, y: 0, collisionRadius: r, height: s.deckH, parentEntry: shipEntry, kind: "boat-floor",
+          x: pt.x, z: pt.z, y: 0, collisionRadius: r, height: 1.15, parentEntry: shipEntry, kind: "boat-floor",
+        });
+      }
+      const benchPt = toWorld(0, -0.55);
+      world.registerSolidProp?.({
+        x: benchPt.x, z: benchPt.z, y: 0, halfW: 1.85, halfD: 0.65, height: 1.55, rotationY: s.rot, parentEntry: shipEntry, kind: "boat-floor",
+      });
+    } else if (s.isLarge) {
+      // Large Galleon (ship-large.glb, H=26): exact GLB main deck y=5.35, tapered bow, stern stairs y=7.15, captain quarterdeck y=8.95
+      const zones = [
+        [11.2, 2.0, 5.35],
+        [7.0, 3.8, 5.35],
+        [1.5, 4.9, 5.35],
+        [-4.2, 5.0, 5.35],
+        [-8.2, 4.5, 7.15],
+        [-12.6, 4.7, 8.95],
+      ];
+      for (const [lz, r, h] of zones) {
+        const pt = toWorld(0, lz);
+        world.registerSolidProp?.({
+          x: pt.x, z: pt.z, y: 0, collisionRadius: r, height: h, parentEntry: shipEntry, kind: "ship-deck",
         });
       }
     } else {
-      // Tapered 3-zone recessed ship deck matching the curved hull: main open deck, narrower bow, raised captain stern
-      const midPt = toWorld(0, 0);
-      world.registerSolidProp?.({
-        x: midPt.x, z: midPt.z, y: 0, collisionRadius: s.halfW * 1.05, height: s.deckH, parentEntry: shipEntry, kind: "ship-deck",
-      });
-      const bowPt = toWorld(0, s.halfD * 0.52);
-      world.registerSolidProp?.({
-        x: bowPt.x, z: bowPt.z, y: 0, collisionRadius: s.halfW * 0.72, height: s.deckH + 0.25, parentEntry: shipEntry, kind: "ship-deck",
-      });
-      const bowTip = toWorld(0, s.halfD * 0.85);
-      world.registerSolidProp?.({
-        x: bowTip.x, z: bowTip.z, y: 0, collisionRadius: s.halfW * 0.42, height: s.deckH + 0.4, parentEntry: shipEntry, kind: "ship-deck",
-      });
-      const sternPt = toWorld(0, -s.halfD * 0.56);
-      world.registerSolidProp?.({
-        x: sternPt.x, z: sternPt.z, y: 0, collisionRadius: s.halfW * 0.88, height: s.sternH, parentEntry: shipEntry, kind: "ship-deck",
-      });
-    }
-    if (s.jetty) {
-      const j = s.jetty;
-      const jGroup = new THREE.Group();
-      jGroup.position.set(j.x, 0, j.z);
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(j.w, 0.45, j.d), jettyDeckMat);
-      deck.position.y = j.h - 0.225;
-      jGroup.add(deck);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, j.h, 0.45), jettyPostMat);
-          post.position.set(sx * (j.w * 0.42), j.h * 0.5, sz * (j.d * 0.42));
-          jGroup.add(post);
-        }
+      // Medium Pirate Ship (ship-pirate-medium.glb, H=22): exact GLB main deck y=4.50, tapered bow, stern stairs y=5.95, stern deck y=7.55
+      const zones = [
+        [8.4, 1.8, 4.50],
+        [4.8, 3.5, 4.50],
+        [0.4, 4.4, 4.50],
+        [-3.8, 4.1, 5.95],
+        [-7.8, 4.2, 7.55],
+      ];
+      for (const [lz, r, h] of zones) {
+        const pt = toWorld(0, lz);
+        world.registerSolidProp?.({
+          x: pt.x, z: pt.z, y: 0, collisionRadius: r, height: h, parentEntry: shipEntry, kind: "ship-deck",
+        });
       }
-      world.scene.add(jGroup);
-      world.registerDestructibleObject?.("platform", jGroup, {
-        x: j.x,
-        z: j.z,
-        radius: Math.max(j.w, j.d) * 0.6,
-        collidable: true,
-        halfW: j.w * 0.5,
-        halfD: j.d * 0.5,
-        height: j.h,
-      });
+    }
+    if (s.dockSide !== 0) {
+      // 2-step wooden boarding dock aligned directly with the ship's visible side gangway cutout
+      const dockSteps = s.isLarge
+        ? [
+          { lx: s.dockSide * 8.2, lz: s.gangwayZ, w: 4.4, d: 5.0, h: 4.1 },
+          { lx: s.dockSide * 12.6, lz: s.gangwayZ, w: 4.4, d: 5.0, h: 2.1 },
+        ]
+        : [
+          { lx: s.dockSide * 7.3, lz: s.gangwayZ, w: 4.2, d: 4.8, h: 3.3 },
+          { lx: s.dockSide * 11.5, lz: s.gangwayZ, w: 4.2, d: 4.8, h: 1.7 },
+        ];
+      for (const st of dockSteps) {
+        const pt = toWorld(st.lx, st.lz);
+        const isRot90 = Math.abs(Math.sin(s.rot)) > 0.7;
+        const bw = isRot90 ? st.d : st.w;
+        const bd = isRot90 ? st.w : st.d;
+        const jGroup = new THREE.Group();
+        jGroup.position.set(pt.x, 0, pt.z);
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.45, bd), jettyDeckMat);
+        deck.position.y = st.h - 0.225;
+        jGroup.add(deck);
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, st.h, 0.45), jettyPostMat);
+            post.position.set(sx * (bw * 0.42), st.h * 0.5, sz * (bd * 0.42));
+            jGroup.add(post);
+          }
+        }
+        world.scene.add(jGroup);
+        world.registerDestructibleObject?.("platform", jGroup, {
+          x: pt.x,
+          z: pt.z,
+          radius: Math.max(bw, bd) * 0.6,
+          collidable: true,
+          halfW: bw * 0.5,
+          halfD: bd * 0.5,
+          height: st.h,
+        });
+      }
     }
   }
 
