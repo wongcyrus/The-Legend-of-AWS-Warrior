@@ -158,13 +158,14 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const loaderOptTag = '20261229-128';
   const manualI18nTag = '20261229-129';
   const voiceTuneTag = '20261229-130';
+  const voiceGuideTag = '20261229-131';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${voiceTuneTag}`, `v2/main.js?v=${voiceTuneTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${voiceGuideTag}`, `v2/main.js?v=${voiceGuideTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./assets.js?v=${loaderOptTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${platforms3dTag}`, `./remote-players.js?v=${aegisDestroyFixTag}`, `./melee-vfx.js?v=${meleeVfxTag}`, `./domain-expansion.js?v=${meleeVfxTag}`, `./anime-combat-fx.js?v=${animeFinaleTag}`, `./feedback.js?v=${animeFinaleTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${aegisDestroyFixTag}`, `./magic-effects.js?v=${aegisDestroyFixTag}`, `./world.js?v=${loaderOptTag}`, `./summit-easter-egg.js?v=${peakSlopeTag}`, `./physics.js?v=${peakSlopeTag}`, `./maps.js?v=${slopeDestructibleTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${loaderOptTag}`, `./aws-service-reader.js?v=${manualFixTag}`, `./i18n.js?v=${manualI18nTag}`, `./monsters.js?v=${platforms3dTag}`, `./monster-models.js?v=${loaderOptTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=${voiceTuneTag}`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${voiceTuneTag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${aegisDestroyFixTag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./assets.js?v=${loaderOptTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${platforms3dTag}`, `./remote-players.js?v=${aegisDestroyFixTag}`, `./melee-vfx.js?v=${meleeVfxTag}`, `./domain-expansion.js?v=${meleeVfxTag}`, `./anime-combat-fx.js?v=${animeFinaleTag}`, `./feedback.js?v=${animeFinaleTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${cognitoTag}`, `./game-save.js?v=${cognitoTag}`, `./audio.js?v=${soundFixTag}`, `./bgm.js?v=${soundFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${aegisDestroyFixTag}`, `./magic-effects.js?v=${aegisDestroyFixTag}`, `./world.js?v=${loaderOptTag}`, `./summit-easter-egg.js?v=${peakSlopeTag}`, `./physics.js?v=${peakSlopeTag}`, `./maps.js?v=${slopeDestructibleTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${loaderOptTag}`, `./aws-service-reader.js?v=${manualFixTag}`, `./i18n.js?v=${voiceGuideTag}`, `./monsters.js?v=${platforms3dTag}`, `./monster-models.js?v=${loaderOptTag}`, `./character-setup.js?v=${htmlTag2}`, `./local-ai.js?v=${voiceTuneTag}`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${voiceTuneTag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${aegisDestroyFixTag}`]],
     ['../v2/remote-players.js', [`./heroes.js?v=${mpTag}`, `./magic.js?v=${aegisDestroyFixTag}`, `./magic-effects.js?v=${aegisDestroyFixTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./multiplayer-client.js?v=${platforms3dTag}`]],
     ['../v2/magic-effects.js', [`./magic.js?v=${aegisDestroyFixTag}`, `./procedural-vfx-pack2.js?v=${aegisDestroyFixTag}`, `./convergence-vfx.js?v=${hollowPurpleTag}`, `./anime-magic-vfx.js?v=${animeFinaleTag}`]],
     ['../v2/heroes.js', [`./daodun-model.js?v=${mpTag}`]],
@@ -178,7 +179,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261229-130/);
+  assert.match(sw, /aws-warrior-assets-v20261229-131/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
