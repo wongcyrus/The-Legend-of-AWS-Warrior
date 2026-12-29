@@ -37,10 +37,20 @@ export const SUMMIT_SPOTS = Object.freeze({
   citadel: Object.freeze([
     Object.freeze({ id: "cit-west-bastion", x: -13, z: -5, y: 7.0, radius: 4.8, label: "West Bastion Peak", zhLabel: "西堡壘高台" }),
     Object.freeze({ id: "cit-east-bastion", x: 13, z: -5, y: 7.0, radius: 4.8, label: "East Bastion Peak", zhLabel: "東堡壘高台" }),
+    Object.freeze({ id: "cit-keep-north", x: 0, z: -135, y: 30.8, radius: 9.0, yMinOffset: 4.0, label: "Grand Citadel Keep Spire", zhLabel: "主城堡壘最高頂" }),
+    Object.freeze({ id: "cit-keep-nw", x: -95, z: -45, y: 28.6, radius: 8.5, yMinOffset: 4.0, label: "Northwest Keep Spire", zhLabel: "西北高塔尖頂" }),
+    Object.freeze({ id: "cit-keep-ne", x: 95, z: -45, y: 28.6, radius: 8.5, yMinOffset: 4.0, label: "Northeast Keep Spire", zhLabel: "東北高塔尖頂" }),
+    Object.freeze({ id: "cit-keep-sw", x: -85, z: 85, y: 24.2, radius: 8.0, yMinOffset: 4.0, label: "Southwest Keep Spire", zhLabel: "西南高塔尖頂" }),
+    Object.freeze({ id: "cit-keep-se", x: 85, z: 85, y: 24.2, radius: 8.0, yMinOffset: 4.0, label: "Southeast Keep Spire", zhLabel: "東南高塔尖頂" }),
   ]),
   foundry: Object.freeze([
     Object.freeze({ id: "fnd-reactor-apex", x: 12, z: 20, y: 9.5, radius: 5.2, label: "Reactor Apex Pod", zhLabel: "反應爐最高懸浮艙" }),
     Object.freeze({ id: "fnd-west-pod", x: -14, z: 9, y: 7.0, radius: 4.8, label: "West Reactor Pod", zhLabel: "西側懸浮艙" }),
+    Object.freeze({ id: "fnd-bay-north", x: 0, z: -140, y: 19.6, radius: 14.0, yMinOffset: 1.5, label: "Core Foundry Bay Roof", zhLabel: "核心工坊最高台頂" }),
+    Object.freeze({ id: "fnd-bay-nw", x: -105, z: -25, y: 16.8, radius: 12.0, yMinOffset: 1.5, label: "Northwest Foundry Roof", zhLabel: "西北工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-ne", x: 105, z: -25, y: 16.8, radius: 12.0, yMinOffset: 1.5, label: "Northeast Foundry Roof", zhLabel: "東北工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-sw", x: -90, z: 95, y: 14.0, radius: 12.0, yMinOffset: 1.5, label: "Southwest Foundry Roof", zhLabel: "西南工坊台頂" }),
+    Object.freeze({ id: "fnd-bay-se", x: 90, z: 95, y: 14.0, radius: 12.0, yMinOffset: 1.5, label: "Southeast Foundry Roof", zhLabel: "東南工坊台頂" }),
   ]),
   archipelago: Object.freeze([
     Object.freeze({ id: "arc-west-stack", x: -14, z: -6, y: 6.5, radius: 4.8, label: "West Sea-Stack", zhLabel: "西海蝕柱之巔" }),
@@ -49,6 +59,10 @@ export const SUMMIT_SPOTS = Object.freeze({
     Object.freeze({ id: "arc-west-galleon", x: -194, z: 120, y: 5.35, radius: 9.5, label: "West Pirate Galleon Deck", zhLabel: "西岸海盜巨艦甲板" }),
     Object.freeze({ id: "arc-east-ship", x: 192, z: 32, y: 4.5, radius: 7.8, label: "East Pirate Ship Deck", zhLabel: "東灣海盜船甲板" }),
     Object.freeze({ id: "arc-north-galleon", x: -78, z: -192, y: 5.35, radius: 9.5, label: "North Pirate Galleon Deck", zhLabel: "北海盜巨艦甲板" }),
+    Object.freeze({ id: "arc-lighthouse-sw", x: -95, z: 85, y: 23.0, radius: 6.5, yMinOffset: 1.5, label: "Southwest Lighthouse Crown", zhLabel: "西南燈塔之巔" }),
+    Object.freeze({ id: "arc-watchtower-se", x: 100, z: 75, y: 20.7, radius: 11.0, yMinOffset: 1.5, label: "Southeast Watchtower Roof", zhLabel: "東南瞭望塔頂" }),
+    Object.freeze({ id: "arc-lighthouse-nw", x: -105, z: -80, y: 25.3, radius: 7.0, yMinOffset: 1.5, label: "Northwest Lighthouse Crown", zhLabel: "西北燈塔之巔" }),
+    Object.freeze({ id: "arc-watchtower-ne", x: 100, z: -85, y: 25.3, radius: 13.0, yMinOffset: 1.5, label: "Northeast Watchtower Roof", zhLabel: "東北瞭望塔頂" }),
   ]),
 });
 

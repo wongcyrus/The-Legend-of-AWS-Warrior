@@ -614,20 +614,57 @@ function buildFoundry(world) {
   });
 
   // Modular AI server bays on obstacles
+  const bayStepBodyMat = world.material(0x3b4863, { roughness: 0.5, metalness: 0.4 });
+  const bayStepGlowMat = world.material(0x72efdd, { emissive: 0x168aad, emissiveIntensity: 0.65 });
   for (const [idx, b] of map.obstacles.entries()) {
-    const bay = normalized(world.models["station:structure"], b.height * 0.7);
+    const bayH = b.height * 0.7;
+    const bay = normalized(world.models["station:structure"], bayH);
     bay.position.set(b.x, 0, b.z);
     const baySize = new THREE.Box3().setFromObject(bay).getSize(new THREE.Vector3());
     bay.scale.x *= b.width / Math.max(baySize.x, 0.01);
     bay.scale.z *= b.depth / Math.max(baySize.z, 0.01);
     world.scene.add(bay);
     world.registerDestructibleObject?.("building", bay, { x: b.x, z: b.z, radius: Math.max(b.width, b.depth) * 0.55, source: b, syncId: `o:${idx}` });
+    const bayEntry = world.destructibles?.[world.destructibles.length - 1] || null;
     const screen = normalized(world.models["station:display-wall-wide"], 10);
     screen.position.set(b.x, 2, b.z + b.depth / 2 + 0.8);
     world.scene.add(screen);
     world.registerDestructibleObject?.("computer", screen, {
       x: b.x, z: b.z + b.depth / 2 + 0.8, y: 2.0, radius: 6.5, collidable: true, halfW: 6.51, halfD: 4.17, height: 10.0,
     });
+
+    // Stepped sci-fi access pads along the east (+X) side of each bay so players can jump up onto the tabletop roof
+    const stepHeights = [];
+    for (let y = 3.5; y < bayH - 1.5; y += 3.5) stepHeights.push(Number(y.toFixed(2)));
+    const stepW = 4.6;
+    const stepD = 4.8;
+    const stepX = b.x + b.width / 2 + stepW / 2 + 0.2;
+    const startZ = b.z + ((stepHeights.length - 1) * stepD) / 2;
+    for (let si = 0; si < stepHeights.length; si++) {
+      const sh = stepHeights[si];
+      const sz = startZ - si * stepD;
+      const sGroup = new THREE.Group();
+      sGroup.position.set(stepX, 0, sz);
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(stepW - 0.15, 0.55, stepD - 0.15), bayStepBodyMat);
+      pad.position.y = sh - 0.275;
+      pad.castShadow = true;
+      pad.receiveShadow = true;
+      sGroup.add(pad);
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(stepW + 0.05, 0.14, stepD + 0.05), bayStepGlowMat);
+      rim.position.y = sh - 0.07;
+      sGroup.add(rim);
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.6, sh - 0.4, 0.6), bayStepBodyMat);
+      strut.position.y = (sh - 0.4) / 2;
+      strut.castShadow = true;
+      sGroup.add(strut);
+      world.scene.add(sGroup);
+      world.registerDestructibleObject?.("building", sGroup, {
+        x: stepX, z: sz, radius: stepW * 0.7, source: b, syncId: `o:${idx}`, collidable: false,
+      });
+      world.registerSolidProp?.({
+        x: stepX, z: sz, y: 0, halfW: stepW / 2, halfD: stepD / 2, height: sh, parentEntry: bayEntry, kind: "bay-step",
+      });
+    }
   }
 
   // Horizon pylons & floating data crystals
@@ -655,12 +692,12 @@ function buildFoundry(world) {
     !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = [];
   const containers = scenery.filter((_, i) => i % 5 === 0);
-  const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 5.5), containers);
+  const containerMeshes = instances(world.scene, normalized(world.models["station:container-wide"], 4.0), containers);
   world.registerDestructibles?.("container", containers, containerMeshes, {
     collidable: true,
     radius: 2.2,
-    collisionRadius: p => 2.38 * (p.scale || 1),
-    height: p => 5.5 * (p.scale || 1),
+    collisionRadius: p => 1.75 * (p.scale || 1),
+    height: p => 4.0 * (p.scale || 1),
   });
   const computers = scenery.filter((_, i) => i % 5 === 1);
   const computerMeshes = instances(world.scene, normalized(world.models["station:computer-system"], 4.5), computers);
