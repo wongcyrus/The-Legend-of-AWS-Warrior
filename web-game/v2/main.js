@@ -49,7 +49,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261229-136";
-import { World } from "./world.js?v=20261229-141";
+import { World } from "./world.js?v=20261229-145";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-143";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
@@ -84,7 +84,7 @@ import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionS
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
-import { MagicEffects } from "./magic-effects.js?v=20261229-144";
+import { MagicEffects } from "./magic-effects.js?v=20261229-145";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-138";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";

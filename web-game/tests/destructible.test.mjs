@@ -812,3 +812,26 @@ test('4-tier destruction levels strictly separate Lv.0 Melee, Lv.1 Arcane, Lv.2 
   assert.equal(world.destroyInRadius(0, 0, 10, { power: 3 }), 1);
   assert.equal(building.visible, false);
 });
+
+test('destroyInCorridor from an elevated perch (mountain peak / platform) never breaks the floor beneath feet or ground props below', () => {
+  const THREE = makeThreeMock();
+  const world = makeFakeWorld(THREE);
+  const mountain = { visible: true, userData: {} };
+  const groundTree = { visible: true, userData: {} };
+  const tallTowerAhead = { visible: true, userData: {} };
+  world.registerDestructibleObject('obstacle', mountain, { x: 0, z: 0, radius: 32, source: { height: 38 } });
+  world.registerDestructibleObject('tree', groundTree, { x: 0, z: 20, radius: 2, height: 12 });
+  world.registerDestructibleObject('tower', tallTowerAhead, { x: 0, z: 35, radius: 8, source: { height: 50 } });
+
+  // Shooting a forward corridor from mountain peak (y = 38) spares the mountain under feet and ground tree below
+  const brokenFromPeak = world.destroyInCorridor({ x: 0, y: 38, z: 0 }, { x: 0, z: 1 }, 80, 12, { power: 3 });
+  assert.equal(brokenFromPeak, 1, 'only the taller tower intersecting the elevated beam height should break');
+  assert.equal(mountain.visible, true, 'mountain under caster feet must stay intact');
+  assert.equal(groundTree.visible, true, 'ground tree 26u below elevated beam must stay intact');
+  assert.equal(tallTowerAhead.visible, false, 'tall tower intersecting beam height breaks');
+
+  // Even from ground (y = 0), Lv.2 Siege beam breaks the ground tree but does NOT vaporize giant climbable mountains (height >= 25)
+  assert.equal(world.destroyInCorridor({ x: 0, y: 0, z: -40 }, { x: 0, z: 1 }, 80, 12, { power: 2 }), 1);
+  assert.equal(groundTree.visible, false, 'Lv.2 beam from ground breaks the ground tree');
+  assert.equal(mountain.visible, true, 'Lv.2 beam spares giant climbable mountain');
+});

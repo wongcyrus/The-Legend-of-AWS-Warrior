@@ -717,7 +717,8 @@ export class World {
         if (!MELEE_DESTRUCTIBLE_KINDS.has(entry.kind) && !isSmallRock) continue;
       } else if (destroyPower < 2 && HEAVY_DESTRUCTIBLE_KINDS.has(entry.kind)) {
         continue;
-      } else if (destroyPower < 3 && CATACLYSMIC_DESTRUCTIBLE_KINDS.has(entry.kind)) {
+      } else if (destroyPower < 3 && (CATACLYSMIC_DESTRUCTIBLE_KINDS.has(entry.kind) ||
+        (entry.kind === "obstacle" && (entry.source?.height ?? 0) >= 25))) {
         continue;
       }
       if (!predicate(entry)) continue;
@@ -792,6 +793,7 @@ export class World {
     const ox = Number(origin?.x), oz = Number(origin?.z);
     if (!Number.isFinite(ox) || !Number.isFinite(oz) || !Number.isFinite(range) || range <= 0 ||
         !Number.isFinite(halfWidth) || halfWidth <= 0) return 0;
+    const oy = Number.isFinite(Number(origin?.y)) ? Number(origin.y) : 0;
     const len = Math.hypot(forward?.x, forward?.z) || 1;
     const fx = (forward?.x ?? 0) / len;
     const fz = (forward?.z ?? 1) / len;
@@ -802,7 +804,16 @@ export class World {
       const dz = entry.z - oz;
       const along = dx * fx + dz * fz;
       const lateral = Math.abs(dx * fz - dz * fx);
-      return along >= -2 && along <= range && lateral <= halfWidth + Math.min(entry.radius || 0, 4) * 0.5;
+      if (along < -2 || along > range || lateral > halfWidth + Math.min(entry.radius || 0, 4) * 0.5) return false;
+      if (oy > 0.8) {
+        const baseY = Number.isFinite(entry.y) ? entry.y : 0;
+        const topY = Number.isFinite(entry.source?.height)
+          ? Math.max(baseY, entry.source.height)
+          : baseY + (Number.isFinite(entry.height) ? entry.height : (DESTRUCTIBLE_HEIGHTS[entry.kind] ?? 4));
+        if (topY <= oy + 0.8) return false;
+        if (Math.hypot(dx, dz) <= (entry.radius || 0) + 1.5 && baseY <= oy + 0.5) return false;
+      }
+      return true;
     }, { scorchX, scorchZ, scorchRadius: halfWidth, ...opts });
   }
 

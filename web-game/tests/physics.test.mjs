@@ -553,14 +553,15 @@ test("3D vertical checks in combat, SpikeShots, HazardZones, MagicCombat, and Ma
   class Object3D {
     constructor(geometry, material) {
       Object.assign(this, {
-        geometry, material, rotation: {},
+        geometry, material, rotation: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
         position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
-        scale: { setScalar() {}, set() {} },
+        scale: { x: 1, y: 1, z: 1, setScalar() {}, set() {}, multiplyScalar() {} },
       });
       this.children = [];
     }
     add(item) { this.children.push(item); }
     traverse(fn) { fn(this); this.children.forEach(item => item.traverse(fn)); }
+    updateMatrixWorld() {}
   }
   let capturedCurvePoints = null;
   const THREE = {
@@ -568,13 +569,25 @@ test("3D vertical checks in combat, SpikeShots, HazardZones, MagicCombat, and Ma
     RingGeometry: Resource, TubeGeometry: Resource, BoxGeometry: Resource, OctahedronGeometry: Resource,
     CatmullRomCurve3: class { constructor(pts) { capturedCurvePoints = pts; } },
     Mesh: Object3D, Group: Object3D,
+    AnimationMixer: class { clipAction() { return { play() {}, setLoop() {} }; } update() {} stopAllAction() {} uncacheRoot() {} },
     Vector3: class { constructor(x, y, z) { this.x = x; this.y = y; this.z = z; } },
     DoubleSide: 2,
   };
   const fxSource = readFileSync(new URL("../v2/magic-effects.js", import.meta.url), "utf8")
     .replace(/^import .*$/gm, "").replace("export class", "class");
-  const MagicEffects = runInNewContext(fxSource + "\nMagicEffects;", { THREE, SPELLS });
-  const playerTarget = { position: { x: 10, y: 6.0, z: 10 } };
+  const ANIME_AWS_ARTS = [
+    { id: "kms-golden-chains", effectKey: "golden-chain-rain", radius: 36, duration: 2.6, color: 0xf59e0b },
+    { id: "sqs-unlimited-queue", effectKey: "celestial-arrow-rain", radius: 34, duration: 2.6, color: 0xea580c },
+    { id: "cloudtrail-audit-matrix", effectKey: "arcane-matrix", radius: 34, duration: 3.0, color: 0x0891b2 },
+    { id: "glacier-deep-archive", effectKey: "ice-pillar-skill", radius: 34, duration: 2.8, color: 0x0369a1 },
+    { id: "codepipeline-blade-rain", effectKey: "precision-sword-rain", radius: 36, duration: 2.6, color: 0x10b981 },
+    { id: "guardduty-threat-nova", effectKey: "dark-annihilation-beam", radius: 72, duration: 2.5, color: 0xdc2626 },
+  ];
+  const createAnimeAwsVfx = () => ({ group: new Object3D(), update() { return false; }, dispose() {} });
+  const SkeletonUtils = { clone: obj => obj };
+  const MagicEffects = runInNewContext(fxSource + "\nMagicEffects;", { THREE, SPELLS, SkeletonUtils, ANIME_AWS_ARTS, createAnimeAwsVfx });
+  const playerTarget = new Object3D();
+  playerTarget.position.set(10, 6.0, 10);
   const effects = new MagicEffects({ add() {}, remove() {} }, { character: () => ({ _target: playerTarget }) });
 
   effects.spawn("lightning", { x: 0, y: 4.0, z: 0 }, { x: 10, y: 9.0, z: 0 });
@@ -588,9 +601,33 @@ test("3D vertical checks in combat, SpikeShots, HazardZones, MagicCombat, and Ma
   effects.update(0.8);
   assert.ok(playerTarget.position.y > 23, `almighty-push should lift character above base y=6 (got ${playerTarget.position.y})`);
   const pushFx = effects.active.find(e => e.kind === "almighty-push");
-  assert.equal(pushFx.object.position.y, 6.0, "almighty-push VFX group stays at base y=6.0");
+  assert.equal(pushFx.object.position.y, 0, "almighty-push ground shockwave anchors to terrain y=0");
   effects.remove(pushFx);
   assert.equal(playerTarget.position.y, 6.0, "removing almighty-push restores character to base y=6.0");
+
+  // All ground-scale fields, domains, corridors & sky-drops anchor to y=0 even when cast from a 38u mountain peak
+  for (const kind of [
+    "blade-barrage", "omniscience", "titan-meteor", "susanoo-mecha",
+    "aurora-excalibur", "infinite-void", "malevolent-shrine", "domain", "frost",
+    "time-rewind", "planetary-devastation", "release-boundary", "release-wave",
+  ]) {
+    effects.spawn(kind, { x: 100, y: 38, z: -85, dx: 0, dz: -1 }, { range: 34, duration: 2.0 });
+    const fx = effects.active.at(-1);
+    assert.equal(fx.object.position.y, 0, `${kind} must anchor to world ground y=0 from y=38 peak`);
+    effects.update(0.1);
+    assert.equal(fx.object.position.y, 0, `${kind} must remain anchored at y=0 during update()`);
+    effects.remove(fx);
+  }
+  for (const artId of [
+    "kms-golden-chains", "sqs-unlimited-queue", "cloudtrail-audit-matrix",
+    "glacier-deep-archive", "codepipeline-blade-rain",
+  ]) {
+    const fx = effects.spawn(artId, { x: 100, y: 38, z: -85, dx: 0, dz: -1 }, { range: 34, duration: 2.0 });
+    assert.equal(fx.from.y, 0, `${artId} from.y must anchor to world ground y=0 from y=38 peak`);
+    assert.equal(fx.group.position.y, 0.2, `${artId} group.position.y must sit flush on ground (0.2)`);
+  }
+  const novaFx = effects.spawn("guardduty-threat-nova", { x: 100, y: 38, z: -85, dx: 0, dz: -1 }, { range: 72, duration: 2.5 });
+  assert.equal(novaFx.from.y, 38, "guardduty-threat-nova forward crescent fires from caster height y=38");
 });
 
 test("Rapier3D Village house pitched roofs prevent interior clipping from ground and vil-plaza-step and slide hero off cleanly", async () => {

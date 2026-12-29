@@ -6,14 +6,17 @@ import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=2
 import { createConvergenceOrbMaterial, createAnamorphicFlareMaterial, createConvergenceBeamMaterial, createShockwaveRingMaterial, stepHollowPurpleSingularity } from "./convergence-vfx.js?v=20261228-110";
 import { buildBlackFlashGeometry, createBlackFlashMaterial, createMoltenMeteorMaterial, createMagmaCraterMaterial, createGatePortalMaterial, createSpiralBeamMaterial, createShadowPoolMaterial, createPressureDomeMaterial, createClockworkDialMaterial, createSpectralAuraMaterial, createHexBarrierDomeMaterial, createTectonicFissureMaterial } from "./anime-magic-vfx.js?v=20261228-113";
 
-const TERRAIN_ANCHOR_KINDS = new Set(["titan", "avatar", "release-boundary", "release-wave"]);
-const SURFACE_ANCHOR_KINDS = new Set([
-  "titan-meteor", "lightning", "bolt", "aurora-excalibur", "codepipeline-blade-rain",
-  "kms-golden-chains", "glacier-deep-archive", "cloudtrail-audit-matrix", "guardduty-threat-nova",
-  "domain", "frost", "planetary-devastation", "edge-flash", "infinite-void",
-  "malevolent-shrine", "susanoo-mecha", "time-rewind", "omniscience", "seal",
-  "blade-barrage", "almighty-push",
+// Ground-scale fields, domains, sky-drops, corridors & marching ultimates ALWAYS anchor to world ground (y = 0)
+// so casting from a 38u mountain peak, 45u pyramid, or 25u tower never floats a 34u magic circle in mid-air.
+const TERRAIN_ANCHOR_KINDS = new Set([
+  "titan", "avatar", "release-boundary", "release-wave",
+  "blade-barrage", "almighty-push", "cloudtrail-audit-matrix", "glacier-deep-archive", "omniscience",
+  "kms-golden-chains", "sqs-unlimited-queue", "codepipeline-blade-rain",
+  "titan-meteor", "planetary-devastation", "aurora-excalibur", "time-rewind", "susanoo-mecha",
+  "domain", "frost", "infinite-void", "malevolent-shrine",
 ]);
+// Targeted point strikes snap to the exact surface at the target (tx, tz).
+const SURFACE_ANCHOR_KINDS = new Set(["lightning", "bolt", "edge-flash", "seal"]);
 
 function resolveMagicAnchorMode(kind) {
   if (TERRAIN_ANCHOR_KINDS.has(kind)) return "terrain";
@@ -21,36 +24,18 @@ function resolveMagicAnchorMode(kind) {
   return "caster";
 }
 
-function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null, opts = null) {
+function resolveMagicAnchorY(kind, x, z, casterY = 0, querySurface = null) {
   const cy = Number.isFinite(Number(casterY)) ? Number(casterY) : 0;
   const mode = resolveMagicAnchorMode(kind);
+  if (mode === "terrain") return 0;
   if (mode === "caster" || typeof querySurface !== "function") return cy;
-  const probeY = mode === "terrain" ? 2.0 : Math.max(2.0, cy + 1.5);
-  const sample = (sx, sz) => {
-    try {
-      const res = querySurface(sx, sz, probeY);
-      const sy = Number(res?.y);
-      return Number.isFinite(sy) ? Math.max(0, sy) : null;
-    } catch { return null; }
-  };
-  const cx = x ?? 0, cz = z ?? 0;
-  const centerY = sample(cx, cz);
-  let bestY = centerY;
-  // For wide ground-sweeping AoEs / corridors cast from narrow peaks or rooftops,
-  // sample around the footprint so the ground ring/field anchors to the terrain below instead of floating in mid-air.
-  const radius = Number(opts?.radius) || 0;
-  if (mode === "surface" && radius >= 8 && (bestY ?? cy) > 2.0) {
-    const r = Math.min(22, radius * 0.65);
-    const probes = [[cx + r, cz], [cx - r, cz], [cx, cz + r], [cx, cz - r]];
-    const dx = Number(opts?.dx) || 0, dz = Number(opts?.dz) || 0;
-    if (dx || dz) probes.push([cx + dx * r, cz + dz * r]);
-    for (const [px, pz] of probes) {
-      const py = sample(px, pz);
-      if (py !== null && (bestY === null || py < bestY)) bestY = py;
-    }
-  }
-  if (bestY !== null) return bestY;
-  return mode === "terrain" ? 0 : cy;
+  const probeY = Math.max(2.0, cy + 1.5);
+  try {
+    const res = querySurface(x ?? 0, z ?? 0, probeY);
+    const sy = Number(res?.y);
+    if (Number.isFinite(sy)) return Math.max(0, sy);
+  } catch {}
+  return cy;
 }
 
 export class MagicEffects {
@@ -63,8 +48,8 @@ export class MagicEffects {
       _lastProcTime: null,
     });
   }
-  _resolveAnchorY(kind, x, z, casterY = 0, opts = null) {
-    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface, opts);
+  _resolveAnchorY(kind, x, z, casterY = 0) {
+    return resolveMagicAnchorY(kind, x, z, casterY, this.querySurface);
   }
   spawnProcedural(fx, x = 0, y = 0, z = 0) {
     if (!fx?.group || !this.scene) return null;
@@ -1762,7 +1747,7 @@ export class MagicEffects {
       } else if (effect.kind === "susanoo-mecha") {
         const charTarget = this._resolveCharacter(effect)?._target;
         if (charTarget?.position) {
-          const susanooY = Number(effect.source?.y ?? charTarget.position.y ?? effect.baseY) || 0;
+          const susanooY = Number.isFinite(Number(effect.from?.y)) ? Number(effect.from.y) : 0;
           effect.object.position?.set?.(charTarget.position.x, susanooY, charTarget.position.z);
         }
         if (charTarget?.quaternion && effect.object.quaternion?.copy) effect.object.quaternion.copy(charTarget.quaternion);
