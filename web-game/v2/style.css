@@ -37,6 +37,28 @@ h1 { display: flex; align-items: center; gap: 6px; font-family: Georgia, serif; 
   height: 15px;
   display: block;
 }
+.summit-blessing-btn {
+  width: 100%;
+  margin: 4px 0 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid #fde047cc;
+  background: linear-gradient(135deg, #581c87ee 0%, #b45309ee 100%);
+  color: #fffbeb;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  box-shadow: 0 0 14px #fbbf2477, inset 0 0 8px #fde04733;
+  animation: summitPulse 1.4s ease-in-out infinite;
+}
+.summit-blessing-btn:hover {
+  border-color: #ffffff;
+  background: linear-gradient(135deg, #7e22ce 0%, #d97706 100%);
+}
+@keyframes summitPulse {
+  0%, 100% { box-shadow: 0 0 10px #fbbf2466; }
+  50% { box-shadow: 0 0 20px #fde047bb; }
+}
 h1 span { font: 10px system-ui, sans-serif; color: #e6cd9c; border: 1px solid #d0aa6655; border-radius: 4px; padding: 3px 6px; vertical-align: middle; margin-left: 7px; letter-spacing: 1px; background: #183136aa; }
 nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; font-size: 11.5px; }
 nav > a { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 6px; border: 1px solid #c9ae7944; background: #162c30cc; color: #f6deb0; font-weight: 600; transition: background 0.15s ease, border-color 0.15s ease; }

@@ -256,6 +256,71 @@ export function buildPlatformsAndRamps(world, map = world?.map) {
     }
   }
 
+  // Add matching intermediate stepping ledges across every ramp-less multi-tier platform gap so every high platform is effortless to climb
+  const rampBox = r => {
+    const horiz = r.dir === "E" || r.dir === "W";
+    const hx = (horiz ? r.length : r.width) / 2;
+    const hz = (horiz ? r.width : r.length) / 2;
+    return { minX: r.x - hx, maxX: r.x + hx, minZ: r.z - hz, maxZ: r.z + hz, yEnd: r.yEnd };
+  };
+  const platBox = p => ({ minX: p.x - p.width / 2, maxX: p.x + p.width / 2, minZ: p.z - p.depth / 2, maxZ: p.z + p.depth / 2 });
+  const gapBetween = (a, b) => Math.hypot(
+    Math.max(0, a.minX - b.maxX, b.minX - a.maxX),
+    Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ),
+  );
+  const rampBoxes = ramps.map(rampBox);
+  for (const p of platforms) {
+    const pb = platBox(p);
+    const hasDirectRamp = rampBoxes.some(rb => gapBetween(rb, pb) < 0.35 && Math.abs(rb.yEnd - p.y) < 0.35);
+    if (hasDirectRamp) continue;
+    let bestLower = null;
+    let bestGap = Infinity;
+    for (const other of platforms) {
+      if (other === p || other.y >= p.y - 0.5) continue;
+      const g = gapBetween(platBox(other), pb);
+      if (g <= 7.5 && g < bestGap) {
+        bestGap = g;
+        bestLower = other;
+      }
+    }
+    if (!bestLower || bestGap < 2.2) continue;
+    const lb = platBox(bestLower);
+    const dxGap = Math.max(0, pb.minX - lb.maxX, lb.minX - pb.maxX);
+    const dzGap = Math.max(0, pb.minZ - lb.maxZ, lb.minZ - pb.maxZ);
+    const midX = dxGap >= dzGap
+      ? (pb.minX >= lb.maxX ? (lb.maxX + pb.minX) / 2 : (pb.maxX + lb.minX) / 2)
+      : (Math.max(lb.minX, pb.minX) + Math.min(lb.maxX, pb.maxX)) / 2;
+    const midZ = dzGap > dxGap
+      ? (pb.minZ >= lb.maxZ ? (lb.maxZ + pb.minZ) / 2 : (pb.maxZ + lb.minZ) / 2)
+      : (Math.max(lb.minZ, pb.minZ) + Math.min(lb.maxZ, pb.maxZ)) / 2;
+    const midY = Math.round(((bestLower.y + p.y) * 0.5) * 20) / 20;
+    const stepW = dxGap >= dzGap ? Math.min(3.4, Math.max(2.4, dxGap - 0.8)) : 3.4;
+    const stepD = dzGap > dxGap ? Math.min(3.4, Math.max(2.4, dzGap - 0.8)) : 3.4;
+    const mats = getMats(p.style);
+    const sGroup = new THREE.Group();
+    sGroup.position.set(midX, 0, midZ);
+    sGroup.userData = { stepBridgeFor: p.id, structural: true };
+    root.add(sGroup);
+    if (p.solid === false) {
+      addBox(stepW, 0.55, stepD, mats.deck, 0, midY - 0.275, 0, sGroup, true);
+      addBox(stepW - 0.4, 0.12, stepD - 0.4, mats.accent, 0, midY - 0.6, 0, sGroup, false);
+    } else {
+      addBox(stepW, 0.35, stepD, mats.deck, 0, midY - 0.175, 0, sGroup, true);
+      addBox(Math.max(0.6, stepW - 0.3), midY - 0.35, Math.max(0.6, stepD - 0.3), mats.plinth, 0, (midY - 0.35) / 2, 0, sGroup, true);
+      addBox(stepW + 0.12, 0.12, stepD + 0.12, mats.accent, 0, midY - 0.35, 0, sGroup, false);
+    }
+    world.registerDestructibleObject?.("platform", sGroup, {
+      x: midX,
+      y: p.solid === false ? Math.max(0, midY - 0.6) : 0,
+      z: midZ,
+      radius: Math.max(stepW, stepD) * 0.6,
+      collidable: true,
+      halfW: stepW / 2,
+      halfD: stepD / 2,
+      height: p.solid === false ? 0.6 : midY,
+    });
+  }
+
   return { group: root, platforms: builtPlatforms, ramps: builtRamps };
 }
 
@@ -316,6 +381,22 @@ export function buildExpedition(world) {
         world.registerDestructibleObject?.("lantern", lamp, { x: x - 24, z: z - 24, y: 4, radius: 1.5 });
       }
     }
+    // Carved stone Ancient Vault Altar + access step beneath the North Altar Sky Relic (0, y=3.0, -110)
+    const altarGroup = new THREE.Group();
+    altarGroup.position.set(0, 0, -110);
+    world.mesh(new THREE.BoxGeometry(7.0, 3.0, 5.0), world.material(0x525c70, { roughness: 0.78 }), 0, 1.5, 0, altarGroup).castShadow = true;
+    world.mesh(new THREE.BoxGeometry(7.3, 0.25, 5.3), world.material(0x9e8cff, { emissive: 0x4c3aa6, emissiveIntensity: 0.5 }), 0, 2.95, 0, altarGroup);
+    world.scene.add(altarGroup);
+    world.registerDestructibleObject?.("platform", altarGroup, {
+      x: 0, z: -110, radius: 4.5, collidable: true, halfW: 3.5, halfD: 2.5, height: 3.0,
+    });
+    const altarStep = new THREE.Group();
+    altarStep.position.set(0, 0, -106.2);
+    world.mesh(new THREE.BoxGeometry(4.4, 1.5, 2.4), world.material(0x68748c, { roughness: 0.8 }), 0, 0.75, 0, altarStep).castShadow = true;
+    world.scene.add(altarStep);
+    world.registerDestructibleObject?.("platform", altarStep, {
+      x: 0, z: -106.2, radius: 2.6, collidable: true, halfW: 2.2, halfD: 1.2, height: 1.5,
+    });
     world.sign(-12, 102, "NINE CHAMBERS / AWS TASKS CONTINUE");
     return;
   }
@@ -494,6 +575,15 @@ function buildFoundry(world) {
   world.registerDestructibleObject?.("holo", holo, { x: 0, z: -45, y: 0, radius: 9, collidable: true, halfW: 8.75, halfD: 8.75, height: 3.5 });
   const holoEntry = world.destructibles?.[world.destructibles.length - 1] || null;
   world.registerSolidProp?.({ x: 0, z: -45, y: 3.5, collisionRadius: 6.6, height: 10.5, parentEntry: holoEntry, kind: "holo-orb" });
+  // Glowing access step right in front of the Hologram Console Deck (0, -37.2, y=3.5) for effortless 0 -> 1.75 -> 3.5 boarding
+  const holoStep = new THREE.Group();
+  holoStep.position.set(0, 0, -34.6);
+  world.mesh(new THREE.BoxGeometry(4.6, 1.75, 2.6), world.material(0x3b4863, { roughness: 0.5, metalness: 0.4 }), 0, 0.875, 0, holoStep).castShadow = true;
+  world.mesh(new THREE.BoxGeometry(4.7, 0.16, 2.7), world.material(0x72efdd, { emissive: 0x168aad, emissiveIntensity: 0.7 }), 0, 1.7, 0, holoStep);
+  world.scene.add(holoStep);
+  world.registerDestructibleObject?.("platform", holoStep, {
+    x: 0, z: -34.6, radius: 2.8, collidable: true, halfW: 2.3, halfD: 1.3, height: 1.75,
+  });
 
   // Modular AI server bays on obstacles
   for (const [idx, b] of map.obstacles.entries()) {

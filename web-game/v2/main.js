@@ -48,8 +48,9 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261229-120";
+import { World } from "./world.js?v=20261229-121";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
+import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-121";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261226-106";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261228-111";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
@@ -3124,6 +3125,7 @@ class Game {
         : Game.tr("hud.tabReady", null, "Ready");
     }
     if (mpBar) mpBar.classList?.toggle("is-infinitive", this.infinitiveMagic === true);
+    this._updateSummitBlessingUi?.();
     if (this.infinitiveMagic) {
       if (mpValue) mpValue.textContent = `∞ / ${max}`;
       if (mpBar) mpBar.style.width = "100%";
@@ -3139,6 +3141,20 @@ class Game {
         button.disabled = !this.ready || busy || Boolean(pending);
       });
       this.renderMagicCatalog?.(balance, true, !this.ready || busy || Boolean(pending));
+      this.updateActionDock?.();
+      return;
+    }
+    const summitBlessing = this.summitEasterEggs?.hasActiveBlessing?.() ? this.summitEasterEggs.activeBlessing : null;
+    this._updateSummitBlessingUi?.();
+    if (summitBlessing) {
+      const cast = document.getElementById("magic-cast");
+      if (cast) {
+        cast.disabled = !this.ready;
+        cast.classList?.add("ultimate-ready");
+        cast.textContent = `⛰️ ${summitBlessing.volley.zhLabel} · Free (K)`;
+        cast.title = `${summitBlessing.volley.englishLabel} — 1 press fires ${summitBlessing.volley.arts.length} themed Cloud Arts simultaneously (0 MP)`;
+      }
+      this.renderMagicCatalog?.(balance, this.infinitiveMagic === true, !this.ready || busy || Boolean(pending));
       this.updateActionDock?.();
       return;
     }
@@ -3375,7 +3391,7 @@ class Game {
     }
   }
 
-  canCastMagic() {
+  canCastMagic({ ignoreCooldown = false } = {}) {
     this._reconcileReadingService?.();
     const block = msg => (this._notifyMagicBlocked ?? Game.prototype._notifyMagicBlocked).call(this, msg);
     if (this.sessionLocked) return false;
@@ -3396,13 +3412,99 @@ class Game {
     if (this.infinitiveMagic && this.magic.cooldown > 0) {
       this.magic.cooldown = 0;
     }
-    if (this.magic.cooldown > 0) {
+    if (!ignoreCooldown && this.magic.cooldown > 0) {
       return block(`Magic is cooling down: ${this.magic.cooldown.toFixed(1)}s.`);
     }
     return true;
   }
 
+  castSummitBlessing() {
+    if (!this.summitEasterEggs?.hasActiveBlessing?.()) return false;
+    if (!this.canCastMagic({ ignoreCooldown: true })) return false;
+    const blessing = this.summitEasterEggs.consumeBlessing();
+    this._activeSummitBlessing = null;
+    if (!blessing?.volley?.arts?.length) return false;
+    const origin = this.player._position.clone();
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
+    const yaw = Math.atan2(forward.x, forward.z);
+    const batch = {};
+    const { volley } = blessing;
+    let firedCount = 0;
+
+    for (const artId of volley.arts) {
+      if (artId === "ultimate") {
+        const rumbling = this.random ? this.random() >= 0.5 : Boolean(this._nextUltimateRumbling);
+        if (!this.random) this._nextUltimateRumbling = !rumbling;
+        if (this.magic.release) {
+          this.magic.release.done = true;
+          this.magic.release.waves.forEach(w => { w.done = true; });
+        }
+        this.magic.release = {
+          x: origin.x, y: Number(origin.y) || 0, z: origin.z,
+          age: 0, strikes: 0, batch, waves: [], heading: yaw,
+        };
+        this.magic.effect("release-boundary", this.magic.release, {
+          range: FULL_RELEASE_RANGE, duration: 6, color: SPELLS.storm.color,
+        }, 1);
+        if (rumbling && this.magicEffects.spawnRumblingFormation) {
+          this.magicEffects.spawnRumblingFormation(origin, forward);
+        } else {
+          this.magicEffects.spawnAvatarFormation(origin, forward);
+        }
+        this.multiplayer?.sendMagic?.({
+          spells: Object.keys(SPELLS),
+          comboId: null,
+          rumbling,
+          level: this.magicLevel,
+          x: origin.x, y: origin.y || 0, z: origin.z, yaw,
+        });
+        firedCount++;
+        continue;
+      }
+      const comboDef = COMBO_ARTS.find(c => c.id === artId);
+      if (!comboDef) continue;
+      this.magic.spawnCombo(comboDef, origin, forward, batch);
+      this.multiplayer?.sendMagic?.({
+        spells: [...comboDef.requires],
+        comboId: comboDef.id,
+        rumbling: false,
+        level: this.magicLevel,
+        x: origin.x, y: origin.y || 0, z: origin.z, yaw,
+      });
+      firedCount++;
+    }
+
+    if (!firedCount) return false;
+    this.guard?.release?.();
+    this.sound?.play?.("ultimateCast");
+    this.sound?.speakAttack?.(`${volley.zhLabel}。${volley.englishLabel}`);
+    this.animeCombatFx?.triggerImpactFrame?.(volley.impactStyle || "gold", 0.07);
+    this.animeCombatFx?.triggerSpeedlines?.(0.92, `#${(volley.color || 0xfbbf24).toString(16).padStart(6, "0")}`);
+    this.magicStatus(`⛰️ ${volley.zhLabel} unleashed! (${firedCount} Cloud Arts simultaneously · 0 MP)`);
+    this._syncMissionBannerOffset?.();
+    const title = document.getElementById("cloud-art-title");
+    if (title) {
+      const english = document.createElement("span"), chinese = document.createElement("span");
+      english.className = "banner-english";
+      chinese.className = "banner-chinese";
+      english.textContent = `SUMMIT VOLLEY · ${volley.englishLabel}`;
+      chinese.textContent = `⛰️ ${volley.zhLabel}`;
+      title.classList.add("combo-banner");
+      title.replaceChildren(english, chinese);
+      title.style.setProperty("--art-color", `#${(volley.color || 0xfbbf24).toString(16).padStart(6, "0")}`);
+      title.getAnimations().forEach(animation => animation.cancel());
+      title.animate([{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }],
+        { duration: 4800, easing: "ease-out" });
+    }
+    this._updateSummitBlessingUi?.();
+    this.updateMagicUI?.();
+    return true;
+  }
+
   async castMagic() {
+    if (this.summitEasterEggs?.hasActiveBlessing?.()) {
+      return this.castSummitBlessing();
+    }
     if (!this.canCastMagic()) return false;
     const ids = [...(this.selectedSpells ?? [this.spell])];
     if (!ids.length) {
@@ -4717,6 +4819,13 @@ class Game {
       this.castMagic();
       this.renderer?.domElement?.focus?.({ preventScroll: true });
     };
+    const summitBtn = document.getElementById?.("summit-blessing-btn");
+    if (summitBtn) {
+      summitBtn.onclick = () => {
+        this.castSummitBlessing();
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
+      };
+    }
     document.querySelectorAll?.("[data-control-action]")?.forEach(item => {
       item.onclick = () => {
         this.triggerControlAction(item.dataset.controlAction);
@@ -5705,7 +5814,67 @@ class Game {
       low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
       onCollect: evt => this._onSkyRelicCollected(evt),
     });
+    this._initSummitEasterEggs?.(map, root);
     return this.skyRelics;
+  }
+
+  _initSummitEasterEggs(map, root) {
+    if (!this._summitRealmCooldowns) this._summitRealmCooldowns = new Map();
+    const carryBlessing = this.summitEasterEggs?.activeBlessing ?? this._activeSummitBlessing ?? null;
+    this.summitEasterEggs?.dispose?.();
+    this.summitEasterEggs = null;
+    if (typeof SummitEasterEggManager !== "function" || !root || !map) return null;
+    this.summitEasterEggs = new SummitEasterEggManager(root, map, {
+      realmCooldowns: this._summitRealmCooldowns,
+      activeBlessing: carryBlessing,
+      isDisabled: () => typeof examMode !== "undefined" && examMode === true,
+      low: () => this.quality === "low" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches),
+      onUnlock: blessing => this._onSummitBlessingUnlocked(blessing),
+    });
+    this._updateSummitBlessingUi?.();
+    return this.summitEasterEggs;
+  }
+
+  _onSummitBlessingUnlocked(blessing) {
+    if (!blessing?.volley) return;
+    this._activeSummitBlessing = blessing;
+    this.sound?.play?.("comboAwaken");
+    this.animeCombatFx?.triggerSpeedlines?.(0.65, `#${(blessing.volley.color || 0xfbbf24).toString(16).padStart(6, "0")}`);
+    const spotLabel = blessing.spot?.label || "High Summit";
+    this.status?.(`⛰️ Summit Easter Egg (${spotLabel})! Press K / RMB to unleash ${blessing.volley.englishLabel} (${blessing.volley.arts.length} arts at once · 0 MP)!`);
+    const title = document.getElementById?.("cloud-art-title");
+    if (title) {
+      const english = document.createElement("span"), chinese = document.createElement("span");
+      english.className = "banner-english";
+      chinese.className = "banner-chinese";
+      english.textContent = `SUMMIT BLESSING · ${blessing.volley.englishLabel} (PRESS K / RMB)`;
+      chinese.textContent = `⛰️ 山巔秘境覺醒 · ${blessing.volley.zhLabel}`;
+      title.classList.add("combo-banner");
+      title.replaceChildren(english, chinese);
+      title.style.setProperty("--art-color", `#${(blessing.volley.color || 0xfbbf24).toString(16).padStart(6, "0")}`);
+      title.getAnimations?.().forEach(a => a.cancel());
+      title.animate?.([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }],
+        { duration: 3600, easing: "ease-out" });
+    }
+    this._updateSummitBlessingUi?.();
+    this.updateMagicUI?.();
+  }
+
+  _updateSummitBlessingUi() {
+    const btn = typeof document !== "undefined" ? document.getElementById?.("summit-blessing-btn") : null;
+    if (!btn) return;
+    const b = this.summitEasterEggs?.hasActiveBlessing?.() ? this.summitEasterEggs.activeBlessing : null;
+    if (!b) {
+      if (!btn.hidden) {
+        btn.hidden = true;
+        this.updateMagicUI?.();
+      }
+      return;
+    }
+    const sec = Math.max(1, Math.ceil(b.remaining));
+    btn.hidden = false;
+    btn.textContent = `⛰️ ${b.volley.zhLabel} (${b.volley.arts.length}x · ${sec}s · K)`;
+    btn.title = `${b.volley.englishLabel} — 1 press fires ${b.volley.arts.length} themed Cloud Arts simultaneously (0 MP)`;
   }
 
   _onSkyRelicCollected(evt) {
@@ -9384,6 +9553,14 @@ class Game {
     this.world.update(time, this.player._position, this.camera, simDt, peers, liveEnemies);
     this.skyRelics?.update?.(simDt, this.player?._position);
     if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
+    if (this.summitEasterEggs) {
+      const hadBlessing = this.summitEasterEggs.hasActiveBlessing();
+      this.summitEasterEggs.update(simDt, this.player?._position);
+      this._activeSummitBlessing = this.summitEasterEggs.activeBlessing;
+      if (hadBlessing || this.summitEasterEggs.hasActiveBlessing()) {
+        this._updateSummitBlessingUi?.();
+      }
+    }
     this.juice?.updateDust?.(dt);
     this.meleeVfx?.update?.(simDt);
     if (this.animeCombatFx) {

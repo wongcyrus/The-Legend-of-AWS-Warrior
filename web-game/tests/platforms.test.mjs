@@ -423,7 +423,10 @@ test('buildPlatformsAndRamps builds meshes for all 7 maps with watertight wedges
     assert.ok(built, `${map.id} should return built result`);
     assert.equal(built.platforms.length, map.platforms.length, `${map.id} platform groups`);
     assert.equal(built.ramps.length, map.ramps.length, `${map.id} ramp groups`);
-    assert.equal(destructibleCalls.length, map.platforms.length + map.ramps.length, `${map.id} must register every platform/ramp as destructible`);
+    const coreCalls = destructibleCalls.filter(c => c[2]?.syncId);
+    const stepCalls = destructibleCalls.filter(c => c[0] === 'platform' && c[2]?.collidable === true);
+    assert.equal(coreCalls.length, map.platforms.length + map.ramps.length, `${map.id} must register every platform/ramp as destructible`);
+    assert.ok(stepCalls.length >= 2, `${map.id} should add intermediate stepping ledges across elevated platform gaps`);
 
     // Verify every ramp wedge geometry is a valid BufferGeometry with normals and multi-material groups
     for (const rGroup of built.ramps) {
@@ -634,5 +637,5 @@ test('instances() clones material(s) and buildExpedition never shares a material
     assert.ok(s.opts.height >= 1.2 && s.opts.height <= 4.6, `ship deck height ${s.opts.height} must be jumpable`);
   }
   const jetties = registered.filter(r => r.kind === 'platform' && r.opts.collidable === true);
-  assert.equal(jetties.length, 3, 'All 3 tall ships should have wooden boarding jetties');
+  assert.ok(jetties.length >= 6, 'Archipelago registers all 3 tall-ship boarding jetties plus intermediate platform stepping ledges');
 });

@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { instances, normalized } from "./assets.js?v=20261226-106";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
-import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-120";
+import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-121";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
@@ -216,11 +216,25 @@ export class World {
       });
     }
     const fountain = this.model("fountain-round-detail", 0, 0, -7, 4.2);
-    this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5, syncId: "fountain" });
+    this.registerDestructibleObject("fountain", fountain, { x: 0, z: -7, radius: 4.5, collidable: true, collisionRadius: 3.4, height: 2.2, syncId: "fountain" });
     const stallRed = this.model("stall-red", -15, 0, 10, 5, Math.PI / 2);
     this.registerDestructibleObject("stall", stallRed, { x: -15, z: 10, radius: 3.5, collidable: true, halfW: 2.5, halfD: 2.5, height: 6.18 });
     const stallGreen = this.model("stall-green", 17, 0, 13, 5, -Math.PI / 2);
     this.registerDestructibleObject("stall", stallGreen, { x: 17, z: 13, radius: 3.5, collidable: true, halfW: 2.5, halfD: 2.5, height: 6.18 });
+    // Wooden stepping crates beside both tall Market Canopies so players easily climb 0 -> 3.0 -> 6.18
+    const crateWood = this.material(0x9a6d3f, { roughness: 0.88, metalness: 0.04 });
+    const crateTrim = this.material(0x634323, { roughness: 0.9, metalness: 0.05 });
+    for (const [cx, cz] of [[-15, 14.0], [17, 17.0]]) {
+      const stepGroup = new THREE.Group();
+      stepGroup.position.set(cx, 0, cz);
+      this.mesh(new THREE.BoxGeometry(3.0, 3.0, 2.8), crateWood, 0, 1.5, 0, stepGroup).castShadow = true;
+      this.mesh(new THREE.BoxGeometry(3.15, 0.24, 2.95), crateTrim, 0, 2.9, 0, stepGroup);
+      this.mesh(new THREE.BoxGeometry(3.15, 0.24, 2.95), crateTrim, 0, 1.5, 0, stepGroup);
+      this.scene.add(stepGroup);
+      this.registerDestructibleObject("crate", stepGroup, {
+        x: cx, z: cz, radius: 2.2, collidable: true, halfW: 1.55, halfD: 1.45, height: 3.0,
+      });
+    }
     const stallBench = this.model("stall-bench", -13, 0, 17, 4, Math.PI / 2);
     this.registerDestructibleObject("stall", stallBench, { x: -13, z: 17, radius: 2.5, collidable: true, halfW: 1.88, halfD: 0.52, height: 0.90 });
     const cart = this.model("cart", 37, 0, -11, 4.5, -0.4);
