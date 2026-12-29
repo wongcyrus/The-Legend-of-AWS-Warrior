@@ -329,10 +329,27 @@ export class WorldPhysics {
           continue;
         }
         if (isFoundry) {
-          // Matches normalized(station:structure, b.height * 0.7) scaled to b.width x b.depth
+          // Matches normalized(station:structure, b.height * 0.7): 4 corner legs (10% x 10% x 90%h) + overhead tabletop slab (90%..100%h)
+          // so players can walk freely inside/underneath the giant table structures!
           const bayH = height * 0.70;
+          const legW = Math.max(1.2, b.width * 0.10);
+          const legD = Math.max(1.2, b.depth * 0.10);
+          const legH = bayH * 0.90;
+          const ox = b.width / 2 - legW / 2;
+          const oz = b.depth / 2 - legD / 2;
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              this._addStaticCollider(
+                RAPIER.ColliderDesc.cuboid(legW / 2, legH / 2, legD / 2)
+                  .setTranslation(b.x + sx * ox, legH / 2, b.z + sz * oz),
+                isDestroyed,
+              );
+            }
+          }
+          const topH = Math.max(0.6, bayH * 0.10);
           this._addStaticCollider(
-            RAPIER.ColliderDesc.cuboid(b.width / 2, bayH / 2, b.depth / 2).setTranslation(b.x, bayH / 2, b.z),
+            RAPIER.ColliderDesc.cuboid(b.width / 2, topH / 2, b.depth / 2)
+              .setTranslation(b.x, bayH - topH / 2, b.z),
             isDestroyed,
           );
           continue;

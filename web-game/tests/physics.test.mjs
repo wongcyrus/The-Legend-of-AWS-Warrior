@@ -759,6 +759,15 @@ test("Rapier3D expedition structures (Dungeon walls, Citadel spires, Foundry hol
     let wallRes = null;
     for (let i = 0; i < 20; i++) wallRes = foundry.movePlayer(0, -0.35, 0.02);
     assert.ok(wallRes.z >= 116.8, `wide display wall must block hero outside z=115.97, got z=${wallRes.z}`);
+
+    // Giant 4-legged Foundry table structures (station:structure) are hollow underneath so hero walks cleanly inside (-90, 95)
+    foundry.setPlayerFeetPosition(-64, 0, 95);
+    let insideRes = null;
+    for (let i = 0; i < 80; i++) insideRes = foundry.movePlayer(-0.35, 0, 0.02);
+    assert.ok(insideRes.x < -82 && insideRes.y < 0.2,
+      `hero should walk cleanly underneath Foundry table structure to center (-90, 95), got (${insideRes.x.toFixed(1)}, y=${insideRes.y.toFixed(2)})`);
+    const tableRoof = foundry.querySurface(-90, 95, 18, 48);
+    assert.ok(tableRoof.y >= 13.5 && tableRoof.y <= 14.3, `Foundry table overhead roof slab sits at y~14, got ${tableRoof.y}`);
   } finally {
     foundry.dispose();
   }
