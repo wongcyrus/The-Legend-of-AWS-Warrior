@@ -248,5 +248,5 @@ Sign in at `https://<your-cloudfront-domain>/admin.html`, set your private passw
 
 - **Previous:** [Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs, Option C Guardrails & FinOps Economics](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms)
 - **Next:** [Part 9 — How to Generate Hands-On AWS Missions with Strands Python, AgentSkills & 3-Mode Verification](https://builder.aws.com/content/3NdZievHY5FQjCcmxFgti4oJNhE/the-legend-of-aws-warrior-part-9-gen-missions-autonomous-aws-mission-generation-and-3-mode-verification)
-- **Full Series Index:** [The Legend of AWS Warrior — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Full Series Index:** [The Legend of AWS Warrior — 12-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Instructor Runbook:** [Teacher Admin Portal & Academic Integrity Guide](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/TEACHER_ADMIN_GUIDE.md)

@@ -19,13 +19,19 @@ Our solution is a **Two-Tier Hybrid Local Voice Pipeline** that runs **100% insi
 
 ---
 
+## Live Demo
+
+Watch hands-free Voice Cast Mode and on-device **Gemma 4 E2B WebGPU** running live in the browser before diving into the architecture and code:
+
+<Youtube id="Byb5F1puau8" />
+
+---
+
 ## Architecture Overview
 
 > **[INSERT IMAGE: `docs/images/part12_voice_cast_local_webai_architecture.jpg` — Upload via AWS Builder Center's Insert Image button so it hosts on `prod-assets.cosmic.aws.dev` and avoids HTTP 422 `INVALID_ASSET_DOMAIN`.]**
 
 *Two-Tier Hybrid Local Voice Pipeline: 0 ms client-side phonetic/keyword matching + on-device Gemma 4 E2B WebGPU fallback backed by OPFS cache, feeding a strict JSON tool allowlist and Zero-Trust AWS Lambda/DynamoDB MP authorization.*
-
-> **Demo Video:** *(Ready to embed `<Youtube id="YOUR_VIDEO_ID" />` as soon as the demo clip URL is provided.)*
 
 Notice the strict security separation between **client-side intent parsing** and **cloud-side game authority**:
 

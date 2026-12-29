@@ -240,5 +240,5 @@ docker run -d --name jaeger-v2 \
 
 - **Previous:** [Part 9 — Autonomous AWS Mission Generation: Prompts, 13-File Format & 3-Mode Verification](https://builder.aws.com/content/3NdZievHY5FQjCcmxFgti4oJNhE/the-legend-of-aws-warrior-part-9-gen-missions-autonomous-aws-mission-generation-and-3-mode-verification)
 - **Next:** [Part 11 — Fail-Fast Live AWS Pricing, Amazon Ergo 1.0 Caching Traps & Voice Q&A Generation](https://builder.aws.com/content/3NdlaF0faoCY36ReyHF8Kyptb6e/the-legend-of-aws-warrior-part-11-cost-and-voice-qa-fail-fast-aws-pricing-and-ergo-10-voice-qanda)
-- **Full Series Index:** [The Legend of AWS Warrior — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Full Series Index:** [The Legend of AWS Warrior — 12-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Mission Builder Repo:** [`wongcyrus/aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | **Architecture ADR:** [`ADR_STRANDS_HARNESS_VS_SDK.md`](https://github.com/wongcyrus/aws-game-rule-builder/blob/main/docs/ADR_STRANDS_HARNESS_VS_SDK.md)

@@ -225,4 +225,4 @@ AWS Free Tier expires or is shared across AWS Organizations accounts. The table 
 | **Autonomous Mission Builder Pipeline (Covered in Part 9)** | [`aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) |
 | **Next: Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs** | [`PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms) |
 | **Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal) |
-| **Full 11-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |
+| **Full 12-Part Series Index** | [`docs/blog`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog) |

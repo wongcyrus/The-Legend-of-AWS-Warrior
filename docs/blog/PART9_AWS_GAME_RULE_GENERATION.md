@@ -456,5 +456,5 @@ python3 src/StatefulGrader/scripts/manage_grader_config.py \
 
 - **Previous:** [Part 8 — Zero-PII Amazon Cognito Auth, Passkeys, Optional SES Email OTP & Teacher Admin Portal](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal)
 - **Next:** [Part 10 — 4-Loop Engineering, Amazon Ergo 1.0 Rule Builder Economics & Production Battle Scars](https://builder.aws.com/content/3Ndl9xhE3jAFdcufGYeG3l4n21D/the-legend-of-aws-warrior-part-10-loop-engineering-4-loop-architecture-and-amazon-ergo-10-818percent-cost)
-- **Full Series Index:** [The Legend of AWS Warrior — 11-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
+- **Full Series Index:** [The Legend of AWS Warrior — 12-Part Technical Blog Series](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)
 - **Repositories:** [`wongcyrus/aws-game-rule-builder`](https://github.com/wongcyrus/aws-game-rule-builder) | [`wongcyrus/aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) | [`wongcyrus/The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior)
