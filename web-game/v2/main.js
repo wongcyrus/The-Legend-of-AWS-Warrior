@@ -86,9 +86,9 @@ import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, Magic
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-129";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261224-90";
-import { createLocalAiManager } from "./local-ai.js?v=20261223-82";
+import { createLocalAiManager } from "./local-ai.js?v=20261229-130";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261229-129";
+import { createVoiceCastController } from "./voice-cast.js?v=20261229-130";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -10065,21 +10065,33 @@ class Game {
         pill.textContent = `Heard: "${clean.slice(0, 42)}"`;
         pill.classList.toggle("is-final", Boolean(isFinal));
       },
-      onStatus: st => {
+      onStatus: info => {
         if (!btn) return;
+        const st = typeof info === "string" ? info : info?.status;
         const active = st === "listening";
         btn.classList.toggle("is-active", active);
         btn.setAttribute("aria-pressed", String(active));
-        btn.textContent = active ? "🔴 Voice Cast ON" : st === "unsupported" ? "🎤 Voice N/A" : "🎤 Voice Cast";
+        btn.textContent = active
+          ? "🔴 Voice Cast ON"
+          : st === "unsupported"
+            ? "🎤 Voice N/A"
+            : st === "denied"
+              ? "🎤 Mic Denied"
+              : "🎤 Voice Cast";
         if (!active && pill) pill.hidden = true;
       },
-      onCommand: cmd => {
+      onCommand: (cmd, meta) => {
         if (!cmd || !this.ready) return;
+        if (pill && meta?.transcript) {
+          pill.hidden = false;
+          pill.textContent = `⚡ "${String(meta.transcript).slice(0, 32)}"`;
+          pill.classList.add("is-final");
+        }
         if (cmd.tool === "cast_cloud_art" && Array.isArray(cmd.spells) && cmd.spells.length) {
           this.selectedSpells = [...cmd.spells];
           this.spell = this.selectedSpells[0];
           if (typeof document !== "undefined") {
-            document.querySelectorAll("#spell-bar button[data-spell]").forEach(item => {
+            document.querySelectorAll("#magic-bar button[data-spell]").forEach(item => {
               item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell)));
             });
           }
@@ -10122,7 +10134,7 @@ class Game {
       this.selectedSpells = [...comboEntry.requires];
       this.spell = this.selectedSpells[0];
       if (typeof document !== "undefined") {
-        document.querySelectorAll("#spell-bar button[data-spell]").forEach(item => {
+        document.querySelectorAll("#magic-bar button[data-spell]").forEach(item => {
           item.setAttribute("aria-pressed", String(this.selectedSpells.includes(item.dataset.spell)));
         });
       }

@@ -75,8 +75,17 @@ function parseMagicToolJson(raw) {
   }
   if (!parsed || typeof parsed !== "object" || typeof parsed.tool !== "string") return null;
   const validSpells = new Set(["lightning", "fireball", "frost", "storm", "shockwave"]);
+  const validAnimeArts = new Set([
+    "kms-golden-chains", "shield-rho-aegis", "kinesis-stream-slash", "sqs-unlimited-queue",
+    "direct-connect-laser", "cloudtrail-audit-matrix", "glacier-deep-archive",
+    "guardduty-threat-nova", "transit-singularity", "codepipeline-blade-rain",
+  ]);
   const validWeapons = new Map([["sword", "Sword"], ["axe", "Axe"], ["unarmed", "Unarmed"]]);
   const tool = parsed.tool.trim();
+  if (tool === "cast_anime_art" && typeof parsed.artId === "string") {
+    const artId = parsed.artId.trim().toLowerCase();
+    return validAnimeArts.has(artId) ? { tool: "cast_anime_art", artId } : null;
+  }
   if (tool === "cast_cloud_art" && Array.isArray(parsed.spells)) {
     const spells = [];
     for (const s of parsed.spells) {
@@ -423,19 +432,22 @@ export function createLocalAiManager({
   async function resolveMagicCommand(transcript) {
     const clean = String(transcript || "").trim();
     if (!clean || disposed || status !== "ready" || !engine) return null;
-    const prompt = [
-      "Map this voice command to exactly ONE JSON tool call. Zero prose, zero markdown.",
-      'Valid tools:',
-      '{"tool":"cast_cloud_art","spells":["lightning"]} (valid spells: lightning, fireball, frost, storm, shockwave)',
-      '{"tool":"switch_weapon","weapon":"Sword"} (valid weapons: Sword, Axe, Unarmed)',
-      '{"tool":"block"}',
-      '{"tool":"dodge"}',
-      '{"tool":"none"}',
-      `Command: ${JSON.stringify(clean.slice(0, 160))}`,
+    const systemPrompt = [
+      "You are a fast combat voice-command router for the 3D RPG 'AWS Warrior'.",
+      "Interpret spoken English, Cantonese, or Mandarin — be generous with homophones, partial phrases, and speech-recognition typos.",
+      "Reply with ONLY ONE compact JSON object and zero explanation:",
+      '- Base spells (combine 2-5 for combos/ultimates): {"tool":"cast_cloud_art","spells":[...]} where spells are from ["lightning","fireball","frost","storm","shockwave"]',
+      "  lightning=Lambda/雷切/閃電/zap, fireball=AutoScaling/EC2/影分身/火球, frost=S3/Storage/冰/凍, storm=VPC/Barrier/結界/盾界, shockwave=Recovery/回血/補血/heal",
+      "  Combos: Fargate=[lightning,fireball], DynamoDB/HollowPurple=[lightning,frost], Bedrock/Meteor=[frost,shockwave], ALB/AlmightyPush=[fireball,storm], CloudFront=[lightning,shockwave], CloudWatch/Amaterasu=[frost,storm], EKS/Susanoo=[lightning,fireball,frost], EBS/TimeRewind=[fireball,frost,storm], LakeFormation=[lightning,fireball,shockwave], Aurora/Excalibur=[lightning,fireball,frost,storm], StepFunctions/Shrine=[lightning,fireball,frost,shockwave], SageMaker/Void=[fireball,frost,storm,shockwave], Ultimate/GlobalDeployment/Rumbling/地鳴/大招=[lightning,fireball,frost,storm,shockwave]",
+      '- Anime AWS arts: {"tool":"cast_anime_art","artId":"..."} (kms-golden-chains, shield-rho-aegis, kinesis-stream-slash, sqs-unlimited-queue, direct-connect-laser, cloudtrail-audit-matrix, glacier-deep-archive, guardduty-threat-nova, transit-singularity, codepipeline-blade-rain)',
+      '- Weapon swap: {"tool":"switch_weapon","weapon":"Sword"|"Axe"|"Unarmed"}',
+      '- Defense/move: {"tool":"block"} or {"tool":"dodge"}',
+      '- Unrelated speech: {"tool":"none"}',
     ].join("\n");
+    const prompt = `Spoken transcript: ${JSON.stringify(clean.slice(0, 160))}\nJSON:`;
     try {
       const raw = await withTimeout(
-        engine.generate(prompt, { maxTokens: 48, temperature: 0.1 }),
+        engine.generate(prompt, { systemPrompt, maxTokens: 64, temperature: 0.05 }),
         timeoutMs,
       );
       return parseMagicToolJson(typeof raw === "string" ? raw : raw?.text);

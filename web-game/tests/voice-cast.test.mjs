@@ -18,6 +18,11 @@ test('parseMagicToolCall strictly validates tools and rejects hallucinations', (
     { tool: 'cast_cloud_art', spells: ['lightning', 'frost'] },
   );
   assert.equal(parseMagicToolCall('{"tool":"cast_cloud_art","spells":["meteor"]}'), null);
+  assert.deepEqual(parseMagicToolCall('{"tool":"cast_anime_art","artId":"shield-rho-aegis"}'), {
+    tool: 'cast_anime_art',
+    artId: 'shield-rho-aegis',
+  });
+  assert.equal(parseMagicToolCall('{"tool":"cast_anime_art","artId":"bogus-art"}'), null);
   assert.deepEqual(parseMagicToolCall('{"tool":"switch_weapon","weapon":"axe"}'), {
     tool: 'switch_weapon',
     weapon: 'Axe',
@@ -70,14 +75,54 @@ test('matchVoiceCommand supports English, Cantonese, Mandarin, multi-spell, comb
   assert.deepEqual(matchVoiceCommand('格擋'), { tool: 'block' });
   assert.deepEqual(matchVoiceCommand('dodge roll'), { tool: 'dodge' });
   assert.equal(matchVoiceCommand('what time is it'), null);
+
+  // Cantonese/Mandarin ASR homophones, spaced acronyms, and natural combat words
+  assert.deepEqual(matchVoiceCommand('雷七'), { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.deepEqual(matchVoiceCommand('地名'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball', 'frost', 'storm', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('開大招'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball', 'frost', 'storm', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('千人'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball'],
+  });
+  assert.deepEqual(matchVoiceCommand('神頓'), {
+    tool: 'cast_anime_art',
+    artId: 'shield-rho-aegis',
+  });
+  assert.deepEqual(matchVoiceCommand('開盾'), { tool: 'cast_cloud_art', spells: ['storm'] });
+  assert.deepEqual(matchVoiceCommand('加血'), { tool: 'cast_cloud_art', spells: ['shockwave'] });
+  assert.deepEqual(matchVoiceCommand('隕石'), {
+    tool: 'cast_cloud_art',
+    spells: ['frost', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('須佐'), {
+    tool: 'cast_cloud_art',
+    spells: ['lightning', 'fireball', 'frost'],
+  });
+  assert.deepEqual(matchVoiceCommand('無量空處'), {
+    tool: 'cast_cloud_art',
+    spells: ['fireball', 'frost', 'storm', 'shockwave'],
+  });
+  assert.deepEqual(matchVoiceCommand('s 3'), { tool: 'cast_cloud_art', spells: ['frost'] });
+  assert.deepEqual(matchVoiceCommand('v p c'), { tool: 'cast_cloud_art', spells: ['storm'] });
+  assert.deepEqual(matchVoiceCommand('e c 2'), { tool: 'cast_cloud_art', spells: ['fireball'] });
+  assert.deepEqual(matchVoiceCommand('k m s'), { tool: 'cast_anime_art', artId: 'kms-golden-chains' });
 });
 
-test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON and rejects invalid output', async () => {
+test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON, sends combat systemPrompt, and rejects invalid output', async () => {
+  const seenOpts = [];
   const ai = createLocalAiManager({
     navigator: { gpu: { requestAdapter: async () => ({}) } },
     loadEngine: async () => ({
-      async generate(prompt) {
+      async generate(prompt, opts) {
+        seenOpts.push(opts);
         if (prompt.includes('zap the monster')) return '{"tool":"cast_cloud_art","spells":["lightning"]}';
+        if (prompt.includes('seven rings shield')) return '{"tool":"cast_anime_art","artId":"shield-rho-aegis"}';
         if (prompt.includes('hallucinate')) return '{"tool":"cast_cloud_art","spells":["nuke"]}';
         return '{"tool":"none"}';
       },
@@ -90,6 +135,12 @@ test('localAi.resolveMagicCommand parses mocked Gemma 4 JSON and rejects invalid
     tool: 'cast_cloud_art',
     spells: ['lightning'],
   });
+  assert.deepEqual(await ai.resolveMagicCommand('seven rings shield'), {
+    tool: 'cast_anime_art',
+    artId: 'shield-rho-aegis',
+  });
+  assert.ok(seenOpts[0]?.systemPrompt?.includes('homophones'), 'passes expanded combat router systemPrompt');
+  assert.ok(seenOpts[0]?.systemPrompt?.includes('cast_anime_art'), 'includes anime arts in systemPrompt');
   assert.equal(await ai.resolveMagicCommand('hallucinate'), null);
   assert.equal(await ai.resolveMagicCommand('hello'), null);
   ai.dispose();
@@ -133,7 +184,7 @@ test('createVoiceCastController streams results, debounces, restarts on end, use
   const rec = instances[0];
   assert.equal(rec.continuous, true);
   assert.equal(rec.interimResults, true);
-  assert.equal(rec.maxAlternatives, 1);
+  assert.equal(rec.maxAlternatives, 5);
 
   // Fast interim keyword hit fires immediately
   rec.onresult({
@@ -151,6 +202,20 @@ test('createVoiceCastController streams results, debounces, restarts on end, use
   });
   assert.equal(commands.length, 1);
 
+  // Multi-alternative ASR fallback: #1 is misheard, #2 matches a command immediately
+  clock += 2000;
+  rec.onresult({
+    resultIndex: 0,
+    results: [{
+      isFinal: false,
+      length: 2,
+      0: { transcript: '完全亂講' },
+      1: { transcript: '神盾' },
+    }],
+  });
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], { tool: 'cast_anime_art', artId: 'shield-rho-aegis' });
+
   // Non-keyword final falls back to Gemma 4 after debounce window
   clock += 2000;
   rec.onresult({
@@ -158,8 +223,8 @@ test('createVoiceCastController streams results, debounces, restarts on end, use
     results: [{ isFinal: true, 0: { transcript: 'please zap it now' } }],
   });
   await new Promise(r => setTimeout(r, 10));
-  assert.equal(commands.length, 2);
-  assert.deepEqual(commands[1], { tool: 'cast_cloud_art', spells: ['lightning'] });
+  assert.equal(commands.length, 3);
+  assert.deepEqual(commands[2], { tool: 'cast_cloud_art', spells: ['lightning'] });
   assert.ok(heard.length >= 2);
 
   // Auto-restart on onend while active

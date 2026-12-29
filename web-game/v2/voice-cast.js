@@ -12,105 +12,107 @@ const VALID_SPELL_SET = new Set(VALID_SPELLS);
 const VALID_WEAPON_MAP = new Map(VALID_WEAPONS.map(w => [w.toLowerCase(), w]));
 
 const ANIME_AWS_PATTERNS = [
-  { artId: "kms-golden-chains", patterns: [/\bkms\b/, "golden chain", "金鑰", "王之寶庫", "金锁链", "金鑰鎖鏈"] },
-  { artId: "shield-rho-aegis", patterns: ["shield advanced", "rho aegis", "神盾", "熾天覆七圓環", "七圓環"] },
-  { artId: "kinesis-stream-slash", patterns: ["kinesis", "stream slash", "串流", "水呼吸", "串流斬"] },
-  { artId: "sqs-unlimited-queue", patterns: [/\bsqs\b/, "unlimited queue", "佇列", "無限箭製", "队列"] },
-  { artId: "direct-connect-laser", patterns: ["direct connect", "fiber beam", "光纖", "魔貫光殺", "光纤"] },
-  { artId: "cloudtrail-audit-matrix", patterns: ["cloudtrail", "audit matrix", "審計", "六眼", "审计"] },
-  { artId: "glacier-deep-archive", patterns: ["glacier", "deep archive", "冰川", "氷河", "千年封存"] },
-  { artId: "guardduty-threat-nova", patterns: ["guardduty", "threat nova", "月牙", "威脅斷罪", "月牙天衝"] },
-  { artId: "transit-singularity", patterns: ["transit gateway", "singularity hub", "中轉", "萬象天引", "星樞"] },
-  { artId: "codepipeline-blade-rain", patterns: ["codepipeline", "blade rain", "千本", "萬象一閃", "部署陣"] },
+  { artId: "kms-golden-chains", patterns: [/\bkms\b/, /\bk\s*m\s*s\b/, "golden chain", "gold chain", "金鑰", "金钥", "鎖鏈", "锁链", "王之寶庫", "王之宝库", "寶庫", "宝库", "天之鎖", "天之锁"] },
+  { artId: "shield-rho-aegis", patterns: ["shield advanced", "rho aegis", "aegis", "神盾", "神頓", "神顿", "熾天覆七圓環", "炽天覆七圆环", "七圓環", "七圆环", "七環", "七环", "圓環", "圆环"] },
+  { artId: "kinesis-stream-slash", patterns: ["kinesis", "stream slash", "water breathing", "串流", "水呼吸", "水之呼吸", "串流斬", "串流斩", "墨浪"] },
+  { artId: "sqs-unlimited-queue", patterns: [/\bsqs\b/, /\bs\s*q\s*s\b/, "unlimited queue", "queue volley", "arrow rain", "佇列", "队列", "無限箭製", "无限箭制", "箭製", "箭制", "箭雨"] },
+  { artId: "direct-connect-laser", patterns: ["direct connect", "fiber beam", "special beam", "laser", "光纖", "光纤", "魔貫", "魔贯", "光殺", "光杀", "雷射", "激光"] },
+  { artId: "cloudtrail-audit-matrix", patterns: ["cloudtrail", "cloud trail", "audit matrix", "six eyes", "審計", "审计", "六眼", "追蹤陣", "追踪阵"] },
+  { artId: "glacier-deep-archive", patterns: ["glacier", "deep archive", "冰川", "冰穿", "氷河", "冰河", "千年封存", "封存"] },
+  { artId: "guardduty-threat-nova", patterns: ["guardduty", "guard duty", "threat nova", "getsuga", "月牙", "月芽", "天衝", "天冲", "威脅斷罪", "威胁断罪"] },
+  { artId: "transit-singularity", patterns: ["transit gateway", "transit", "singularity hub", "wormhole", "中轉", "中转", "萬象天引", "万象天引", "天引", "星樞", "星枢", "蟲洞", "虫洞"] },
+  { artId: "codepipeline-blade-rain", patterns: ["codepipeline", "code pipeline", "blade rain", "senbonzakura", "千本", "千本櫻", "千本樱", "萬象一閃", "万象一闪", "部署陣", "部署阵"] },
 ];
+
+const VALID_ANIME_ART_SET = new Set(ANIME_AWS_PATTERNS.map(a => a.artId));
 
 const COMBO_PATTERNS = [
   {
     spells: [...VALID_SPELLS],
-    patterns: ["global deployment", "rumbling", "全域部署", "地鳴", "地鸣"],
+    patterns: ["global deployment", "rumbling", "ultimate", "全域部署", "全域", "地鳴", "地鸣", "地名", "地明", "大招", "絕招", "绝招", "終極", "终极", "奧義", "奥义"],
   },
   {
     spells: ["lightning", "fireball", "frost", "storm"],
-    patterns: ["aurora", "excalibur", "極光聖劍", "极光圣剑"],
+    patterns: ["aurora", "excalibur", "極光", "极光", "吉光", "聖劍", "圣剑", "誓約勝利", "誓约胜利"],
   },
   {
     spells: ["fireball", "frost", "storm", "shockwave"],
-    patterns: ["sagemaker", "infinite void", "無量空處", "无量空处"],
+    patterns: ["sagemaker", "sage maker", "infinite void", "black hole", "無量空處", "无量空处", "空處", "空处", "黑洞"],
   },
   {
     spells: ["lightning", "fireball", "frost", "shockwave"],
-    patterns: ["step functions", "malevolent shrine", "伏魔御廚子", "伏魔御厨子"],
+    patterns: ["step functions", "step function", "malevolent shrine", "shrine", "伏魔", "御廚子", "御厨子", "神殿", "斬界", "斩界"],
   },
   {
     spells: ["lightning", "fireball", "frost"],
-    patterns: [/\beks\b/, "susanoo", "須佐能乎", "须佐能乎"],
+    patterns: [/\beks\b/, /\be\s*k\s*s\b/, "susanoo", "須佐", "须佐", "書佐", "魔神"],
   },
   {
     spells: ["fireball", "frost", "storm"],
-    patterns: [/\bebs\b/, "time rewind", "時空回溯", "时空回溯"],
+    patterns: [/\bebs\b/, /\be\s*b\s*s\b/, "time rewind", "rewind", "clock", "時空", "时空", "回溯", "快照", "時間暫停", "时间暂停"],
   },
   {
     spells: ["lightning", "fireball", "shockwave"],
-    patterns: ["lake formation", "planetary devastation", "地爆天星"],
+    patterns: ["lake formation", "planetary devastation", "chibaku", "地爆", "天星", "資料湖", "数据湖"],
   },
   {
     spells: ["lightning", "fireball"],
-    patterns: ["fargate", "千刃", "blade barrage"],
+    patterns: ["fargate", /\becs\b/, /\be\s*c\s*s\b/, "千刃", "千人", "容器萬解", "容器万解", "blade barrage", "barrage"],
   },
   {
     spells: ["lightning", "frost"],
-    patterns: ["dynamo", "dynamodb", "singularity"],
+    patterns: ["dynamo", "dynamodb", "singularity", "hollow purple", "purple", "虛式", "虚式", "茈", "毫秒"],
   },
   {
     spells: ["frost", "shockwave"],
-    patterns: ["bedrock", "titan meteor", "基岩星隕", "基岩星陨"],
+    patterns: ["bedrock", "titan meteor", "meteor", "基岩", "雞岩", "星隕", "星陨", "隕石", "陨石", "流星", "天礙震星", "天碍震星"],
   },
   {
     spells: ["lightning", "shockwave"],
-    patterns: ["cloudfront", "edge flash"],
+    patterns: ["cloudfront", "cloud front", "edge flash", "炎呼吸", "炎之呼吸", "邊緣瞬閃", "边缘瞬闪", "瞬閃", "瞬闪"],
   },
   {
     spells: ["frost", "storm"],
-    patterns: ["cloudwatch", "omniscience"],
+    patterns: ["cloudwatch", "cloud watch", "omniscience", "amaterasu", "sharingan", "天照", "天造", "全知", "寫輪眼", "写轮眼"],
   },
   {
     spells: ["fireball", "storm"],
-    patterns: ["almighty push", /\balb\b/],
+    patterns: ["almighty push", "shinra", /\balb\b/, /\ba\s*l\s*b\b/, /\belb\b/, "神羅", "神罗", "神落", "天征", "負載天征", "负载天征"],
   },
 ];
 
 const BASE_SPELL_PATTERNS = [
   {
     id: "lightning",
-    patterns: ["lambda", "event-driven", "event driven", "雷切", "雷電", "雷电", "閃電", "闪电", "電佢", "电他"],
+    patterns: ["lambda", "lamda", "lamba", "藍達", "蘭達", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "雷切", "雷七", "雷砌", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他"],
   },
   {
     id: "fireball",
-    patterns: ["auto scaling", "autoscaling", /\bec2\b/, "影分身", "彈性", "弹性", "火球"],
+    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bec2\b/, /\be\s*c\s*2\b/, "fireball", "fire", "clone", "army", "影分身", "引分身", "分身", "彈性", "弹性", "軍勢", "军势", "火球", "火求", "放火"],
   },
   {
     id: "frost",
-    patterns: [/\bs3\b/, "storage", "儲存", "储存", "無量儲存", "无量储存", "凍住", "冻住", "冰"],
+    patterns: [/\bs3\b/, /\bs\s*3\b/, "s three", "storage", "frost", "freeze", "ice", "儲存", "储存", "無量儲存", "无量储存", "凍住", "冻住", "冰凍", "冰冻", "冰封", "結冰", "结冰", "冰"],
   },
   {
     id: "storm",
-    patterns: [/\bvpc\b/, "barrier", "私有雲", "私有云", "結界", "结界", "盾界"],
+    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, "barrier", "ward", "私有雲", "私有云", "結界", "结界", "盾界", "開盾", "开盾", "防護", "防护"],
   },
   {
     id: "shockwave",
-    patterns: ["cross-region", "cross region", "recovery", "復甦", "复苏", "補血", "补血", "回血", /\bheal\b/],
+    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "復甦", "复苏", "補血", "补血", "回血", "回雪", "加血", "治療", "治疗", "救命"],
   },
 ];
 
 const WEAPON_PATTERNS = [
-  { weapon: "Sword", patterns: [/\bsword\b/, "劍", "剑", "刀"] },
-  { weapon: "Axe", patterns: [/\baxe\b/, "斧"] },
-  { weapon: "Unarmed", patterns: [/\bunarmed\b/, "拳"] },
+  { weapon: "Sword", patterns: [/\bsword\b/, "長劍", "长剑", "拔劍", "拔剑", "拔刀", "換劍", "换剑", "劍", "剑", "刀"] },
+  { weapon: "Axe", patterns: [/\baxe\b/, "戰斧", "战斧", "斧頭", "斧头", "斧"] },
+  { weapon: "Unarmed", patterns: [/\bunarmed\b/, "fist", "徒手", "空手", "拳頭", "拳头", "拳"] },
 ];
 
 const ACTION_PATTERNS = [
-  { tool: "block", patterns: [/\bblock\b/, /\bparry\b/, "格擋", "格挡"] },
-  { tool: "dodge", patterns: [/\bdodge\b/, /\broll\b/, "閃避", "闪避"] },
+  { tool: "block", patterns: [/\bblock\b/, /\bparry\b/, "guard", "格擋", "格挡", "舉盾", "举盾", "擋住", "挡住", "防禦", "防御"] },
+  { tool: "dodge", patterns: [/\bdodge\b/, /\broll\b/, "evade", "閃避", "闪避", "翻滾", "翻滚", "躲開", "躲开", "閃開", "闪开"] },
 ];
 
 function includesPattern(text, pattern) {
@@ -135,6 +137,11 @@ export function parseMagicToolCall(raw) {
     return null;
   }
   const tool = parsed.tool.trim();
+  if (tool === "cast_anime_art") {
+    if (typeof parsed.artId !== "string") return null;
+    const artId = parsed.artId.trim().toLowerCase();
+    return VALID_ANIME_ART_SET.has(artId) ? { tool: "cast_anime_art", artId } : null;
+  }
   if (tool === "cast_cloud_art") {
     if (!Array.isArray(parsed.spells)) return null;
     const deduped = [];
@@ -227,7 +234,7 @@ export function createVoiceCastController({
   onHeard = null,
   onStatus = null,
   lang = "yue-Hant-HK",
-  debounceMs = 1500,
+  debounceMs = 900,
   now = () => Date.now(),
 } = {}) {
   const resolveCtor = () => {
@@ -321,16 +328,27 @@ export function createVoiceCastController({
     rec.lang = currentLang;
     rec.continuous = true;
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 5;
 
     rec.onresult = event => {
       if (!active || disposed || !event?.results) return;
       const start = Number.isInteger(event.resultIndex) ? event.resultIndex : 0;
       for (let i = start; i < event.results.length; i++) {
         const result = event.results[i];
-        const transcript = result?.[0]?.transcript || "";
         const isFinal = Boolean(result?.isFinal);
-        if (transcript) handleTranscript(transcript, isFinal);
+        const primary = String(result?.[0]?.transcript || "").trim();
+        if (!primary) continue;
+        // Check all speech recognition alternatives (up to 5) so Cantonese/Mandarin homophones match immediately
+        let bestAlt = primary;
+        const altCount = Math.min(5, Number(result?.length) || 1);
+        for (let a = 0; a < altCount; a++) {
+          const cand = String(result?.[a]?.transcript || "").trim();
+          if (cand && matchVoiceCommand(cand)) {
+            bestAlt = cand;
+            break;
+          }
+        }
+        handleTranscript(bestAlt, isFinal);
       }
     };
 
