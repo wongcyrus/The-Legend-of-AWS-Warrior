@@ -601,4 +601,38 @@ test('instances() clones material(s) and buildExpedition never shares a material
   assert.match(worldSrc, /isInsidePlatformOrRampFootprint\(map, point\.x, point\.z, 4\.5\)/);
   assert.equal(isInsidePlatformOrRampFootprint(MAPS.village, -75.5, -71.9, 4.5), true);
   assert.equal(isInsidePlatformOrRampFootprint(MAPS.village, -74.5, -84.8, 4.5), true);
+
+  // 4. Edge Archipelago boats and ships are moored inside walkable map bounds with jumpable decks & boarding jetties
+  const arcMap = MAPS.archipelago;
+  const arcScene = new Group();
+  const arcDetail = new Group();
+  const registered = [];
+  const arcWorld = {
+    map: arcMap,
+    scene: arcScene,
+    detail: arcDetail,
+    scenery: {},
+    models: new Proxy({}, { get: () => new Mesh(new Geom(), new Mat(0xcccccc)) }),
+    material: color => new Mat(color),
+    mesh(geo, mat, x = 0, y = 0, z = 0) {
+      const m = new Mesh(geo, mat);
+      m.position.set(x, y, z);
+      arcScene.add(m);
+      return m;
+    },
+    sign() {},
+    registerDestructibleObject(kind, obj, opts) { registered.push({ kind, opts }); },
+    registerDestructibles() {},
+  };
+  buildExpedition(arcWorld);
+  const ships = registered.filter(r => r.kind === 'ship');
+  assert.equal(ships.length, 4, 'Archipelago should register all 4 ships & rowboat');
+  for (const s of ships) {
+    assert.ok(Math.abs(s.opts.x) < arcMap.limit - 10 && Math.abs(s.opts.z) < arcMap.limit - 10,
+      `ship at (${s.opts.x}, ${s.opts.z}) must be well inside walkable limit ${arcMap.limit}`);
+    assert.equal(s.opts.collidable, true, `ship at (${s.opts.x}, ${s.opts.z}) must be jumpable/walkable`);
+    assert.ok(s.opts.height >= 1.2 && s.opts.height <= 4.6, `ship deck height ${s.opts.height} must be jumpable`);
+  }
+  const jetties = registered.filter(r => r.kind === 'platform' && r.opts.collidable === true);
+  assert.equal(jetties.length, 3, 'All 3 tall ships should have wooden boarding jetties');
 });

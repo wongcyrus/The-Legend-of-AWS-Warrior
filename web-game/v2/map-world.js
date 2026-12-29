@@ -597,24 +597,61 @@ function buildArchipelago(world) {
     });
   }
 
-  // Harbor ships moored just offshore (zero collision cost, huge visual drama!)
+  // Harbor ships & rowboat moored inside the walkable shoreline with jumpable/walkable decks & boarding jetties
   const ships = [
-    { name: "pirate:ship-large", x: -map.limit - 32, z: 30, rot: 0.3, h: 28 },
-    { name: "pirate:ship-pirate-medium", x: map.limit + 32, z: -20, rot: -2.4, h: 24 },
-    { name: "pirate:ship-large", x: -70, z: -map.limit - 36, rot: 1.5, h: 26 },
-    { name: "pirate:boat-row-small", x: map.limit + 16, z: 85, rot: -0.6, h: 4.5 },
+    { name: "pirate:ship-large", x: -194, z: 120, rot: 0, h: 26, halfW: 5.2, halfD: 14.2, deckH: 4.4, jetty: { x: -186.2, z: 120, w: 5.2, d: 6.0, h: 2.1 } },
+    { name: "pirate:ship-pirate-medium", x: 192, z: 32, rot: 0, h: 22, halfW: 4.4, halfD: 9.6, deckH: 3.8, jetty: { x: 185.0, z: 32, w: 5.0, d: 5.6, h: 1.9 } },
+    { name: "pirate:ship-large", x: -78, z: -192, rot: Math.PI / 2, h: 26, halfW: 5.2, halfD: 14.2, deckH: 4.4, jetty: { x: -78, z: -184.2, w: 6.0, d: 5.2, h: 2.1 } },
+    { name: "pirate:boat-row-small", x: 185, z: 95, rot: -0.6, h: 3.4, halfW: 2.1, halfD: 1.8, deckH: 1.35, jetty: null },
   ];
+  const jettyDeckMat = world.material(0x9b764e, { roughness: 0.86, metalness: 0.04 });
+  const jettyPostMat = world.material(0x6e5135, { roughness: 0.9, metalness: 0.04 });
   for (const s of ships) {
     const model = normalized(world.models[s.name], s.h);
-    model.position.set(s.x, -0.25, s.z);
+    model.position.set(s.x, -0.15, s.z);
     model.rotation.y = s.rot;
     world.scene.add(model);
-    world.registerDestructibleObject?.("ship", model, { x: s.x, z: s.z, radius: s.h * 0.45 });
+    world.registerDestructibleObject?.("ship", model, {
+      x: s.x,
+      z: s.z,
+      radius: s.h * 0.45,
+      collidable: true,
+      halfW: s.halfW,
+      halfD: s.halfD,
+      height: s.deckH,
+      rotationY: s.rot,
+    });
+    if (s.jetty) {
+      const j = s.jetty;
+      const jGroup = new THREE.Group();
+      jGroup.position.set(j.x, 0, j.z);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(j.w, 0.45, j.d), jettyDeckMat);
+      deck.position.y = j.h - 0.225;
+      jGroup.add(deck);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, j.h, 0.45), jettyPostMat);
+          post.position.set(sx * (j.w * 0.42), j.h * 0.5, sz * (j.d * 0.42));
+          jGroup.add(post);
+        }
+      }
+      world.scene.add(jGroup);
+      world.registerDestructibleObject?.("platform", jGroup, {
+        x: j.x,
+        z: j.z,
+        radius: Math.max(j.w, j.d) * 0.6,
+        collidable: true,
+        halfW: j.w * 0.5,
+        halfD: j.d * 0.5,
+        height: j.h,
+      });
+    }
   }
 
   // Instanced palm trees, coastal rocks, docks & supply crates
   const scenery = mapScenery(map).filter(pt =>
     !AWS_LANDMARKS[map.id].some(lm => Math.hypot(pt.x - lm.x, pt.z - lm.z) < 9) &&
+    !ships.some(s => Math.hypot(pt.x - s.x, pt.z - s.z) < Math.max(8, s.halfD + 4)) &&
     !isInsidePlatformOrRampFootprint(map, pt.x, pt.z, 4.5));
   world.scenery.trees = scenery.filter((_, i) => i % 3 === 0);
   const palmsStraight = world.scenery.trees.filter((_, i) => i % 2 === 0);
