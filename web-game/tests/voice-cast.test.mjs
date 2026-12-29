@@ -345,3 +345,51 @@ test('createVoiceCastController pauses and releases mic cleanly for Voice Practi
 
   controller.dispose();
 });
+
+test('createVoiceCastController fires at most once per spoken sentence across slow interim + final updates', () => {
+  const instances = [];
+  class FakeSpeechRecognition {
+    constructor() { instances.push(this); }
+    start() {}
+    stop() {}
+    abort() {}
+  }
+
+  let clock = 1000;
+  const commands = [];
+  const controller = createVoiceCastController({
+    SpeechRecognitionCtor: FakeSpeechRecognition,
+    lang: 'yue-Hant-HK',
+    debounceMs: 900,
+    now: () => clock,
+    onCommand: cmd => commands.push(cmd),
+  });
+  controller.start();
+  const rec = instances[0];
+
+  // Single slow 3.5-second sentence on slot 0 spanning multiple debounce windows
+  rec.onresult({ resultIndex: 0, results: [{ isFinal: false, 0: { transcript: '誓約勝利發動極光' } }] });
+  assert.equal(commands.length, 1);
+
+  clock += 1200;
+  rec.onresult({ resultIndex: 0, results: [{ isFinal: false, 0: { transcript: '誓約勝利發動極光聖劍' } }] });
+  assert.equal(commands.length, 1, 'second interim on same slot must not re-fire');
+
+  clock += 1500;
+  rec.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: '誓約勝利發動極光聖劍！' } }] });
+  assert.equal(commands.length, 1, 'finalization of same slot must not re-fire');
+
+  // Next distinct sentence on slot 1 fires immediately
+  clock += 200;
+  rec.onresult({
+    resultIndex: 1,
+    results: [
+      { isFinal: true, 0: { transcript: '誓約勝利發動極光聖劍！' } },
+      { isFinal: false, 0: { transcript: '展開私有雲結界' } },
+    ],
+  });
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], { tool: 'cast_cloud_art', spells: ['storm'] });
+
+  controller.dispose();
+});

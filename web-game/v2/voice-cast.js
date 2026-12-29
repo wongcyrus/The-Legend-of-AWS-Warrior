@@ -370,7 +370,7 @@ export function createVoiceCastController({
   onStatus = null,
   shouldSuppress = null,
   lang = "yue-Hant-HK",
-  debounceMs = 900,
+  debounceMs = 2200,
   watchdogMs = 45000,
   now = () => Date.now(),
 } = {}) {
@@ -390,6 +390,7 @@ export function createVoiceCastController({
   let lastActivityAt = 0;
   let lastSig = "";
   let lastSigAt = -Infinity;
+  const firedInterimSlots = new Set();
   const pauseReasons = new Set();
   let resumeAfterPause = false;
 
@@ -427,10 +428,10 @@ export function createVoiceCastController({
     return true;
   }
 
-  function handleTranscript(transcript, isFinal, alternatives = []) {
-    if (isSuppressed()) return;
+  function handleTranscript(transcript, isFinal, alternatives = [], resultSlot = null) {
+    if (isSuppressed()) return false;
     const clean = String(transcript || "").trim();
-    if (!clean) return;
+    if (!clean) return false;
     lastActivityAt = Number(now());
     try {
       onHeard?.({ transcript: clean, isFinal });
@@ -439,8 +440,11 @@ export function createVoiceCastController({
     }
     const fast = matchVoiceCommand(clean, currentLang);
     if (fast) {
-      dispatchCommand(fast, clean, "keyword");
-      return;
+      const fired = dispatchCommand(fast, clean, "keyword");
+      if (fired && !isFinal && resultSlot !== null) {
+        firedInterimSlots.add(resultSlot);
+      }
+      return fired;
     }
     if (isFinal && localAi && typeof localAi.resolveMagicCommand === "function" &&
         localAi.getStatus?.()?.status === "ready") {
@@ -451,6 +455,7 @@ export function createVoiceCastController({
         })
         .catch(() => {});
     }
+    return false;
   }
 
   function clearRestartTimer() {
@@ -470,6 +475,7 @@ export function createVoiceCastController({
   function teardownRecognition({ abort = true } = {}) {
     clearRestartTimer();
     clearWatchdog();
+    firedInterimSlots.clear();
     const rec = recognition;
     recognition = null;
     if (rec) {
@@ -519,6 +525,7 @@ export function createVoiceCastController({
       lastErrorCode = "";
       if (!needsFresh) {
         try {
+          firedInterimSlots.clear();
           recognition.start();
           lastActivityAt = Number(now());
           emitStatus("listening");
@@ -571,6 +578,13 @@ export function createVoiceCastController({
         const isFinal = Boolean(result?.isFinal);
         const primary = String(result?.[0]?.transcript || "").trim();
         if (!primary) continue;
+        // One spoken sentence fires at most once: ignore later interim refinements and the
+        // final revision of a result slot that already triggered a command.
+        if (firedInterimSlots.has(i)) {
+          lastSigAt = Number(now());
+          if (isFinal) firedInterimSlots.delete(i);
+          continue;
+        }
         // Collect up to 5 speech recognition alternatives so homophones match immediately
         // and Gemma 4 receives all phonetic candidates when falling back.
         const alts = [];
@@ -586,7 +600,7 @@ export function createVoiceCastController({
             matched = true;
           }
         }
-        handleTranscript(bestAlt, isFinal, alts);
+        handleTranscript(bestAlt, isFinal, alts, i);
       }
     };
 
