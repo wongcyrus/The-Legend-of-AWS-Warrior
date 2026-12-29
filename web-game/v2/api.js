@@ -1,4 +1,4 @@
-import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js";
+import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
 
 export const QUEST_KEY = "aws-warrior:v2:quest";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";

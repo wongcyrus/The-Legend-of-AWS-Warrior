@@ -1,4 +1,4 @@
-import { authHeaders, getTokenIdentity } from "./auth.js";
+import { authHeaders, getTokenIdentity } from "./auth.js?v=20261217-cognito-29";
 
 // Keep persisted spell IDs so existing equipment saves remain valid.
 export const SPELLS = {

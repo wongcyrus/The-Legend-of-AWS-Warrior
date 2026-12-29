@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
 import { consumePasskeyResult, enrollPasskey, getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
-import { Assets, ensureTexturesReady } from "./assets.js?v=20261229-127";
+import { Assets, ensureTexturesReady } from "./assets.js?v=20261229-128";
 import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-29";
 import {
   MultiplayerClient,
@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261229-127";
+import { World } from "./world.js?v=20261229-128";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-126";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
@@ -76,11 +76,11 @@ import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=2026121
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js?v=20261222-62";
 import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots, HazardZones } from "./monsters.js?v=20261226-106";
-import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261225-94";
+import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261229-128";
 import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
-import { loadServiceImages } from "./aws-world.js?v=20261226-97";
+import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-115";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose } from "./magic.js?v=20261229-119";
 import { MagicEffects } from "./magic-effects.js?v=20261229-119";
@@ -957,7 +957,12 @@ class GuideController extends entity.Component {
   }
 
   InitComponent() {
-    this.load().catch(error => this.game.fail(error));
+    const start = () => this.load().catch(error => this.game.fail(error));
+    if (typeof this.game?.waitForHeroReady === "function") {
+      this.game.waitForHeroReady().then(start);
+    } else {
+      start();
+    }
   }
 
   async load() {
@@ -992,6 +997,7 @@ class GuideController extends entity.Component {
         if (material?.map) material.map.encoding = THREE.sRGBEncoding;
       }
     });
+    if (typeof ensureTexturesReady === "function") ensureTexturesReady(model);
     this._parent._mesh = model;
     this.game.scene.add(model);
     this.mixer = new THREE.AnimationMixer(model);
@@ -1045,10 +1051,17 @@ class NPCController extends npc_entity.NPCController {
   _LoadModels() {
     if (this._params.skipAutoLoad) return;
     const name = this._params.resourceName.replace(".fbx", "");
-    this._params.game.monsterModels.load(name).then(() => this.setMonster(name)).catch(error => {
-      this._params.game.failed = true;
-      this._params.game.fail(new Error(`Could not load ${name}. Reload to try again. ${error.message}`));
-    });
+    const start = () => {
+      this._params.game.monsterModels.load(name).then(() => this.setMonster(name)).catch(error => {
+        this._params.game.failed = true;
+        this._params.game.fail(new Error(`Could not load ${name}. Reload to try again. ${error.message}`));
+      });
+    };
+    if (typeof this._params.game?.waitForHeroReady === "function") {
+      this._params.game.waitForHeroReady().then(start);
+    } else {
+      start();
+    }
   }
 
   setMonster(name, elite = false) {
@@ -5663,17 +5676,22 @@ class Game {
     const assets = new Assets();
     this.assets = assets;
     THREE.Cache.enabled = true;
-    let maxLoaded = 0, maxTotal = 0;
+    const setLoadProgress = (pct, msg) => {
+      if (this.failed || this.ready) return;
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      const bar = document.getElementById("loading-progress");
+      const text = document.getElementById("loading-message");
+      if (bar && clamped >= Number(bar.value || 0)) bar.value = clamped;
+      if (text && msg) text.textContent = msg;
+    };
+    setLoadProgress(8, "Loading Cloudlands core assets & physics...");
     THREE.DefaultLoadingManager.onProgress = (_, loaded, total) => {
       if (this.failed || this.ready || !total) return;
-      maxLoaded = Math.max(maxLoaded, loaded);
-      maxTotal = Math.max(maxTotal, total);
-      document.getElementById("loading-progress").value = Math.min(100, (maxLoaded / maxTotal) * 100);
-      document.getElementById("loading-message").textContent = `Preparing the world: ${Math.min(maxLoaded, maxTotal)} / ${maxTotal} resources`;
+      const pct = 82 + Math.min(16, (loaded / total) * 16);
+      setLoadProgress(pct, "Summoning your hero...");
     };
-    THREE.DefaultLoadingManager.onError = () => {
-      this.failed = true;
-      this.fail(new Error("A world asset could not load. Check your connection and try again."));
+    THREE.DefaultLoadingManager.onError = url => {
+      console.warn("[Loader] Non-fatal resource warning:", url);
     };
     const graphics = createRenderer(THREE.WebGLRenderer);
     this.renderer = graphics.renderer;
@@ -5766,12 +5784,16 @@ class Game {
     window.addEventListener("resize", () => this.resize());
     this.resize();
     await Promise.all([
-      assets.preload(),
-      loadServiceImages(),
+      assets.preload((done, total) => {
+        const pct = 10 + (total > 0 ? (done / total) * 65 : 65);
+        setLoadProgress(pct, `Preparing the world: ${done} / ${total} assets`);
+      }),
       loadRapier().then(RAPIER => { this._rapier = RAPIER; }).catch(err => {
         console.warn("[Physics] Rapier3D unavailable, using 2D fallback:", err?.message || err);
       }),
     ]);
+    setServiceImagesDeferred?.(true);
+    setLoadProgress(80, "Building Cloudlands Village...");
     this.models = await assets.templates();
     this.shared = sharedResources(this.models);
     this.worldRoot = new THREE.Group();
@@ -5793,6 +5815,17 @@ class Game {
         new THREE.Vector3(b.x + 8.5, 16, b.z + 8.5),
       ),
     }));
+    // Hero-first priority: resolve hero gate as soon as player model loads (or 1.5s fallback) so 19MB of Guide/Monster FBXs never starve hero load
+    this._heroReadyResolved = false;
+    this._heroReadyPromise = new Promise(resolve => {
+      this._resolveHeroReady = () => {
+        if (this._heroReadyResolved) return;
+        this._heroReadyResolved = true;
+        resolve();
+      };
+      setTimeout(() => this._resolveHeroReady?.(), 4000);
+    });
+    setLoadProgress(88, "Summoning your hero...");
     this.spawnPlayer();
     this.spawnGuides();
     this.spawnEnemies();
@@ -5931,6 +5964,14 @@ class Game {
       }
     }
     return { y: 0, ny: 1, nx: 0, nz: 0, hit: false };
+  }
+
+  _markHeroLoaded() {
+    this._resolveHeroReady?.();
+  }
+
+  waitForHeroReady() {
+    return this._heroReadyPromise || Promise.resolve();
   }
 
   _initPhysics(map, world, spawn) {
@@ -9425,6 +9466,14 @@ class Game {
       clearTimeout(this.loadTimeout);
       document.getElementById("loading").hidden = true;
       document.body.dataset.ready = "true";
+      // Stream background icons, guides, and monsters right after the first playable frame paints
+      const kickBackgroundActors = () => {
+        this._markHeroLoaded?.();
+        setServiceImagesDeferred?.(false);
+        loadServiceImages().catch(() => {});
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(kickBackgroundActors);
+      else kickBackgroundActors();
       if (!this.characterProfile) {
         this.openCharacterSetup?.({ editing: false });
       } else if (!this.promptForKeyIfMissing()) {

@@ -1,4 +1,4 @@
-import { authHeaders, getTokenIdentity } from "./auth.js";
+import { authHeaders, getTokenIdentity } from "./auth.js?v=20261217-cognito-29";
 
 export const SOURCE_STORAGE_KEY = "aws-warrior:python-source";
 export const MARKS_RESET_KEY = "aws-warrior:marks-reset";

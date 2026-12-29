@@ -1,4 +1,4 @@
-import { BUILDINGS, LAKE } from "./layout.js";
+import { BUILDINGS, LAKE } from "./layout.js?v=20261222-62";
 
 export function drawMinimap(ctx, map, markers, player, outage = null, remotePlayers = []) {
   ctx.fillStyle = map.id === "village" ? "#294940" : "#" + map.ground.toString(16).padStart(6, "0");

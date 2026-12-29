@@ -1,4 +1,4 @@
-import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js";
+import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
 
 export const MP_SESSION_STORAGE_PREFIX = "aws_warrior_active_session_v1:";
 export const MP_SESSION_CHANNEL = "aws-warrior-game-session-v1";

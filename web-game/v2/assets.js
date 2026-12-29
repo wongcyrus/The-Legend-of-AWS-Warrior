@@ -150,6 +150,20 @@ export function ensureTexturesReady(root) {
   });
 }
 
+async function runWithConcurrency(items, limit, worker) {
+  const queue = [...items];
+  const results = new Array(queue.length);
+  let nextIdx = 0;
+  const runners = Array.from({ length: Math.min(Math.max(1, limit), queue.length) }, async () => {
+    while (nextIdx < queue.length) {
+      const idx = nextIdx++;
+      results[idx] = await worker(queue[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 export class Assets {
   constructor() {
     this.models = new Map();
@@ -204,13 +218,23 @@ export class Assets {
     return promise;
   }
 
-  async preload() {
+  async preload(onProgress = null) {
+    const tasks = [
+      ...TOWN_MODELS.map(name => ({ name, url: `./v2/assets/kenney/${name}.glb` })),
+      ...["Grass", "Flowers", "Bush_1"].map(name => ({ name, url: `./resources/nature/FBX/${name}.fbx` })),
+    ];
+    const total = tasks.length + 1;
+    let done = 0;
+    const report = () => { if (typeof onProgress === "function") onProgress(done, total); };
+    report();
     await this.loadSharedColormap("./v2/assets/kenney/Textures/colormap.png").catch(() => null);
-    await Promise.all([
-      ...TOWN_MODELS.map(name => this.load(name, `./v2/assets/kenney/${name}.glb`)),
-      ...["Grass", "Flowers", "Bush_1"].map(name =>
-        this.load(name, `./resources/nature/FBX/${name}.fbx`)),
-    ]);
+    done++;
+    report();
+    await runWithConcurrency(tasks, 8, async task => {
+      await this.load(task.name, task.url);
+      done++;
+      report();
+    });
   }
 
   load(name, url) {
@@ -284,12 +308,21 @@ export class Assets {
     return kit.models.every(name => this.models.has(kit.prefix + name));
   }
 
-  async prepareBiomeKit(mapId) {
+  async prepareBiomeKit(mapId, onProgress = null) {
     const kit = BIOME_KITS[mapId];
     if (!kit) return;
+    const total = kit.models.length + 1;
+    let done = 0;
+    const report = () => { if (typeof onProgress === "function") onProgress(done, total); };
+    report();
     await this.loadSharedColormap(`${kit.dir}/Textures/colormap.png`).catch(() => null);
-    await Promise.all(kit.models.map(name =>
-      this.load(kit.prefix + name, `${kit.dir}/${name}.glb`)));
+    done++;
+    report();
+    await runWithConcurrency(kit.models, 8, async name => {
+      await this.load(kit.prefix + name, `${kit.dir}/${name}.glb`);
+      done++;
+      report();
+    });
   }
 }
 

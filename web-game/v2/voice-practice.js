@@ -1,8 +1,8 @@
 import { baseUrl } from "../src/constant.js";
-import { getStoredTokens, getTokenIdentity, getValidIdToken } from "./auth.js";
-import { AWS_SERVICES } from "./aws-theme.js?v=20261028-voice-1";
+import { getStoredTokens, getTokenIdentity, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
+import { AWS_SERVICES } from "./aws-theme.js?v=20261222-58";
 import { qrcode } from "./vendor/qrcode-generator.mjs";
-import { t } from "./i18n.js?v=20261217-i18n-6";
+import { t } from "./i18n.js?v=20261229-117";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";

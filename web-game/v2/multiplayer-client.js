@@ -1,4 +1,4 @@
-import { authHeaders, getValidIdToken } from "./auth.js";
+import { authHeaders, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
 
 export const MP_PREF_KEY = "aws_warrior_mp_enabled_v1";
 export const MP_NAME_KEY = "aws_warrior_mp_name_v1";

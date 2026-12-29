@@ -2,7 +2,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { FBXLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/loaders/GLTFLoader.js";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
-import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261225-94";
+import { MONSTERS, monsterAnimations } from "./monsters.js?v=20261226-106";
 
 function isGltfProfile(name, profile) {
   const format = profile?.format?.toLowerCase();
@@ -33,10 +33,28 @@ export function applyMonsterTint(root, profile) {
 }
 
 export class MonsterModels {
-  constructor() {
+  constructor(maxConcurrent = 4) {
     this.manager = new THREE.LoadingManager();
     this.pending = new Map();
     this.templates = new Map();
+    this._maxConcurrent = Math.max(1, Number(maxConcurrent) || 4);
+    this._active = 0;
+    this._queue = [];
+  }
+
+  _enqueue(task) {
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        this._active++;
+        Promise.resolve().then(task).then(resolve, reject).finally(() => {
+          this._active--;
+          const next = this._queue.shift();
+          if (next) next();
+        });
+      };
+      if (this._active < this._maxConcurrent) run();
+      else this._queue.push(run);
+    });
   }
 
   ready(names) { return names.every(name => this.templates.has(name)); }
@@ -45,10 +63,10 @@ export class MonsterModels {
 
   load(name, profile = MONSTERS?.[name]) {
     if (!this.pending.has(name)) {
-      const pending = (isGltfProfile(name, profile)
+      const pending = this._enqueue(() => (isGltfProfile(name, profile)
         ? this._loadGltf(name, profile)
         : this._loadFbx(name, profile)
-      ).then(model => {
+      )).then(model => {
         this.templates.set(name, model);
         return model;
       }).catch(error => {

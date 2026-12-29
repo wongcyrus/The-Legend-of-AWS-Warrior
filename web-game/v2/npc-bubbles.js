@@ -1,4 +1,4 @@
-import { pickAmbientLine } from "./npc-dialogue.js?v=20261211-rpg-chat-1";
+import { pickAmbientLine } from "./npc-dialogue.js?v=20261222-58";
 
 export const DEFAULT_OVERLAP_OPTIONS = Object.freeze({
   gap: 8,

@@ -1,6 +1,6 @@
 import { ADDITIONAL_SERVICES } from "./aws-discoveries.js?v=20261028-all-discoveries-1";
-import { MAPS, isMapWalkable } from "./maps.js?v=20261027-maps-1";
-import { CHESTS, BOSS, isWalkable, seededRandom } from "./layout.js";
+import { MAPS, isMapWalkable } from "./maps.js?v=20261228-111";
+import { CHESTS, BOSS, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 
 export const AWS_SERVICES = {
   ...ADDITIONAL_SERVICES,

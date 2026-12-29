@@ -1,9 +1,20 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS } from "./aws-theme.js?v=20261028-voice-1";
+import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS } from "./aws-theme.js?v=20261222-58";
 
 const images = new Map();
 const pendingImages = new Map();
 const imageListeners = new Map();
+const deferredIconIds = new Set();
+let deferIcons = false;
+
+export function setServiceImagesDeferred(deferred) {
+  deferIcons = Boolean(deferred);
+  if (!deferIcons && deferredIconIds.size > 0) {
+    const queued = [...deferredIconIds];
+    deferredIconIds.clear();
+    loadServiceImages(queued).catch(() => {});
+  }
+}
 
 function loadServiceImage(id) {
   if (!pendingImages.has(id)) pendingImages.set(id, new Promise(resolve => {
@@ -25,8 +36,16 @@ function loadServiceImage(id) {
 export async function loadServiceImages(ids = [
   ...BUILDING_SERVICES, ...Object.values(CLOUD_REGIONS).map(region => region.service),
   ...AWS_LANDMARKS.village.map(point => point.service),
-]) {
-  await Promise.all([...new Set(ids)].map(loadServiceImage));
+], concurrency = 8) {
+  const unique = [...new Set(ids)].filter(id => Boolean(AWS_SERVICES?.[id]));
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, concurrency), unique.length) }, async () => {
+    while (cursor < unique.length) {
+      const id = unique[cursor++];
+      await loadServiceImage(id);
+    }
+  });
+  await Promise.all(workers);
 }
 
 export function servicePlaque(world, parent, id, { x, y, z, width = 8, rotation = 0, subtitle } = {}) {
@@ -67,7 +86,8 @@ export function servicePlaque(world, parent, id, { x, y, z, width = 8, rotation 
       imageListeners.get(id)?.delete(draw);
       if (!imageListeners.get(id)?.size) imageListeners.delete(id);
     });
-    loadServiceImage(id);
+    if (deferIcons) deferredIconIds.add(id);
+    else loadServiceImage(id);
   }
   const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
   const plaque = world.mesh(new THREE.PlaneGeometry(width, width * 192 / 512), material, x, y, z, parent);

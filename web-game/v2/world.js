@@ -1,11 +1,11 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { instances, normalized } from "./assets.js?v=20261229-127";
+import { instances, normalized } from "./assets.js?v=20261229-128";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
-import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-127";
-import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261226-97";
+import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-128";
+import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261229-128";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
-import { createAstralGateFx } from "./procedural-vfx.js?v=20261223-84";
+import { createAstralGateFx } from "./procedural-vfx.js?v=20261224-90";
 
 let cachedZeroMatrix = null;
 function getZeroMatrix() {

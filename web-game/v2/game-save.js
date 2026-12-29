@@ -1,9 +1,9 @@
-import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js";
-import { WEAPONS, FINISHES } from "./adventure.js";
-import { SHIELDS } from "./shields.js";
-import { SPELLS } from "./magic.js";
-import { MAPS } from "./maps.js";
-import { CHESTS } from "./layout.js";
+import { authHeaders, getTokenIdentity, getValidIdToken } from "./auth.js?v=20261217-cognito-29";
+import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
+import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
+import { SPELLS } from "./magic.js?v=20261229-119";
+import { MAPS } from "./maps.js?v=20261228-111";
+import { CHESTS } from "./layout.js?v=20261222-62";
 
 export const initialGameSave = () => ({
   schemaVersion: 2, checkpoint: "village",

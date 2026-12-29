@@ -1,4 +1,4 @@
-import { MAPS } from "./maps.js";
+import { MAPS } from "./maps.js?v=20261228-111";
 
 export const VISITED_GUIDES_KEY = "aws-warrior:v2:visited-guides";
 export const DEFAULT_NPC_COOLDOWN_MS = 30 * 60 * 1000;
