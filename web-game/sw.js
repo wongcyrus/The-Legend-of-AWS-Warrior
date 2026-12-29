@@ -1,6 +1,7 @@
-const CACHE_NAME = "aws-warrior-assets-v20261229-126";
+const CACHE_NAME = "aws-warrior-assets-v20261229-127";
 const STATIC_EXT_RE = /\.(?:glb|fbx|png|webp|jpg|jpeg|ico|svg|js|mjs|css|json|woff2|mp3|ogg|wav)$/i;
 const CODE_ASSET_RE = /\.(?:js|mjs|css)$/i;
+const inFlightCacheFirst = new Map();
 
 self.addEventListener("install", event => {
   event.waitUntil(self.skipWaiting());
@@ -21,14 +22,28 @@ self.addEventListener("activate", event => {
 async function cacheFirst(request) {
   const cached = await caches.match(request);
   if (cached) return cached;
-  const pathname = new URL(request.url).pathname;
-  const fetchInit = CODE_ASSET_RE.test(pathname) ? { cache: "reload" } : undefined;
-  const response = await fetch(request, fetchInit);
-  if (response && response.ok && response.type === "basic") {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.put(request, response.clone());
+  const key = request.url;
+  let pending = inFlightCacheFirst.get(key);
+  if (!pending) {
+    const pathname = new URL(key).pathname;
+    const fetchInit = CODE_ASSET_RE.test(pathname) ? { cache: "reload" } : undefined;
+    pending = fetch(request, fetchInit).then(async response => {
+      if (response && response.ok && response.status === 200 && response.type === "basic") {
+        try {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        } catch {
+          // Never fail a valid asset response if cache storage rejects concurrent writes.
+        }
+      }
+      return response;
+    }).finally(() => {
+      inFlightCacheFirst.delete(key);
+    });
+    inFlightCacheFirst.set(key, pending);
   }
-  return response;
+  const response = await pending;
+  return response.clone();
 }
 
 async function networkFirstWithTimeout(request, timeoutMs = 4000) {

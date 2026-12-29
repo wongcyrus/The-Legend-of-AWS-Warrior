@@ -1,5 +1,5 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { instances, normalized } from "./assets.js?v=20261226-106";
+import { instances, normalized } from "./assets.js?v=20261229-127";
 import { mapScenery, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
 import { AWS_LANDMARKS } from "./aws-theme.js?v=20261222-58";
 

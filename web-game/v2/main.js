@@ -15,7 +15,7 @@ import { spatial_hash_grid } from "../src/spatial-hash-grid.js";
 import { spatial_grid_controller } from "../src/spatial-grid-controller.js";
 import { baseUrl, wsUrl, statefulGameId, examMode, multiplayerEnabled } from "../src/constant.js";
 import { consumePasskeyResult, enrollPasskey, getCurrentUser, getStoredTokens, getTokenIdentity, getValidIdToken, signIn, signOut } from "./auth.js?v=20261217-cognito-29";
-import { Assets } from "./assets.js?v=20261226-106";
+import { Assets, ensureTexturesReady } from "./assets.js?v=20261229-127";
 import { GameApi, QUEST_KEY, MARKS_RESET_KEY } from "./api.js?v=20261217-cognito-29";
 import {
   MultiplayerClient,
@@ -48,7 +48,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261217-cognito-29";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261217-cognito-29";
-import { World } from "./world.js?v=20261229-126";
+import { World } from "./world.js?v=20261229-127";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-126";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
@@ -159,6 +159,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
         for (const bone of node.skeleton.bones) registerBone(bone);
       }
     });
+    if (typeof ensureTexturesReady === "function") ensureTexturesReady(model);
     this._bones = bones;
     this._mixer = animations.mixer;
     if (!this._animations) this._animations = {};
@@ -5692,6 +5693,7 @@ class Game {
     this.renderer.domElement.addEventListener("webglcontextrestored", () => {
       if (!this.failed) return;
       this.failed = false;
+      if (typeof ensureTexturesReady === "function") ensureTexturesReady(this.scene);
       this.applyQuality();
       this.resize();
       this.clock?.getDelta?.();

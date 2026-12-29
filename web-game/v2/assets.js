@@ -43,14 +43,169 @@ export const BIOME_KITS = Object.freeze({
   },
 });
 
+const KIT_DIRS = Object.freeze([
+  "./v2/assets/kenney",
+  "./v2/assets/kenney-castle",
+  "./v2/assets/kenney-space-station",
+  "./v2/assets/kenney-pirate",
+]);
+
+function gltfUsesImageBitmap() {
+  return typeof createImageBitmap !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    /Firefox/.test(navigator.userAgent) === false;
+}
+
+function resolveKitColormapUrl(modelUrl) {
+  if (typeof modelUrl !== "string") return null;
+  for (const dir of KIT_DIRS) {
+    if (modelUrl.startsWith(dir + "/")) return `${dir}/Textures/colormap.png`;
+  }
+  return null;
+}
+
+function normalizeColormapKey(url) {
+  if (typeof url !== "string") return "";
+  try {
+    if (typeof location !== "undefined" && location?.href) {
+      return new URL(url, location.href).href;
+    }
+  } catch {
+    // Fallback for non-browser unit tests.
+  }
+  return url;
+}
+
+function decodeImageToCanvas(blob) {
+  return new Promise((resolve, reject) => {
+    if (typeof Image === "undefined" || typeof document === "undefined") {
+      reject(new Error("Image/DOM unavailable"));
+      return;
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    const finish = () => {
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      if (w <= 0 || h <= 0) {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("Decoded colormap image has zero dimensions"));
+        return;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error("2D canvas context unavailable"));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(objectUrl);
+      resolve(canvas);
+    };
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        img.decode().then(finish, finish);
+      } else {
+        finish();
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Image decode error"));
+    };
+    img.src = objectUrl;
+  });
+}
+
+export function ensureTexturesReady(root) {
+  if (!root || typeof root.traverse !== "function") return;
+  root.traverse(node => {
+    if (!node?.material) return;
+    const mats = Array.isArray(node.material) ? node.material : [node.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      for (const value of Object.values(mat)) {
+        if (!value?.isTexture) continue;
+        const img = value.image;
+        if (img && typeof img.complete === "boolean") {
+          if (img.complete && (img.naturalWidth || img.width || 0) > 0) {
+            value.needsUpdate = true;
+          } else if (!value.userData?._readyHooked && typeof img.addEventListener === "function") {
+            value.userData = value.userData || {};
+            value.userData._readyHooked = true;
+            img.addEventListener("load", () => {
+              value.needsUpdate = true;
+              mat.needsUpdate = true;
+            }, { once: true });
+          }
+        } else if (img && (img.width || 0) > 0 && (img.height || 0) > 0) {
+          value.needsUpdate = true;
+        }
+      }
+    }
+  });
+}
+
 export class Assets {
   constructor() {
     this.models = new Map();
-    this.gltf = new GLTFLoader();
+    this._sharedColormaps = new Map();
+    this.manager = new THREE.LoadingManager();
+    this.manager.addHandler(/Textures\/colormap\.png(?:\?.*)?$/i, {
+      load: (url, onLoad, _onProgress, onError) => {
+        const useBitmapBranch = gltfUsesImageBitmap();
+        this.loadSharedColormap(url).then(entry => {
+          onLoad?.(useBitmapBranch ? entry.canvas : entry.texture);
+        }, err => {
+          onError?.(err);
+        });
+      },
+    });
+    this.gltf = new GLTFLoader(this.manager);
     this.fbx = new FBXLoader();
   }
 
+  loadSharedColormap(url) {
+    const key = normalizeColormapKey(url);
+    if (this._sharedColormaps.has(key)) return this._sharedColormaps.get(key);
+    const promise = (async () => {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const fetchOpts = attempt > 0 ? { cache: "reload" } : undefined;
+          const res = await fetch(url, fetchOpts);
+          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+          const blob = await res.blob();
+          if (!blob || blob.size === 0) throw new Error(`Empty colormap blob for ${url}`);
+          const canvas = await decodeImageToCanvas(blob);
+          const texture = new THREE.CanvasTexture(canvas);
+          texture.name = "colormap";
+          texture.flipY = false;
+          texture.encoding = THREE.sRGBEncoding;
+          texture.wrapS = THREE.RepeatWrapping;
+          texture.wrapT = THREE.RepeatWrapping;
+          texture.needsUpdate = true;
+          return { canvas, texture };
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 2) {
+            await new Promise(r => setTimeout(r, attempt === 0 ? 250 : 600));
+          }
+        }
+      }
+      this._sharedColormaps.delete(key);
+      throw lastErr || new Error(`Could not load colormap ${url}`);
+    })();
+    this._sharedColormaps.set(key, promise);
+    return promise;
+  }
+
   async preload() {
+    await this.loadSharedColormap("./v2/assets/kenney/Textures/colormap.png").catch(() => null);
     await Promise.all([
       ...TOWN_MODELS.map(name => this.load(name, `./v2/assets/kenney/${name}.glb`)),
       ...["Grass", "Flowers", "Bush_1"].map(name =>
@@ -61,27 +216,58 @@ export class Assets {
   load(name, url) {
     if (!this.models.has(name)) {
       const loader = url.endsWith(".glb") ? this.gltf : this.fbx;
-      this.models.set(name, new Promise((resolve, reject) => {
-        loader.load(url, result => {
-          const model = result.scene || result;
-          model.traverse(child => {
-            if (!child.isMesh) return;
-            child.castShadow = true;
-            child.receiveShadow = true;
-            if (url.endsWith(".fbx")) {
-              const convert = material => new THREE.MeshStandardMaterial({
-                color: material.color,
-                map: material.map,
-                vertexColors: material.vertexColors,
-                roughness: 0.95,
-              });
-              child.material = Array.isArray(child.material)
-                ? child.material.map(convert) : convert(child.material);
-            }
-          });
-          resolve(model);
-        }, undefined, () => reject(new Error(`Could not load ${name}. Reload to try again.`)));
-      }));
+      const colormapUrl = url.endsWith(".glb") ? resolveKitColormapUrl(url) : null;
+      const attemptLoad = attempt => new Promise((resolve, reject) => {
+        loader.load(url, async result => {
+          try {
+            const model = result.scene || result;
+            const sharedEntry = colormapUrl
+              ? await this.loadSharedColormap(colormapUrl).catch(() => null)
+              : null;
+            model.traverse(child => {
+              if (!child.isMesh) return;
+              child.castShadow = true;
+              child.receiveShadow = true;
+              if (url.endsWith(".fbx")) {
+                const convert = material => new THREE.MeshStandardMaterial({
+                  color: material.color,
+                  map: material.map,
+                  vertexColors: material.vertexColors,
+                  roughness: 0.95,
+                });
+                child.material = Array.isArray(child.material)
+                  ? child.material.map(convert) : convert(child.material);
+              } else if (sharedEntry?.texture) {
+                const mats = Array.isArray(child.material) ? child.material : [child.material];
+                for (const mat of mats) {
+                  if (!mat) continue;
+                  if (mat.map && mat.map !== sharedEntry.texture &&
+                      (mat.map.name === "colormap" || mat.name === "colormap")) {
+                    const oldMap = mat.map;
+                    mat.map = sharedEntry.texture;
+                    mat.needsUpdate = true;
+                    oldMap.dispose?.();
+                  } else if (!mat.map && mat.name === "colormap") {
+                    mat.map = sharedEntry.texture;
+                    mat.needsUpdate = true;
+                  }
+                }
+              }
+            });
+            ensureTexturesReady(model);
+            resolve(model);
+          } catch (err) {
+            reject(err);
+          }
+        }, undefined, () => {
+          if (attempt < 2) {
+            setTimeout(() => attemptLoad(attempt + 1).then(resolve, reject), attempt === 0 ? 250 : 600);
+          } else {
+            reject(new Error(`Could not load ${name}. Reload to try again.`));
+          }
+        });
+      });
+      this.models.set(name, attemptLoad(0));
     }
     return this.models.get(name);
   }
@@ -101,6 +287,7 @@ export class Assets {
   async prepareBiomeKit(mapId) {
     const kit = BIOME_KITS[mapId];
     if (!kit) return;
+    await this.loadSharedColormap(`${kit.dir}/Textures/colormap.png`).catch(() => null);
     await Promise.all(kit.models.map(name =>
       this.load(kit.prefix + name, `${kit.dir}/${name}.glb`)));
   }
