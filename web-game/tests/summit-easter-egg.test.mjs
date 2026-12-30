@@ -98,11 +98,11 @@ test("SummitEasterEggManager triggers after dwell, enforces 90s per-realm cooldo
   for (let i = 0; i < 10; i++) examMgr.update(0.2, { x: fndSpot.x, y: fndSpot.y, z: fndSpot.z });
   assert.equal(examMgr.hasActiveBlessing(), false, "Exam Mode disables Summit Easter Eggs");
 
-  // Curated rarity & secrecy: 1–2 special spots per realm, none right beside spawn,
-  // preserving the tallest Frostpeak peak (H=38) and Great Pyramid apex (H=45)
+  // Curated rarity & secrecy: 1–2 special spots per realm (all 4 pyramid peaks in desert), none right beside spawn
   for (const [mapId, map] of Object.entries(MAPS)) {
     const spots = summitSpotsForMap(mapId);
-    assert.ok(spots.length >= 1 && spots.length <= 2, `${mapId} should keep only 1–2 rare secret spots (got ${spots.length})`);
+    const maxSpots = mapId === "desert" ? MAPS.desert.obstacles.length : 2;
+    assert.ok(spots.length >= 1 && spots.length <= maxSpots, `${mapId} should keep curated rare secret spots (got ${spots.length})`);
     const [sx, sz] = map.spawn || [0, 0];
     for (const s of spots) {
       const distFromSpawn = Math.hypot(s.x - sx, s.z - sz);
@@ -110,7 +110,12 @@ test("SummitEasterEggManager triggers after dwell, enforces 90s per-realm cooldo
     }
   }
   assert.ok(summitSpotsForMap("mountains").some(s => s.x === 100 && s.z === -85 && s.y === 38), "Frostpeak Crown Peak (H=38) kept");
-  assert.ok(summitSpotsForMap("desert").some(s => s.x === 100 && s.z === -60 && s.y === 45), "Great Pyramid Apex (H=45) kept");
+  for (const obs of MAPS.desert.obstacles) {
+    assert.ok(
+      summitSpotsForMap("desert").some(s => s.x === obs.x && s.z === obs.z && s.y === obs.height),
+      `Desert pyramid (${obs.x}, ${obs.z}, H=${obs.height}) must have a Summit Easter Egg at its apex`,
+    );
+  }
 
   // Visual shimmer stays hidden from afar (>24u) and softly reveals when climbing close
   const mockObj = () => ({ visible: true, position: { set() {} }, rotation: {}, children: [], add(c) { this.children.push(c); } });

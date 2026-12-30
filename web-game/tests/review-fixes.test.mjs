@@ -168,12 +168,12 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const voicePhraseGuideTag = '20261229-138';
   const voiceSingleFireTag = '20261229-139';
   const climbReflectFixTag = '20261229-141';
-  const highSummitTag = '20261229-146';
+  const highSummitTag = '20261229-149';
   const footprintGroundTag = '20261229-145';
   const angledMagicFlyTag = '20261229-147';
   const targetLockTag = '20261229-148';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${targetLockTag}`, `v2/main.js?v=${targetLockTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${highSummitTag}`, `v2/main.js?v=${highSummitTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${cognitoTag}`]],
@@ -192,7 +192,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261229-148/);
+  assert.match(sw, /aws-warrior-assets-v20261229-149/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

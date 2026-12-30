@@ -21,6 +21,8 @@ export const SUMMIT_SPOTS = Object.freeze({
   ]),
   desert: Object.freeze([
     Object.freeze({ id: "des-great-pyramid-peak", x: 100, z: -60, y: 45, radius: 6.5, yMinOffset: 3.5, label: "Great Pyramid Apex", zhLabel: "大金字塔最高頂" }),
+    Object.freeze({ id: "des-west-pyramid-peak", x: -95, z: 75, y: 40, radius: 6.5, yMinOffset: 3.5, label: "West Pyramid Peak", zhLabel: "西金字塔之巔" }),
+    Object.freeze({ id: "des-north-pyramid-peak", x: -75, z: -130, y: 32, radius: 6.0, yMinOffset: 3.5, label: "North Pyramid Peak", zhLabel: "北金字塔之巔" }),
     Object.freeze({ id: "des-east-pyramid-peak", x: 130, z: 130, y: 28, radius: 6.0, yMinOffset: 3.5, label: "Far Southeast Dune Pyramid", zhLabel: "東南秘境金字塔" }),
   ]),
   dungeon: Object.freeze([
