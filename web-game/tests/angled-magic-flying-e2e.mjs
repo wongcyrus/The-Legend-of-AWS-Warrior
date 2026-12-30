@@ -311,6 +311,7 @@ async function main() {
     await placeHero(page, 0, 0, 56, 0);
     await page.evaluate(() => {
       const g = globalThis.__game;
+      g.cameraYaw = 0;
       g.cameraPitch = 0.45;
       g.camera.position.set(8, 8, 36);
     });

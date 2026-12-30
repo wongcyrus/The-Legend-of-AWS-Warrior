@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { MONSTERS, monsterFor, monsterAnimations, clearShot, SpikeShots, HazardZones } from '../v2/monsters.js';
+import { MONSTERS, monsterFor, monsterAnimations, clearShot, SpikeShots, HazardZones, monsterSizeVariation } from '../v2/monsters.js';
 import { GUIDE_ARCHETYPES, guideArchetype } from '../v2/guides.js';
 
 function modelExports(context) {
@@ -641,4 +641,32 @@ test('all v2 ES modules import three@0.118.1 via /build/three.module.js (matches
       `${file} imports three@0.118.1/three.module.js without /build/`,
     );
   }
+});
+
+test('all 35 monsters follow logical size tiers (dinosaurs & mechs tower over critters) with organic individual variation', () => {
+  // Small critters stay compact relative to medium/large beasts
+  assert.ok(MONSTERS.Chicken.scale < MONSTERS.Pig.scale && MONSTERS.Pig.scale < MONSTERS.Yeti.scale);
+  assert.ok(MONSTERS.Crab.scale < MONSTERS.Cyclops.scale && MONSTERS.Bat.scale < MONSTERS.YellowDragon.scale);
+  // Dinosaurs & robots are scaled up significantly so they tower over hero & critters
+  assert.ok(MONSTERS.Trex.scale >= 0.80, 'Trex scale must make T-Rex a colossal apex dinosaur');
+  assert.ok(MONSTERS.Triceratops.scale >= 0.80, 'Triceratops scale must make armored dino towering');
+  assert.ok(MONSTERS.Velociraptor.scale >= 1.25, 'Velociraptor scale must look like a large predator');
+  assert.ok(MONSTERS.FoundryMech.scale >= 2.10, 'FoundryMech must tower like a giant battle mech');
+  assert.ok(MONSTERS.FoundryDrone.scale >= 1.65, 'FoundryDrone must look like a heavy combat robot');
+
+  // Individual non-boss spawns vary organically between 0.86x and 1.16x; elites & bosses stay exact 1.0x
+  const samples = Array.from({ length: 12 }, (_, i) => monsterSizeVariation(i, 'Yeti', false, false));
+  assert.ok(samples.every(v => v >= 0.86 && v <= 1.16), `variation in [0.86, 1.16], got ${samples}`);
+  assert.ok(new Set(samples).size >= 8, 'multiple spawns of same species have varied sizes');
+  assert.equal(monsterSizeVariation(3, 'Yeti', true, false), 1);
+  assert.equal(monsterSizeVariation(3, 'Cyclops', false, true), 1);
+});
+
+test('monsters cannot see, attack, or damage players during voice tasks (Solo + Co-op guards)', () => {
+  const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /isInVoiceTask\(\)\s*\{[\s\S]*voice-desktop-dialog[\s\S]*service-dialog/);
+  assert.match(mainSrc, /_FindPlayer\(\)\s*\{[\s\S]*isInVoiceTask\?\.\(\)/, 'NPCController._FindPlayer hides player during voice task');
+  assert.match(mainSrc, /const safe = isSafePosition\(this\.game\.map, player\._position\.x, player\._position\.z\) \|\|\s*Boolean\(this\.game\.isInVoiceTask\?\.\(\)\)/, 'EnemyAttackController aborts attacks during voice task');
+  assert.match(mainSrc, /if \(this\._params\.updateUI && game\.isInVoiceTask\?\.\(\)\) return;/, 'HealthComponent blocks incoming player damage during voice task');
+  assert.match(mainSrc, /voiceTask:\s*Boolean\(this\.isInVoiceTask\?\.\(\)\)/, 'Co-op local state syncs voiceTask flag to server');
 });

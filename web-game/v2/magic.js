@@ -103,8 +103,8 @@ export const COMBO_COVERAGE = {
   // Rank SS — 4-Art Mythic Awakening Combos (62–75 MP, 22.0x–28.0x Power, Lv.3 Cataclysmic Destruction)
   "aurora-excalibur": { shape: "corridor", range: 112, halfWidth: 12, duration: 3.2, totalMultiplier: 22.0, destructionLevel: 3 },
   "singularity": { shape: "corridor", range: 118, halfWidth: 14, duration: 2.5, totalMultiplier: 24.0, destructionLevel: 3 },
-  "malevolent-shrine": { shape: "circle", range: 48, duration: 4.5, totalMultiplier: 25.6, destructionLevel: 3 },
-  "infinite-void": { shape: "circle", range: 52, duration: 6.0, totalMultiplier: 28.0, destructionLevel: 3 },
+  "malevolent-shrine": { shape: "circle", range: 72, duration: 4.5, totalMultiplier: 25.6, destructionLevel: 3 },
+  "infinite-void": { shape: "circle", range: 78, duration: 6.0, totalMultiplier: 28.0, destructionLevel: 3 },
 };
 
 export function buildCloudArtCatalog() {
@@ -1303,11 +1303,13 @@ export class MagicCombat {
           }
         }
       } else if (combo.id === "malevolent-shrine") {
+        const range = spec?.range ?? 72;
         while (combo.step < 8 && combo.age + 1e-8 >= 0.35 + combo.step * 0.5) {
           combo.step++;
           this.sound?.("magicBarrage");
-          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 48, { spell: combo.id, power: dPower });
-          for (const target of this.enemies(combo, spec?.range ?? 48, this.waveClear, 26, { groundAnchored: true })) {
+          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id, power: dPower });
+          // Sure-hit Domain Expansion: every monster inside the visual domain boundary deducts HP (ignores hidden walls & altitude)
+          for (const target of this.enemies(combo, range, () => true, Infinity, { groundAnchored: true })) {
             this.damage(target, Math.round(combo.power * 3.2), combo.batch);
             this.slow?.(target, target.boss ? 0.6 : 1.8);
           }
@@ -1355,12 +1357,14 @@ export class MagicCombat {
           }
         }
       } else if (combo.id === "infinite-void") {
+        const range = spec?.range ?? 78;
         while (combo.step < 6 && combo.age + 1e-8 >= 0.5 + combo.step * 0.85) {
           combo.step++;
           if (combo.step === 1) this.sound?.("magicDomain");
           else if (combo.step === 6) this.sound?.("magicMeteor");
-          this.destroy?.circle?.(combo.x, combo.z, spec?.range ?? 52, { spell: combo.id, power: dPower });
-          for (const target of this.enemies(combo, spec?.range ?? 52, this.waveClear, 26, { groundAnchored: true })) {
+          this.destroy?.circle?.(combo.x, combo.z, range, { spell: combo.id, power: dPower });
+          // Sure-hit Domain Expansion: every monster inside the visual domain boundary deducts HP (ignores hidden walls & altitude)
+          for (const target of this.enemies(combo, range, () => true, Infinity, { groundAnchored: true })) {
             this.damage(target, Math.round(combo.power * (combo.step === 6 ? 8.0 : 4.0)), combo.batch);
             this.slow?.(target, target.boss ? 1.2 : 3.0);
           }

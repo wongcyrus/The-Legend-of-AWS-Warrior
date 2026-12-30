@@ -642,6 +642,9 @@ export class CoopWorldSim {
     if (msg.shield !== undefined) player.shield = normalizeGearName(msg.shield, player.shield);
     if (typeof msg.finish === "string" && ALLOWED_FINISHES.has(msg.finish)) player.finish = msg.finish;
     if (typeof msg.state === "string" && ALLOWED_STATES.has(msg.state)) player.state = msg.state;
+    if (msg.voiceTask !== undefined) {
+      player.voiceTask = Boolean(msg.voiceTask);
+    }
     const maxHp = Number(msg.maxHp);
     if (Number.isFinite(maxHp) && maxHp >= 1 && maxHp <= 1000) {
       player.maxHp = Math.round(maxHp);
@@ -1167,7 +1170,7 @@ export class CoopWorldSim {
       if (monster.windupRemaining <= 0) {
         const targetPlayer = this.players.get(monster.targetPlayerId);
         const stillOnMap = targetPlayer && targetPlayer.mapId === mapId &&
-          targetPlayer.hp > 0 && !this.isSafe(mapId, targetPlayer.x, targetPlayer.z);
+          targetPlayer.hp > 0 && !targetPlayer.voiceTask && !this.isSafe(mapId, targetPlayer.x, targetPlayer.z);
         const distNow = stillOnMap
           ? Math.hypot(targetPlayer.x - monster.x, targetPlayer.z - monster.z)
           : Infinity;
@@ -1432,7 +1435,7 @@ export class CoopWorldSim {
 
     for (const [mapId, monsters] of this.maps.entries()) {
       const mapPlayers = playersByMap.get(mapId) || [];
-      const activePlayers = mapPlayers.filter(p => p.hp > 0 && !this.isSafe(mapId, p.x, p.z));
+      const activePlayers = mapPlayers.filter(p => p.hp > 0 && !p.voiceTask && !this.isSafe(mapId, p.x, p.z));
 
       for (const monster of monsters) {
         const prevX = round2(monster.x);

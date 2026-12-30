@@ -111,3 +111,144 @@ test("MagicEffects delegates domain, infinite-void, and malevolent-shrine cleanl
   effects.clear();
   assert.equal(domainExpansion.active.length, 0, "MagicEffects.clear() clears active Domain Expansions");
 });
+
+test("Malevolent Shrine & Infinite Void visual floor, interior dome, and slashes match COMBO_COVERAGE range 1:1 and sure-hit all monsters inside", async () => {
+  const { COMBO_COVERAGE, MagicCombat } = await import("../v2/magic.js");
+  const scene = new THREE.Scene();
+  const mgr = new DomainExpansionManager(THREE, scene);
+
+  for (const kind of ["malevolent-shrine", "infinite-void"]) {
+    const spec = COMBO_COVERAGE[kind];
+    assert.ok(spec.range >= 70, `${kind} mythic domain has wide battlefield range (${spec.range})`);
+    const entry = mgr.spawn(kind, { x: 10, y: 0, z: -20 }, { range: spec.range, duration: spec.duration, ownerId: "local" });
+    assert.equal(entry.radius, spec.range);
+    assert.equal(entry.floor.geometry.parameters.radius, spec.range, `${kind}: mirror floor radius matches damage range 1:1`);
+    assert.equal(entry.interiorWall.geometry.parameters.radius, spec.range, `${kind}: interior barrier dome matches damage range 1:1`);
+    // All shaders must stay WebGL1-safe (no inverse, sampler3D, or fwidth)
+    for (const mesh of [entry.floor, entry.interiorWall, entry.outside]) {
+      assert.doesNotMatch(
+        mesh.material.vertexShader + mesh.material.fragmentShader,
+        /\binverse\s*\(|\bsampler3D\b|\bfwidth\s*\(/,
+        `${kind}: domain shaders stay WebGL1-safe`,
+      );
+    }
+
+    let state;
+    for (let i = 0; i < 14; i++) {
+      state = mgr.update(0.08, { viewerPos: { x: 10, y: 0, z: -20 } });
+    }
+    assert.equal(state.worldHidden, true);
+    assert.equal(state.radius, spec.range);
+    assert.deepEqual(state.center, { x: 10, y: 0, z: -20 });
+    assert.ok(entry.outside.scale.x <= spec.range + 0.01, `${kind}: outer barrier never exceeds damage range`);
+
+    if (kind === "malevolent-shrine") {
+      for (const rift of entry.uniforms.uRifts.value) {
+        assert.ok(rift.z <= spec.range, `crimson rift reach (${rift.z}) stays inside radius ${spec.range}`);
+      }
+      for (const slash of entry.shrineSlashes) {
+        if (!slash.active) continue;
+        const d = Math.hypot(slash.mesh.position.x, slash.mesh.position.z);
+        assert.ok(d + slash.uniforms.uSpan.value * 0.5 <= spec.range + 0.01, `slash stays strictly inside radius ${spec.range}`);
+      }
+    }
+    mgr.clear();
+  }
+
+  // Sure-hit damage verification: ground edge, behind wall, summit, and high-flying monsters ALL deduct HP; outside takes 0
+  for (const [kind, spells, expectedPulses] of [
+    ["malevolent-shrine", ["lightning", "fireball", "frost", "shockwave"], 8],
+    ["infinite-void", ["fireball", "frost", "storm", "shockwave"], 6],
+  ]) {
+    const range = COMBO_COVERAGE[kind].range;
+    const hits = new Map();
+    const enemies = [
+      { id: "near-ground", x: 10, y: 0, z: -20 + 12 },
+      { id: "perimeter-behind-wall", x: 10 + (range - 0.5), y: 0, z: -20 },
+      { id: "high-flyer", x: 10, y: 46, z: -20 + (range - 2) },
+      { id: "summit-monster", x: 10 - (range * 0.6), y: 28, z: -20 },
+      { id: "outside-edge", x: 10 + (range + 1.5), y: 0, z: -20 },
+    ];
+    const combat = new MagicCombat({
+      power: () => 50,
+      targets: () => enemies,
+      canWalk: () => true,
+      clear: () => false, // Simulate solid obstacle wall blocking normal LOS
+      waveClear: () => false, // Simulate hidden wall inside worldRoot blocking waveClear
+      damage: (target, value) => hits.set(target.id, (hits.get(target.id) || 0) + value),
+      slow: () => {},
+      push: () => {},
+      effect: () => {},
+    });
+    assert.equal(combat.castCombination(spells, 1, { x: 10, y: 0, z: -20 }, { x: 0, z: 1 }, () => true), true);
+    for (let i = 0; i < 65; i++) combat.update(0.1);
+
+    for (const insideId of ["near-ground", "perimeter-behind-wall", "high-flyer", "summit-monster"]) {
+      assert.ok((hits.get(insideId) || 0) > 0, `${kind}: ${insideId} inside radius ${range} must deduct HP despite walls/altitude`);
+    }
+    assert.equal(hits.get("outside-edge") || 0, 0, `${kind}: outside-edge (${range + 1.5}u) must not take damage`);
+    assert.equal(
+      hits.get("near-ground"),
+      hits.get("perimeter-behind-wall"),
+      `${kind}: edge monster receives identical full ${expectedPulses}-pulse damage as center monster`,
+    );
+  }
+});
+
+test("Game._syncDomainEnemyVisibility seals outside enemies during pocket-dimension Domain Expansion and restores them cleanly", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const main = readFileSync(new URL("../v2/main.js", import.meta.url), "utf8");
+  const Game = runInNewContext(main.match(/class Game[\s\S]*?(?=\nconst game =)/)[0] + "\nGame;", {
+    document: { querySelector: () => false, getElementById: () => null },
+  });
+
+  const makeEnemy = (name, x, z, alive = true) => {
+    const npc = { _target: { visible: alive }, _flyShadow: { visible: alive } };
+    const health = { IsAlive: () => alive };
+    const attack = { ring: { visible: alive }, aimLine: { visible: alive }, superLabel: { visible: alive } };
+    return {
+      Name: name,
+      _active: alive,
+      _position: { x, y: 0, z },
+      GetComponent: key => (key === "NPCController" ? npc : key === "HealthComponent" ? health : attack),
+    };
+  };
+
+  const inside = makeEnemy("in", 0, 68, true);
+  const outside = makeEnemy("out", 0, 82, true);
+  const dead = makeEnemy("dead", 0, 95, false);
+  const fakeGame = { enemies: [inside, outside, dead] };
+
+  // Active Malevolent Shrine pocket dimension (radius 72)
+  Game.prototype._syncDomainEnemyVisibility.call(fakeGame, {
+    worldHidden: true,
+    center: { x: 0, y: 0, z: 0 },
+    radius: 72,
+  });
+  assert.equal(inside.GetComponent("NPCController")._target.visible, true, "inside enemy stays visible");
+  assert.equal(outside.GetComponent("NPCController")._target.visible, false, "outside enemy sealed outside barrier");
+  assert.equal(outside.GetComponent("NPCController")._flyShadow.visible, false, "outside fly shadow hidden");
+  assert.equal(outside.GetComponent("EnemyAttackController").ring.visible, false, "outside ring hidden");
+  assert.equal(outside._domainHidden, true);
+  assert.equal(dead.GetComponent("NPCController")._target.visible, false, "dead enemy stays hidden");
+
+  // Outside enemy walks inside domain radius -> immediately revealed
+  outside._position.z = 70;
+  Game.prototype._syncDomainEnemyVisibility.call(fakeGame, {
+    worldHidden: true,
+    center: { x: 0, y: 0, z: 0 },
+    radius: 72,
+  });
+  assert.equal(outside.GetComponent("NPCController")._target.visible, true, "enemy stepping inside becomes visible");
+  assert.equal(outside._domainHidden, false);
+
+  // Move outside again, then close Domain Expansion -> restored cleanly while dead stays hidden
+  outside._position.z = 90;
+  Game.prototype._syncDomainEnemyVisibility.call(fakeGame, { worldHidden: true, center: { x: 0, y: 0, z: 0 }, radius: 72 });
+  assert.equal(outside.GetComponent("NPCController")._target.visible, false);
+  Game.prototype._syncDomainEnemyVisibility.call(fakeGame, { worldHidden: false, center: null, radius: 0 });
+  assert.equal(outside.GetComponent("NPCController")._target.visible, true, "outside enemy restored when domain closes");
+  assert.equal(outside._domainHidden, false);
+  assert.equal(dead.GetComponent("NPCController")._target.visible, false, "dead enemy never resurrected visually");
+});

@@ -148,6 +148,28 @@ test("CoopWorldSim allows AoE magic hits across multiple distinct monsters in th
   assert.equal(h0.ok && h1.ok && h2.ok, true);
 });
 
+test("CoopWorldSim monsters cannot see or attack a player doing a voice task", () => {
+  const sim = new CoopWorldSim({ random: () => 0.2 });
+  sim.addPlayer({ playerId: "reader", displayName: "Reader", mapId: "village", nowMs: 1000 });
+  const m0 = sim.maps.get("village")[0];
+  // Put player right beside monster with voiceTask=true
+  sim.updatePlayerState("reader", { x: m0.x, z: m0.z + 3, hp: 100, maxHp: 100, voiceTask: true }, 1500);
+  for (let i = 0; i < 6; i++) {
+    const out = sim.step(0.3, 1800 + i * 300);
+    assert.equal(out.attacks.length, 0, "monster must never attack a player in voiceTask mode");
+  }
+  assert.equal(m0.state, "idle", "monster must stay idle and not see voiceTask player");
+
+  // If player starts voiceTask mid-windup, the attack cancels cleanly
+  sim.updatePlayerState("reader", { voiceTask: false }, 4000);
+  sim.step(0.1, 4100);
+  assert.equal(m0.state, "attack", "monster winds up once player exits voiceTask");
+  sim.updatePlayerState("reader", { voiceTask: true }, 4200);
+  const afterCancel = sim.step(0.5, 4700);
+  const afterCancel2 = sim.step(0.5, 5200);
+  assert.equal(afterCancel.attacks.length + afterCancel2.attacks.length, 0, "mid-windup attack cancels when voiceTask opens");
+});
+
 test("MultiplayerServer handles MicroVM hooks, auth rejection, two-player co-op sync, and map switch", async () => {
   const srv = createMultiplayerServer({ port: 0, hooksPort: 0, tickMs: 40, helloTimeoutMs: 1500 });
   const info = await srv.start();

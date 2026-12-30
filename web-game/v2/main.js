@@ -24,8 +24,8 @@ import {
   isStandaloneUrlOverride,
   MultiplayerFaultGuard,
   validateDisplayNameInput,
-} from "./multiplayer-client.js?v=20261229-147";
-import { RemotePlayerManager } from "./remote-players.js?v=20261229-147";
+} from "./multiplayer-client.js?v=20261229-150";
+import { RemotePlayerManager } from "./remote-players.js?v=20261229-150";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -47,8 +47,8 @@ import {
   formatVoiceMarkDate,
   describeVoiceActivity,
   filterVoiceActivities,
-} from "./voice-marks.js?v=20261217-cognito-29";
-import { GameSave, initialGameSave } from "./game-save.js?v=20261229-136";
+} from "./voice-marks.js?v=20261229-150";
+import { GameSave, initialGameSave } from "./game-save.js?v=20261229-150";
 import { World } from "./world.js?v=20261229-147";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-149";
@@ -70,21 +70,21 @@ import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.j
 import { CombatFeedback } from "./feedback.js?v=20261228-113";
 import { CombatJuice, HITSTOP_PRESETS } from "./juice.js?v=20261226-106";
 import { MeleeAttackVfxManager } from "./melee-vfx.js?v=20261228-109";
-import { DomainExpansionManager } from "./domain-expansion.js?v=20261228-109";
+import { DomainExpansionManager } from "./domain-expansion.js?v=20261229-150";
 import { AnimeCombatFxManager } from "./anime-combat-fx.js?v=20261228-113";
 import { applyRealmMood } from "./mood.js?v=20261226-106";
 import { renderMarkdown, handleMarkdownCopyClick } from "./markdown.js?v=20261217-mp-sync-32";
 import { findMonsterSpawn, MonsterRespawns } from "./spawning.js?v=20261027-maps-1";
 import { BUILDINGS, GUIDES, LAKE, PLAYER_SPAWN, CHESTS, BOSS, regionAt, seededRandom } from "./layout.js?v=20261222-62";
-import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots, HazardZones, isFlyingMonsterInMap, flyingAltitudeFor } from "./monsters.js?v=20261229-147";
-import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261229-128";
+import { MONSTERS, monsterFor, superMonsterProfile, clearShot, SpikeShots, HazardZones, isFlyingMonsterInMap, flyingAltitudeFor, monsterSizeVariation } from "./monsters.js?v=20261229-150";
+import { MonsterModels, applyMonsterTint } from "./monster-models.js?v=20261229-150";
 import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261229-148";
-import { MagicEffects } from "./magic-effects.js?v=20261229-147";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261229-150";
+import { MagicEffects } from "./magic-effects.js?v=20261229-150";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
@@ -752,6 +752,7 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
+    if (this._params.updateUI && game.isInVoiceTask?.()) return;
       if (event.code === "KeyU") game.tryDodge();
       else game.selectWeapon({ Digit1: "Sword", Digit2: "Axe", Digit0: "Unarmed" }[event.code]);
       return;
@@ -767,6 +768,7 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
+    if (this._params.updateUI && game.isInVoiceTask?.()) return;
       const step = event.shiftKey ? -1 : 1;
       if (event.code === "KeyO") game.cycleWeapon?.(step);
       else game.cycleShield?.(step);
@@ -777,6 +779,7 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       event.preventDefault();
       const game = this._params.game;
       if (game.progressChanging) return;
+    if (this._params.updateUI && game.isInVoiceTask?.()) return;
       const step = event.code === "BracketLeft" || (event.code === "KeyI" && event.shiftKey) ? -1 : 1;
       game.cycleCloudArt?.(step);
       return;
@@ -1097,12 +1100,20 @@ class NPCController extends npc_entity.NPCController {
       scale: 0.084, windup: 1.15, cooldown: 1,
     } : elite ? superMonsterProfile(name, this._params.game.map.id) : MONSTERS[name];
     this._target = model;
-    this._target.scale.setScalar(this.profile.scale);
+    const spawnIdx = this._params?.game?.enemies ? Math.max(0, this._params.game.enemies.indexOf(this._parent)) : 0;
+    const sizeVar = typeof monsterSizeVariation === "function"
+      ? monsterSizeVariation(spawnIdx, name, Boolean(elite), Boolean(this._params?.boss))
+      : 1;
+    this._sizeVariation = sizeVar;
+    this._target.scale.setScalar(this.profile.scale * sizeVar);
     this._target.position.set(0, this.profile.hover || 0, 0);
     this._target.updateMatrixWorld?.(true);
     const bounds = new THREE.Box3().setFromObject(model);
-    const topY = Number.isFinite(bounds.max?.y) ? bounds.max.y : (bounds.getSize(new THREE.Vector3()).y + (this.profile.hover || 0));
-    this.labelHeight = Math.max(8, Math.min(20, topY + 2.5));
+    const bSize = bounds.getSize(new THREE.Vector3());
+    const topY = Number.isFinite(bounds.max?.y) ? bounds.max.y : (bSize.y + (this.profile.hover || 0));
+    this.labelHeight = Math.max(8, Math.min(28, topY + 2.8));
+    this._pickRadius = Math.max(3.4, Math.min(12, Math.max(bSize.x, bSize.y, bSize.z) * 0.55));
+    this._centerYOffset = Math.max(1.6, Math.min(11, bSize.y * 0.52));
     applyMonsterTint(model, this.profile);
     if (elite) model.traverse(object => {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
@@ -1839,7 +1850,8 @@ class NPCController extends npc_entity.NPCController {
     if (this._params.boss && Math.hypot(player._position.x - BOSS.x, player._position.z - BOSS.z) > 28) {
       return new THREE.Vector3();
     }
-    if (isSafePosition(this._params.game.map, player._position.x, player._position.z)) {
+    if (isSafePosition(this._params.game.map, player._position.x, player._position.z) ||
+        this._params.game.isInVoiceTask?.()) {
       return new THREE.Vector3();
     }
     const aggroDist = this._isFlyingMonster() ? 54 : 36;
@@ -1963,7 +1975,8 @@ class EnemyAttackController extends entity.Component {
     const maxAttackDy = isAerial ? 36 : (isRangedLike ? 18 : (isBossOrElite ? 5.5 : 4.2));
     const effectiveRange = isAerial ? Math.max(profile.range || 24, 34) : profile.range;
     const distance = distXZ;
-    const safe = isSafePosition(this.game.map, player._position.x, player._position.z);
+    const safe = isSafePosition(this.game.map, player._position.x, player._position.z) ||
+      Boolean(this.game.isInVoiceTask?.());
     if (safe) { this.reset(); return; }
     if (behavior === "spawner" && this.spawnCooldown <= 0 && distance <= 30 && dy <= 18) {
       const spawned = this.game.spawnSummonedAdd?.(this._parent, profile.spawnKind || "Skull");
@@ -2268,6 +2281,7 @@ class HealthComponent extends health_component.HealthComponent {
     if (!this.IsAlive() || !Number.isFinite(message.value) || message.value <= 0) return;
     const game = this._params.game;
     if (game.progressChanging) return;
+    if (this._params.updateUI && game.isInVoiceTask?.()) return;
     const position = this._parent._position.clone().add(new THREE.Vector3(0, 7, 0));
     if (this._params.updateUI && game.dodge.active) {
       game.feedback.show(position, "DODGED", "#8ce8e0");
@@ -3495,10 +3509,27 @@ class Game {
     return (this.setInfinitiveMagic ?? Game.prototype.setInfinitiveMagic).call(this, !this.infinitiveMagic);
   }
 
+  isInVoiceTask() {
+    const dialogOpen = typeof document !== "undefined" && Boolean(
+      document.getElementById("voice-desktop-dialog")?.open ||
+      document.getElementById("service-dialog")?.open
+    );
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (this.readingService || dialogOpen) {
+      this._voiceTaskGraceUntil = now + 1500;
+      return true;
+    }
+    return Boolean(this._voiceTaskGraceUntil && now < this._voiceTaskGraceUntil);
+  }
+
   _reconcileReadingService() {
-    if (!this.readingService) return;
     const serviceDialog = document.getElementById?.("service-dialog");
     const voiceDialog = document.getElementById?.("voice-desktop-dialog");
+    if (serviceDialog?.open || voiceDialog?.open) {
+      this.readingService = true;
+      return;
+    }
+    if (!this.readingService) return;
     if ((!serviceDialog || !serviceDialog.open) && (!voiceDialog || !voiceDialog.open)) {
       this.readingService = false;
     }
@@ -3563,6 +3594,8 @@ class Game {
       z: actor._position.z,
       flying: Boolean(npc._isFlyingMonster?.()),
       boss: Boolean(npc.elite || npc._params?.boss),
+      pickRadius: npc._pickRadius || 3.8,
+      centerYOffset: npc._centerYOffset || 2.4,
       label: npc.profile?.label || npc.kind || "Enemy",
       hp: Math.max(0, Math.ceil(hp._health)),
       maxHp: Math.max(1, Math.ceil(hp._maxHealth)),
@@ -3652,7 +3685,8 @@ class Game {
       if (playerPos && Math.hypot(ax - playerPos.x, az - playerPos.z) > 125) continue;
       const flying = Boolean(npc._isFlyingMonster?.());
       const bossOrElite = Boolean(npc.elite || npc._params?.boss);
-      center.set(ax, ay + (bossOrElite ? 4.2 : flying ? 2.1 : 2.5), az);
+      const centerOff = Number.isFinite(npc._centerYOffset) ? npc._centerYOffset : (bossOrElite ? 4.2 : flying ? 2.1 : 2.5);
+      center.set(ax, ay + centerOff, az);
       // Skip enemies behind camera
       const toCenterX = center.x - ray.origin.x;
       const toCenterY = center.y - ray.origin.y;
@@ -3660,7 +3694,10 @@ class Game {
       const alongCam = toCenterX * ray.direction.x + toCenterY * ray.direction.y + toCenterZ * ray.direction.z;
       if (alongCam <= 0.5) continue;
       const distCam = camPos ? center.distanceTo(camPos) : alongCam;
-      const pickRadius = (bossOrElite ? 6.4 : flying ? 5.2 : 3.9) + distCam * 0.024;
+      const basePick = Number.isFinite(npc._pickRadius)
+        ? Math.max(flying ? 5.0 : 3.6, npc._pickRadius)
+        : (bossOrElite ? 6.4 : flying ? 5.2 : 3.9);
+      const pickRadius = basePick + distCam * 0.024;
       const distSq = ray.distanceSqToPoint(center);
       if (distSq <= pickRadius * pickRadius && alongCam < bestRayDist) {
         bestRayDist = alongCam;
@@ -3751,7 +3788,9 @@ class Game {
       this._aimLockReticle = group;
     }
     this._aimLockReticle.visible = true;
-    this._aimLockReticle.position.set(locked.x, (Number(locked.y) || 0) + (locked.boss ? 4.2 : 2.4), locked.z);
+    const reticleScale = Math.max(0.95, Math.min(2.3, (locked.pickRadius || 3.8) / 3.8));
+    this._aimLockReticle.scale?.setScalar?.(reticleScale);
+    this._aimLockReticle.position.set(locked.x, (Number(locked.y) || 0) + (locked.centerYOffset || (locked.boss ? 4.2 : 2.4)), locked.z);
     if (this.camera?.quaternion) this._aimLockReticle.quaternion.copy(this.camera.quaternion);
     this._aimLockReticle.children[0].rotation.z = time * 1.9;
     this._aimLockReticle.children[1].rotation.z = -time * 2.5;
@@ -3980,7 +4019,8 @@ class Game {
       playerPosition: () => this.player?._position,
       sound: cue => this.sound?.play?.(cue),
       targets: () => this.enemies.filter(actor => actor._active !== false &&
-        actor.GetComponent("NPCController")._target?.visible && actor.GetComponent("HealthComponent").IsAlive())
+        (actor.GetComponent("NPCController")._target?.visible || actor._domainHidden) &&
+        actor.GetComponent("HealthComponent").IsAlive())
         .map(actor => {
           const npc = actor.GetComponent("NPCController");
           return { id: actor.Name, actor, x: actor._position.x, y: actor._position.y || 0, z: actor._position.z,
@@ -6784,6 +6824,7 @@ class Game {
     this.meleeVfx?.clear?.();
     this.animeCombatFx?.clear?.();
     this.domainExpansion?.clear?.();
+    this._syncDomainEnemyVisibility?.(null);
     if (this.worldRoot) this.worldRoot.visible = true;
     if (this._lightRig?.skyDome) this._lightRig.skyDome.visible = true;
     this.grid = new spatial_hash_grid.SpatialHashGrid(
@@ -9839,6 +9880,17 @@ class Game {
     }
     this._reconcileReadingService?.();
     if (this.readingService || document.getElementById("combat-manual").open) {
+      if (this.isInVoiceTask?.()) {
+        this.spikes?.clear?.();
+        this.hazards?.clear?.();
+        for (const actor of this.enemies || []) {
+          actor?.GetComponent?.("EnemyAttackController")?.reset?.();
+        }
+        this.guardMultiplayer?.("frame", () => {
+          const localMpState = this.getMultiplayerLocalState?.();
+          if (localMpState) this.multiplayer?.sendState?.(localMpState);
+        });
+      }
       this.clock.getDelta();
       this.renderer.render(this.scene, this.camera);
       return;
@@ -9924,6 +9976,7 @@ class Game {
       const hideWorld = Boolean(domainState?.worldHidden);
       if (this.worldRoot) this.worldRoot.visible = !hideWorld;
       if (this._lightRig?.skyDome) this._lightRig.skyDome.visible = !hideWorld;
+      this._syncDomainEnemyVisibility?.(domainState);
     }
     this.updateMagicUI();
     const prevDodgeX = this.player._position.x;
@@ -9969,7 +10022,8 @@ class Game {
       this.respawns.update(simDt, monster => this.respawnEnemy(monster));
     }
     if (this.traveling || this.progressChanging || !this.player.GetComponent("HealthComponent").IsAlive() ||
-        isSafePosition(this.map, this.player._position.x, this.player._position.z)) {
+        isSafePosition(this.map, this.player._position.x, this.player._position.z) ||
+        this.isInVoiceTask?.()) {
       this.spikes.clear();
       this.hazards?.clear();
     } else {
@@ -10658,6 +10712,7 @@ class Game {
       shield: this.shield || "Shield_Round",
       finish: this.progress?.data?.finish || "plain",
       state,
+      voiceTask: Boolean(this.isInVoiceTask?.()),
       hp: Math.ceil(health?._health ?? 100),
       maxHp: Math.ceil(health?._maxHealth ?? 100),
     };
@@ -11464,6 +11519,42 @@ class Game {
     }
   }
 
+  _syncDomainEnemyVisibility(domainState) {
+    if (!Array.isArray(this.enemies)) return;
+    const sealing = Boolean(domainState?.worldHidden && domainState.center && domainState.radius > 0);
+    const cx = domainState?.center?.x || 0;
+    const cz = domainState?.center?.z || 0;
+    const radius = Number(domainState?.radius) || 0;
+    for (const actor of this.enemies) {
+      if (!actor) continue;
+      const npc = actor.GetComponent?.("NPCController");
+      const health = actor.GetComponent?.("HealthComponent");
+      const attack = actor.GetComponent?.("EnemyAttackController");
+      const alive = actor._active !== false && Boolean(health?.IsAlive?.());
+      if (!sealing || !alive) {
+        if (actor._domainHidden) {
+          actor._domainHidden = false;
+          if (alive && npc?._target) npc._target.visible = true;
+        }
+        continue;
+      }
+      const dist = Math.hypot((actor._position?.x || 0) - cx, (actor._position?.z || 0) - cz);
+      if (dist > radius) {
+        if (npc?._target?.visible || !actor._domainHidden) {
+          actor._domainHidden = true;
+          if (npc?._target) npc._target.visible = false;
+        }
+        if (npc?._flyShadow) npc._flyShadow.visible = false;
+        if (attack?.ring) attack.ring.visible = false;
+        if (attack?.aimLine) attack.aimLine.visible = false;
+        if (attack?.superLabel) attack.superLabel.visible = false;
+      } else if (actor._domainHidden) {
+        actor._domainHidden = false;
+        if (npc?._target) npc._target.visible = true;
+      }
+    }
+  }
+
   onCoopMonsterAttack(evt) {
     if (!evt || evt.mapId !== this.map?.id) return;
     const actor = this.enemies?.[evt.monsterId];
@@ -11503,6 +11594,7 @@ class Game {
 
     if (evt.targetPlayerId && evt.targetPlayerId === this.multiplayer?.playerId &&
         this.player?.GetComponent?.("HealthComponent")?.IsAlive?.() &&
+        !this.isInVoiceTask?.() &&
         !isSafePosition(this.map, this.player._position.x, this.player._position.z) &&
         distToLocal <= (npc.profile?.reach || 5.5) + 2) {
       const chill = Boolean(evt.elite && this.map?.id === "mountains");

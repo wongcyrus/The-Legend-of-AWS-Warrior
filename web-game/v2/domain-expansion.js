@@ -266,16 +266,20 @@ const FLOOR_FRAGMENT_SHADER = `
     vec3 c = horizon(refl) * 0.92;
 
     float distCenter = length(xz);
-    float ringGlow = exp(-12.0 * abs(distCenter / max(1.0, uRadius) - 1.0));
+    float rNorm = distCenter / max(1.0, uRadius);
+    // Crisp glowing Domain Perimeter Ring right at r = uRadius (exact 1:1 damage boundary)
+    float outerRim = exp(-42.0 * abs(rNorm - 0.985));
+    float innerRim = exp(-18.0 * abs(rNorm - 0.93));
+    float ringGlow = outerRim * 1.45 + innerRim * 0.55;
 
     if (uMode < 0.5) {
       // Infinite Void mirror water
-      c += vec3(0.09, 0.28, 0.78) * (0.26 * exp(-distCenter * 0.032) * (0.35 + rain.x) + 0.65 * ripple);
-      c += vec3(0.18, 0.46, 0.98) * ringGlow * (0.55 + 0.45 * uBeat);
+      c += vec3(0.09, 0.28, 0.78) * (0.26 * exp(-distCenter * 0.025) * (0.35 + rain.x) + 0.65 * ripple);
+      c += (vec3(0.32, 0.68, 1.65) * outerRim + vec3(0.45, 0.25, 1.25) * innerRim) * (0.75 + 0.50 * uBeat);
       c += vec3(0.03, 0.04, 0.12) * pow(1.0 - max(0.0, -dir.y), 5.0);
     } else if (uMode < 1.5) {
       // Malevolent Shrine dark lacquer floor + sheared crimson slash rifts
-      c += vec3(0.36, 0.02, 0.04) * ripple + vec3(0.55, 0.03, 0.04) * ringGlow * (0.65 + 0.55 * uBeat);
+      c += vec3(0.36, 0.02, 0.04) * ripple + (vec3(1.65, 0.10, 0.12) * outerRim + vec3(0.85, 0.04, 0.06) * innerRim) * (0.78 + 0.55 * uBeat);
       float seam = 0.0;
       float hot = 0.0;
       for (int i = 0; i < 6; i++) {
@@ -295,13 +299,55 @@ const FLOOR_FRAGMENT_SHADER = `
     } else {
       // S3 Emerald-Gold Eclipse reflective water basin
       c += vec3(0.04, 0.42, 0.30) * (0.24 * exp(-distCenter * 0.028) * (0.4 + rain.x) + 0.65 * ripple);
-      c += vec3(0.28, 0.92, 0.56) * ringGlow * (0.60 + 0.40 * uBeat);
-      c += vec3(0.95, 0.72, 0.20) * exp(-28.0 * abs(distCenter / max(1.0, uRadius) - 0.98)) * 0.55;
+      c += vec3(0.28, 0.92, 0.56) * ringGlow * (0.65 + 0.40 * uBeat);
+      c += vec3(1.05, 0.80, 0.22) * outerRim * 0.75;
     }
 
     c *= shade * smoothstep(0.0, 0.22, uWake);
-    float edgeFade = 1.0 - smoothstep(140.0, 250.0, distCenter);
+    // Floor terminates cleanly at exact uRadius so the visual domain matches the damage range 1:1
+    float edgeFade = 1.0 - smoothstep(0.975, 1.002, rNorm);
     gl_FragColor = vec4(c, clamp(edgeFade * smoothstep(0.0, 0.20, uWake), 0.0, 1.0));
+  }
+`;
+
+// Translucent glowing Interior Domain Boundary Dome at exact r = uRadius
+const INTERIOR_BARRIER_VERTEX_SHADER = `
+  varying vec3 vUnit;
+  void main() {
+    vUnit = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const INTERIOR_BARRIER_FRAGMENT_SHADER = `
+  ${GLSL_NOISE_AND_HORIZON}
+  varying vec3 vUnit;
+  void main() {
+    float h = max(0.0, vUnit.y);
+    float baseCurtain = exp(-14.0 * h);
+    float groundRing = exp(-72.0 * h);
+    vec3 uvw = vUnit * 4.2 - vec3(0.0, 0.35 * uClock, 0.0);
+    vec4 n1 = gasSample(uvw);
+    vec4 n2 = gasSample(uvw * 2.6 + n1.xyz * 0.6);
+    float vein = exp(-26.0 * abs(n1.x + 0.55 * n2.y)) * smoothstep(0.0, 0.35, 1.0 - h);
+    float ang = atan(vUnit.z, vUnit.x);
+    float ribs = pow(0.5 + 0.5 * cos(ang * 16.0 + uClock * (uMode < 0.5 ? 0.35 : -0.45)), 12.0) * exp(-4.8 * h);
+
+    vec3 tint = uMode > 1.5
+      ? vec3(0.14, 0.96, 0.62)
+      : uMode > 0.5
+        ? vec3(1.35, 0.09, 0.12)
+        : vec3(0.38, 0.58, 1.45);
+    vec3 hot = uMode > 1.5
+      ? vec3(1.0, 0.88, 0.45)
+      : uMode > 0.5
+        ? vec3(1.65, 0.72, 0.55)
+        : vec3(0.85, 0.92, 1.55);
+
+    float pulse = 0.85 + 0.45 * uBeat;
+    vec3 col = tint * (baseCurtain * 0.62 + vein * 0.24 + ribs * 0.42) * pulse + hot * groundRing * 1.15 * pulse;
+    float alpha = clamp((baseCurtain * 0.52 + groundRing * 0.85 + vein * 0.16 + ribs * 0.28) * smoothstep(0.0, 0.25, uWake), 0.0, 0.92);
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -402,17 +448,18 @@ const STREAK_VERTEX_SHADER = `
     vSeed = aSeed.x;
     float phase = fract(aSeed.z + uClock * (uMode < 0.5 ? (0.16 + 0.24 * k) : (0.18 + 0.28 * k)));
     float ang = aSeed.x + (uMode < 0.5 ? uClock * 0.14 * (0.5 - k) : 0.0);
-    float rad = uRadius * (0.18 + 0.92 * aSeed.y);
+    float rad = uRadius * (0.10 + 0.86 * aSeed.y);
 
     vec3 pos;
     if (uMode < 0.5) {
-      // Infinite Void: celestial starlight streaming gently across cosmos
-      float y = 2.5 + 32.0 * fract(aSeed.z * 3.7 + phase * 0.45);
-      pos = vec3(cos(ang) * rad, y, sin(ang) * rad) + uAxis * (phase * 18.0 - 6.0);
+      // Infinite Void: celestial starlight orbiting strictly inside the uRadius domain dome
+      float y = 2.0 + 34.0 * fract(aSeed.z * 3.7 + phase * 0.45);
+      pos = vec3(cos(ang) * rad, y, sin(ang) * rad);
     } else {
-      // Shrine embers / S3 data motes rising from mirror floor
-      float y = 0.4 + phase * (16.0 + 14.0 * k);
-      pos = vec3(cos(ang) * rad + sin(uClock * 1.4 + aSeed.x) * 1.4, y, sin(ang) * rad);
+      // Shrine embers / S3 data motes rising cleanly inside the uRadius domain perimeter
+      float y = 0.4 + phase * (16.0 + 16.0 * k);
+      float sway = min(1.2, max(0.0, uRadius * 0.97 - rad));
+      pos = vec3(cos(ang) * rad + sin(uClock * 1.4 + aSeed.x) * sway, y, sin(ang) * rad);
     }
 
     float fade = sin(phase * 3.14159265);
@@ -614,7 +661,7 @@ function buildS3Monoliths(THREE, radius, count) {
 
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2;
-    const r = radius * (0.76 + (i % 3) * 0.14);
+    const r = radius * (0.86 + (i % 3) * 0.04);
     const h = 8.5 + (i % 4) * 3.4;
     const pillar = new THREE.Group();
     pillar.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
@@ -645,7 +692,7 @@ export class DomainExpansionManager {
     this._lowQuality = typeof lowQuality === "function" ? lowQuality : () => Boolean(lowQuality);
     this._reducedMotion = typeof reducedMotion === "function" ? reducedMotion : () => Boolean(reducedMotion);
     this.active = [];
-    this._activeState = { active: false, kind: null, mix: 0, worldHidden: false };
+    this._activeState = { active: false, kind: null, mix: 0, worldHidden: false, center: null, radius: 0 };
   }
 
   isSupportedKind(kind) {
@@ -705,7 +752,7 @@ export class DomainExpansionManager {
     sky.frustumCulled = false;
     root.add(sky);
 
-    const floorGeo = new THREE.CircleGeometry(260, 64);
+    const floorGeo = new THREE.CircleGeometry(radius, 72);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.ShaderMaterial({
       uniforms,
@@ -721,6 +768,24 @@ export class DomainExpansionManager {
     floor.frustumCulled = false;
     root.add(floor);
 
+    // Translucent glowing interior boundary dome wall at exact r = radius
+    const interiorWallGeo = new THREE.SphereGeometry(radius, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const interiorWallMat = new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      vertexShader: INTERIOR_BARRIER_VERTEX_SHADER,
+      fragmentShader: INTERIOR_BARRIER_FRAGMENT_SHADER,
+    });
+    const interiorWall = new THREE.Mesh(interiorWallGeo, interiorWallMat);
+    interiorWall.position.set(0, 0, 0);
+    interiorWall.renderOrder = 4;
+    interiorWall.frustumCulled = false;
+    root.add(interiorWall);
+
     const streakCount = this._lowQuality() ? 56 : 120;
     const streaks = buildStreakPoints(THREE, uniforms, streakCount);
     root.add(streaks);
@@ -732,11 +797,11 @@ export class DomainExpansionManager {
 
     if (mode === 1) {
       shrineGate = buildShrineGate(THREE);
-      shrineGate.position.set(axis.x * (radius * 0.72), -24, axis.z * (radius * 0.72));
+      shrineGate.position.set(axis.x * (radius * 0.68), -24, axis.z * (radius * 0.68));
       shrineGate.rotation.y = Math.atan2(-axis.x, -axis.z);
       root.add(shrineGate);
 
-      const slashCount = this._lowQuality() ? 4 : 7;
+      const slashCount = this._lowQuality() ? 5 : 10;
       shrineSlashes = Array.from({ length: slashCount }, () => {
         const s = buildShrineSlashMesh(THREE);
         root.add(s.mesh);
@@ -791,6 +856,8 @@ export class DomainExpansionManager {
       axis,
       uniforms,
       root,
+      floor,
+      interiorWall,
       outside,
       shrineGate,
       shrineSlashes,
@@ -806,26 +873,27 @@ export class DomainExpansionManager {
     entry.uniforms.uBeat.value = 1.0;
 
     if (entry.mode === 1) {
-      // Shear a new glowing crimson rift across the dark lacquer floor
+      // Shear a new glowing crimson rift across the dark lacquer floor (strictly within entry.radius)
       const riftSlot = (entry.pulseIndex - 1) % entry.uniforms.uRifts.value.length;
       const angle = Math.atan2(entry.axis.x, entry.axis.z) + entry.pulseIndex * 2.399963;
-      const reach = entry.radius * (0.65 + 0.35 * ((entry.pulseIndex % 3) / 2));
+      const reach = entry.radius * (0.68 + 0.28 * ((entry.pulseIndex % 3) / 2));
       entry.uniforms.uRifts.value[riftSlot].set(Math.sin(angle), Math.cos(angle), reach, entry.age);
 
-      // Fire a barrage of Shibuya Rumble razor slashes across the arena
+      // Fire a barrage of Shibuya Rumble razor slashes spanning the full arena inside entry.radius
       if (entry.shrineSlashes) {
         const count = entry.shrineSlashes.length;
         for (let i = 0; i < count; i++) {
           const s = entry.shrineSlashes[i];
           const a = (i / count) * Math.PI * 2 + entry.pulseIndex * 1.13;
-          const dist = entry.radius * (0.20 + 0.52 * ((i * 0.618) % 1));
-          const span = 12 + (i % 3) * 6;
+          const span = Math.min(entry.radius * 0.55, 14 + (i % 3) * 6);
+          const maxDist = Math.max(4, entry.radius * 0.96 - span * 0.5);
+          const dist = Math.min(maxDist, entry.radius * (0.16 + 0.64 * ((i * 0.618) % 1)));
           s.active = true;
-          s.age = -i * 0.025;
+          s.age = -i * 0.022;
           s.life = 0.24 + (i % 2) * 0.06;
           s.sweepDir = i % 2 === 0 ? 1 : -1;
           s.uniforms.uSpan.value = span;
-          s.mesh.position.set(Math.cos(a) * dist, 2.2 + (i % 4) * 2.6, Math.sin(a) * dist);
+          s.mesh.position.set(Math.cos(a) * dist, 2.2 + (i % 4) * 2.8, Math.sin(a) * dist);
           s.mesh.rotation.x = ((i % 3) - 1) * 0.35;
           s.mesh.rotation.y = a + 0.9;
           s.mesh.rotation.z = (i % 2 === 0 ? 1 : -1) * (0.28 + (i % 3) * 0.24);
@@ -837,7 +905,7 @@ export class DomainExpansionManager {
   update(dt, { viewerPos = null, camera = null, actors = null } = {}) {
     const step = Math.max(0, Math.min(0.1, Number(dt) || 0));
     if (!this.active.length) {
-      this._activeState = { active: false, kind: null, mix: 0, worldHidden: false };
+      this._activeState = { active: false, kind: null, mix: 0, worldHidden: false, center: null, radius: 0 };
       return this._activeState;
     }
 
@@ -862,7 +930,7 @@ export class DomainExpansionManager {
           d.axis.set(lookX / len, 0, lookZ / len);
           d.uniforms.uAxis.value.copy(d.axis);
           if (d.shrineGate) {
-            const gateDist = d.radius * 0.72;
+            const gateDist = d.radius * 0.68;
             d.shrineGate.position.x = d.axis.x * gateDist;
             d.shrineGate.position.z = d.axis.z * gateDist;
             d.shrineGate.rotation.y = Math.atan2(-d.axis.x, -d.axis.z);
@@ -884,17 +952,17 @@ export class DomainExpansionManager {
         d.nextPulseAt = d.age + d.pulseInterval;
       }
 
-      // Expanding obsidian barrier dome scale (0.18 -> 1.06 * radius)
-      d.outside.scale.setScalar(d.radius * (0.18 + 0.88 * d.mix));
+      // Expanding obsidian barrier dome scale (0.18 -> 1.00 * radius, matching floor & damage radius 1:1)
+      d.outside.scale.setScalar(d.radius * (0.18 + 0.82 * d.mix));
 
-      // Update actor foot ripples on mirror floor
+      // Update actor foot ripples on mirror floor (strictly within d.radius)
       let footCount = 0;
       if (Array.isArray(actors)) {
         for (let a = 0; a < actors.length && footCount < 6; a++) {
           const p = actors[a];
           if (!p) continue;
           const dist = Math.hypot((p.x || 0) - d.center.x, (p.z || 0) - d.center.z);
-          if (dist <= d.radius * 1.4) {
+          if (dist <= d.radius) {
             d.uniforms.uFeet.value[footCount++].set(p.x || 0, p.y || 0, p.z || 0);
           }
         }
@@ -992,6 +1060,8 @@ export class DomainExpansionManager {
       kind: dominant?.kind || null,
       mix: dominant?.mix || 0,
       worldHidden: insideReality,
+      center: dominant ? { x: dominant.center.x, y: dominant.center.y, z: dominant.center.z } : null,
+      radius: dominant ? dominant.radius : 0,
     };
     return this._activeState;
   }
@@ -1018,7 +1088,7 @@ export class DomainExpansionManager {
   clear() {
     for (const d of this.active) this._disposeDomain(d);
     this.active.length = 0;
-    this._activeState = { active: false, kind: null, mix: 0, worldHidden: false };
+    this._activeState = { active: false, kind: null, mix: 0, worldHidden: false, center: null, radius: 0 };
   }
 
   dispose() {

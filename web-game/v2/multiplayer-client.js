@@ -1087,10 +1087,11 @@ export class MultiplayerClient {
       shield: state.shield,
       finish: state.finish,
       state: state.state,
+      voiceTask: Boolean(state.voiceTask),
       hp: Number.isFinite(Number(state.hp)) ? Math.round(Number(state.hp)) : undefined,
       maxHp: Number.isFinite(Number(state.maxHp)) ? Math.round(Number(state.maxHp)) : undefined,
     };
-    const discreteKey = `${next.mapId}|${next.hero}|${next.heroColor || ""}|${next.weapon}|${next.shield}|${next.finish}|${next.state}`;
+    const discreteKey = `${next.mapId}|${next.hero}|${next.heroColor || ""}|${next.weapon}|${next.shield}|${next.finish}|${next.state}|${next.voiceTask ? 1 : 0}`;
     const prev = this._lastSentState;
     const payload = { type: "state", mapId: next.mapId };
     let changedCount = 0;
