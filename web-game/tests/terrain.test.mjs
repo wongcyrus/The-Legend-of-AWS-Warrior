@@ -135,3 +135,41 @@ test("WorldPhysics syncs live Rapier3D Heightfield collider with DeformableTerra
   physics.dispose();
   terrain.dispose();
 });
+
+test("Domain Expansions & non-excavating spells never drop player underground, flattenRadius lifts standing player, and radial spells preserve safe caster footing", async () => {
+  const RAPIER = await loadRapier();
+  const terrain = new DeformableTerrain(THREE, MAPS.desert, { segments: 80 });
+  const physics = new WorldPhysics(RAPIER, MAPS.desert, { spawn: [0, 20], terrain });
+  const fakeWorld = { terrain, fountainDestroyed: false };
+
+  // 1. Domain Expansions & arcane/ice/clone spells never carve pits beneath flat ground VFX
+  for (const spell of ["malevolent-shrine", "infinite-void", "frost", "domain", "fireball", "cloudtrail-audit-matrix", "glacier-deep-archive", "omniscience", "time-rewind"]) {
+    const res = terrain.carveBlast(0, 20, 72, 3, { spell });
+    assert.equal(res.carvedCount, 0, `${spell} does not excavate ground`);
+  }
+  assert.equal(terrain.getHeightAt(0, 20), 0, "ground stays flat at y=0 after all non-excavating spells");
+
+  // 2. Self-centered radial shockwaves preserve safe caster footing while carving outer impact ring
+  for (const spell of ["almighty-push", "susanoo-mecha", "release-wave"]) {
+    const res = terrain.carveBlast(0, 20, 42, 3, { spell, safeCenter: { x: 0, z: 20, radius: 7.5 } });
+    assert.ok(res.carvedCount > 20, `${spell} carves outer ring craters`);
+    assert.equal(terrain.getHeightAt(0, 20), 0, `${spell} keeps caster standing spot completely flat at y=0`);
+  }
+
+  // 3. Standing inside a deep pre-existing crater and opening a Domain Expansion flattens terrain & lifts player cleanly
+  terrain.carveCrater(40, 40, 14, 4.5);
+  physics.syncTerrain(fakeWorld);
+  const pitY = terrain.getHeightAt(40, 40);
+  assert.ok(pitY <= -3.0, `pre-existing crater carved deep (y=${pitY})`);
+  physics.setPlayerFeetPosition(40, pitY, 40);
+  assert.ok(physics.feetPosition.y <= -3.0, "player standing inside deep crater");
+
+  const flattened = terrain.flattenRadius(40, 40, 76);
+  assert.ok(flattened > 20, "flattenRadius clears pre-existing crater inside domain boundary");
+  assert.equal(terrain.getHeightAt(40, 40), 0, "domain floor area is flat at y=0");
+  physics.syncTerrain(fakeWorld);
+  assert.ok(physics.feetPosition.y >= -0.02, `syncTerrain lifted player onto domain floor (y=${physics.feetPosition.y})`);
+
+  physics.dispose();
+  terrain.dispose();
+});

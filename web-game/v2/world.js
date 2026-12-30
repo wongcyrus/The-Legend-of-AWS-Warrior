@@ -3,7 +3,7 @@ import { instances, normalized } from "./assets.js?v=20261229-128";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
 import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-151";
-import { DeformableTerrain, buildTerrainOuterSkirt } from "./terrain.js?v=20261229-151";
+import { DeformableTerrain, buildTerrainOuterSkirt } from "./terrain.js?v=20261230-152";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261229-128";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261224-90";
@@ -861,7 +861,10 @@ export class World {
       { scorch: !this.terrain, scorchX: x, scorchZ: z, scorchRadius: radius, ...opts },
     );
     if (this.terrain && opts.carveGround !== false) {
-      const carved = this.terrain.carveBlast(x, z, radius, opts.power ?? 2, { spell: opts.spell || "" });
+      const carved = this.terrain.carveBlast(x, z, radius, opts.power ?? 2, {
+        spell: opts.spell || "",
+        safeCenter: opts.safeCenter || null,
+      });
       if (carved.carvedCount > 0 && !this._low?.()) {
         const groundY = this.getTerrainHeight(carved.impactX, carved.impactZ);
         const chunks = Math.min(10, Math.max(3, Math.round(carved.maxDepth * 2.2)));

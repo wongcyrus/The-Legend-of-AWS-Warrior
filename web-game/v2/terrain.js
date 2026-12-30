@@ -409,9 +409,10 @@ export class DeformableTerrain {
 
   /**
    * Carves a circular crater bowl with a raised ejecta rim, respecting climbable slope limits
-   * (max slope <= ~28 deg) and protected landmarks (gates, lake, intact structures).
+   * (max slope <= ~28 deg), optional caster safe footing (so no spell drops the caster into a hole
+   * under their own feet), and protected landmarks (gates, lake, intact structures).
    */
-  carveCrater(cx, cz, radius, depth, { ember = 1.0, rimScale = 1.0 } = {}) {
+  carveCrater(cx, cz, radius, depth, { ember = 1.0, rimScale = 1.0, safeCenter = null } = {}) {
     if (!Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(radius) || radius < 2.2) {
       return { carvedCount: 0, maxDepth: 0, impactX: cx, impactZ: cz };
     }
@@ -420,6 +421,13 @@ export class DeformableTerrain {
     const dEff = clamp(Math.min(Number(depth) || 2.0, rEff * 0.32, MAX_CRATER_DEPTH), 0.5, MAX_CRATER_DEPTH);
     const rimH = Math.min(MAX_RIM_HEIGHT * 0.75, dEff * 0.18 * rimScale);
     const outerR = rEff * 1.45;
+    const hasSafe = Boolean(
+      safeCenter && Number.isFinite(safeCenter.x) && Number.isFinite(safeCenter.z) &&
+      Number(safeCenter.radius) > 0,
+    );
+    const safeX = hasSafe ? Number(safeCenter.x) : 0;
+    const safeZ = hasSafe ? Number(safeCenter.z) : 0;
+    const safeR = hasSafe ? Number(safeCenter.radius) : 0;
 
     const minCx = Math.max(1, Math.floor((cx - outerR + this.halfExtent) / this.cellSize));
     const maxCx = Math.min(this.segments - 1, Math.ceil((cx + outerR + this.halfExtent) / this.cellSize));
@@ -437,6 +445,14 @@ export class DeformableTerrain {
         const dist = Math.hypot(dx, dz);
         if (dist > outerR) continue;
         if (this.isProtected(vx, vz)) continue;
+        let safeScale = 1.0;
+        if (hasSafe) {
+          const sd = Math.hypot(vx - safeX, vz - safeZ);
+          if (sd <= safeR) continue;
+          if (sd < safeR + 4.0) {
+            safeScale = smoothstep01((sd - safeR) / 4.0);
+          }
+        }
 
         const u = dist / rEff;
         const ang = Math.atan2(dz, dx);
@@ -446,15 +462,15 @@ export class DeformableTerrain {
         let scorchAdd = 0;
         let emberAdd = 0;
         if (u < 1.0) {
-          const bowl = -dEff * Math.pow(1 - u * u, 1.2) * organic;
+          const bowl = -dEff * Math.pow(1 - u * u, 1.2) * organic * safeScale;
           delta += bowl;
-          scorchAdd = Math.pow(1 - u, 0.75);
-          emberAdd = Math.pow(Math.max(0, 1 - u * 1.25), 1.4) * ember;
+          scorchAdd = Math.pow(1 - u, 0.75) * safeScale;
+          emberAdd = Math.pow(Math.max(0, 1 - u * 1.25), 1.4) * ember * safeScale;
         }
         if (u > 0.80 && u < 1.45 && rimH > 0.05) {
-          const rim = rimH * Math.exp(-Math.pow((u - 1.12) / 0.24, 2)) * organic;
+          const rim = rimH * Math.exp(-Math.pow((u - 1.12) / 0.24, 2)) * organic * safeScale;
           delta += rim;
-          scorchAdd = Math.max(scorchAdd, 0.35 * Math.exp(-Math.pow((u - 1.08) / 0.26, 2)));
+          scorchAdd = Math.max(scorchAdd, 0.35 * Math.exp(-Math.pow((u - 1.08) / 0.26, 2)) * safeScale);
         }
 
         if (Math.abs(delta) < 0.03 && scorchAdd < 0.05) continue;
@@ -490,40 +506,97 @@ export class DeformableTerrain {
   }
 
   /**
-   * High-level circular blast carver invoked by World.destroyInRadius().
-   * Splits huge domain/ultimate shockwaves into an epic central crater + satellite craters
-   * so wide spells devastate the battlefield without sagging the entire map uniformly.
+   * Flattens any existing depressed craters inside a circular zone back to ground level (y = 0).
+   * Invoked when a Domain Expansion opens its flat pocket-dimension mirror/lacquer floor so the
+   * player and monsters NEVER sink beneath the domain floor into an old crater underneath.
    */
-  carveBlast(cx, cz, radius, power = 2, { spell = "" } = {}) {
-    if (spell === "shockwave" || spell === "storm") {
+  flattenRadius(cx, cz, radius) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(radius) || radius <= 0 || this._activeIndices.size === 0) {
+      return 0;
+    }
+    const rSq = radius * radius;
+    let changed = 0;
+    for (const idx of Array.from(this._activeIndices)) {
+      const rz = Math.floor(idx / this.stride);
+      const cxIdx = idx - rz * this.stride;
+      const [vx, vz] = this._vertexCoords(cxIdx, rz);
+      const dx = vx - cx;
+      const dz = vz - cz;
+      if (dx * dx + dz * dz > rSq) continue;
+      if (this.heights[idx] !== 0 || this.scorch[idx] !== 0 || this.ember[idx] !== 0) {
+        this.heights[idx] = 0;
+        this.scorch[idx] = 0;
+        this.ember[idx] = 0;
+        this.holdTimer[idx] = 0;
+        this._activeIndices.delete(idx);
+        this._syncVertexToGeometry(idx);
+        this._updateVertexColor(idx);
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      this._commitGeometryChanges();
+      this.physicsVersion++;
+    }
+    return changed;
+  }
+
+  /**
+   * High-level circular blast carver invoked by World.destroyInRadius().
+   * - Domain Expansions & non-excavating arcane/ice/clone spells never dig pits beneath flat VFX floors.
+   * - Self-centered radial shockwaves (almighty-push, susanoo-mecha, release-wave) preserve a safe
+   *   footing under the caster and carve an outer ring of impact craters around them.
+   * - Offset meteor/gravity impacts (titan-meteor, planetary-devastation, etc.) carve one iconic
+   *   central crater at impact without spawning a back-side satellite crater under the caster's feet.
+   */
+  carveBlast(cx, cz, radius, power = 2, { spell = "", safeCenter = null } = {}) {
+    const NO_CARVE_SPELLS = new Set([
+      "shockwave", "storm", "fireball", "frost", "domain",
+      "malevolent-shrine", "infinite-void",
+      "cloudtrail-audit-matrix", "glacier-deep-archive", "omniscience", "time-rewind",
+    ]);
+    if (NO_CARVE_SPELLS.has(spell)) {
       return { carvedCount: 0, maxDepth: 0, impactX: cx, impactZ: cz };
     }
     const p = Number(power) || 1;
-    const baseDepth = p >= 3 ? 4.6 : p >= 2 ? 2.9 : 1.5;
-    if (radius > 28) {
-      const centerRes = this.carveCrater(cx, cz, Math.min(22, radius * 0.34), baseDepth, { ember: 1.0 });
-      let totalCarved = centerRes.carvedCount;
-      let maxD = centerRes.maxDepth;
-      const ringCount = p >= 3 ? 5 : 4;
-      const ringDist = Math.min(radius * 0.62, 42);
-      const subR = Math.min(13, radius * 0.2);
+    const baseDepth = p >= 3 ? 4.6 : p >= 2 ? 3.2 : 1.5;
+
+    // Self-centered radial shockwaves: keep safe footing under caster & blast craters in an outward ring!
+    const RADIAL_RING_SPELLS = new Set(["almighty-push", "susanoo-mecha", "release-wave"]);
+    if (RADIAL_RING_SPELLS.has(spell)) {
+      const casterSafe = safeCenter || { x: cx, z: cz, radius: spell === "release-wave" ? 9.5 : 7.5 };
+      const ringCount = spell === "release-wave" ? 6 : 4;
+      const ringDist = clamp(radius * 0.52, 13.5, 38);
+      const subR = clamp(radius * 0.19, 6.5, 13.0);
       const seed = (Math.abs(Math.round(cx * 3 + cz * 7)) % 360) * (Math.PI / 180);
+      let totalCarved = 0;
+      let maxD = 0;
       for (let i = 0; i < ringCount; i++) {
         const a = seed + (i / ringCount) * Math.PI * 2;
         const sub = this.carveCrater(
           cx + Math.cos(a) * ringDist,
           cz + Math.sin(a) * ringDist,
           subR,
-          baseDepth * 0.78,
-          { ember: 0.9 },
+          baseDepth * 0.82,
+          { ember: 0.95, safeCenter: casterSafe },
         );
         totalCarved += sub.carvedCount;
         if (sub.maxDepth > maxD) maxD = sub.maxDepth;
       }
       return { carvedCount: totalCarved, maxDepth: maxD, impactX: cx, impactZ: cz };
     }
-    return this.carveCrater(cx, cz, Math.max(4.5, Math.min(radius * 0.72, 22)), baseDepth, {
+
+    // Forward-offset impact craters (titan-meteor, planetary-devastation, sqs-unlimited-queue, etc.):
+    // Single iconic crater right at impact (never spawns a back-side satellite crater under caster!)
+    const craterRadius = spell === "titan-meteor" || spell === "planetary-devastation"
+      ? clamp(radius * 0.70, 6.0, 16.5)
+      : clamp(radius * 0.45, 4.5, 13.5);
+    const craterDepth = spell === "titan-meteor" || spell === "planetary-devastation"
+      ? Math.max(baseDepth, 4.4)
+      : baseDepth;
+    return this.carveCrater(cx, cz, craterRadius, craterDepth, {
       ember: p >= 2 ? 1.0 : 0.65,
+      safeCenter,
     });
   }
 
@@ -581,13 +654,13 @@ export class DeformableTerrain {
       return { carvedCount: 0, maxDepth: 0, impactX: ox, impactZ: oz };
     }
 
-    // Case 2: Ground-level beam/slash -> carve dramatic scorched trench starting 5u ahead of hero
-    const startAlong = 5.0;
+    // Case 2: Ground-level beam/slash -> carve dramatic scorched trench starting cleanly ahead of hero's toes
+    const trenchW = clamp(Math.max(halfWidth * 0.62, spell === "lightning" ? 3.2 : 4.2), 3.2, 10.5);
+    const startAlong = Math.max(6.5, trenchW * 1.12);
     const endAlong = Math.min(range, 76);
     if (endAlong <= startAlong + 2) {
       return { carvedCount: 0, maxDepth: 0, impactX: ox, impactZ: oz };
     }
-    const trenchW = clamp(Math.max(halfWidth * 0.62, spell === "lightning" ? 3.2 : 4.2), 3.2, 10.5);
     const res = this._carveLinearTrench(ox, oz, fx, fz, startAlong, endAlong, trenchW, depth);
     return {
       ...res,

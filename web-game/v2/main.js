@@ -25,7 +25,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261229-150";
-import { RemotePlayerManager } from "./remote-players.js?v=20261229-150";
+import { RemotePlayerManager } from "./remote-players.js?v=20261230-152";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -49,7 +49,7 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261229-150";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261229-150";
-import { World } from "./world.js?v=20261229-151";
+import { World } from "./world.js?v=20261230-152";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-149";
 import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-151";
@@ -83,8 +83,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261229-150";
-import { MagicEffects } from "./magic-effects.js?v=20261229-150";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-152";
+import { MagicEffects } from "./magic-effects.js?v=20261230-152";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
@@ -4111,9 +4111,35 @@ class Game {
         }
         target.actor.SetPosition(position);
       },
-      effect: (...args) => this.magicEffects.spawn(...args),
+      effect: (...args) => {
+        const [kind, from, to] = args;
+        if (this.domainExpansion?.isSupportedKind?.(kind) && this.world?.terrain && from) {
+          const domR = Math.max(18, Number(to?.range) || (kind === "domain" ? 28 : 78));
+          const flattened = this.world.terrain.flattenRadius?.(Number(from.x) || 0, Number(from.z) || 0, domR + 4);
+          if (flattened > 0) {
+            this.physics?.syncTerrain?.(this.world);
+            const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+            const pPos = this.player?._position;
+            if (ctrl && pPos && pPos.y < 0) {
+              const yOff = ctrl._heroProfile?.yOffset || 0;
+              ctrl.jumpY = 0;
+              ctrl._groundY = 0;
+              ctrl._position.y = 0;
+              if (ctrl._target?.position) ctrl._target.position.y = yOff;
+              pPos.y = 0;
+            }
+          }
+        }
+        return this.magicEffects.spawn(...args);
+      },
       destroy: {
-        circle: (x, z, r, meta) => this.world?.destroyInRadius?.(x, z, r, meta),
+        circle: (x, z, r, meta) => {
+          const pPos = this.player?._position;
+          const safeCenter = pPos && Number.isFinite(pPos.x) && Number.isFinite(pPos.z)
+            ? { x: pPos.x, z: pPos.z, radius: 6.0 }
+            : null;
+          return this.world?.destroyInRadius?.(x, z, r, safeCenter ? { safeCenter, ...meta } : meta);
+        },
         corridor: (origin, forward, range, halfWidth, meta) =>
           this.world?.destroyInCorridor?.(origin, forward, range, halfWidth, meta),
       },
@@ -9722,9 +9748,15 @@ class Game {
     if (!Number.isFinite(this._cameraSmoothY) || Math.abs(rawCamY - this._cameraSmoothY) > 25) {
       this._cameraSmoothY = rawCamY;
     } else {
-      const smoothRate = (controller?.jumpGrounded !== false || almightyActive) ? 10 : 4.5;
+      const falling = rawCamY < this._cameraSmoothY - 0.1;
+      const smoothRate = (controller?.jumpGrounded !== false || almightyActive)
+        ? 12
+        : (falling ? 14 : 6);
       const smoothBlend = 1 - Math.exp(-smoothRate * Math.max(0, dt || 0));
       this._cameraSmoothY += (rawCamY - this._cameraSmoothY) * smoothBlend;
+      // Never lag more than 5.5u above/below a fast vertical drop so camera ray never starts inside an overhanging ledge!
+      if (this._cameraSmoothY > rawCamY + 5.5) this._cameraSmoothY = rawCamY + 5.5;
+      else if (this._cameraSmoothY < rawCamY - 5.5) this._cameraSmoothY = rawCamY - 5.5;
     }
     const fullRelease = this.magicEffects?.active.some(effect =>
       effect.kind === "avatar" || effect.kind === "titan" || effect.kind === "release-boundary");
@@ -9753,7 +9785,7 @@ class Game {
       }
     }
     const comboFraming = pose.active && !fullRelease ? pose.framing : 0;
-    const elevatedZoom = (almightyActive || highAir) ? 48 : 0;
+    const elevatedZoom = almightyActive ? 48 : 0;
     const framing = fullRelease ? Math.max(pose.framing, 0) : Math.max(comboFraming, elevatedZoom);
     if (pose.lookAhead) {
       const dir = pose.forward || new THREE.Vector3(0, 0, 1).applyQuaternion(this.player._rotation);
@@ -9790,29 +9822,91 @@ class Game {
     desired.z += this.player._position.z;
     this.camera.position.lerp(desired, blend);
     if (!fullRelease && !comboFraming) {
-      const direction = (this._cameraDir ??= new THREE.Vector3()).copy(this.camera.position).sub(target);
-      let distance = direction.length();
-      if (distance > 1e-4) {
-        direction.divideScalar(distance);
-        const ray = (this._cameraRay ??= new THREE.Ray()).set(target, direction);
-        const hit = (this._cameraHit ??= new THREE.Vector3());
+      const MIN_CAMERA_DIST = 8.0;
+      const ray = (this._cameraRay ??= new THREE.Ray());
+      const hit = (this._cameraHit ??= new THREE.Vector3());
+      const probeCand = (this._cameraProbe ??= new THREE.Vector3());
+      const probeDir = (this._cameraDir ??= new THREE.Vector3());
+
+      // Measure unobstructed distance from target toward candidatePos (ignoring zero-distance grazing hits)
+      const measureClearDist = candidatePos => {
+        probeDir.copy(candidatePos).sub(target);
+        const fullDist = probeDir.length();
+        if (fullDist <= 1e-4) return 0;
+        probeDir.divideScalar(fullDist);
+        ray.set(target, probeDir);
+        let clearDist = fullDist;
         for (const entry of this.cameraBoxes || []) {
           if (entry?.source?.destroyed) continue;
           const box = entry?.box || entry;
+          if (typeof box.containsPoint === "function" && box.containsPoint(target)) continue;
           const intersection = ray.intersectBox(box, hit);
-          if (intersection && intersection.distanceTo(target) < distance) {
-            distance = Math.max(0.5, intersection.distanceTo(target) - 0.8);
-            this.camera.position.copy(target).addScaledVector(direction, distance);
+          if (intersection) {
+            const d = intersection.distanceTo(target);
+            if (d > 0.25 && d < clearDist) clearDist = d;
           }
         }
-        const frac = this.physics?.castCameraRay?.(target, this.camera.position);
-        if (Number.isFinite(frac) && frac >= 0 && frac < 1) {
-          const curDist = this.camera.position.distanceTo(target);
-          const clampedDist = Math.max(0.5, curDist * frac - 0.8);
-          if (clampedDist < curDist) {
-            this.camera.position.copy(target).addScaledVector(direction, clampedDist);
+        const frac = this.physics?.castCameraRay?.(target, candidatePos);
+        if (Number.isFinite(frac) && frac > 0.015 && frac < 1) {
+          const d = fullDist * frac;
+          if (d > 0.25 && d < clearDist) clearDist = d;
+        }
+        return clearDist;
+      };
+
+      const fullDist = this.camera.position.distanceTo(target);
+      const primaryClear = measureClearDist(this.camera.position);
+      if (primaryClear < fullDist) {
+        if (primaryClear >= MIN_CAMERA_DIST + 0.8) {
+          // Plenty of clear space in front of obstacle -> pull cleanly in front of wall
+          probeDir.copy(this.camera.position).sub(target).normalize();
+          this.camera.position.copy(target).addScaledVector(probeDir, primaryClear - 0.8);
+        } else {
+          // Wall/pillar is tightly behind the hero (< 8.8u): NEVER clip inside the hero OR inside the wall!
+          // Test elevated & side-deflected unobstructed sightlines and pick the clearest one outside both hero & wall.
+          const baseDx = this.camera.position.x - target.x;
+          const baseDz = this.camera.position.z - target.z;
+          const baseAng = Math.atan2(baseDx, baseDz);
+          const testDist = Math.max(14, Math.min(fullDist, 24));
+          const candidates = [
+            { dAng: 0, elev: 1.25 },
+            { dAng: 0.65, elev: 0.72 },
+            { dAng: -0.65, elev: 0.72 },
+            { dAng: 1.35, elev: 0.68 },
+            { dAng: -1.35, elev: 0.68 },
+            { dAng: Math.PI, elev: 0.75 },
+          ];
+          let bestPos = null;
+          let bestClear = primaryClear;
+          for (const c of candidates) {
+            const a = baseAng + c.dAng;
+            probeCand.set(
+              target.x + Math.sin(a) * testDist,
+              target.y + testDist * c.elev,
+              target.z + Math.cos(a) * testDist,
+            );
+            const clr = measureClearDist(probeCand);
+            if (clr > bestClear) {
+              bestClear = clr;
+              const useDist = clr < testDist ? Math.max(MIN_CAMERA_DIST, clr - 0.8) : testDist;
+              probeDir.copy(probeCand).sub(target).normalize();
+              bestPos = (bestPos || new THREE.Vector3()).copy(target).addScaledVector(probeDir, useDist);
+              if (clr >= testDist * 0.92) break;
+            }
+          }
+          if (bestPos && bestClear >= MIN_CAMERA_DIST) {
+            this.camera.position.copy(bestPos);
+          } else {
+            // Absolute fallback: crisp overhead bird's-eye directly above hero (always clear of vertical walls!)
+            this.camera.position.set(target.x, target.y + 18, target.z + 4);
           }
         }
+      }
+      // Keep camera cleanly above deformed terrain / ground at its own XZ position
+      const camGroundY = this.world?.getTerrainHeight?.(this.camera.position.x, this.camera.position.z) ?? 0;
+      const minCamY = camGroundY + 2.2;
+      if (this.camera.position.y < minCamY) {
+        this.camera.position.y = minCamY;
       }
     }
     if (!this._cameraLookAt) this._cameraLookAt = new THREE.Vector3().copy(target);
@@ -10088,7 +10182,19 @@ class Game {
       ? this.enemies.filter(actor => actor._active !== false && actor.GetComponent?.("HealthComponent")?.IsAlive?.())
       : null;
     this.world.update(time, this.player._position, this.camera, simDt, peers, liveEnemies);
-    this.physics?.syncTerrain?.(this.world);
+    if (this.physics?.syncTerrain?.(this.world)) {
+      const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+      const pPos = this.player?._position;
+      const physY = this.physics?.feetPosition?.y;
+      if (ctrl && pPos && Number.isFinite(physY) && ctrl.jumpY < physY - 0.02) {
+        const yOff = ctrl._heroProfile?.yOffset || 0;
+        ctrl.jumpY = physY;
+        ctrl._groundY = physY;
+        ctrl._position.y = physY;
+        if (ctrl._target?.position) ctrl._target.position.y = physY + yOff;
+        pPos.y = physY;
+      }
+    }
     this.skyRelics?.update?.(simDt, this.player?._position);
     if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
     if (this.summitEasterEggs) {
