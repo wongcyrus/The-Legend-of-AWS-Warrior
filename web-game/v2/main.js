@@ -49,10 +49,10 @@ import {
   filterVoiceActivities,
 } from "./voice-marks.js?v=20261229-150";
 import { GameSave, initialGameSave } from "./game-save.js?v=20261229-150";
-import { World } from "./world.js?v=20261229-147";
+import { World } from "./world.js?v=20261229-151";
 import { SkyRelicManager } from "./sky-relics.js?v=20261226-106";
 import { SummitEasterEggManager } from "./summit-easter-egg.js?v=20261229-149";
-import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-126";
+import { loadRapier, WorldPhysics } from "./physics.js?v=20261229-151";
 import { MAPS, isSafePosition, nearbyGate, isMagicWaveClear, evaluateSurfaceHeight, getRampFootPoint } from "./maps.js?v=20261228-111";
 import { sharedResources, disposeMap, cleanupExpiredEffects } from "./map-lifecycle.js?v=20261029-v2-features-1";
 import { drawMinimap } from "./minimap.js?v=20261217-mp-sync-32";
@@ -601,7 +601,8 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
   }
 
   resetJump(y = 0) {
-    const feetY = Number.isFinite(Number(y)) ? Math.max(0, Number(y)) : 0;
+    const minFloor = this._params?.world?.terrain ? -8.5 : 0;
+    const feetY = Number.isFinite(Number(y)) ? Math.max(minFloor, Number(y)) : 0;
     const yOffset = this._heroProfile?.yOffset || 0;
     this.jumpY = feetY;
     this._groundY = feetY;
@@ -624,11 +625,12 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
     const pz = this._position?.z ?? this._parent?._position?.z ?? 0;
     const map = this._map || this._params?.world?.map || this._params?.game?.map || null;
     const sampleY = fromY => {
+      const terrainY = this._params?.world?.getTerrainHeight?.(px, pz) ?? 0;
       if (typeof evaluateSurfaceHeight === "function" && map) {
         const s = evaluateSurfaceHeight(map, px, pz, fromY);
-        if (s && Number.isFinite(s.y)) return Math.max(0, s.y);
+        if (s && Number.isFinite(s.y) && s.hit && s.y > 0.01) return s.y;
       }
-      return 0;
+      return terrainY;
     };
     const prevY = this.jumpY || 0;
     const groundY = sampleY(prevY);
@@ -650,7 +652,8 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
         return;
       }
     }
-    let nextY = Math.max(0, prevY + (this.jumpVy || 0) * dt);
+    const minFloor = this._params?.world?.terrain ? -8.5 : 0;
+    let nextY = Math.max(minFloor, prevY + (this.jumpVy || 0) * dt);
     this.jumpVy = (this.jumpVy || 0) - 56 * dt;
     const landY = sampleY(nextY);
     this._groundY = landY;
@@ -659,7 +662,7 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
       this.jumpVy = 0;
       this.jumpGrounded = true;
     }
-    this.jumpY = Math.max(0, nextY);
+    this.jumpY = Math.max(minFloor, nextY);
     if (this._target?.position) {
       this._target.position.y = this.jumpY + yOffset;
     }
@@ -1134,7 +1137,8 @@ class NPCController extends npc_entity.NPCController {
     const spawnZ = this._parent?._position?.z || 0;
     const initGroundY = game?.getGroundHeight?.(spawnX, spawnZ, 20)?.y ?? (Number(this._parent?._position?.y) || 0);
     const flyAlt = this._getFlyingAltitude();
-    this.groundY = Math.max(0, initGroundY);
+    const minFloor = game?.world?.terrain ? -8.5 : 0;
+    this.groundY = Math.max(minFloor, initGroundY);
     this.posY = this.groundY + flyAlt;
     this.vy = 0;
     this.grounded = flyAlt <= 0;
@@ -1251,7 +1255,8 @@ class NPCController extends npc_entity.NPCController {
     } else if (game?.getGroundHeight) {
       surf = game.getGroundHeight(to.x, to.z, fromY);
     }
-    const targetY = Math.max(0, Number(surf?.y) || 0);
+    const minFloor = game?.world?.terrain ? -8.5 : 0;
+    const targetY = Math.max(minFloor, Number(surf?.y) || 0);
     const dy = targetY - fromY;
     const ny = Number.isFinite(surf?.ny) ? surf.ny : 1;
     if (game?.world?.canWalk && !game.world.canWalk(to.x, to.z) && targetY <= fromY + 0.2) {
@@ -1386,7 +1391,8 @@ class NPCController extends npc_entity.NPCController {
         this._knockVz *= damp;
       }
       const surf = game?.getGroundHeight?.(curX, curZ, Math.max((this.posY || 0) + 6, 48)) || { y: 0 };
-      const surfaceY = Math.max(0, Number(surf.y) || 0);
+      const minFloor = game?.world?.terrain ? -8.5 : 0;
+      const surfaceY = Math.max(minFloor, Number(surf.y) || 0);
       this.groundY = surfaceY;
       const flyAlt = this._getFlyingAltitude();
       if (flyAlt > 0) {
@@ -1460,7 +1466,8 @@ class NPCController extends npc_entity.NPCController {
     }
 
     const surf = game?.getGroundHeight?.(curX, curZ, this.posY) || { y: 0, ny: 1, hit: false };
-    const groundY = Math.max(0, Number(surf.y) || 0);
+    const minFloor = game?.world?.terrain ? -8.5 : 0;
+    const groundY = Math.max(minFloor, Number(surf.y) || 0);
     this.groundY = groundY;
 
     if (this.grounded) {
@@ -1484,7 +1491,7 @@ class NPCController extends npc_entity.NPCController {
       this.vy = (this.vy || 0) - 52 * dt;
       let nextY = this.posY + this.vy * dt;
       const landSurf = game?.getGroundHeight?.(curX, curZ, nextY) || { y: 0 };
-      const landY = Math.max(0, Number(landSurf.y) || 0);
+      const landY = Math.max(minFloor, Number(landSurf.y) || 0);
       this.groundY = landY;
       if (nextY <= landY && this.vy <= 0) {
         const dropHeight = (this._dropStartY ?? nextY) - landY;
@@ -1500,7 +1507,7 @@ class NPCController extends npc_entity.NPCController {
         }
         this._dropStartY = landY;
       }
-      this.posY = Math.max(0, nextY);
+      this.posY = Math.max(minFloor, nextY);
     }
 
     this._position?.set?.(curX, this.posY, curZ);
@@ -1515,7 +1522,8 @@ class NPCController extends npc_entity.NPCController {
     this._deathProgress = Math.min(1, (this._deathProgress || 0) + Math.max(0, dt) / 0.45);
     const ease = 1 - Math.pow(1 - this._deathProgress, 3);
     const hover = this.profile.hover || 0;
-    const groundY = Math.max(0, Number.isFinite(this.groundY) ? this.groundY : (Number(this.posY) || 0));
+    const minFloor = this._params?.game?.world?.terrain ? -8.5 : 0;
+    const groundY = Math.max(minFloor, Number.isFinite(this.groundY) ? this.groundY : (Number(this.posY) || 0));
     const startY = Number.isFinite(this._deathStartY) ? this._deathStartY : (groundY + hover);
     if (!this._hasDeathAnim) {
       // Smoothly topple/flip and settle onto the local surface for models lacking a baked death clip.
@@ -3613,6 +3621,7 @@ class Game {
     }
     if (!silent) this.sound?.play?.("uiClick");
     this._updateTargetLockHud?.(valid);
+    this._updateAimLockReticle?.(this.clock?.elapsedTime || 0);
     return valid;
   }
 
@@ -6374,16 +6383,19 @@ class Game {
     if (typeof evaluateSurfaceHeight === "function" && this.map) {
       const res = evaluateSurfaceHeight(this.map, px, pz, refY);
       if (res && Number.isFinite(res.y)) {
+        const terrainY = this.world?.getTerrainHeight?.(px, pz) ?? 0;
+        const resolvedY = (!res.hit || res.y <= 0.01) && terrainY !== 0 ? terrainY : res.y;
         return {
-          y: res.y,
+          y: resolvedY,
           ny: Number.isFinite(res.ny) ? res.ny : 1,
           nx: Number.isFinite(res.nx) ? res.nx : 0,
           nz: Number.isFinite(res.nz) ? res.nz : 0,
-          hit: Boolean(res.hit),
+          hit: Boolean(res.hit || terrainY !== 0),
         };
       }
     }
-    return { y: 0, ny: 1, nx: 0, nz: 0, hit: false };
+    const fallbackY = this.world?.getTerrainHeight?.(px, pz) ?? 0;
+    return { y: fallbackY, ny: 1, nx: 0, nz: 0, hit: fallbackY !== 0 };
   }
 
   _markHeroLoaded() {
@@ -6406,6 +6418,7 @@ class Game {
         spawn,
         destructibles: world?.destructibles || [],
         solidProps: world?.solidProps || [],
+        terrain: world?.terrain || null,
       });
     } catch (err) {
       console.warn("[Physics] Failed to build Rapier3D world:", err?.message || err);
@@ -6803,6 +6816,7 @@ class Game {
     const arrival = arrivalGate ? [arrivalGate.x, arrivalGate.z] : map.spawn;
     const previous = this.worldRoot;
     this.map = map;
+    if (!this.restoringSave) this.resumeSave = null;
     this.bgm?.setScene?.(map.id);
     this._coopSpawnApplied = null;
     this._pendingCoopSpawn = null;
@@ -10074,6 +10088,7 @@ class Game {
       ? this.enemies.filter(actor => actor._active !== false && actor.GetComponent?.("HealthComponent")?.IsAlive?.())
       : null;
     this.world.update(time, this.player._position, this.camera, simDt, peers, liveEnemies);
+    this.physics?.syncTerrain?.(this.world);
     this.skyRelics?.update?.(simDt, this.player?._position);
     if (this.skyRelics) this._skySurgeRemaining = this.skyRelics.surgeRemaining;
     if (this.summitEasterEggs) {

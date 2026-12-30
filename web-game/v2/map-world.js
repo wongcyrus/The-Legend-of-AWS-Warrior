@@ -346,17 +346,22 @@ export function buildGates(world) {
 
 export function buildExpedition(world) {
   const map = world.map;
-  const ground = world.mesh(new THREE.PlaneGeometry(map.limit * 2 + 40, map.limit * 2 + 40),
-    world.material(map.ground), 0, -0.08, 0);
-  ground.rotation.x = -Math.PI / 2;
+  const hasDeformable = Boolean(world.buildRealmGround?.(map) && world.terrain);
+  if (!hasDeformable) {
+    const ground = world.mesh(new THREE.PlaneGeometry(map.limit * 2 + 40, map.limit * 2 + 40),
+      world.material(map.ground), 0, -0.08, 0);
+    ground.rotation.x = -Math.PI / 2;
+  }
   buildPlatformsAndRamps(world, map);
   if (map.id === "dungeon") {
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(9.7, 0.12, 9.7), world.material(0x586171));
-    const tiles = [];
-    for (let x = -140; x <= 140; x += 10) {
-      for (let z = -140; z <= 140; z += 10) tiles.push({ x, z, scale: 1 });
+    if (!hasDeformable) {
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(9.7, 0.12, 9.7), world.material(0x586171));
+      const tiles = [];
+      for (let x = -140; x <= 140; x += 10) {
+        for (let z = -140; z <= 140; z += 10) tiles.push({ x, z, scale: 1 });
+      }
+      instances(world.scene, floor, tiles, false);
     }
-    instances(world.scene, floor, tiles, false);
     const stone = world.material(0x4c5363);
     for (const [idx, b] of map.obstacles.entries()) {
       const wall = world.mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), stone,
@@ -406,12 +411,14 @@ export function buildExpedition(world) {
     buildArchipelago(world);
     return;
   }
-  const path = world.mesh(new THREE.PlaneGeometry(14, map.limit * 2),
-    world.material(map.id === "desert" ? 0xb99a64 : 0xb0b9ba), 0, 0.015, 0);
-  path.rotation.x = -Math.PI / 2;
-  const cross = world.mesh(new THREE.PlaneGeometry(map.limit * 1.7, 12),
-    path.material, 0, 0.02, -70);
-  cross.rotation.x = -Math.PI / 2;
+  if (!hasDeformable) {
+    const path = world.mesh(new THREE.PlaneGeometry(14, map.limit * 2),
+      world.material(map.id === "desert" ? 0xb99a64 : 0xb0b9ba), 0, 0.015, 0);
+    path.rotation.x = -Math.PI / 2;
+    const cross = world.mesh(new THREE.PlaneGeometry(map.limit * 1.7, 12),
+      path.material, 0, 0.02, -70);
+    cross.rotation.x = -Math.PI / 2;
+  }
   const obstacleMaterial = world.material(map.id === "desert" ? 0xb7894e : 0x657680);
   for (const [idx, b] of map.obstacles.entries()) {
     const geometry = new THREE.ConeGeometry(1, b.height, map.id === "desert" ? 4 : 7);
@@ -474,14 +481,16 @@ export function buildExpedition(world) {
 
 function buildCitadel(world) {
   const map = world.map;
-  // Stone courtyard roads
-  const road = world.material(0x88919b);
-  const ns = world.mesh(new THREE.PlaneGeometry(14, map.limit * 2), road, 0, 0.015, 0);
-  ns.rotation.x = -Math.PI / 2;
-  const ew = world.mesh(new THREE.PlaneGeometry(map.limit * 1.6, 12), road, 0, 0.02, -30);
-  ew.rotation.x = -Math.PI / 2;
-  const plaza = world.mesh(new THREE.CircleGeometry(24, 32), world.material(0x9aa3ad), 0, 0.025, 45);
-  plaza.rotation.x = -Math.PI / 2;
+  // Stone courtyard roads (baked into deformable terrain when active so craters shatter roads cleanly)
+  if (!world.terrain) {
+    const road = world.material(0x88919b);
+    const ns = world.mesh(new THREE.PlaneGeometry(14, map.limit * 2), road, 0, 0.015, 0);
+    ns.rotation.x = -Math.PI / 2;
+    const ew = world.mesh(new THREE.PlaneGeometry(map.limit * 1.6, 12), road, 0, 0.02, -30);
+    ew.rotation.x = -Math.PI / 2;
+    const plaza = world.mesh(new THREE.CircleGeometry(24, 32), world.material(0x9aa3ad), 0, 0.025, 45);
+    plaza.rotation.x = -Math.PI / 2;
+  }
 
   // Castle keeps & towers on every obstacle footprint
   const keepStepStoneMat = world.material(0xd6c7ae, { roughness: 0.88, metalness: 0.04 });
@@ -584,16 +593,18 @@ function buildCitadel(world) {
 function buildFoundry(world) {
   const map = world.map;
   // Instanced sci-fi deck grid
-  const deck = normalized(world.models["station:floor-panel"], 0.4);
-  const tiles = [];
-  for (let x = -180; x <= 180; x += 20) {
-    for (let z = -180; z <= 180; z += 20) {
-      if (Math.abs(x) < 15 || Math.abs(z) < 15) tiles.push({ x, z, scale: 1 });
+  if (!world.terrain) {
+    const deck = normalized(world.models["station:floor-panel"], 0.4);
+    const tiles = [];
+    for (let x = -180; x <= 180; x += 20) {
+      for (let z = -180; z <= 180; z += 20) {
+        if (Math.abs(x) < 15 || Math.abs(z) < 15) tiles.push({ x, z, scale: 1 });
+      }
     }
+    instances(world.scene, deck, tiles, false);
+    const core = world.mesh(new THREE.CircleGeometry(22, 32), world.material(0x22304c), 0, 0.03, 0);
+    core.rotation.x = -Math.PI / 2;
   }
-  instances(world.scene, deck, tiles, false);
-  const core = world.mesh(new THREE.CircleGeometry(22, 32), world.material(0x22304c), 0, 0.03, 0);
-  core.rotation.x = -Math.PI / 2;
 
   // Hologram planet display centerpiece (2-tier cylindrical fit: beveled console deck r=8.4 H=3.5 + floating planet y=6.8..14.0 r=4.5)
   const holo = normalized(world.models["station:table-display-planet"], 14);
@@ -722,16 +733,22 @@ function buildFoundry(world) {
 
 function buildArchipelago(world) {
   const map = world.map;
-  // Surrounding ocean horizon plane
-  const sea = world.mesh(new THREE.PlaneGeometry(1400, 1400),
-    world.material(0x1f8fa8, { roughness: 0.28, metalness: 0.22 }), 0, -0.35, 0);
-  sea.rotation.x = -Math.PI / 2;
-  // Wooden pier roads crossing the central sandbar
-  const boardwalk = world.material(0x9b764e);
-  const ns = world.mesh(new THREE.PlaneGeometry(14, map.limit * 2), boardwalk, 0, 0.02, 0);
-  ns.rotation.x = -Math.PI / 2;
-  const ew = world.mesh(new THREE.PlaneGeometry(map.limit * 1.5, 11), boardwalk, 0, 0.02, -35);
-  ew.rotation.x = -Math.PI / 2;
+  // Surrounding ocean horizon (cutout frame around deformable sandbar so craters are never covered by sea plane)
+  if (world.terrain && world.buildOuterOcean) {
+    world.buildOuterOcean(world.terrain.halfExtent);
+  } else {
+    const sea = world.mesh(new THREE.PlaneGeometry(1400, 1400),
+      world.material(0x1f8fa8, { roughness: 0.28, metalness: 0.22 }), 0, -0.35, 0);
+    sea.rotation.x = -Math.PI / 2;
+  }
+  if (!world.terrain) {
+    // Wooden pier roads crossing the central sandbar
+    const boardwalk = world.material(0x9b764e);
+    const ns = world.mesh(new THREE.PlaneGeometry(14, map.limit * 2), boardwalk, 0, 0.02, 0);
+    ns.rotation.x = -Math.PI / 2;
+    const ew = world.mesh(new THREE.PlaneGeometry(map.limit * 1.5, 11), boardwalk, 0, 0.02, -35);
+    ew.rotation.x = -Math.PI / 2;
+  }
 
   // Lighthouse / watchtower fortresses on obstacles
   const towerStepDeckMat = world.material(0x9b764e, { roughness: 0.86, metalness: 0.04 });

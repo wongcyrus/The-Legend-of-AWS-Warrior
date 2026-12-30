@@ -2,7 +2,8 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.m
 import { instances, normalized } from "./assets.js?v=20261229-128";
 import { BUILDINGS, LAKE, RUIN_WALLS, CHESTS, BOSS, SECRET_PATH, createScenery, isWalkable, seededRandom } from "./layout.js?v=20261222-62";
 import { MAPS, isMapWalkable, evaluateSurfaceHeight, isInsidePlatformOrRampFootprint } from "./maps.js?v=20261228-111";
-import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-141";
+import { buildExpedition, buildGates, buildPlatformsAndRamps } from "./map-world.js?v=20261229-151";
+import { DeformableTerrain, buildTerrainOuterSkirt } from "./terrain.js?v=20261229-151";
 import { servicePlaque, buildServiceLandmarks } from "./aws-world.js?v=20261229-128";
 import { BUILDING_SERVICES, AWS_LANDMARKS, plaqueObscuresPlayer } from "./aws-theme.js?v=20261222-58";
 import { createAstralGateFx } from "./procedural-vfx.js?v=20261224-90";
@@ -130,28 +131,100 @@ export class World {
     return model;
   }
 
+  isTerrainProtected(x, z) {
+    const map = this.map;
+    if (!map) return false;
+    // Never deform realm portal thresholds
+    if (Array.isArray(map.gates)) {
+      for (const gate of map.gates) {
+        if (Math.hypot(x - gate.x, z - gate.z) <= 10.5) return true;
+      }
+    }
+    // Protect Village lake & intact houses / fountain
+    if (map.id === "village") {
+      if (LAKE) {
+        const rx = (LAKE.rx || 29) + 4;
+        const rz = (LAKE.rz || 22) + 4;
+        if (((x - LAKE.x) / rx) ** 2 + ((z - LAKE.z) / rz) ** 2 <= 1.0) return true;
+      }
+      if (!this.fountainDestroyed && Math.hypot(x, z) <= 7.0) return true;
+      if (Array.isArray(BUILDINGS)) {
+        for (const b of BUILDINGS) {
+          if (b.destroyed) continue;
+          if (Math.abs(x - b.x) <= 10.5 && Math.abs(z - b.z) <= 10.5) return true;
+        }
+      }
+    }
+    // Protect intact obstacles (mountains, pyramids, towers, walls); once destroyed, craters can carve their rubble!
+    if (Array.isArray(map.obstacles)) {
+      for (const o of map.obstacles) {
+        if (o.destroyed) continue;
+        const hw = (o.width || 10) * 0.5 + 2.5;
+        const hd = (o.depth || 10) * 0.5 + 2.5;
+        if (Math.abs(x - o.x) <= hw && Math.abs(z - o.z) <= hd) return true;
+      }
+    }
+    // Protect intact platforms and ramps
+    if (typeof isInsidePlatformOrRampFootprint === "function" && isInsidePlatformOrRampFootprint(map, x, z, 2.0)) {
+      return true;
+    }
+    return false;
+  }
+
+  getTerrainHeight(x, z) {
+    return this.terrain ? this.terrain.getHeightAt(x, z) : 0;
+  }
+
+  buildOuterOcean(halfExtent) {
+    if (typeof buildTerrainOuterSkirt !== "function") return null;
+    const mat = this.material(0x1f8fa8, { roughness: 0.28, metalness: 0.22 });
+    return buildTerrainOuterSkirt(THREE, this.scene, mat, halfExtent, 700, -0.35);
+  }
+
+  buildRealmGround(map = this.map) {
+    if (typeof DeformableTerrain === "function" && typeof THREE.PlaneBufferGeometry === "function") {
+      const terrain = new DeformableTerrain(THREE, map, {
+        low: Boolean(this._low?.()),
+        isProtected: (x, z) => this.isTerrainProtected(x, z),
+        secretPath: map?.id === "village" ? SECRET_PATH : null,
+      });
+      if (terrain.mesh) {
+        this.terrain = terrain;
+        this.scene.add(terrain.mesh);
+        if (map?.id === "village" && typeof buildTerrainOuterSkirt === "function") {
+          buildTerrainOuterSkirt(THREE, this.scene, this.material(0x738e49), terrain.halfExtent, 700, -0.08);
+        }
+        return terrain.mesh;
+      }
+    }
+    return null;
+  }
+
   buildGround() {
-    const ground = this.mesh(new THREE.PlaneGeometry(1400, 1400),
-      this.material(0x738e49), 0, -0.08, 0);
-    ground.rotation.x = -Math.PI / 2;
-    const pathMaterial = this.material(0xc1ac7c);
-    const path = (x, z, width, length, angle = 0) => {
-      const mesh = this.mesh(new THREE.PlaneGeometry(width, length), pathMaterial, x, 0.01, z);
-      mesh.rotation.set(-Math.PI / 2, 0, angle);
-    };
-    path(0, 0, 10, 310);
-    path(0, 0, 142, 10);
-    path(-68, -51, 9, 172, Math.atan2(1, 0.75));
-    path(65, -55, 9, 170, -Math.atan2(1, 0.85));
-    path(-68, 51, 9, 172, -Math.atan2(1, 0.75));
-    path(65, 51, 9, 170, Math.atan2(1, 0.785));
-    const [a, b] = SECRET_PATH;
-    const secret = this.mesh(new THREE.PlaneGeometry(Math.hypot(b.x - a.x, b.z - a.z), 3),
-      this.material(0x9b9767), (a.x + b.x) / 2, 0.02, (a.z + b.z) / 2);
-    secret.rotation.set(-Math.PI / 2, 0, -Math.atan2(b.z - a.z, b.x - a.x));
-    const square = this.mesh(new THREE.CircleGeometry(23, 48),
-      this.material(0xcdbb94), 0, 0.025, 0);
-    square.rotation.x = -Math.PI / 2;
+    const builtTerrain = this.buildRealmGround(this.map);
+    if (!builtTerrain) {
+      const ground = this.mesh(new THREE.PlaneGeometry(1400, 1400),
+        this.material(0x738e49), 0, -0.08, 0);
+      ground.rotation.x = -Math.PI / 2;
+      const pathMaterial = this.material(0xc1ac7c);
+      const path = (x, z, width, length, angle = 0) => {
+        const mesh = this.mesh(new THREE.PlaneGeometry(width, length), pathMaterial, x, 0.01, z);
+        mesh.rotation.set(-Math.PI / 2, 0, angle);
+      };
+      path(0, 0, 10, 310);
+      path(0, 0, 142, 10);
+      path(-68, -51, 9, 172, Math.atan2(1, 0.75));
+      path(65, -55, 9, 170, -Math.atan2(1, 0.85));
+      path(-68, 51, 9, 172, -Math.atan2(1, 0.75));
+      path(65, 51, 9, 170, Math.atan2(1, 0.785));
+      const [a, b] = SECRET_PATH;
+      const secret = this.mesh(new THREE.PlaneGeometry(Math.hypot(b.x - a.x, b.z - a.z), 3),
+        this.material(0x9b9767), (a.x + b.x) / 2, 0.02, (a.z + b.z) / 2);
+      secret.rotation.set(-Math.PI / 2, 0, -Math.atan2(b.z - a.z, b.x - a.x));
+      const square = this.mesh(new THREE.CircleGeometry(23, 48),
+        this.material(0xcdbb94), 0, 0.025, 0);
+      square.rotation.x = -Math.PI / 2;
+    }
     const random = seededRandom(905);
     const stones = [];
     for (let i = 0; i < 150; i++) {
@@ -783,10 +856,19 @@ export class World {
 
   destroyInRadius(x, z, radius, opts = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || radius <= 0) return 0;
-    return this._destroyMatching(
+    const destroyed = this._destroyMatching(
       entry => Math.hypot(entry.x - x, entry.z - z) <= radius + Math.min(entry.radius || 0, 4) * 0.5,
-      { scorchX: x, scorchZ: z, scorchRadius: radius, ...opts },
+      { scorch: !this.terrain, scorchX: x, scorchZ: z, scorchRadius: radius, ...opts },
     );
+    if (this.terrain && opts.carveGround !== false) {
+      const carved = this.terrain.carveBlast(x, z, radius, opts.power ?? 2, { spell: opts.spell || "" });
+      if (carved.carvedCount > 0 && !this._low?.()) {
+        const groundY = this.getTerrainHeight(carved.impactX, carved.impactZ);
+        const chunks = Math.min(10, Math.max(3, Math.round(carved.maxDepth * 2.2)));
+        this._spawnDebris(carved.impactX, groundY + 0.8, carved.impactZ, chunks);
+      }
+    }
+    return destroyed;
   }
 
   destroyInCorridor(origin, forward, range, halfWidth, opts = {}) {
@@ -802,7 +884,7 @@ export class World {
     const fz = (forward?.z ?? 1) / lenH;
     const scorchX = ox + fx * Math.min(range * 0.5, 18);
     const scorchZ = oz + fz * Math.min(range * 0.5, 18);
-    return this._destroyMatching(entry => {
+    const destroyed = this._destroyMatching(entry => {
       const dx = entry.x - ox;
       const dz = entry.z - oz;
       const along = dx * fx + dz * fz;
@@ -821,7 +903,16 @@ export class World {
       }
       if (oy > 0.8 && topY <= oy + 0.8) return false;
       return true;
-    }, { scorchX, scorchZ, scorchRadius: halfWidth, ...opts });
+    }, { scorch: !this.terrain, scorchX, scorchZ, scorchRadius: halfWidth, ...opts });
+    if (this.terrain && opts.carveGround !== false) {
+      const carved = this.terrain.carveCorridor(origin, forward, range, halfWidth, opts.power ?? 2, { spell: opts.spell || "" });
+      if (carved.carvedCount > 0 && !this._low?.()) {
+        const groundY = this.getTerrainHeight(carved.impactX, carved.impactZ);
+        const chunks = Math.min(10, Math.max(3, Math.round(carved.maxDepth * 2.2)));
+        this._spawnDebris(carved.impactX, groundY + 0.8, carved.impactZ, chunks);
+      }
+    }
+    return destroyed;
   }
 
   _updateDestructiblePools(dt) {
@@ -845,8 +936,9 @@ export class World {
         s.x += s.vx * dt;
         s.y += s.vy * dt;
         s.z += s.vz * dt;
-        if (s.y < 0.15) {
-          s.y = 0.15;
+        const floorY = (this.terrain ? this.terrain.getHeightAt(s.x, s.z) : 0) + 0.15;
+        if (s.y < floorY) {
+          s.y = floorY;
           s.vy *= -0.35;
           s.vx *= 0.65;
           s.vz *= 0.65;
@@ -975,6 +1067,7 @@ export class World {
     if (Number.isFinite(time)) this._lastTime = time;
     this._updateDestructiblePools?.(stepDt);
     this._updateDestructibleRecovery?.(stepDt, player, extraPlayers, liveActors);
+    this.terrain?.update?.(stepDt);
     if (camera && player) {
       const cullSq = Math.pow(Math.min(this.map.fogFar || 220, 140), 2);
       for (const plaque of this.servicePlaques) {

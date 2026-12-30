@@ -156,7 +156,7 @@ export async function loadRapier() {
 }
 
 export class WorldPhysics {
-  constructor(RAPIER, map, { trees = [], spawn = [0, 20], destructibles = [], solidProps = [], buildings = BUILDINGS, ruinWalls = RUIN_WALLS } = {}) {
+  constructor(RAPIER, map, { trees = [], spawn = [0, 20], destructibles = [], solidProps = [], buildings = BUILDINGS, ruinWalls = RUIN_WALLS, terrain = null } = {}) {
     this.RAPIER = RAPIER;
     this.map = map;
     this.world = new RAPIER.World({ x: 0, y: -RAPIER_GRAVITY, z: 0 });
@@ -173,6 +173,9 @@ export class WorldPhysics {
 
     this._tracked = [];
     this._fountainDestroyed = false;
+    this._terrain = terrain || null;
+    this._terrainVersion = -1;
+    this._groundCollider = null;
 
     this._buildStaticWorld(map, trees, destructibles, solidProps, buildings, ruinWalls);
 
@@ -208,23 +211,56 @@ export class WorldPhysics {
     return collider;
   }
 
+  _minTerrainY() {
+    return this._terrain ? -8.5 : 0;
+  }
+
+  _rebuildGroundCollider(limit = this.map?.limit || 165) {
+    if (!this.world || !this.RAPIER) return;
+    if (this._groundCollider) {
+      try { this.world.removeCollider(this._groundCollider, true); } catch {}
+      this._groundCollider = null;
+    }
+    const t = this._terrain;
+    if (t && typeof this.RAPIER.ColliderDesc.heightfield === "function" && typeof t.getRapierHeights === "function") {
+      const desc = this.RAPIER.ColliderDesc.heightfield(
+        t.segments,
+        t.segments,
+        t.getRapierHeights(),
+        { x: t.size, y: 1.0, z: t.size },
+      );
+      this._groundCollider = this.world.createCollider(desc);
+      this._terrainVersion = t.physicsVersion;
+    } else {
+      // Flat ground slab with top at y = 0
+      this._groundCollider = this.world.createCollider(
+        this.RAPIER.ColliderDesc.cuboid(limit + 40, 1.0, limit + 40).setTranslation(0, -1.0, 0),
+      );
+    }
+  }
+
   _buildStaticWorld(map, trees, destructibles, solidProps = [], buildings = BUILDINGS, ruinWalls = RUIN_WALLS) {
     const RAPIER = this.RAPIER;
     const limit = map?.limit || 165;
 
-    // Ground slab with top at y = 0
-    this._addStaticCollider(
-      RAPIER.ColliderDesc.cuboid(limit + 40, 1.0, limit + 40).setTranslation(0, -1.0, 0),
-    );
+    // Ground heightfield (deformable craters/trenches) or flat slab fallback
+    this._rebuildGroundCollider(limit);
+    if (this._terrain) {
+      // Deep bedrock safety slab well below max crater depth (-5.2u)
+      this._addStaticCollider(
+        RAPIER.ColliderDesc.cuboid(limit + 40, 1.0, limit + 40).setTranslation(0, -14.0, 0),
+      );
+    }
 
-    // Outer perimeter containment walls (Citadel curtain walls protrude 2.1u inside limit=195 + 4 corner towers at ±199)
-    const wallH = 30;
+    // Outer perimeter containment walls (extended below y=0 when deformable terrain is active)
+    const wallH = this._terrain ? 37 : 30;
+    const wallCenterY = this._terrain ? 23 : 30;
     const wallT = 2;
     const perimeterLimit = map?.id === "citadel" ? limit - 2.1 : limit;
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(perimeterLimit + 4, wallH, wallT).setTranslation(0, wallH, -perimeterLimit - wallT));
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(perimeterLimit + 4, wallH, wallT).setTranslation(0, wallH, perimeterLimit + wallT));
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, perimeterLimit + 4).setTranslation(-perimeterLimit - wallT, wallH, 0));
-    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, perimeterLimit + 4).setTranslation(perimeterLimit + wallT, wallH, 0));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(perimeterLimit + 4, wallH, wallT).setTranslation(0, wallCenterY, -perimeterLimit - wallT));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(perimeterLimit + 4, wallH, wallT).setTranslation(0, wallCenterY, perimeterLimit + wallT));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, perimeterLimit + 4).setTranslation(-perimeterLimit - wallT, wallCenterY, 0));
+    this._addStaticCollider(RAPIER.ColliderDesc.cuboid(wallT, wallH, perimeterLimit + 4).setTranslation(perimeterLimit + wallT, wallCenterY, 0));
     if (map?.id === "citadel") {
       const cornerPos = limit + 4;
       for (const [cx, cz] of [[-cornerPos, -cornerPos], [cornerPos, -cornerPos], [-cornerPos, cornerPos], [cornerPos, cornerPos]]) {
@@ -603,7 +639,35 @@ export class WorldPhysics {
     return Math.max(0, Math.min(1, toi / dist));
   }
 
+  syncTerrain(world = null) {
+    const terrain = world?.terrain || this._terrain;
+    if (!terrain || !this.world || !this.RAPIER) return false;
+    if (this._terrain !== terrain) this._terrain = terrain;
+    if (terrain.physicsVersion === this._terrainVersion) return false;
+    this._rebuildGroundCollider(this.map?.limit || 165);
+    this.world.step();
+    if (this.playerBody && this.feetPosition) {
+      const localY = terrain.getHeightAt(this.feetPosition.x, this.feetPosition.z);
+      if (this.feetPosition.y < localY - 0.02) {
+        // Terrain healed upward under the player -> smoothly lift player onto rising ground
+        this.feetPosition.y = localY;
+        this.playerBody.setTranslation(
+          { x: this.feetPosition.x, y: localY + PLAYER_CENTER_Y_OFFSET, z: this.feetPosition.z },
+          true,
+        );
+        this.world.step();
+      } else if (this.grounded && this.feetPosition.y <= 1.8 && this.feetPosition.y > localY + 0.18) {
+        // Crater just carved directly beneath the player -> let gravity drop them cleanly into it
+        this.grounded = false;
+        this._coyoteTimer = 0;
+        this._airPeakY = this.feetPosition.y;
+      }
+    }
+    return true;
+  }
+
   syncDestructibles(world = null) {
+    this.syncTerrain(world);
     if (world) this._fountainDestroyed = Boolean(world.fountainDestroyed);
     let changed = false;
     let disabledNearPlayer = false;
@@ -637,7 +701,8 @@ export class WorldPhysics {
   setPlayerFeetPosition(x, y = 0, z = 0) {
     const fx = Number(x) || 0;
     const rawY = Number(y) || 0;
-    const fy = rawY < -5 ? 0 : Math.max(0, rawY);
+    const minFloor = this._minTerrainY();
+    const fy = rawY < minFloor - 4 ? 0 : Math.max(minFloor, rawY);
     const fz = Number(z) || 0;
     this.feetPosition.x = fx;
     this.feetPosition.y = fy;
@@ -684,8 +749,9 @@ export class WorldPhysics {
     if (y !== undefined && Number.isFinite(Number(y))) {
       this.setPlayerFeetPosition(this.feetPosition.x, Number(y), this.feetPosition.z);
     }
-    const surf = this.querySurface(this.feetPosition.x, this.feetPosition.z, this.feetPosition.y, 48);
-    const onSurface = this.feetPosition.y <= 0.05 ||
+    const surf = this.querySurface(this.feetPosition.x, this.feetPosition.z, this.feetPosition.y, 64);
+    const localGroundY = this._terrain ? this._terrain.getHeightAt(this.feetPosition.x, this.feetPosition.z) : 0;
+    const onSurface = Math.abs(this.feetPosition.y - localGroundY) <= 0.12 ||
       (surf.hit && surf.ny >= this._minWalkableNy && Math.abs(this.feetPosition.y - surf.y) <= 0.25);
     this.grounded = onSurface;
     this._airPeakY = this.feetPosition.y;
@@ -781,10 +847,12 @@ export class WorldPhysics {
     const rawNextY = cur.y + moved.y;
     const nextZ = cur.z + moved.z;
 
-    let nextY = Math.max(PLAYER_CENTER_Y_OFFSET, rawNextY);
-    if (rawNextY - PLAYER_CENTER_Y_OFFSET < -5) {
+    const minFloor = this._minTerrainY();
+    let nextY = Math.max(minFloor + PLAYER_CENTER_Y_OFFSET, rawNextY);
+    if (rawNextY - PLAYER_CENTER_Y_OFFSET < minFloor - 5) {
       const safe = this.querySurface(nextX, nextZ, 20, 64);
-      nextY = Math.max(0, safe.hit ? safe.y : 0) + PLAYER_CENTER_Y_OFFSET;
+      const safeFloor = safe.hit ? Math.max(minFloor, safe.y) : 0;
+      nextY = safeFloor + PLAYER_CENTER_Y_OFFSET;
       this.vy = 0;
     }
 
@@ -792,9 +860,9 @@ export class WorldPhysics {
     this.world.step();
 
     const finalT = this.playerBody.translation();
-    if (finalT.y - PLAYER_CENTER_Y_OFFSET < -5) {
+    if (finalT.y - PLAYER_CENTER_Y_OFFSET < minFloor - 5) {
       const safe = this.querySurface(finalT.x, finalT.z, 20, 64);
-      const safeY = Math.max(0, safe.hit ? safe.y : 0);
+      const safeY = safe.hit ? Math.max(minFloor, safe.y) : 0;
       this.playerBody.setTranslation({ x: finalT.x, y: safeY + PLAYER_CENTER_Y_OFFSET, z: finalT.z }, true);
       this.world.step();
       if (!wasGrounded) {
@@ -819,8 +887,9 @@ export class WorldPhysics {
       };
     }
 
-    const landedY = Math.max(0, finalT.y - PLAYER_CENTER_Y_OFFSET);
-    const atGroundPlane = this.vy <= 0 && finalT.y <= PLAYER_CENTER_Y_OFFSET + 0.05;
+    const landedY = Math.max(minFloor, finalT.y - PLAYER_CENTER_Y_OFFSET);
+    const localGroundY = this._terrain ? this._terrain.getHeightAt(finalT.x, finalT.z) : 0;
+    const atGroundPlane = this.vy <= 0 && finalT.y <= localGroundY + PLAYER_CENTER_Y_OFFSET + 0.06;
     const rawGrounded = Boolean(this.controller.computedGrounded());
     const onSteepOnly = this.vy <= 0 && rawGrounded && !atGroundPlane && !hasWalkableContact && Boolean(steepNormal);
     const grounded = atGroundPlane || (rawGrounded && !onSteepOnly);
@@ -889,6 +958,8 @@ export class WorldPhysics {
   }
 
   dispose() {
+    this._terrain = null;
+    this._groundCollider = null;
     try { this.world?.free?.(); } catch {}
     this.world = null;
     this.controller = null;
