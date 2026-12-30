@@ -45,21 +45,19 @@ You can use keyboard/mouse shortcuts or click the interactive action chips in th
 |---|---|---|
 | **`W` `A` `S` `D`** | Move & Turn | Standard character movement relative to facing |
 | **`Shift`** | Run | Hold while moving to sprint |
-| **`Space`** *(or click `Space Attack`)* | Melee Attack | Swings your equipped weapon (or punches if Unarmed) |
-| **`1` / `2` / `0`** | Quick Weapon Select | Equips **Sword** (`1`), **Axe** (`2`), or **Unarmed** (`0`) |
-| **`C` / `Shift + C`** *(or `Shift + Scroll`)* | Cycle Weapons | Cycles forward/backward through all 15 melee styles |
-| **`V` / `Shift + V`** | Cycle Shields | Cycles forward/backward through all 5 shields + No shield |
-| **`R`** *(Hold)* | Block & **Perfect Parry** | Hold to block frontal attacks (within 60°). Press within **0.25s** before impact for a **Timed Perfect Parry** |
-| **`Q`** *(or click `Q Dodge`)* | Dodge Roll | Dash backward (or toward held movement key) with brief invulnerability |
-| **`3` `4` `5` `6` `7`** | Toggle Cloud Arts *(Manual)* | Toggles individual Base Cloud Arts manually (`Base` tab / advanced combos) |
-| **`Z` / `Shift + Z`** *(or `[` / `]`)* | Cycle Available Cloud Arts | Steps smoothly through all Cloud Arts your current MP can cast |
-| **`X`** *(or click `Cast` / `X Magic`)* | Cast Cloud Arts | Unleashes the armed Cloud Art or selected combination |
-| **`G`** *(or click `G Get task` / `#explore-hint`)* | Talk to Guide / Open Nearby AWS Sign | Within `12` units of a guide (or standing in front of an AWS sign within `7.5` units): starts a mission on a golden guide, opens the RPG chat bar on a cooldown/completed guide, or opens **Voice Practice** on an AWS sign whenever the sign is closer than a nearby guide; use **Mission details** on the Quest Card to reopen active instructions from anywhere |
-| **`Esc`** | Close Dialogue Bar | Closes the non-blocking bottom RPG dialogue bar |
+| **`Space`** *(tap or hold)* | Variable-Height Jump | Jump up climbable mountains, desert pyramids (all 4 peaks!), towers & platforms to find **Summit Easter Eggs** |
+| **`LMB` / `J`** *(or click `LMB/J Attack`)* | Melee Attack | Swings your equipped weapon (or punches if Unarmed); smashes small destructible props |
+| **`RMB` / `K`** *(or click `RMB/K Magic`)* | Cast Cloud Arts | Unleashes the armed Cloud Art or selected combination (pitches in full 3D toward locked ground or flying targets) |
+| **`L`** *(Hold / Tap)* | Block & **Perfect Parry** | Hold to block frontal attacks (within 60°). Tap within **0.25s** before impact for a **Timed Perfect Parry** |
+| **`U`** *(or click `U Dodge`)* | Dodge Roll | Dash backward (or toward held movement key) with brief invulnerability |
+| **`I` / `[` `]`** *(or click `I Arts`)* | Cycle Available Cloud Arts | Steps smoothly through all Cloud Arts your current MP can cast (`3`–`7` toggle Base runes manually) |
+| **`O` / `P`** *(or `1`/`2`/`0`, `Shift+Scroll`)* | Cycle Weapons & Shields | `O` cycles all 15 melee weapons (`1` Sword, `2` Axe, `0` Unarmed); `P` cycles all 5 shields + No shield |
+| **`Left-Click` / `Tab` / `Q` / `Esc`** | **Explicit 3D Target Lock** | Click any monster to lock, `Tab` to switch target, `Q` to lock/unlock nearest, `Esc` to clear lock (or close dialogue) |
+| **`G`** *(or click `G Get task` / `#explore-hint`)* | Talk to Guide / Open Nearby AWS Sign | Within `12` units of a guide (or standing in front of an AWS sign within `7.5` units): starts a mission on a golden guide, opens the RPG chat bar on a cooldown/completed guide, or opens **Voice Practice** on an AWS sign (with **Voice Task Stealth** keeping monsters away while speaking) |
 | **`F`** *(or click `F Open chest`)* | Open Hidden Cache | Opens a nearby glowing treasure chest in Cloudlands Village |
-| **Walk into Gate** *(or press `T`)* | Region Travel | Teleports between Cloudlands Village and the three outer realms |
-| **`E` / `Shift + E`** *(or click `E View` / Double-click canvas)* | Switch / Reset Camera View | Cycles through 5 predefined viewports (`Default`, `Close`, `Wide`, `Overhead`, `Front`), or resets immediately back to `Default` after manual mouse orbit/zoom |
-| **`Mouse Scroll`** | Camera Zoom | Smoothly zooms the 3D camera in or out |
+| **Walk into Gate** *(or press `T`)* | Region Travel | Teleports between Cloudlands Village and all 6 outer realms |
+| **`E` / `Shift + E`** *(or Middle-Click)* | Switch / Reset Camera View | Cycles through 5 predefined viewports (`Default`, `Close`, `Wide`, `Overhead`, `Front`), or resets cleanly after manual orbit/zoom |
+| **`Drag` / `Mouse Scroll`** | Camera Orbit & Zoom | Drag canvas to orbit camera; scroll to zoom smoothly |
 
 ---
 
@@ -89,7 +87,7 @@ When you launch the game, the **Choose Your Warrior** start screen lets you pick
 ## 3. Weapons, Shields & Timed Perfect Parry
 
 ### 15 Melee Weapon Styles
-Switch weapons anytime outside of an active swing/dodge by clicking the icon bar, scrolling with `Shift + Scroll`, or pressing `C`.
+Switch weapons anytime outside of an active swing/dodge by clicking the icon bar, scrolling with `Shift + Scroll`, or pressing `O` (`P` for shields).
 - **Fast Blades (`Dagger`, `Sword`, `Sword_Golden`, `Cutlass`, `Scimitar`)**: High animation speed (`1.1x–1.35x`) for quick hit-and-dodge skirmishes.
 - **Balanced & Cleaving (`Axe`, `Axe_Small`, `Mace`, `Cleaver`, `Bone`)**: Solid damage multipliers with medium swing speed.
 - **Heavy & Long-Reach (`Spear`, `Claymore`, `Axe_Double`, `Hammer_Double`, `Scythe`)**: Extended reach (`6.0–7.2` units) and up to `1.55x` Power damage.
@@ -98,13 +96,13 @@ Switch weapons anytime outside of an active swing/dodge by clicking the icon bar
 
 ### 5 Shields & Timed Perfect Parry
 You begin with a **Round Shield** equipped (`Shield_Round`, `Shield_Round_2`, `Shield_Square`, `Shield_Spikes`, `Shield_Celtic_Golden`).
-- **Standard Guard (`Hold R`)**: Blocks 100% of ordinary frontal melee hits and cactus spikes within 60° of your facing direction. Heavy boss/elite attacks deal 50% damage and break your guard for `1.5s`.
-- **Timed Perfect Parry (`Press R within 0.25s of impact`)**:
+- **Standard Guard (`Hold L`)**: Blocks 100% of ordinary frontal melee hits and cactus spikes within 60° of your facing direction. Heavy boss/elite attacks deal 50% damage and break your guard for `1.5s`.
+- **Timed Perfect Parry (`Tap L within 0.25s of impact`)**:
   - **Danger Telegraph Fill & Parry Glint Star**: Heavy boss/elite attacks fill a pulsing ground danger zone that flashes gold alongside a **4-point Golden-Cyan Parry Glint Star** during the exact `0.25s` Perfect Parry window.
   - **Zero Damage & No Guard Break**: Completely negates even heavy boss blows without breaking your shield, triggering a crisp golden **Manga Impact Frame + Radial Speedlines** flash.
   - **Projectile Reflection**: Parrying a ranged Cactus or Sunspire Overlord spike reflects the damage back at the attacker for **2× damage**.
   - **Melee Stagger**: Parrying a melee attacker staggers and slows them for `2.5s`, causing them to take **+25% bonus damage** from your counterattacks.
-- **Anime Combat Juice, Dodge Afterimages & Hero Power Aura**: Dodging (`Q`/`U`) leaves translucent cyan **Flash-Step / Shunpo Afterimages** with radial speedlines; Hit-3 Golden Cleaves & heavy crits fire a crimson **`BLACK FLASH!`** impact frame; reaching **`87+ MP`** (or arming a **Rank SS / EX** Cloud Art) surrounds your hero in a rising **Fresnel Power Aura** alongside an elemental **Weapon Enchant Shimmer** matching your armed art *(respects `prefers-reduced-motion` and Low Quality)*.
+- **Anime Combat Juice, Dodge Afterimages & Hero Power Aura**: Dodging (`U`) leaves translucent cyan **Flash-Step / Shunpo Afterimages** with radial speedlines; Hit-3 Golden Cleaves & heavy crits fire a crimson **`BLACK FLASH!`** impact frame; reaching **`87+ MP`** (or arming a **Rank SS / EX** Cloud Art) surrounds your hero in a rising **Fresnel Power Aura** alongside an elemental **Weapon Enchant Shimmer** matching your armed art *(respects `prefers-reduced-motion` and Low Quality)*.
 
 ---
 
@@ -112,7 +110,7 @@ You begin with a **Round Shield** equipped (`Shield_Round`, `Shield_Round_2`, `S
 
 Earn **MP** (up to 100 MP) by passing **AWS Missions** (`+20 MP` once per mission) or graded **Voice Practice** activities (`5–30 MP` on AWS service discovery signs).
 
-To make combat effortless without memorizing 25 key combinations, the left HUD provides an **MP-driven Cloud Arts picker** (`Ready` · `Base` · `Combos` · `Ult`) plus **`Z` / `[` `]` quick-cycling**:
+To make combat effortless without memorizing 25 key combinations, the left HUD provides an **MP-driven Cloud Arts picker** (`Ready` · `Base` · `Combos` · `Ult`) plus **`I` / `[` `]` quick-cycling** (`RMB / K` to cast):
 - **`Ready` Tab *(Default)***: Automatically shows only the **Base Arts (`12–25 MP`), Awakening Combos (`27–72 MP`), and Ultimate (`87 MP`)** your current MP wallet can actually afford right now—mapping each multi-art combo to its cheapest valid recipe automatically. Press **`Z`** (or **`[` / `]`**) to cycle through available arts mid-fight; click any card once to arm it, and click it again or press **`X`** to cast.
 - **Manual Rune Toggles (`Base` Tab or keys `3`–`7`)**: Switch to **`Base`** (or press **`3`–`7`** directly) anytime to inspect cooldowns or manually toggle combinations, then press **`X`** to cast.
 

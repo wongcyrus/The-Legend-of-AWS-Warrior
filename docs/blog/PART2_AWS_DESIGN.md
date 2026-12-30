@@ -5,13 +5,13 @@
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
 
-> 3-Part Technical Blog Series: [Part 1 covers the Game and Pedagogy](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART1_THE_GAME.md), Part 2 covers the AWS Serverless and AgentCore Design, and [Part 3 covers Autonomous Question Generation with Strands Multi-Agent Graphs](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART3_GEN_QUESTION.md).
+> **12-Part Technical Blog Series:** **Part 2 (This Post)** covers the Zero-Trust AWS Serverless Referee, Amazon Bedrock AgentCore Runtime, and Single-Table DynamoDB design. Read [Part 1 (The Game)](https://builder.aws.com/content/3LS44Q4LyiYOfUK1aatHL43DMUC), continue to [Part 3 (Autonomous Question Generation)](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing), [Part 4 (Structured Output & Quality)](https://builder.aws.com/content/3LSRqBuiRFZaivQuYlBBIAloBUc/the-legend-of-aws-warrior-part-4-question-quality-from-valid-json-to-better-drafts-with-strands-structured-output-and-source-backed-review), [Part 11 (Fail-Fast Pricing & Voice Q&A on Ergo 1.0)](https://builder.aws.com/content/3NdlaF0faoCY36ReyHF8Kyptb6e/the-legend-of-aws-warrior-part-11-cost-and-voice-qa-fail-fast-aws-pricing-and-ergo-10-voice-qanda), and [Part 12 (Local WebAI: Hands-Free Voice Cast & Gemma 4 NPC Chat)](https://builder.aws.com/content/3NoHRzPV6iw24sYvP9P4l30KgBt/the-legend-of-aws-warrior-part-12-local-webai-hands-free-voice-cast-and-live-npc-chat-with-on-device-gemma-4-webgpu), or browse the [full 12-part series index](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/README.md).
 
 ---
 
 ## 1. Introduction: Why Conversational Chatbots Fail as Academic Graders
 
-In **[Part 1 - The Game](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART1_THE_GAME.md)**, we explored how **The Legend of AWS Warrior V2** turns oral cloud interview practice in **English (`en-US`)**, **Hong Kong Cantonese (`zh-HK`)**, and **Mandarin (`zh-CN`)** into the **Magic Power (MP)** combat economy of a four-region 3D Action RPG.
+In **[Part 1 - The Game](https://builder.aws.com/content/3LS44Q4LyiYOfUK1aatHL43DMUC)**, we explored how **The Legend of AWS Warrior V2** turns oral cloud interview practice in **English (`en-US`)**, **Hong Kong Cantonese (`zh-HK`)**, and **Mandarin (`zh-CN`)** into the **Magic Power (MP)** combat economy of a 7-realm 3D Action RPG (with **Voice Task Stealth** keeping nearby monsters away while students speak).
 
 However, putting a Large Language Model (LLM) in charge of grading students and awarding in-game currency introduces four severe cloud security and reliability risks:
 
@@ -203,4 +203,4 @@ In Part 2, we saw why **Architectural Q&A is strictly gated by predefined, appro
 
 > With 302 AWS services—and AWS constantly updating security defaults, service limits, and features—how do we author, fact-check against official AWS documentation, translate into English, Cantonese, and Mandarin, and calibrate hundreds of interview Q&A rubrics without human bottleneck or LLM hallucination?
 
-Continue to **[Part 3 - Gen Question: Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins and Live OpenTelemetry Tracing](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/PART3_GEN_QUESTION.md)**.
+Continue to **[Part 3 - Gen Question: Autonomous AWS Question Bank Generation with Loop Engineering, Strands Multi-Agent Graphs, Harness Plugins and Live OpenTelemetry Tracing](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the-legend-of-aws-warrior-part-3-gen-question-autonomous-aws-question-bank-generation-with-loop-engineering-strands-multi-agent-graphs-harness-plugins-and-live-opentelemetry-tracing)**, or jump to the full [12-Part Technical Blog Series Index](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/blog/README.md).

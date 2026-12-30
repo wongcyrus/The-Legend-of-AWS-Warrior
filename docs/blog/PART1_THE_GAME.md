@@ -25,7 +25,7 @@ Running V1 across hundreds of students in the Generative AI era exposed five rea
 4. **Fun Drives Repetition**: Speaking architecture explanations to charge a server-backed **100 MP wallet**—and unleashing **28 Anime x AWS Cloud Arts** against dungeon bosses alongside friends—turns oral drill into an adventure students actually replay.
 5. **Mic-Less University Lab PCs**: Institutional computer labs rarely have microphones or manageable shared headsets. Students needed a frictionless **Ephemeral Mobile QR-Code Handoff** to turn their own smartphone into a wireless mic in seconds without signing in on their phone.
 
-**The Legend of AWS Warrior V2** delivers a complete generational leap in pure vanilla ES modules and self-hosted **Three.js (`r118.1`)**: **7 playable realms**, **22 roaming NPC guides**, **6 customizable playable heroes**, **302 discoverable AWS service landmarks**, **trilingual UI & 5 CC0 per-scene BGM tracks**, **on-device Gemma 4 E2B WebAI NPC chat**, **Hands-Free Streaming Voice Cast**, **optional 150-player Co-op Multiplayer & 4-Player Teams on AWS Lambda MicroVMs**, **Zero-PII Amazon Cognito Passkey & Cross-Account IAM Role support**, and **28 Anime x AWS Cloud Arts** with automatic cinematic camera framing, full-screen HUD hiding, and live Cantonese TTS callouts.
+**The Legend of AWS Warrior V2** delivers a complete generational leap in pure vanilla ES modules and self-hosted **Three.js (`r118.1`)**: **7 playable realms** with **climbable 3D landmarks & rare Summit Easter Eggs**, **22 roaming NPC guides**, **6 customizable playable heroes**, **302 discoverable AWS service landmarks** with **Voice Task Stealth**, **high-altitude flying monsters** & **explicit 3D Target Lock**, **real walkable 3D deformable heightfield craters & molten trenches**, **trilingual UI & 5 CC0 per-scene BGM tracks**, **on-device Gemma 4 E2B WebAI NPC chat**, **Hands-Free Streaming Voice Cast**, **optional 150-player Co-op Multiplayer & 4-Player Teams on AWS Lambda MicroVMs**, **Zero-PII Amazon Cognito Passkey & Cross-Account IAM Role support**, and **28 Anime x AWS Cloud Arts** with automatic cinematic camera framing, full-screen HUD hiding, and live Cantonese TTS callouts.
 
 ---
 
@@ -70,6 +70,14 @@ flowchart TD
 
 Every `75 seconds`, a live **AZ Outage Alert** highlights a degraded zone on the minimap with a `45-second` countdown. Defeating **2 monsters** inside the zone restores the Availability Zone, healing `+20 HP` and granting **High Availability Surge** (`+20%` movement speed and `+20%` attack haste for `20s`).
 
+### 2.3 Climbable 3D Landmarks, Varied Monster Scales & Rare Summit Easter Eggs
+
+Exploration in V2 goes fully vertical across all seven realms:
+
+- **Variable-Height Jumping (`Space`) & Climbable Landmarks**: Tap or hold **`Space`** to leap up **Sunspire Desert pyramids** (all four peaks!), **Frostpeak Highlands mountain ridges**, **IAM Citadel keep steps**, **Bedrock Foundry industrial bays & tanks**, and **Edge Archipelago rock spires & harbor towers**—with smooth sightline camera escape so dropping from high ledges never clips through walls or the hero.
+- **Hidden Summit Easter Eggs**: Curated **Summit Easter Eggs** sit atop hard-to-reach peaks and landmarks across the realms (including all four desert pyramid summits), revealing within `24` units and awarding a **30-second Cosmic Blessing** when discovered.
+- **Calibrated Monster Scales & High-Altitude Flyers (Maps 2–7)**: Monsters are scaled logically to their species—from nimble shore Crabs up to towering Foundry Mechs and colossal T-Rex bosses—while Maps 2–7 add **high-altitude flying monsters** (such as *Sunspire Wyverns* and *Foundry Drones*) that patrol overhead and reward 3D target locking.
+
 > **[INSERT IMAGE: docs/images/part1_v90_village_hud_en.jpg — Cloudlands Village 7-Realm Hub, Ready (28) Cloud Arts Picker, 15 Weapons, 5 Shields and Voice Cast HUD]**
 
 > **[INSERT IMAGE: docs/images/part5_v89_3_new_biomes.jpg — Lazy-Loaded IAM Citadel, Bedrock Foundry and Edge Archipelago Realms]**
@@ -95,6 +103,7 @@ All **302 official AWS services** appear as interactive 3D plaques bearing offic
 
 - **Strictly Read-Only Speech Capture**: Typing and pasting into the transcript box are disabled on both PC and phone—only live browser `SpeechRecognition` populates the text.
 - **100% Client-Side Audio Privacy & Zero Pronunciation Bias**: Raw audio never leaves the student's device; only the UTF-8 transcript is sent for meaning-only rubric grading, seamlessly tolerating Hong Kong Cantonese + English code-switching.
+- **Voice Task Stealth (`v20261229-150`)**: While a student has an AWS Service Discovery card or graded **Voice Practice / Bedrock Q&A** dialog open, nearby monsters cannot see or attack the hero—letting learners focus completely on explaining AWS architecture aloud without getting ambushed mid-sentence.
 
 ### 3.3 Ephemeral Mobile QR-Code Wireless Mic Handoff
 
@@ -128,13 +137,14 @@ V2 layers modern browser AI, accessibility, and optional classroom multiplayer d
 
 ---
 
-## 5. Tactical Melee Combat & Unified 28 Anime x AWS Cloud Arts
+## 5. Tactical 3D Combat, Explicit Target Lock & Unified 28 Anime x AWS Cloud Arts
 
-### 5.1 Responsive Melee, 15 Weapons, 5 Shields & Timed Perfect Parry
+### 5.1 Responsive Two-Hand Controls, 3D Target Lock, 15 Weapons & Timed Perfect Parry
 
-Players switch seamlessly across **15 melee weapons** (`C` / `Shift+Scroll`) and **5 shields** (`V`), with **5 predefined camera viewports** (`E` / `Shift+E` / double-click reset):
+V2 uses ergonomic two-hand RPG controls (`WASD` move, `Shift` sprint, **`Space`** variable-height jump, **`LMB / J`** melee attack, **`RMB / K`** cast Cloud Arts, **`L`** block & Perfect Parry, **`U`** dodge roll, **`I`** or `[` `]` cycle Cloud Arts, **`O / P`** cycle all **15 melee weapons** and **5 shields**), paired with **5 predefined camera viewports** (`E` / `Shift+E` / middle-click reset):
 
-- **Timed Perfect Parry (`R` within `0.25s` of impact)**: Negates **100% of damage** (including heavy boss hits) without guard break, reflects ranged spikes back for `2x` damage, triggers a procedural *Prism Parry* shock burst, and staggers melee attackers for `2.5s` (`+25%` counterattack bonus).
+- **Explicit 3D Target Lock (`Left-Click` monster · `Tab` cycle · `Q` toggle · `Esc` clear)**: Lock directly onto ground bosses or **high-altitude flying monsters** with a live 3D reticle and Target HUD. Forward beams and projectiles pitch cleanly in **full 3D (upward or downward)**—so you can blast flying wyverns out of the sky or rain *Aurora Excalibur* downward from a mountain peak!
+- **Timed Perfect Parry (`L` within `0.25s` of impact)**: Negates **100% of damage** (including heavy boss hits) without guard break, reflects ranged spikes back for `2x` damage, triggers a procedural *Prism Parry* shock burst, and staggers melee attackers for `2.5s` (`+25%` counterattack bonus).
 - **Close-Range 360-Degree Hit Guarantee (`web-game/v2/main.js`)**: Eliminates the classic 3D RPG blind spot where overlapping or long-reach monsters hit the player while short weapons whiff:
 
 ```javascript
@@ -146,7 +156,7 @@ const dot = dist < 0.001 ? 1 : forward.dot(delta.normalize());
 const minDot = dist <= closeRangeLeeway ? -1.0 : dist < 2.2 ? -0.35 : 0.15;
 ```
 
-### 5.2 All 28 Unified Anime x AWS Cloud Arts (`v20261224-90`)
+### 5.2 All 28 Unified Anime x AWS Cloud Arts (`v20261230-153`)
 
 Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)** back-to-back with live Web Audio SFX and Cantonese Web Speech TTS callouts:
 
@@ -155,8 +165,10 @@ Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)*
 > **[INSERT IMAGE: docs/images/part1_v90_cinematic_arts_2x2.jpg — Full-Screen Cinematic Cloud Arts: Auto Scaling Army, Seven Rings of Aegis, GuardDuty Threat Nova and Dedicated Fiber Beam]**
 
 #### What Makes V2 Cloud Arts Feel Like an Anime Boss Fight
-- **MP-Driven `Ready` / `Base` / `Combos` / `Ult` Picker**: Select any affordable art in one click, cycle with `Z` / `[` `]`, combine keys `3-7` + `X`, click **Cast** inside the Combat Guide, or speak it via **`🎤 Voice Cast`**. Every cast is atomically authorized on the server (`POST /voice/casts`), and multi-kill waves share one grading batch.
-- **Automatic Cinematic Camera & Full-Screen HUD Hide**: Casting any of the 28 Cloud Arts pulls the camera into a tailored wide, aerial, or corridor beam angle (`computeMagicCameraPose()`) and smoothly fades out static HUD panels (`body.magic-cinematic`) while keeping the anime technique banner and mission banners front and center.
+- **MP-Driven `Ready` / `Base` / `Combos` / `Ult` Picker**: Select any affordable art in one click, cycle with `I` / `[` `]`, combine keys `3-7` + `RMB / K`, click **Cast** inside the Combat Guide, or speak it via **`🎤 Voice Cast`**. Every cast is atomically authorized on the server (`POST /voice/casts`), and multi-kill waves share one grading batch.
+- **Real Walkable 3D Deformable Heightfield Craters & Molten Trenches (`v20261229-151` → `152`)**: Heavy ground-impact Cloud Arts such as **Bedrock Titan Meteor** and **Lake Formation Planetary Devastation** deform the live Three.js heightfield (`terrain.js`) to carve real **walkable 3D craters** (up to `4m` deep) that players and monsters can walk into and jump out of, while beam ultimates like **Aurora Excalibur** rip glowing molten trenches across the battlefield. Caster footing protection (`6u–9.5u`) and automatic `terrain.flattenRadius()` under Domain Expansions ensure Daodun never sinks underground even when opening a domain over an existing crater.
+- **Elevation-Aware 3D Aiming & Synced Domain Expansion Sure-Hit Ranges**: Forward beams pitch dynamically in 3D toward locked ground or aerial targets, while Domain Expansions (**Step Functions Malevolent Shrine** at `72u` and **SageMaker Infinite Void** at `78u`) match their visual dome radius 1:1 with sure-hit damage ticks across every ground and flying enemy inside.
+- **Automatic Cinematic Camera & Enemy VFX Isolation (`v20261230-153`)**: Casting any player Cloud Art pulls the camera into a tailored wide, aerial, or corridor beam angle (`computeMagicCameraPose()`) and smoothly fades static HUD panels (`body.magic-cinematic`) while keeping the anime technique banner and mission banners visible. Enemy AoE `"ward"`/`"seal"` attacks are explicitly tagged `cinematic: false` so monster spells never hijack the player's camera or flash the HUD.
 - **Vivid Anime Palettes & Zero Lingering Black Floor Shadows**: Procedural shaders use `NormalBlending` (`fog: false, toneMapped: false`) so vivid colors pop sharply against daytime terrain, flying 3D prop debris shatters cleanly without dark flat scorch discs underneath, and every cast announces its Cantonese name via Web Speech TTS (`zh-HK` / `yue` with automatic Chinese fallback).
 - **MIT Endorsement — [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library)**: We warmly thank and endorse [`00vchannel/00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (MIT License), whose zero-texture, zero-GLB procedural Three.js VFX inspired our WebGL1 / Three.js `r118.1` port powering *Astral Gate* portals, *Prism Parry*, *Thunder Strike*, and all **10 new AWS x 動漫 Cloud Arts** (`procedural-vfx.js` and `procedural-vfx-pack2.js`).
 
@@ -190,7 +202,7 @@ Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)*
 | # | Keys | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Visual & Coverage |
 | - | - | - | - | - | - |
 | 16 | `3+4+6` | `42 MP` / `25s` | **無限箭製・佇列連彈** (*Unlimited Queue Volley*) | Amazon SQS | Fiery amber-gold arrow rain saturating a `34u` target zone (`3x 2.2x` Power) |
-| 17 | `3+5+6` | `47 MP` / `45s` | **伏魔御廚子・無伺服器斬界** (*Step Functions Malevolent Shrine*) | AWS Step Functions | Dark-crimson Torii shrine unleashing 8 omnidirectional slash waves across `38u` |
+| 17 | `3+5+6` | `47 MP` / `45s` | **伏魔御廚子・無伺服器斬界** (*Step Functions Malevolent Shrine*) | AWS Step Functions | Dark-crimson Torii shrine unleashing 8 omnidirectional sure-hit slash waves across `72u` |
 | 18 | `3+4+5` | `47 MP` / `45s` | **須佐能乎・容器魔神** (*EKS Susanoo Mecha*) | Amazon EKS | `3.8x` hero-aware cyan Susanoo colossus cleaving 4 times across `42u` (`4.2x` Power) |
 | 19 | `4+5+6` | `50 MP` / `45s` | **王之寶庫・金鑰鎖鏈** (*Gate of KMS Chains*) | Amazon KMS | 14 golden encryption chains & key halos binding enemies across `28u` (`3x 2.5x` Power + slow) |
 | 20 | `3+4+7` | `52 MP` / `60s` | **萬象一閃・千本部署陣** (*Thousand Deploy Blades*) | AWS CodePipeline | Emerald-teal precision deployment blades raining over `34u` (`3x 2.6x` Power) |
@@ -205,7 +217,7 @@ Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)*
 | # | Keys | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Visual & Coverage |
 | - | - | - | - | - | - |
 | 26 | `3+4+5+6` *(or `3+4+5+7` / `3+4+6+7`)* | `62-72 MP` / `45-60s` | **誓約勝利・極光聖劍** (*Aurora Excalibur*) | Amazon Aurora | `92u` golden sky sword cleaves down into a `110u` aurora beam (`4.8x` Power x 4 ticks) |
-| 27 | `3+5+6+7` *(or `4+5+6+7`)* | `72-75 MP` / `60s` | **無量空處・全知星圖** (*SageMaker Infinite Void*) | Amazon SageMaker | `44u` cosmic black dome with 24 orbiting stars & event horizon (`6` bursts + `6.0x` finale) |
+| 27 | `3+5+6+7` *(or `4+5+6+7`)* | `72-75 MP` / `60s` | **無量空處・全知星圖** (*SageMaker Infinite Void*) | Amazon SageMaker | `78u` cosmic black dome with 24 orbiting stars & sure-hit event horizon (`6` bursts + `6.0x` finale) |
 | 28a | `3+4+5+6+7` *(50%)* | `87 MP` / `60s` | **全域部署** (*Global Deployment*) | AWS Global Infrastructure | Four `6x` hero-aware Cloud Avatars + 24 sky pillars + three `128u` execution shockwaves |
 | 28b | `3+4+5+6+7` *(50%)* | `87 MP` / `60s` | **地鳴・超大規模踏境** (*Hyperscale Rumbling*) | AWS Hyperscale Compute | Founding Titan skeletal ribcage + expanding wall of `7.5x` steaming Colossal Titans across `128u` |
 

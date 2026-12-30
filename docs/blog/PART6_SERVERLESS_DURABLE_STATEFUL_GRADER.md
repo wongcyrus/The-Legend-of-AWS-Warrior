@@ -1,4 +1,4 @@
-> **Series:** Part 6 of 11 in **[The Legend of AWS Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** ([Read live on AWS Builder Center](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles)) — following [Part 5 (Playing Real AWS Labs Inside a 3D Action RPG)](https://builder.aws.com/content/3NdXRpqU2d0OrNodoCtW80Rb1rj/the-legend-of-aws-warrior-part-5-3d-rpg-labs-playing-real-aws-labs-trilingual-ui-and-cc0-bgm).
+> **Series:** Part 6 of 12 in **[The Legend of AWS Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/tree/main/docs/blog)** ([Read live on AWS Builder Center](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles)) — following [Part 5 (Playing Real AWS Labs Inside a 3D Action RPG)](https://builder.aws.com/content/3NdXRpqU2d0OrNodoCtW80Rb1rj/the-legend-of-aws-warrior-part-5-3d-rpg-labs-playing-real-aws-labs-trilingual-ui-and-cc0-bgm).
 
 **By Cyrus Wong**
 *AWS AI Hero | AWS AI User Group Hong Kong Leader | Programme Leader of Higher Diploma in Cloud and Data Centre Administration (IT114115), Hong Kong Institute of Information Technology (HKIIT)*
@@ -200,7 +200,7 @@ AWS Free Tier expires or is shared across AWS Organizations accounts. The table 
 | **Amazon DynamoDB On-Demand** (`TaskState`, `PassedTest`, `AwsAccount`, `Guard`, `Audit`) | `$0.625 / 1M` WRUs, `$0.125 / 1M` RRUs, `$0.25 / GB-mo` | `$0.00` | `≈$0.02` |
 | **AWS IAM, AWS STS & AWS CloudFormation** (`AwsWarriorGraderRole` + `sts:AssumeRole` + setup stacks) | `$0.00` (IAM Roles, STS API calls & AWS resource CFN stacks are free) | `$0.00` | `$0.00` |
 | **Amazon S3 + CloudFront** (`GameSourceBucket`, `TestResultBucket`, static UI + locales + 5 CC0 BGM MP3s, `≈600 MB`) | `$0.023 / GB-mo` S3 + `$0.085 / GB` CloudFront egress | `≈$0.01` | `≈$0.06` |
-| **Amazon CloudWatch Logs** (Structured Lambda execution logs, `≈100 MB` ingested) | `$0.50 / GB` ingested + `$0.03 / GB-mo` archived | `$0.00` | `≈$0.05` |
+| **Amazon CloudWatch Logs** (Structured Lambda execution logs, `≈100 MB` ingested, **14-day CDK retention** enforced on all `WarriorStack` Lambdas) | `$0.50 / GB` ingested + `$0.03 / GB-mo` archived | `$0.00` | `≈$0.05` |
 | **Total Runtime Grader Cost** *(zero-traffic idle scales to pennies)* | **Pay-as-you-go serverless** | **`≈$0.01 / mo`** | **`≈$0.29 / mo`** |
 
 *(Incremental cost of adding Cross-Account IAM Roles, `targetEnvironment`, permanent `BOUND`/`UNBOUND` audit storage, locales, and CC0 BGM alone is **`≈$0.07/month`** with **`$0.00/month`** fixed idle cost.)*
@@ -210,7 +210,7 @@ AWS Free Tier expires or is shared across AWS Organizations accounts. The table 
 | Verification Layer | Command | Verified Result |
 | - | - | - |
 | **Python Stateful Grader & Cross-Account Suite** | `pytest src/StatefulGrader/tests/ --ignore=src/StatefulGrader/tests/test_live_ws_integration.py -q` | **91 / 91 passed** (Platform REST APIs, durable `SuspendExecution` replay, `0s` preemption, `-r2` rotation, `ROLLBACK_COMPLETE`, `DELETE_FAILED`, Cross-Account `sts:AssumeRole`, `targetEnvironment` guard, permanent `HINT_USED#` & `BOUND → UNBOUND` history) |
-| **Frontend, i18n, BGM & Account Portal Suite** | `node --test web-game/tests/*.test.mjs` | **397 / 397 passed** (`aws-connect-ui.js` 12-digit Account ID → Role ARN preview, `i18n.test.mjs` 100% parity, `bgm.test.mjs` Safari resume, `#report-dialog` sandbox, strict busy lockout) |
+| **Frontend, i18n, BGM & Account Portal Suite** | `node --test web-game/tests/*.test.mjs` | **537 / 537 passed** (`aws-connect-ui.js` 12-digit Account ID → Role ARN preview, `i18n.test.mjs` 100% parity, `bgm.test.mjs` Safari resume, `#report-dialog` sandbox, strict busy lockout, 3D craters, target lock & Voice Cast) |
 | **CloudFormation & CDK Synth Contracts** | `cfn-lint web-game/resources/templates/account-b-role.cfn.yaml` + `cd cdk && npx tsc --noEmit && npm test` | **`cfn-lint` 0 errors / 0 warnings**, `tsc` clean, **17 / 17 CDK tests passed** |
 | **Live AWS WebSocket & Headless Chrome E2E** | `pytest src/StatefulGrader/tests/test_live_ws_integration.py -v` + `node web-game/tests/cross-account-i18n-browser-integration.mjs` | **6 live AWS WS tests** *(full 3-archetype `create`/`modify`/`debug` E2E in `439.23s` + permanent `-50%` guide penalty persistence in `215.29s`)* + **10 Chrome visual checkpoints passed** |
 

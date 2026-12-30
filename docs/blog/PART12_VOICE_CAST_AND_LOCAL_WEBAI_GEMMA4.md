@@ -364,7 +364,7 @@ game.bgm?.setVoiceDuck?.(false);
 game.voiceCast?.resume?.("voice-practice");
 ```
 
-Now Voice Cast switches cleanly to `⏸ 語音施法 (粵)` / `⏸ Voice Cast (EN)` the moment a student opens a graded Voice Task or clicks the NPC mic, and resumes automatically once they return to combat.
+Now Voice Cast switches cleanly to `⏸ 語音施法 (粵)` / `⏸ Voice Cast (EN)` the moment a student opens a graded Voice Task or clicks the NPC mic, and resumes automatically once they return to combat. In addition, **Voice Task Stealth** (`v20261229-150`) automatically prevents nearby monsters from detecting or attacking the hero while the Voice Task dialog is open so learners never lose HP mid-answer.
 
 ### Bug 5: Isolated 2-Character Words Failed—Distinct Battle-Cry Phrases Worked
 
@@ -533,7 +533,7 @@ Because both `local-ai.js` and `voice-cast.js` use constructor dependency inject
 node --test web-game/tests/local-ai.test.mjs web-game/tests/voice-cast.test.mjs
 ```
 
-Our regression suite (`520/520` total V2 unit tests) verifies:
+Our regression suite (`537/537` total V2 unit tests) verifies:
 
 - Safe WebGPU absence degradation and OPFS/engine lifecycle cleanup.
 - Strict JSON tool allowlists rejecting hallucinated spells (`{"tool":"cast_cloud_art","spells":["nuke"]}` → `null`) and invalid `artId` values.
