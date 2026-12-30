@@ -5,6 +5,7 @@ import {
   GEMMA4_MODEL,
   GEMMA4_MODEL_URL,
   LOCAL_AI_WORKER_VERSION,
+  isMobileOrLowMemoryDevice,
   detectWebGpuSupport,
   createLocalAiManager,
 } from '../v2/local-ai.js';
@@ -188,4 +189,29 @@ test('local-ai-worker.js stays a classic worker (for importScripts) and uses val
   // must resolve litertlm_wasm_internal.wasm against jsDelivr's /wasm/ directory (avoiding origin 404).
   assert.match(src, /self\.Module\s*=\s*\{[\s\S]*locateFile/);
   assert.match(src, /coalesceKey/);
+});
+
+test('createLocalAiManager skips 1.9GB Gemma 4 auto-load on iOS/iPadOS/Android to prevent Jetsam OOM crashes', async () => {
+  const iosChrome = {
+    userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1',
+    gpu: { requestAdapter: async () => ({}) },
+  };
+  const ipadDesktop = {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+    platform: 'MacIntel',
+    maxTouchPoints: 5,
+    gpu: { requestAdapter: async () => ({}) },
+  };
+  assert.equal(isMobileOrLowMemoryDevice(iosChrome), true);
+  assert.equal(isMobileOrLowMemoryDevice(ipadDesktop), true);
+  assert.equal(isMobileOrLowMemoryDevice({ userAgent: 'Mozilla/5.0 Chrome/131', deviceMemory: 8 }), false);
+
+  let workerSpawned = false;
+  const ai = createLocalAiManager({
+    navigator: iosChrome,
+    WorkerCtor: class { constructor() { workerSpawned = true; } },
+  });
+  assert.equal(await ai.startBackgroundLoad(), false);
+  assert.equal(ai.getStatus().status, 'unavailable');
+  assert.equal(workerSpawned, false, 'must never spawn 1.9GB Gemma 4 worker on iOS Chrome');
 });

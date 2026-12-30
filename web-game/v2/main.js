@@ -87,7 +87,7 @@ import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, Magic
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
-import { createLocalAiManager } from "./local-ai.js?v=20261230-154";
+import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
 import {
   isIosNonSafariBrowser,
   canUseLiteRtMicFallback,

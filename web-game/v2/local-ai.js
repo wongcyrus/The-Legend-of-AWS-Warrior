@@ -11,6 +11,19 @@ export const GEMMA4_MODEL_URL =
 const URL_RE = /(?:https?:\/\/|www\.)\S+/i;
 const OBVIOUS_SLUR_RE = /\b(?:f+u+c+k+|s+h+i+t+|b+i+t+c+h+|a+s+s+h+o+l+e+|k+y+s+|r+e+t+a+r+d+)\b/i;
 
+export function isMobileOrLowMemoryDevice(nav = globalThis.navigator) {
+  try {
+    const ua = String(nav?.userAgent || "");
+    if (/iPhone|iPad|iPod|Android|CriOS|FxiOS|EdgiOS/i.test(ua)) return true;
+    if (/Macintosh/i.test(ua) && Number(nav?.maxTouchPoints) > 1) return true;
+    if (nav?.platform === "MacIntel" && Number(nav?.maxTouchPoints) > 1) return true;
+    if (typeof nav?.deviceMemory === "number" && nav.deviceMemory > 0 && nav.deviceMemory < 4) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function detectWebGpuSupport(nav = globalThis.navigator) {
   try {
     return Boolean(nav?.gpu && typeof nav.gpu.requestAdapter === "function");
@@ -112,7 +125,7 @@ function cleanReplyText(raw) {
     .trim();
 }
 
-export const LOCAL_AI_WORKER_VERSION = "20261230-154";
+export const LOCAL_AI_WORKER_VERSION = "20261230-156";
 
 export function createLocalAiManager({
   onStatus = null,
@@ -404,17 +417,13 @@ export function createLocalAiManager({
   async function defaultLoadEngine(reportProgress) {
     // Prefer running LiteRT-LM + WebGPU + OPFS in a dedicated Web Worker so model
     // loading and token generation never block the 3D game UI / render loop.
-    try {
+    // Never retry a failed worker download/WASM boot on the main thread (prevents UI hangs & mobile OOM).
+    const ResolvedWorker = WorkerCtor !== undefined
+      ? WorkerCtor
+      : (typeof globalThis.Worker === "function" ? globalThis.Worker : null);
+    if (typeof ResolvedWorker === "function") {
       const workerEng = await loadWorkerEngine(reportProgress);
       if (workerEng) return workerEng;
-    } catch (workerErr) {
-      // If storage quota failed or the model download itself failed, propagate directly
-      // rather than retrying the exact same 2 GB download on the main thread.
-      const msg = String(workerErr?.message || workerErr || "");
-      if (/Insufficient browser storage|Model download failed|Incomplete download|OPFS storage unavailable/i.test(msg)) {
-        throw workerErr;
-      }
-      console.warn?.("[LocalAI] Web Worker unavailable, falling back to main thread:", msg);
     }
     return defaultLoadMainThreadEngine(reportProgress);
   }
@@ -436,6 +445,10 @@ export function createLocalAiManager({
 
     loadPromise = (async () => {
       emit("checking", 0, "");
+      if (!loadEngine && isMobileOrLowMemoryDevice(navigator)) {
+        emit("unavailable", 0, "Mobile memory guard");
+        return false;
+      }
       if (!detectWebGpuSupport(navigator)) {
         emit("unavailable", 0, "WebGPU not supported");
         return false;

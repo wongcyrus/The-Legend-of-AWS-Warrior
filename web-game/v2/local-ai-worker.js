@@ -39,6 +39,19 @@
     if (initPromise) return initPromise;
 
     initPromise = (async () => {
+      const nav = self.navigator;
+      const ua = String((nav && nav.userAgent) || "");
+      const isMobileOrIos =
+        /iPhone|iPad|iPod|Android|CriOS|FxiOS|EdgiOS/i.test(ua) ||
+        (/Macintosh/i.test(ua) && Number(nav && nav.maxTouchPoints) > 1) ||
+        ((nav && nav.platform) === "MacIntel" && Number(nav && nav.maxTouchPoints) > 1);
+      if (isMobileOrIos) {
+        throw new Error("Gemma 4 E2B (~1.9 GB) disabled on iOS/mobile to prevent browser OOM");
+      }
+      if (typeof (nav && nav.deviceMemory) === "number" && nav.deviceMemory > 0 && nav.deviceMemory < 4) {
+        throw new Error("Device RAM below 4 GB minimum for Gemma 4 E2B");
+      }
+
       postProgress(0.05, "Loading Gemma 4 E2B");
       const mod = await import(LITERT_CDN_BASE + "/+esm");
       const Engine = mod && mod.Engine;

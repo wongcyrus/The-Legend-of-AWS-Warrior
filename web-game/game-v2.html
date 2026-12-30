@@ -8,12 +8,6 @@
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./v2/style.css?v=20261230-153">
-  <link rel="modulepreload" href="./v2/vendor/three/build/three.module.js">
-  <link rel="modulepreload" href="./v2/main.js?v=20261230-155">
-  <link rel="modulepreload" href="./v2/assets.js?v=20261229-128">
-  <link rel="modulepreload" href="./v2/world.js?v=20261230-152">
-  <link rel="modulepreload" href="./v2/physics.js?v=20261229-151">
-  <script src="./src/auth-config.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -25,6 +19,12 @@
       }
     }
   </script>
+  <link rel="modulepreload" href="./v2/vendor/three/build/three.module.js">
+  <link rel="modulepreload" href="./v2/main.js?v=20261230-156">
+  <link rel="modulepreload" href="./v2/assets.js?v=20261229-128">
+  <link rel="modulepreload" href="./v2/world.js?v=20261230-152">
+  <link rel="modulepreload" href="./v2/physics.js?v=20261229-151">
+  <script src="./src/auth-config.js"></script>
 </head>
 <body>
   <main id="container" aria-label="AWS Warrior 3D world"></main>
@@ -884,7 +884,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261230-155" type="module"></script>
+  <script src="./v2/main.js?v=20261230-156" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
