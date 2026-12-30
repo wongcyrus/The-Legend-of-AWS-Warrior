@@ -25,7 +25,7 @@ import {
   MultiplayerFaultGuard,
   validateDisplayNameInput,
 } from "./multiplayer-client.js?v=20261229-150";
-import { RemotePlayerManager } from "./remote-players.js?v=20261230-152";
+import { RemotePlayerManager } from "./remote-players.js?v=20261230-153";
 import { GameSessionGuard } from "./game-session.js?v=20261217-cognito-29";
 import {
   saveAwsCredentials,
@@ -83,8 +83,8 @@ import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipmen
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
 import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
-import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-152";
-import { MagicEffects } from "./magic-effects.js?v=20261230-152";
+import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
+import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261229-137";
@@ -1991,7 +1991,7 @@ class EnemyAttackController extends entity.Component {
       if (spawned) {
         this.spawnCooldown = 9.0;
         this.game.magicEffects?.spawn("seal", this._parent._position,
-          { range: 4.5, duration: 0.7, color: profile.emissive || 0x8b5cf6 }, 1);
+          { range: 4.5, duration: 0.7, color: profile.emissive || 0x8b5cf6, cinematic: false, ownerId: "enemy" }, 1);
       }
     }
     if (behavior === "summoner" && this.summonCooldown <= 0 && distance <= 32) {
@@ -2004,7 +2004,7 @@ class EnemyAttackController extends entity.Component {
       if (allies.length) {
         this.summonCooldown = 5.5;
         this.game.magicEffects?.spawn("ward", this._parent._position,
-          { range: 12, duration: 0.7, color: profile.emissive || 0x3a9ec9 }, 1);
+          { range: 12, duration: 0.7, color: profile.emissive || 0x3a9ec9, cinematic: false, ownerId: "enemy" }, 1);
         for (const ally of allies) {
           const hp = ally.GetComponent("HealthComponent");
           const heal = Math.max(5, Math.round(hp._maxHealth * 0.12));
@@ -2031,7 +2031,7 @@ class EnemyAttackController extends entity.Component {
           if (this.game.world.canWalk(stepX, stepZ) &&
               (!this.game.grid || findMovementBlockers(this.game.grid, this._parent, { x: stepX, y: blinkY, z: stepZ }).length === 0)) {
             const blinkColor = profile.emissive || profile.color || 0x6b2fd9;
-            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: blinkColor }, 1);
+            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: blinkColor, cinematic: false, ownerId: "enemy" }, 1);
             controller.posY = blinkY;
             controller.groundY = blinkY;
             controller.vy = 0;
@@ -2039,7 +2039,7 @@ class EnemyAttackController extends entity.Component {
             controller._position?.set?.(stepX, blinkY, stepZ);
             controller._target?.position?.set?.(stepX, blinkY + (controller.profile.hover || 0), stepZ);
             this._parent.SetPosition?.(controller._position || { x: stepX, y: blinkY, z: stepZ });
-            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: blinkColor }, 1);
+            this.game.magicEffects?.spawn("seal", this._parent._position, { range: 3.5, color: blinkColor, cinematic: false, ownerId: "enemy" }, 1);
             if (profile.element === "void") this.voidCooldown = 5.0;
           } else return;
         } else return;
@@ -2067,7 +2067,7 @@ class EnemyAttackController extends entity.Component {
       this.ring.visible = true;
       if (behavior === "puller") {
         this.game.magicEffects?.spawn("ward", this._parent._position,
-          { range: Math.max(8, profile.range || 10), duration: profile.windup, color: profile.emissive || 0x168aad }, 1);
+          { range: Math.max(8, profile.range || 10), duration: profile.windup, color: profile.emissive || 0x168aad, cinematic: false, ownerId: "enemy" }, 1);
       }
       if (isAerial || profile.ranged || behavior === "charger" || behavior === "artillery" || behavior === "spawner") {
         let tx = this.aim.x, tz = this.aim.z, ty = this.aim.y;
@@ -2191,7 +2191,7 @@ class EnemyAttackController extends entity.Component {
           controller._target?.position?.set?.(pos.x, pos.y + (controller.profile.hover || 0), pos.z);
           this._parent.SetPosition?.(pos);
           if (burn) this.game.magicEffects?.spawn("ward", pos,
-            { range: profile.reach || 5.5, duration: 0.55, color: profile.emissive || 0xd95f18 }, 1);
+            { range: profile.reach || 5.5, duration: 0.55, color: profile.emissive || 0xd95f18, cinematic: false, ownerId: "enemy" }, 1);
           const segX = pos.x - start.x, segZ = pos.z - start.z;
           const segLenSq = segX * segX + segZ * segZ || 1;
           const t = Math.max(0, Math.min(1, ((player._position.x - start.x) * segX + (player._position.z - start.z) * segZ) / segLenSq));
@@ -2217,7 +2217,7 @@ class EnemyAttackController extends entity.Component {
             const ptY = surfaceAt(pt.x, pt.z, pt.y ?? playerY);
             const blastPos = typeof THREE !== "undefined" ? new THREE.Vector3(pt.x, ptY, pt.z) : { x: pt.x, y: ptY, z: pt.z };
             this.game.magicEffects?.spawn("ward", blastPos,
-              { range: blastRadius, duration: 0.6, color: profile.emissive || 0xff7733 }, 1);
+              { range: blastRadius, duration: 0.6, color: profile.emissive || 0xff7733, cinematic: false, ownerId: "enemy" }, 1);
             if (!hitPlayer && Math.hypot(player._position.x - pt.x, player._position.z - pt.z) <= blastRadius &&
                 Math.abs(playerY - ptY) <= 5.5) {
               hitPlayer = true;
@@ -2249,7 +2249,7 @@ class EnemyAttackController extends entity.Component {
           }
         } else if (distance <= profile.reach && dy <= maxAttackDy && clear()) {
           if (chill || burn || behavior === "puller") this.game.magicEffects?.spawn("ward", this._parent._position,
-            { range: profile.reach, duration: 0.6, color: profile.emissive || profile.color || (burn ? 0xd95f18 : 0x2b86c5) }, 1);
+            { range: profile.reach, duration: 0.6, color: profile.emissive || profile.color || (burn ? 0xd95f18 : 0x2b86c5), cinematic: false, ownerId: "enemy" }, 1);
           player.Broadcast({
             topic: "health.damage", value: health._params.strength, attacker: this._parent, chill, burn, poison,
           });
@@ -9765,7 +9765,7 @@ class Game {
     const allMagicEffects = [
       ...(this.magicEffects?.active || []),
       ...(this.magicEffects?.procVfx || []),
-    ];
+    ].filter(effect => effect?.cinematic !== false && effect?.ownerId !== "enemy");
     const pose = typeof computeMagicCameraPose === "function"
       ? computeMagicCameraPose(allMagicEffects, {
           baseDistance: this.cameraDistance,
@@ -9820,7 +9820,7 @@ class Game {
     desired.x += this.player._position.x;
     desired.y = this._cameraSmoothY + cameraDistance * pitch;
     desired.z += this.player._position.z;
-    this.camera.position.lerp(desired, blend);
+    // Resolve obstacle sightline cleanly on the desired target BEFORE lerping so camera never ping-pongs frame-to-frame!
     if (!fullRelease && !comboFraming) {
       const MIN_CAMERA_DIST = 8.0;
       const ray = (this._cameraRay ??= new THREE.Ray());
@@ -9828,7 +9828,6 @@ class Game {
       const probeCand = (this._cameraProbe ??= new THREE.Vector3());
       const probeDir = (this._cameraDir ??= new THREE.Vector3());
 
-      // Measure unobstructed distance from target toward candidatePos (ignoring zero-distance grazing hits)
       const measureClearDist = candidatePos => {
         probeDir.copy(candidatePos).sub(target);
         const fullDist = probeDir.length();
@@ -9854,18 +9853,15 @@ class Game {
         return clearDist;
       };
 
-      const fullDist = this.camera.position.distanceTo(target);
-      const primaryClear = measureClearDist(this.camera.position);
+      const fullDist = desired.distanceTo(target);
+      const primaryClear = measureClearDist(desired);
       if (primaryClear < fullDist) {
         if (primaryClear >= MIN_CAMERA_DIST + 0.8) {
-          // Plenty of clear space in front of obstacle -> pull cleanly in front of wall
-          probeDir.copy(this.camera.position).sub(target).normalize();
-          this.camera.position.copy(target).addScaledVector(probeDir, primaryClear - 0.8);
+          probeDir.copy(desired).sub(target).normalize();
+          desired.copy(target).addScaledVector(probeDir, primaryClear - 0.8);
         } else {
-          // Wall/pillar is tightly behind the hero (< 8.8u): NEVER clip inside the hero OR inside the wall!
-          // Test elevated & side-deflected unobstructed sightlines and pick the clearest one outside both hero & wall.
-          const baseDx = this.camera.position.x - target.x;
-          const baseDz = this.camera.position.z - target.z;
+          const baseDx = desired.x - target.x;
+          const baseDz = desired.z - target.z;
           const baseAng = Math.atan2(baseDx, baseDz);
           const testDist = Math.max(14, Math.min(fullDist, 24));
           const candidates = [
@@ -9895,19 +9891,19 @@ class Game {
             }
           }
           if (bestPos && bestClear >= MIN_CAMERA_DIST) {
-            this.camera.position.copy(bestPos);
+            desired.copy(bestPos);
           } else {
-            // Absolute fallback: crisp overhead bird's-eye directly above hero (always clear of vertical walls!)
-            this.camera.position.set(target.x, target.y + 18, target.z + 4);
+            desired.set(target.x, target.y + 18, target.z + 4);
           }
         }
       }
-      // Keep camera cleanly above deformed terrain / ground at its own XZ position
-      const camGroundY = this.world?.getTerrainHeight?.(this.camera.position.x, this.camera.position.z) ?? 0;
-      const minCamY = camGroundY + 2.2;
-      if (this.camera.position.y < minCamY) {
-        this.camera.position.y = minCamY;
-      }
+      const camGroundY = this.world?.getTerrainHeight?.(desired.x, desired.z) ?? 0;
+      if (desired.y < camGroundY + 2.2) desired.y = camGroundY + 2.2;
+    }
+    this.camera.position.lerp(desired, blend);
+    if (!fullRelease && !comboFraming) {
+      const curGroundY = this.world?.getTerrainHeight?.(this.camera.position.x, this.camera.position.z) ?? 0;
+      if (this.camera.position.y < curGroundY + 2.2) this.camera.position.y = curGroundY + 2.2;
     }
     if (!this._cameraLookAt) this._cameraLookAt = new THREE.Vector3().copy(target);
     else if (this._cameraLookAt.distanceTo(target) > 80) this._cameraLookAt.copy(target);
@@ -11720,7 +11716,7 @@ class Game {
         distToLocal <= (npc.profile?.reach || 5.5) + 2) {
       const chill = Boolean(evt.elite && this.map?.id === "mountains");
       if (chill) {
-        this.magicEffects?.spawn?.("ward", actor._position, { range: npc.profile.reach, duration: 0.6, color: npc.profile.color }, 1);
+        this.magicEffects?.spawn?.("ward", actor._position, { range: npc.profile.reach, duration: 0.6, color: npc.profile.color, cinematic: false, ownerId: "enemy" }, 1);
       }
       this.player.Broadcast({
         topic: "health.damage",

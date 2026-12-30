@@ -10,6 +10,7 @@ import {
   CRATER_HEAL_SECONDS,
 } from "../v2/terrain.js";
 import { loadRapier, WorldPhysics } from "../v2/physics.js";
+import { computeMagicCameraPose } from "../v2/magic.js";
 
 test("DeformableTerrain builds vertex-colored heightfield across all 7 realms and outer horizon skirt leaves arena cutout", () => {
   for (const map of Object.values(MAPS)) {
@@ -136,6 +137,17 @@ test("WorldPhysics syncs live Rapier3D Heightfield collider with DeformableTerra
   terrain.dispose();
 });
 
+test("computeMagicCameraPose ignores enemy ward/seal attack VFX so monster attacks never flash-zoom or hide the HUD", () => {
+  const enemyWard = { kind: "ward", age: 0.2, duration: 0.6, radius: 8, cinematic: false, ownerId: "enemy" };
+  const enemySeal = { kind: "seal", age: 0.2, duration: 0.7, radius: 4.5, ownerId: "enemy" };
+  const poseEnemyOnly = computeMagicCameraPose([enemyWard, enemySeal]);
+  assert.equal(poseEnemyOnly.active, false, "enemy ward/seal effects never activate player cinematic camera");
+
+  const playerWard = { kind: "ward", age: 0.4, duration: 8, radius: 18, ownerId: "local", cinematic: true };
+  const posePlayer = computeMagicCameraPose([enemyWard, playerWard]);
+  assert.equal(posePlayer.active, true, "player-cast spells still activate cinematic camera normally");
+});
+
 test("Domain Expansions & non-excavating spells never drop player underground, flattenRadius lifts standing player, and radial spells preserve safe caster footing", async () => {
   const RAPIER = await loadRapier();
   const terrain = new DeformableTerrain(THREE, MAPS.desert, { segments: 80 });
@@ -172,4 +184,15 @@ test("Domain Expansions & non-excavating spells never drop player underground, f
 
   physics.dispose();
   terrain.dispose();
+});
+
+test("computeMagicCameraPose ignores enemy ward/seal attack VFX so monster attacks never flash-zoom or hide the HUD", () => {
+  const enemyWard = { kind: "ward", age: 0.2, duration: 0.6, radius: 8, cinematic: false, ownerId: "enemy" };
+  const enemySeal = { kind: "seal", age: 0.2, duration: 0.7, radius: 4.5, ownerId: "enemy" };
+  const poseEnemyOnly = computeMagicCameraPose([enemyWard, enemySeal]);
+  assert.equal(poseEnemyOnly.active, false, "enemy ward/seal effects never activate player cinematic camera");
+
+  const playerWard = { kind: "ward", age: 0.4, duration: 8, radius: 18, ownerId: "local", cinematic: true };
+  const posePlayer = computeMagicCameraPose([enemyWard, playerWard]);
+  assert.equal(posePlayer.active, true, "player-cast spells still activate cinematic camera normally");
 });

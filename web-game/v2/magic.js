@@ -297,6 +297,7 @@ export function computeMagicCameraPose(activeEffects = [], {
   let bestSpan = -1;
 
   for (const effect of list) {
+    if (effect?.cinematic === false || effect?.ownerId === "enemy") continue;
     const prio = MAGIC_CAMERA_PRIORITY[effect?.kind] || 0;
     if (!prio) continue;
     const span = effectSpanSq(effect);

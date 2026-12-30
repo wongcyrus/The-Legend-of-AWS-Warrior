@@ -1,5 +1,5 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.118.1/build/three.module.js";
-import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261230-152";
+import { SPELLS, COMBO_COVERAGE } from "./magic.js?v=20261230-153";
 import { SkeletonUtils } from "https://cdn.jsdelivr.net/npm/three@0.118.1/examples/jsm/utils/SkeletonUtils.js";
 import { createPrismParryFx, createThunderStrikeFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS, createAnimeAwsVfx } from "./procedural-vfx-pack2.js?v=20261229-119";
@@ -1302,9 +1302,13 @@ export class MagicEffects {
     object.position.set(from.x, spawnY, from.z);
     if (this.active.length >= this.maxActive) this.remove(this.active[0]);
     this.scene.add(object);
+    const isCinematic = to?.cinematic !== false && ownerId !== "enemy";
+    if (kind === "ward" && !isCinematic) {
+      // Enemy AoE/telegraph/burn/chill dome — purely visual, never triggers player camera cinematic or PrismParry!
+    }
     this.active.push({ object, material, staticMaterial, kind, from: { x: from.x, y: spawnY, z: from.z },
       to: to ? { x: to.x, y: Number(to.y) || 0, z: to.z } : null, age: 0, duration, radius,
-      ownerId, character: to?.character || null, baseY, rumbling: Boolean(to?.rumbling),
+      ownerId, cinematic: isCinematic, character: to?.character || null, baseY, rumbling: Boolean(to?.rumbling),
       reduced, level, mixer, model, attack, skins, ownedGeometries, blade, poseAge: 0, strikes: 0,
       source: ["anchor", "domain", "ward", "clone", "titan", "release-wave", "release-boundary",
         "blade-barrage", "singularity", "almighty-push", "omniscience", "edge-flash", "titan-meteor",

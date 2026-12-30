@@ -13,10 +13,10 @@ import {
   COMBO_ARTS,
   COMBO_COVERAGE,
   FULL_RELEASE_RANGE,
-} from "./magic.js?v=20261230-152";
+} from "./magic.js?v=20261230-153";
 import { WEAPONS, FINISHES } from "./adventure.js?v=20261217-mp-sync-32";
 import { SHIELDS } from "./shields.js?v=20261217-mp-sync-32";
-import { MagicEffects } from "./magic-effects.js?v=20261230-152";
+import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { MP_EMOTES } from "./multiplayer-client.js?v=20261229-150";
 import { applyHeroColorTint } from "./character-setup.js?v=20261229-132";
 
