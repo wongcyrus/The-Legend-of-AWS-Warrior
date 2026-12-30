@@ -1,8 +1,8 @@
 # The Legend of AWS Warrior V2
 
-| V2 Flagship Walkthrough (Live AWS Labs, Bedrock Q&A & Voice Cast) | All 28 Cloud Arts Showcase |
+| V2 Flagship Walkthrough (Live Labs, Bedrock Q&A & Voice Cast) | Live Split-Screen 3D Co-op Multiplayer (Lambda MicroVMs) |
 | :---: | :---: |
-| [![The Legend of AWS Warrior V2 — Flagship Walkthrough](https://img.youtube.com/vi/a_T3fhCvqWM/maxresdefault.jpg)](https://youtu.be/a_T3fhCvqWM) | [![The Legend of AWS Warrior V2 — All 28 Cloud Arts Showcase](https://img.youtube.com/vi/LibWCGtP6Nk/hqdefault.jpg)](https://youtu.be/LibWCGtP6Nk) |
+| [![The Legend of AWS Warrior V2 — Flagship Walkthrough](https://img.youtube.com/vi/a_T3fhCvqWM/maxresdefault.jpg)](https://youtu.be/a_T3fhCvqWM) | [![The Legend of AWS Warrior V2 — 150-Player 3D Co-op Multiplayer Demo](https://img.youtube.com/vi/ehqubupAwFA/maxresdefault.jpg)](https://youtu.be/ehqubupAwFA) |
 
 **The Legend of AWS Warrior V2** is an open-source 3D Action RPG and Generative AI cloud engineering platform built for **AWS Academy Learner Lab** and **AWS Free Plan / sandbox** courses, deployed end-to-end with **AWS CDK**:
 
@@ -16,6 +16,7 @@
 ## Gameplay Showcase & Key Guides
 
 - **Flagship V2 Walkthrough (YouTube — New)**: [The Legend of AWS Warrior V2: Open-Source 3D AWS RPG (Live Labs, Bedrock Q&A & Voice Cast)](https://youtu.be/a_T3fhCvqWM)
+- **Live Split-Screen 3D Co-op Multiplayer Demo (YouTube — New)**: [150-Player 3D Co-op Multiplayer on AWS Lambda MicroVMs (4-Player Teams & Synced Cloud Arts)](https://youtu.be/ehqubupAwFA)
 - **All 28 Cloud Arts Showcase Video (YouTube)**: [The Legend of AWS Warrior V2 — All 28 Anime × AWS Cloud Arts Showcase](https://youtu.be/LibWCGtP6Nk)
 - **Hands-On AWS Lab & Auto-Grading Demo (YouTube)**: [THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://youtu.be/WotO9UelefM)
 - **Cloud Arts Showcase Video**: [All 19 Cloud Arts & Ultimates Showcase (`MP4`)](docs/videos/THE%20LEGEND%20OF%20AWS%20Warrior%20-%20All%2019%20Cloud%20Arts%20%26%20Ultimates%20Showcase.mp4) &middot; [Individual Cloud Art Videos (`docs/videos/`)](docs/videos/)

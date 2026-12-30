@@ -8,6 +8,7 @@
 ## Series Overview
 
 - **Flagship V2 Demo Video (YouTube):** [Watch the 5-Minute V2 Walkthrough (Live AWS Labs, Bedrock Voice Q&A, Voice Cast & 3D Craters)](https://youtu.be/a_T3fhCvqWM)
+- **Live Co-op Multiplayer Demo (YouTube):** [Watch the 150-Player 3D Co-op & 4-Player Teams Split-Screen Demo (AWS Lambda MicroVMs)](https://youtu.be/ehqubupAwFA)
 
 Welcome to the **12-part technical deep dive** into **The Legend of AWS Warrior V2**—an open-source 3D Action RPG, cloud engineering mission platform, and Generative AI oral training system built with **Three.js (`r118.1`)**, **AWS CDK**, **Amazon Cognito User Pools (Managed Login v2 & Passkeys)**, **Python 3.14 AWS Lambda Durable Execution**, **AWS Lambda MicroVMs**, **Amazon Bedrock AgentCore Runtime**, **Amazon Bedrock Guardrails**, **Amazon Ergo 1.0 (`global.amazon.ergo-1.0`)**, **Amazon Nova 2 Lite**, **Qwen3 Next 80B**, **On-Device Gemma 4 E2B WebGPU (`@litert-lm/core` + OPFS)**, **`aws-strands` (Python)**, and **`@strands-agents/sdk` + `@strands-agents/harness` (TypeScript/JS)**:
 

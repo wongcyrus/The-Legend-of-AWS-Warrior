@@ -7,6 +7,12 @@
 
 ![The Legend of AWS Warrior V2 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_blog_part7_cover.jpg)
 
+### Live Split-Screen Co-op Demo (AWS Lambda MicroVMs)
+
+Watch two real players join the same live **AWS Lambda MicroVM** room side-by-side — forming a 4-player squad with private Team Chat, syncing weapon swaps, raised shields, and destructible props, and chaining Cloud Arts for a synchronized **`CO-OP KILL!`**:
+
+<Youtube id="ehqubupAwFA" />
+
 ---
 
 ## 1. Why 10 Hz 3D Co-op Breaks API Gateway WebSockets (and Why AWS Lambda MicroVMs Wins)
@@ -335,6 +341,7 @@ python3 src/StatefulGrader/scripts/manage_multiplayer.py disable --stack AwsWarr
 
 | Resource | Link |
 | - | - |
+| **Live Split-Screen Co-op Multiplayer Demo (YouTube)** | [https://youtu.be/ehqubupAwFA](https://youtu.be/ehqubupAwFA) |
 | **Main Repository (3D RPG, MicroVM Server & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
 | **Detailed Multiplayer Architecture & Cost Derivations** | [`docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/docs/COOP_MULTIPLAYER_ARCHITECTURE_AND_COST.md) |
 | **Next: Part 8 — Zero-PII Amazon Cognito Auth, Passkeys & Teacher Admin** | [`PART8_ZERO_PII_AUTH_PASSKEYS_AND_TEACHER_ADMIN.md`](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal) |

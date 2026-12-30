@@ -139,6 +139,10 @@ V2 layers modern browser AI, accessibility, and optional classroom multiplayer d
 - **Optional Real-Time Co-op Multiplayer, 4-Player Teams & Destructible World (`src/MultiplayerServer/`)**: Powered by ARM64 Node.js 22 **AWS Lambda MicroVMs** (up to 150 players across rooms — see [Part 7](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms)), students see teammates' live 3D heroes, color tints, weapons, raised shields, and Cloud Arts; form **4-player Teams** via 4-character invite codes with server-sanitized private cross-map **Team Chat**; and shatter **server-synced destructible world props** together.
 - **Zero-PII Classroom Auth & AWS Account Freedom**: Replaces legacy static API keys with **Amazon Cognito Managed Login v2** (OAuth 2.0 PKCE `S256`, **1-click FIDO2 Passkeys**, and optional Zero-PII Amazon SES `EMAIL_OTP` — [Part 8](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal)), supporting both **AWS Academy Learner Lab (4h)** and **AWS Free Plan Cross-Account IAM Roles** ([Part 6](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles)).
 
+### Live Split-Screen Co-op Multiplayer Demo (4-Player Teams & Synced Cloud Arts)
+
+<Youtube id="ehqubupAwFA" />
+
 > **[INSERT IMAGE: docs/images/part5_v89_settings_gemma4.jpg — Settings Modal with On-Device Gemma 4 WebAI Status, Cantonese Voice Picker, Graphics Quality and BGM Controls]**
 
 ---
