@@ -13,7 +13,13 @@
 
 When we launched **The Legend of AWS Warrior (V1)** (featured on the [AWS Public Sector Blog](https://aws.amazon.com/blogs/publicsector/gamifying-lab-tutorials-automated-marking-system-the-legend-of-aws-warrior/)), our goal at the Hong Kong Institute of Information Technology (HKIIT) was to solve a core bottleneck in hands-on cloud education: **manual lab grading does not scale.** Students in our **Higher Diploma in Cloud and Data Centre Administration (IT114115)** provisioned real AWS infrastructure in their own accounts and received instant automated verification inside a browser RPG.
 
-<Youtube id="-BF7dOc9sNs" />
+### Flagship V2 Demo: Live AWS Labs, Bedrock Voice Q&A, Voice Cast & 3D Craters
+
+Watch the complete 5-minute walkthrough of **The Legend of AWS Warrior V2** (`v20261230-153`) — deploying open source into your own AWS account via AWS CDK, failing and passing a live Amazon SQS lab, earning `100/100` in live Amazon Bedrock Voice Q&A with Voice Task Stealth, chanting hands-free spells with Local Gemma Voice Cast, locking onto flying monsters in 3D, and carving real walkable 3D craters:
+
+<Youtube id="a_T3fhCvqWM" />
+
+*(Looking for the original V1 overview? Watch [The Legend of AWS Warrior V1 on YouTube](https://youtu.be/-BF7dOc9sNs).)*
 
 ### The Pedagogical Gap: Why We Replaced Text Boxes with Spoken Answers
 

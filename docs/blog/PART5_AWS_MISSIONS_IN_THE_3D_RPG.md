@@ -21,9 +21,9 @@ Now imagine flipping that loop upside down:
 - Then you return to the 3D world, draw a Claymore or weave a multi-art **Anime × AWS Cloud Art**, and **defeat any monster to submit your work for live Python (`pytest`) grading**.
 - Pass the check, and you earn more than a checkmark in DynamoDB: you immediately receive server-authoritative **`+20 MP`** (fueling bigger Cloud Arts), **`+20 Max HP`**, **`+5 Power`**, **`+100 XP`**, a full heal, a newly repaired village building, and progress toward glowing emerald, gold, and crystal weapon finishes.
 
-[![THE LEGEND OF AWS Warrior — Hands-On AWS Lab & Auto-Grading Demo](https://img.youtube.com/vi/WotO9UelefM/maxresdefault.jpg)](https://youtu.be/WotO9UelefM)
+<Youtube id="a_T3fhCvqWM" />
 
-*(Prefer opening in YouTube? [Watch the Hands-On AWS Lab & Auto-Grading Demo](https://youtu.be/WotO9UelefM) — then let's walk step-by-step through one complete AWS mission from first load to Lab Pack Mastery!)*
+*(Watch the full **V2 Flagship Walkthrough** above — covering live fail-then-pass AWS account grading, Bedrock Voice Q&A + Stealth, hands-free Local Voice Cast, 3D target lock, and walkable 3D craters — or open directly on YouTube: [https://youtu.be/a_T3fhCvqWM](https://youtu.be/a_T3fhCvqWM) · [Earlier Hands-On Lab Demo](https://youtu.be/WotO9UelefM).)*
 
 ---
 
@@ -230,8 +230,9 @@ After running AWS Warrior V2 with real higher-diploma cloud engineering cohorts,
 | - | - |
 | **Main Repository (3D RPG, Python 3.14 Grader & CDK)** | [`The-Legend-of-AWS-Warrior`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) |
 | **Complete Player Handbook (Controls, 28 Cloud Arts & Bestiary)** | [`PLAYER_GUIDE.md`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/PLAYER_GUIDE.md) |
+| **V2 Flagship Walkthrough (Live Labs, Bedrock Q&A, Voice Cast & 3D Craters)** | [https://youtu.be/a_T3fhCvqWM](https://youtu.be/a_T3fhCvqWM) |
 | **All 28 Cloud Arts Showcase Video (YouTube)** | [https://youtu.be/LibWCGtP6Nk](https://youtu.be/LibWCGtP6Nk) |
-| **Hands-On AWS Lab & Auto-Grading Demo (YouTube)** | [Watch on YouTube](https://youtu.be/WotO9UelefM) |
+| **Earlier Hands-On AWS Lab & Auto-Grading Demo (YouTube)** | [Watch on YouTube](https://youtu.be/WotO9UelefM) |
 | **Public 3-Archetype Sample Mission Pack (`create` / `modify` / `debug`)** | [`aws-game-rule-sample`](https://github.com/wongcyrus/aws-game-rule-sample) |
 | **Next: Part 6 — Serverless Durable Stateful Grader & Cross-Account IAM Roles** | [`PART6_SERVERLESS_DURABLE_STATEFUL_GRADER.md`](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles) |
 | **Part 7 — Real-Time Co-op Multiplayer with AWS Lambda MicroVMs** | [`PART7_COOP_MULTIPLAYER_LAMBDA_MICROVMS.md`](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms) |
