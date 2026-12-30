@@ -3,6 +3,12 @@ import { getStoredTokens, getTokenIdentity, getValidIdToken } from "./auth.js?v=
 import { AWS_SERVICES } from "./aws-theme.js?v=20261222-58";
 import { qrcode } from "./vendor/qrcode-generator.mjs";
 import { t } from "./i18n.js?v=20261229-129";
+import {
+  isIosNonSafariBrowser,
+  canUseLiteRtMicFallback,
+  getSharedLocalSttManager,
+  createLiteRtSpeechRecognition,
+} from "./local-stt.js?v=20261230-155";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";
@@ -882,6 +888,8 @@ export function bindMobileVoicePractice({
   windowRef = globalThis.window,
   fetcher = (...args) => globalThis.fetch(...args),
   SpeechRecognitionClass,
+  FallbackSpeechRecognitionClass,
+  localStt = null,
   autoConnect = true,
   toggleSpeech = false,
   manageFontSize = true,
@@ -890,7 +898,23 @@ export function bindMobileVoicePractice({
   onSession = () => {},
   onSessionUnavailable,
 } = {}) {
-  SpeechRecognitionClass ??= windowRef?.SpeechRecognition || windowRef?.webkitSpeechRecognition;
+  const NativeSpeechRecognition = SpeechRecognitionClass ?? (windowRef?.SpeechRecognition || windowRef?.webkitSpeechRecognition);
+  const resolvedLocalStt = localStt || (canUseLiteRtMicFallback(windowRef) ? getSharedLocalSttManager() : null);
+  const ResolvedFallbackSpeechRecognition = FallbackSpeechRecognitionClass ?? (
+    resolvedLocalStt && canUseLiteRtMicFallback(windowRef)
+      ? createLiteRtSpeechRecognition(resolvedLocalStt, { windowRef, vadAutoFlush: false })
+      : null
+  );
+  let useLiteRtFallback = Boolean(
+    ResolvedFallbackSpeechRecognition &&
+    (!NativeSpeechRecognition || isIosNonSafariBrowser(windowRef?.navigator)),
+  );
+  const resolveSpeechRecognitionClass = () => (
+    useLiteRtFallback && ResolvedFallbackSpeechRecognition
+      ? ResolvedFallbackSpeechRecognition
+      : (NativeSpeechRecognition || ResolvedFallbackSpeechRecognition || null)
+  );
+  SpeechRecognitionClass = resolveSpeechRecognitionClass();
   const get = id => documentRef.getElementById(id);
   const status = get("mobile-voice-status");
   const question = get("mobile-voice-question");
@@ -1040,7 +1064,7 @@ export function bindMobileVoicePractice({
   const updateControls = () => {
     const ready = canAnswer() && !isBusy();
     languageSelect.disabled = isBusy() || !languageOptions.length;
-    startSpeech.disabled = !SpeechRecognitionClass || (!holding && !ready);
+    startSpeech.disabled = !resolveSpeechRecognitionClass() || (!holding && !ready);
     startSpeech.textContent = holding
       ? toggleSpeech ? t("voice.stopSpeaking", null, "Stop speaking") : "Listening... release when finished"
       : finishing ? "Finishing speech..."
@@ -1262,11 +1286,32 @@ export function bindMobileVoicePractice({
       : "No clear speech captured. Use the microphone button to try again.");
     updateControls();
   };
+  let unsubscribeSttStatus = null;
+  const syncSttProgressListener = () => {
+    if (unsubscribeSttStatus || !resolvedLocalStt || typeof resolvedLocalStt.onStatusChange !== "function") return;
+    unsubscribeSttStatus = resolvedLocalStt.onStatusChange(info => {
+      if (pageClosed || !useLiteRtFallback) return;
+      if (!holding && !finishing) return;
+      if (info.status === "loading") {
+        const pct = Math.round((info.progress || 0) * 100);
+        showStatus(info.label || `Loading on-device LiteRT speech model (${pct}%)…`);
+      } else if (info.status === "transcribing" && finishing) {
+        showStatus("Transcribing your speech on-device (LiteRT)…");
+      }
+    });
+  };
   const startRecognition = () => {
     let active;
     let recognized = [];
+    const Ctor = resolveSpeechRecognitionClass();
+    if (!Ctor) {
+      stopRecognition();
+      showStatus("Browser speech recognition is unavailable. Try a supported browser or ask your teacher for help.");
+      return;
+    }
+    if (useLiteRtFallback) syncSttProgressListener();
     try {
-      active = new SpeechRecognitionClass();
+      active = new Ctor();
       recognition = active;
       active.lang = languageOptions.find(option => option.id === language)?.speechLocale || language;
       active.continuous = true;
@@ -1291,6 +1336,25 @@ export function bindMobileVoicePractice({
       active.onerror = event => {
         if (recognition !== active) return;
         if (event.error === "no-speech") return;
+        // Transparently fail over from blocked WKWebView/iOS Chrome Web Speech to on-device LiteRT STT.
+        if (
+          (event.error === "service-not-allowed" || event.error === "language-not-supported") &&
+          !useLiteRtFallback &&
+          ResolvedFallbackSpeechRecognition
+        ) {
+          useLiteRtFallback = true;
+          const prev = recognition;
+          recognition = null;
+          if (startupTimer !== null) unschedule(startupTimer);
+          startupTimer = null;
+          if (prev) {
+            prev.onaudiostart = prev.onresult = prev.onerror = prev.onend = null;
+            try { (prev.abort ?? prev.stop).call(prev); } catch {}
+          }
+          showStatus("Switching to on-device LiteRT speech recognition…");
+          startRecognition();
+          return;
+        }
         stopRecognition();
         setTranscript("");
         const denied = event.error === "not-allowed" || event.error === "service-not-allowed";
@@ -1327,7 +1391,7 @@ export function bindMobileVoicePractice({
         stopRecognition();
         setTranscript("");
         showStatus("Microphone did not start. Check that a microphone is connected and allowed, or use the phone microphone (QR) on desktop.");
-      }, 10000);
+      }, active._isLiteRtFallback ? 30000 : 10000);
       active.start();
     } catch {
       stopRecognition();
@@ -1336,7 +1400,7 @@ export function bindMobileVoicePractice({
   };
   const speak = () => {
     if (!canAnswer() || isBusy()) return;
-    if (!SpeechRecognitionClass) {
+    if (!resolveSpeechRecognitionClass()) {
       showStatus("Browser speech recognition is unavailable. Try a supported browser or ask your teacher for help.");
       return;
     }
@@ -1345,11 +1409,14 @@ export function bindMobileVoicePractice({
     holding = true;
     setTranscript("");
     result.textContent = "";
-    showStatus(toggleSpeech
-      ? "Listening. Click Stop speaking when finished, then submit."
-      : isQuestionAnswer(session)
-      ? "Listening while you hold. Answer the question, then release the button."
-      : "Listening while you hold. Read the passage, then release the button.");
+    const sttStatus = useLiteRtFallback ? resolvedLocalStt?.getStatus?.() : null;
+    showStatus(sttStatus?.status === "loading"
+      ? (sttStatus.label || "Loading on-device LiteRT speech model… Keep speaking!")
+      : toggleSpeech
+        ? "Listening. Click Stop speaking when finished, then submit."
+        : isQuestionAnswer(session)
+          ? "Listening while you hold. Answer the question, then release the button."
+          : "Listening while you hold. Read the passage, then release the button.");
     startRecognition();
   };
   const releaseSpeech = () => {
@@ -1361,17 +1428,24 @@ export function bindMobileVoicePractice({
     restartTimer = null;
     if (!recognition) { finishSpeech(); return; }
     finishing = true;
-    showStatus("Finishing your speech...");
+    const isLiteRt = Boolean(recognition._isLiteRtFallback);
+    const sttState = isLiteRt ? resolvedLocalStt?.getStatus?.() : null;
+    showStatus(isLiteRt
+      ? (sttState?.status === "loading"
+          ? (sttState.label || "Downloading on-device LiteRT speech model… Your speech will transcribe automatically.")
+          : "Transcribing your speech on-device (LiteRT)…")
+      : "Finishing your speech...");
     updateControls();
     const active = recognition;
     // Bound a missing browser end event after release, not the reading duration.
+    // LiteRT first-run download + compilation may take longer than 5s on mobile networks.
     finishTimer = schedule(() => {
       finishTimer = null;
       if (recognition !== active) return;
       active.onend?.();
       active.onaudiostart = active.onresult = active.onerror = active.onend = null;
       try { (active.abort ?? active.stop).call(active); } catch { /* Browser already stopped. */ }
-    }, 5000);
+    }, isLiteRt ? 90000 : 5000);
     try { active.stop(); }
     catch { stopRecognition(); finishSpeech(); }
   };
@@ -1512,7 +1586,7 @@ export function bindMobileVoicePractice({
   });
   if (!autoConnect) practiceContent.hidden = true;
   else if (mobileToken) { hidePairingLink(); refresh(); }
-  else if (!SpeechRecognitionClass) {
+  else if (!resolveSpeechRecognitionClass()) {
     pairingUnavailable("This browser does not support speech recognition. Open this QR link in a browser with speech recognition support, or ask your teacher for help. The QR has not been used.");
     refreshButton.hidden = true;
   } else claim();

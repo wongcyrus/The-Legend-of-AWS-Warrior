@@ -82,14 +82,21 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261229-134";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261230-155";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261230-154";
+import {
+  isIosNonSafariBrowser,
+  canUseLiteRtMicFallback,
+  normalizeNativeSpeechLang,
+  getSharedLocalSttManager,
+  createLiteRtSpeechRecognition,
+} from "./local-stt.js?v=20261230-155";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261229-139";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-155";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -5740,29 +5747,48 @@ class Game {
         });
       }
       if (chatMic) {
-        const SpeechRec = typeof window !== "undefined"
+        const NativeSpeechRec = typeof window !== "undefined"
           ? (window.SpeechRecognition || window.webkitSpeechRecognition)
           : null;
-        if (!SpeechRec) {
+        const canLiteRt = typeof window !== "undefined" && canUseLiteRtMicFallback(window);
+        if (!NativeSpeechRec && !canLiteRt) {
           chatMic.disabled = true;
           chatMic.title = "Speech recognition unavailable in this browser";
         } else {
-          chatMic.onclick = () => {
-            if (this._npcMicActive) {
-              try { this._npcMicRec?.stop?.(); } catch {}
-              return;
-            }
-            const rec = new SpeechRec();
+          const origPlaceholder = chatInput?.placeholder || "";
+          let useNpcLiteRt = Boolean(canLiteRt && (!NativeSpeechRec || isIosNonSafariBrowser(navigator)));
+          let unsubNpcStt = null;
+          const startNpcMic = () => {
+            const stt = canLiteRt ? (this.localStt || (this.localStt = getSharedLocalSttManager())) : null;
+            const FallbackRec = stt ? createLiteRtSpeechRecognition(stt, { windowRef: window, vadAutoFlush: true }) : null;
+            const Ctor = (useNpcLiteRt && FallbackRec) ? FallbackRec : (NativeSpeechRec || FallbackRec);
+            if (!Ctor) return;
+            const rec = new Ctor();
             this._npcMicRec = rec;
             this._npcMicActive = true;
             this.voiceCast?.pause?.("npc-mic");
             chatMic.classList.add("is-listening");
             const lang = getLanguage?.() || "en-US";
-            rec.lang = lang.startsWith("zh-HK") ? "yue-Hant-HK" : lang.startsWith("zh") ? "zh-CN" : "en-US";
+            const rawSpeechLang = lang.startsWith("zh-HK") ? "yue-Hant-HK" : lang.startsWith("zh") ? "zh-CN" : "en-US";
+            rec.lang = rec._isLiteRtFallback ? rawSpeechLang : normalizeNativeSpeechLang(rawSpeechLang);
+            rec.continuous = false;
             rec.interimResults = false;
             rec.maxAlternatives = 1;
+            if (rec._isLiteRtFallback && stt && chatInput) {
+              unsubNpcStt?.();
+              unsubNpcStt = stt.onStatusChange(info => {
+                if (!this._npcMicActive) return;
+                if (info.status === "loading") {
+                  const pct = Math.round((info.progress || 0) * 100);
+                  chatInput.placeholder = info.label || `Loading LiteRT STT (${pct}%)…`;
+                } else if (info.status === "transcribing") {
+                  chatInput.placeholder = "Transcribing speech (LiteRT)…";
+                }
+              });
+            }
             rec.onresult = ev => {
-              const transcript = String(ev?.results?.[0]?.[0]?.transcript || "").trim();
+              const lastIdx = Math.max(0, (ev?.results?.length || 1) - 1);
+              const transcript = String(ev?.results?.[lastIdx]?.[0]?.transcript || "").trim();
               if (transcript) {
                 if (chatInput) chatInput.value = transcript;
                 this.sendNpcChatMessage?.(transcript);
@@ -5770,14 +5796,38 @@ class Game {
               }
             };
             const done = () => {
+              unsubNpcStt?.();
+              unsubNpcStt = null;
               this._npcMicActive = false;
               this._npcMicRec = null;
               chatMic.classList.remove("is-listening");
+              if (chatInput) chatInput.placeholder = origPlaceholder;
               this.voiceCast?.resume?.("npc-mic");
             };
-            rec.onerror = done;
+            rec.onerror = ev => {
+              const code = String(ev?.error || "");
+              if ((code === "service-not-allowed" || code === "language-not-supported") && !useNpcLiteRt && FallbackRec) {
+                useNpcLiteRt = true;
+                try { rec.onend = null; rec.onerror = null; rec.abort?.(); } catch {}
+                this._npcMicActive = false;
+                this._npcMicRec = null;
+                startNpcMic();
+                return;
+              }
+              if (code === "not-allowed") {
+                this.status?.("Microphone permission denied. Allow microphone access in browser settings.");
+              }
+              done();
+            };
             rec.onend = done;
             try { rec.start(); } catch { done(); }
+          };
+          chatMic.onclick = () => {
+            if (this._npcMicActive) {
+              try { this._npcMicRec?.stop?.(); } catch {}
+              return;
+            }
+            startNpcMic();
           };
         }
       }
@@ -10663,9 +10713,21 @@ class Game {
     const SpeechRecognitionCtor = typeof window !== "undefined"
       ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
       : null;
+    const canLiteRt = typeof window !== "undefined" && canUseLiteRtMicFallback(window);
+    if (canLiteRt && !this.localStt) {
+      this.localStt = getSharedLocalSttManager();
+    }
+    const FallbackSpeechRecognitionCtor = canLiteRt && this.localStt
+      ? createLiteRtSpeechRecognition(this.localStt, { windowRef: window, vadAutoFlush: true })
+      : null;
+    const preferLiteRtFallback = Boolean(
+      FallbackSpeechRecognitionCtor &&
+      (!SpeechRecognitionCtor || isIosNonSafariBrowser(typeof navigator !== "undefined" ? navigator : undefined)),
+    );
     let btn = null;
     let pill = null;
     let lastStatusInfo = { status: "stopped", active: false, paused: false, lang: speechLang };
+    let sttInfo = { status: "idle", progress: 0, label: "" };
     const renderBtn = (info = lastStatusInfo) => {
       if (!btn) return;
       lastStatusInfo = info || lastStatusInfo;
@@ -10679,22 +10741,39 @@ class Game {
       const labelBase = curUiLang === "zh-HK" ? "語音施法" : curUiLang === "zh-CN" ? "语音施法" : "Voice Cast";
       const naLabel = curUiLang === "zh-HK" ? "🎤 不支援語音" : curUiLang === "zh-CN" ? "🎤 不支持语音" : "🎤 Voice N/A";
       const deniedLabel = curUiLang === "zh-HK" ? "🎤 麥克風被拒" : curUiLang === "zh-CN" ? "🎤 麦克风被拒" : "🎤 Mic Denied";
+      const usingLiteRt = Boolean(this.voiceCast?.isUsingFallback?.());
+      const sttLoading = active && !paused && usingLiteRt && sttInfo.status === "loading";
+      const sttPct = Math.round((sttInfo.progress || 0) * 100);
       btn.classList.toggle("is-active", active && !paused);
       btn.setAttribute("aria-pressed", String(active));
       btn.textContent = paused
         ? `⏸ ${labelBase} (${tag})`
-        : st === "reconnecting"
-          ? `🟡 ${labelBase} (${tag})…`
-          : active
-            ? `🔴 ${labelBase} (${tag})`
-            : st === "unsupported"
-              ? naLabel
-              : st === "denied"
-                ? deniedLabel
-                : `🎤 ${labelBase} (${tag})`;
-      if ((!active || paused) && pill) pill.hidden = true;
+        : sttLoading
+          ? `⏳ LiteRT ${sttPct}%`
+          : st === "reconnecting"
+            ? `🟡 ${labelBase} (${tag})…`
+            : active
+              ? `🔴 ${labelBase} (${tag})`
+              : st === "unsupported"
+                ? naLabel
+                : st === "denied"
+                  ? deniedLabel
+                  : `🎤 ${labelBase} (${tag})`;
+      if (sttLoading && pill && sttInfo.label) {
+        pill.hidden = false;
+        pill.textContent = sttInfo.label;
+        pill.classList.remove("is-final");
+      } else if ((!active || paused) && pill) {
+        pill.hidden = true;
+      }
     };
     this._renderVoiceCastButton = () => renderBtn(lastStatusInfo);
+    if (this.localStt) {
+      this.localStt.onStatusChange(next => {
+        sttInfo = next || sttInfo;
+        renderBtn(lastStatusInfo);
+      });
+    }
     if (typeof document !== "undefined" && document.body && !document.getElementById("voice-cast-wrap")) {
       const wrap = document.createElement("div");
       wrap.id = "voice-cast-wrap";
@@ -10715,6 +10794,8 @@ class Game {
     }
     this.voiceCast = createVoiceCastController({
       SpeechRecognitionCtor,
+      FallbackSpeechRecognitionCtor,
+      preferFallback: preferLiteRtFallback,
       localAi: this.localAi,
       lang: speechLang,
       shouldSuppress: () => Boolean(

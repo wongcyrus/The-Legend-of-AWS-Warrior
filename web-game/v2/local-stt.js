@@ -1,0 +1,729 @@
+export const LOCAL_STT_WORKER_VERSION = "20261230-155";
+
+export const SENSEVOICE_MODEL = Object.freeze({
+  id: "litert-community/SenseVoiceSmall",
+  revision: "17eeff4365b003a518bf8a7ba0302af14a712de6",
+  file: "sensevoice_small_10s_i8.tflite",
+  bytes: 241908976,
+});
+
+export function isIosDevice(nav = globalThis.navigator) {
+  try {
+    const ua = String(nav?.userAgent || "");
+    if (/iPhone|iPad|iPod/i.test(ua)) return true;
+    if (/Macintosh/i.test(ua) && Number(nav?.maxTouchPoints) > 1) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects third-party iOS/iPadOS browsers (Chrome CriOS, Firefox FxiOS, Edge EdgiOS, Opera OPiOS)
+ * running inside Apple WKWebView where window.webkitSpeechRecognition is exposed but fails
+ * immediately with `service-not-allowed`, whereas navigator.mediaDevices.getUserMedia works.
+ */
+export function isIosNonSafariBrowser(nav = globalThis.navigator) {
+  try {
+    const ua = String(nav?.userAgent || "");
+    if (/CriOS\/|FxiOS\/|EdgiOS\/|OPiOS\//i.test(ua)) return true;
+    if (isIosDevice(nav) && !/Safari\//i.test(ua)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalizes Cantonese locale tags for native browser SpeechRecognition.
+ * Apple WebKit (iOS/iPadOS/macOS Safari) expects `zh-HK` (as used by Voice Practice),
+ * whereas Google Chrome Desktop/Android supports `yue-Hant-HK`.
+ */
+export function normalizeNativeSpeechLang(lang, nav = globalThis.navigator) {
+  const clean = String(lang || "en-US").trim();
+  const ua = String(nav?.userAgent || "");
+  const isWebKit = isIosDevice(nav) || (/Safari\//i.test(ua) && !/Chrome\/|Chromium\/|Android/i.test(ua));
+  if (isWebKit && /^yue(?:-|$)/i.test(clean)) {
+    return "zh-HK";
+  }
+  return clean;
+}
+
+export function mapLangToSenseVoiceId(lang) {
+  const s = String(lang || "").trim().toLowerCase();
+  if (!s || s === "auto") return 0;
+  if (s.startsWith("yue") || s === "zh-hk" || s.includes("hant") || s === "cantonese") return 7;
+  if (s.startsWith("zh") || s === "mandarin") return 3;
+  if (s.startsWith("en")) return 4;
+  if (s.startsWith("ja")) return 11;
+  if (s.startsWith("ko")) return 12;
+  return 0;
+}
+
+export function decodeSenseVoiceText(raw) {
+  const str = String(raw || "").replace(/▁/g, " ");
+  const tagMatch = str.match(/<\|([a-z]{2,3})\|>/i);
+  const detectedLang = tagMatch ? tagMatch[1].toLowerCase() : "";
+  const text = str.replace(/<\|[^|]*\|>/g, "").replace(/\s+/g, " ").trim();
+  return { text, detectedLang };
+}
+
+export function downsamplePcmTo16k(buffer, inputSampleRate = 48000, targetSampleRate = 16000) {
+  if (!buffer || buffer.length === 0) return new Float32Array(0);
+  if (!Number.isFinite(inputSampleRate) || inputSampleRate <= 0 || inputSampleRate === targetSampleRate) {
+    return new Float32Array(buffer);
+  }
+  const ratio = inputSampleRate / targetSampleRate;
+  const targetLength = Math.max(1, Math.round(buffer.length / ratio));
+  const out = new Float32Array(targetLength);
+  for (let i = 0; i < targetLength; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(buffer.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += buffer[j];
+    out[i] = sum / (end - start);
+  }
+  return out;
+}
+
+const WORKLET_CODE = `
+class AwsWarriorPcmProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs && inputs[0] && inputs[0][0];
+    if (ch && ch.length) this.port.postMessage(ch);
+    return true;
+  }
+}
+registerProcessor("aws-warrior-pcm-processor", AwsWarriorPcmProcessor);
+`;
+
+const workletReadyMap = new WeakMap();
+
+function ensureWorkletLoaded(audioCtx) {
+  let p = workletReadyMap.get(audioCtx);
+  if (!p) {
+    p = (async () => {
+      const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
+      const url = URL.createObjectURL(blob);
+      try {
+        await audioCtx.audioWorklet.addModule(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    })();
+    workletReadyMap.set(audioCtx, p);
+  }
+  return p;
+}
+
+/**
+ * Attaches an off-thread AudioWorklet PCM tap (downsampling to 16 kHz) with
+ * automatic fallback to ScriptProcessorNode if AudioWorklet is unavailable.
+ */
+export function attachPcmCapture(audioCtx, sourceNode, onPcm16k) {
+  let closed = false;
+  let workletNode = null;
+  let scriptNode = null;
+  const muteNode = typeof audioCtx?.createGain === "function" ? audioCtx.createGain() : null;
+  if (muteNode) muteNode.gain.value = 0;
+
+  const attachScriptFallback = () => {
+    if (closed || scriptNode || typeof audioCtx?.createScriptProcessor !== "function") return false;
+    try {
+      scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      scriptNode.onaudioprocess = ev => {
+        if (closed) return;
+        const raw = ev?.inputBuffer?.getChannelData?.(0);
+        if (!raw || !raw.length) return;
+        onPcm16k(downsamplePcmTo16k(raw, audioCtx.sampleRate || 48000, 16000));
+      };
+      sourceNode.connect(scriptNode);
+      if (muteNode) {
+        scriptNode.connect(muteNode);
+        muteNode.connect(audioCtx.destination);
+      } else {
+        scriptNode.connect(audioCtx.destination);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (
+    typeof AudioWorkletNode !== "undefined" &&
+    audioCtx?.audioWorklet &&
+    typeof audioCtx.audioWorklet.addModule === "function" &&
+    typeof URL !== "undefined" &&
+    typeof Blob !== "undefined"
+  ) {
+    ensureWorkletLoaded(audioCtx)
+      .then(() => {
+        if (closed) return;
+        try {
+          workletNode = new AudioWorkletNode(audioCtx, "aws-warrior-pcm-processor");
+          workletNode.port.onmessage = ev => {
+            if (closed) return;
+            const raw = ev?.data;
+            if (!raw || !raw.length) return;
+            onPcm16k(downsamplePcmTo16k(raw, audioCtx.sampleRate || 48000, 16000));
+          };
+          sourceNode.connect(workletNode);
+          if (muteNode) {
+            workletNode.connect(muteNode);
+            muteNode.connect(audioCtx.destination);
+          } else {
+            workletNode.connect(audioCtx.destination);
+          }
+        } catch {
+          attachScriptFallback();
+        }
+      })
+      .catch(() => {
+        workletReadyMap.delete(audioCtx);
+        attachScriptFallback();
+      });
+  } else {
+    attachScriptFallback();
+  }
+
+  return {
+    disconnect() {
+      closed = true;
+      try {
+        if (workletNode) {
+          sourceNode.disconnect(workletNode);
+          workletNode.disconnect();
+          workletNode.port.onmessage = null;
+        }
+      } catch {}
+      try {
+        if (scriptNode) {
+          sourceNode.disconnect(scriptNode);
+          scriptNode.disconnect();
+          scriptNode.onaudioprocess = null;
+        }
+      } catch {}
+      try { muteNode?.disconnect(); } catch {}
+    },
+  };
+}
+
+export function canUseLiteRtMicFallback(win = globalThis.window) {
+  const nav = win?.navigator || globalThis.navigator;
+  const hasMic = Boolean(nav?.mediaDevices && typeof nav.mediaDevices.getUserMedia === "function");
+  const hasAudio = Boolean(win?.AudioContext || win?.webkitAudioContext || globalThis.AudioContext || globalThis.webkitAudioContext);
+  const hasWorker = typeof (win?.Worker || globalThis.Worker) === "function";
+  return Boolean(hasMic && hasAudio && hasWorker);
+}
+
+/**
+ * Manages the on-device LiteRT.js SenseVoiceSmall classic Web Worker lifecycle.
+ * Lazy-loaded: spawns nothing and downloads 0 bytes until ensureReady() / transcribe() is called.
+ */
+export function createLocalSttManager({
+  WorkerCtor = undefined,
+  workerUrl = undefined,
+  onStatus = null,
+} = {}) {
+  let status = "idle"; // "idle" | "loading" | "ready" | "transcribing" | "error"
+  let progress = 0;
+  let label = "";
+  let worker = null;
+  let initPromise = null;
+  let reqSeq = 1;
+  let initPending = null;
+  const pending = new Map();
+  const listeners = new Set();
+  let disposed = false;
+
+  if (typeof onStatus === "function") listeners.add(onStatus);
+
+  function getStatus() {
+    return { status, progress, label };
+  }
+
+  function emit(nextStatus, nextProgress = progress, nextLabel = label) {
+    status = nextStatus;
+    progress = Math.max(0, Math.min(1, Number(nextProgress) || 0));
+    label = String(nextLabel || "");
+    const snap = getStatus();
+    for (const fn of listeners) {
+      try { fn(snap); } catch {}
+    }
+  }
+
+  function onStatusChange(fn) {
+    if (typeof fn !== "function") return () => {};
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  function rejectAll(msg) {
+    const err = new Error(msg || "LiteRT STT worker closed");
+    if (initPending) {
+      const p = initPending;
+      initPending = null;
+      p.reject(err);
+    }
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
+  }
+
+  function spawnWorker() {
+    if (worker) return worker;
+    const ResolvedWorker = WorkerCtor !== undefined
+      ? WorkerCtor
+      : (typeof globalThis.Worker === "function" ? globalThis.Worker : null);
+    if (typeof ResolvedWorker !== "function") {
+      throw new Error("Web Worker is unavailable in this browser");
+    }
+    const url = workerUrl || new URL(`./local-stt-worker.js?v=${LOCAL_STT_WORKER_VERSION}`, import.meta.url);
+    const w = new ResolvedWorker(url);
+    w.addEventListener?.("message", event => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "progress") {
+        emit("loading", msg.progress, msg.label || "");
+        return;
+      }
+      if (msg.type === "init-result" && initPending && msg.id === initPending.id) {
+        const p = initPending;
+        initPending = null;
+        if (msg.ok) {
+          emit("ready", 1, "");
+          p.resolve(true);
+        } else {
+          emit("error", 0, msg.error || "LiteRT STT load failed");
+          p.reject(new Error(msg.error || "LiteRT STT load failed"));
+        }
+        return;
+      }
+      if (msg.type === "transcribe-result" && pending.has(msg.id)) {
+        const p = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (pending.size === 0 && status === "transcribing") {
+          emit("ready", 1, "");
+        }
+        if (msg.ok) p.resolve({ text: String(msg.text || ""), detectedLang: String(msg.detectedLang || "") });
+        else p.reject(new Error(msg.error || "Transcription failed"));
+      }
+    });
+    w.addEventListener?.("error", event => {
+      const detail = String(event?.message || event?.error?.message || "LiteRT STT worker error");
+      emit("error", 0, detail);
+      rejectAll(detail);
+      worker = null;
+      initPromise = null;
+    });
+    worker = w;
+    return w;
+  }
+
+  async function ensureReady() {
+    if (disposed) throw new Error("LiteRT STT disposed");
+    if (worker && (status === "ready" || status === "transcribing")) return true;
+    if (initPromise) return initPromise;
+
+    emit("loading", 0.02, "Starting LiteRT speech engine…");
+    initPromise = (async () => {
+      const w = spawnWorker();
+      const id = reqSeq++;
+      await new Promise((resolve, reject) => {
+        initPending = { id, resolve, reject };
+        w.postMessage({ type: "init", id });
+      });
+      return true;
+    })();
+
+    try {
+      return await initPromise;
+    } catch (err) {
+      initPromise = null;
+      throw err;
+    }
+  }
+
+  async function transcribe(pcmFloat32, lang = "auto") {
+    if (disposed) return { text: "", detectedLang: "" };
+    if (!pcmFloat32 || pcmFloat32.length < 1600) return { text: "", detectedLang: "" };
+    await ensureReady();
+    if (!worker || disposed) return { text: "", detectedLang: "" };
+    const id = reqSeq++;
+    const copy = pcmFloat32 instanceof Float32Array ? pcmFloat32.slice() : new Float32Array(pcmFloat32);
+    emit("transcribing", 1, "Transcribing on-device…");
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      try {
+        worker.postMessage({ type: "transcribe", id, lang, pcmBuffer: copy.buffer }, [copy.buffer]);
+      } catch {
+        worker.postMessage({ type: "transcribe", id, lang, pcmBuffer: copy.buffer });
+      }
+    });
+  }
+
+  function dispose() {
+    disposed = true;
+    rejectAll("LiteRT STT disposed");
+    if (worker) {
+      try { worker.postMessage({ type: "dispose", id: reqSeq++ }); } catch {}
+      try { worker.terminate?.(); } catch {}
+      worker = null;
+    }
+    initPromise = null;
+  }
+
+  return {
+    getStatus,
+    onStatusChange,
+    ensureReady,
+    transcribe,
+    dispose,
+  };
+}
+
+let sharedSttManager = null;
+
+export function getSharedLocalSttManager() {
+  if (!sharedSttManager) {
+    sharedSttManager = createLocalSttManager();
+  }
+  return sharedSttManager;
+}
+
+/**
+ * Returns a Web Speech API-compatible SpeechRecognition constructor backed by
+ * getUserMedia + AudioWorklet + LiteRT.js SenseVoiceSmall Web Worker.
+ *
+ * Works seamlessly on iOS/iPadOS Chrome (where webkitSpeechRecognition fails with
+ * `service-not-allowed` but getUserMedia works cleanly) and supports English,
+ * Cantonese (yue), and Mandarin (zh) 100% on-device.
+ */
+export function createLiteRtSpeechRecognition(
+  localStt = null,
+  {
+    windowRef = undefined,
+    vadAutoFlush = true,
+    silenceMs = 750,
+    singleTurnSilenceMs = 1100,
+    maxSegmentSec = 8.5,
+    vadThreshold = 0.008,
+    attachCapture = attachPcmCapture,
+  } = {},
+) {
+  return class LiteRtSpeechRecognition {
+    constructor() {
+      this._isLiteRtFallback = true;
+      this.lang = "en-US";
+      this.continuous = true;
+      this.interimResults = false;
+      this.maxAlternatives = 1;
+      this.onstart = null;
+      this.onaudiostart = null;
+      this.onsoundstart = null;
+      this.onspeechstart = null;
+      this.onresult = null;
+      this.onerror = null;
+      this.onend = null;
+
+      this._stt = localStt || getSharedLocalSttManager();
+      this._running = false;
+      this._stopping = false;
+      this._aborted = false;
+      this._stream = null;
+      this._audioCtx = null;
+      this._source = null;
+      this._processor = null;
+      this._chunks = [];
+      this._samples = 0;
+      this._speechActive = false;
+      this._silenceTimer = null;
+      this._inFlight = new Set();
+      this._results = [];
+    }
+
+    _clearSilenceTimer() {
+      if (this._silenceTimer) {
+        clearTimeout(this._silenceTimer);
+        this._silenceTimer = null;
+      }
+    }
+
+    _stopMicHardware() {
+      this._clearSilenceTimer();
+      try { this._processor?.disconnect?.(); } catch {}
+      try { this._source?.disconnect?.(); } catch {}
+      this._processor = null;
+      this._source = null;
+      if (this._stream) {
+        try {
+          for (const track of this._stream.getTracks?.() || []) track.stop?.();
+        } catch {}
+        this._stream = null;
+      }
+      if (this._audioCtx) {
+        const ctx = this._audioCtx;
+        this._audioCtx = null;
+        try {
+          if (ctx.state !== "closed") void ctx.close?.();
+        } catch {}
+      }
+    }
+
+    _emitResult(transcript) {
+      const clean = String(transcript || "").trim();
+      if (!clean || this._aborted) return;
+      const idx = this._results.length;
+      const item = [{ transcript: clean, confidence: 0.92 }];
+      item.isFinal = true;
+      this._results.push(item);
+      try {
+        this.onresult?.({
+          resultIndex: idx,
+          results: this._results,
+        });
+      } catch {}
+    }
+
+    _drainBufferedPcm() {
+      if (!this._chunks.length || this._samples < 1600) {
+        this._chunks = [];
+        this._samples = 0;
+        this._speechActive = false;
+        return null;
+      }
+      const merged = new Float32Array(this._samples);
+      let off = 0;
+      for (const c of this._chunks) {
+        merged.set(c, off);
+        off += c.length;
+      }
+      this._chunks = [];
+      this._samples = 0;
+      this._speechActive = false;
+      return merged;
+    }
+
+    _flushNow({ stopAfter = false } = {}) {
+      this._clearSilenceTimer();
+      const pcm = this._drainBufferedPcm();
+      if (!pcm) {
+        if (stopAfter) this._finishEnd();
+        return Promise.resolve();
+      }
+      const p = Promise.resolve(this._stt.transcribe(pcm, this.lang))
+        .then(res => {
+          if (!this._aborted && res?.text) {
+            this._emitResult(res.text);
+          }
+        })
+        .catch(err => {
+          if (!this._aborted && this._running) {
+            try {
+              this.onerror?.({ error: "network", message: String(err?.message || err) });
+            } catch {}
+          }
+        })
+        .finally(() => {
+          this._inFlight.delete(p);
+          if (stopAfter && this._inFlight.size === 0) {
+            this._finishEnd();
+          }
+        });
+      this._inFlight.add(p);
+      return p;
+    }
+
+    _finishEnd() {
+      if (!this._running && !this._stopping) return;
+      this._running = false;
+      this._stopping = false;
+      this._stopMicHardware();
+      if (!this._aborted) {
+        try { this.onend?.(); } catch {}
+      }
+    }
+
+    start() {
+      if (this._running) return;
+      this._running = true;
+      this._stopping = false;
+      this._aborted = false;
+      this._chunks = [];
+      this._samples = 0;
+      this._speechActive = false;
+      this._results = [];
+
+      const win = windowRef || globalThis.window || globalThis;
+      const nav = win?.navigator || globalThis.navigator;
+      const getUserMedia = nav?.mediaDevices?.getUserMedia?.bind(nav.mediaDevices);
+      const AudioCtx = win?.AudioContext || win?.webkitAudioContext || globalThis.AudioContext || globalThis.webkitAudioContext;
+
+      if (typeof getUserMedia !== "function" || typeof AudioCtx !== "function") {
+        this._running = false;
+        Promise.resolve().then(() => {
+          if (this._aborted) return;
+          try { this.onerror?.({ error: "audio-capture", message: "Microphone API unavailable" }); } catch {}
+          try { this.onend?.(); } catch {}
+        });
+        return;
+      }
+
+      // IMPORTANT for iOS WebKit: initiate getUserMedia() & AudioContext synchronously inside user gesture!
+      let audioCtx = null;
+      try {
+        audioCtx = new AudioCtx();
+        if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+          void audioCtx.resume().catch(() => {});
+        }
+      } catch {
+        audioCtx = null;
+      }
+      this._audioCtx = audioCtx;
+
+      // Kick off LiteRT SenseVoiceSmall worker boot/download in parallel with mic prompt!
+      const modelReadyPromise = Promise.resolve(this._stt.ensureReady()).catch(err => {
+        if (!this._aborted && this._running) {
+          this._stopMicHardware();
+          this._running = false;
+          this._stopping = false;
+          try { this.onerror?.({ error: "network", message: String(err?.message || err) }); } catch {}
+          try { this.onend?.(); } catch {}
+        }
+        return false;
+      });
+
+      const micPromise = getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      micPromise.then(stream => {
+        if (this._aborted || !this._running) {
+          try { for (const t of stream.getTracks?.() || []) t.stop?.(); } catch {}
+          return;
+        }
+        this._stream = stream;
+        if (!this._audioCtx) {
+          try { this._audioCtx = new AudioCtx(); } catch {}
+        }
+        if (this._audioCtx?.state === "suspended") {
+          try { void this._audioCtx.resume?.().catch(() => {}); } catch {}
+        }
+        if (!this._audioCtx) {
+          this._stopMicHardware();
+          this._running = false;
+          try { this.onerror?.({ error: "audio-capture", message: "AudioContext failed" }); } catch {}
+          try { this.onend?.(); } catch {}
+          return;
+        }
+
+        const maxSamples = Math.max(16000 * 3, Math.round(maxSegmentSec * 16000));
+        const effectiveVadAutoFlush = Boolean(vadAutoFlush || !this.continuous);
+        const trailingSilenceMs = this.continuous ? silenceMs : singleTurnSilenceMs;
+
+        this._source = this._audioCtx.createMediaStreamSource(stream);
+        this._processor = attachCapture(this._audioCtx, this._source, pcm16k => {
+          if (!this._running || this._stopping || this._aborted || !pcm16k || !pcm16k.length) return;
+          let sumSq = 0;
+          for (let i = 0; i < pcm16k.length; i++) sumSq += pcm16k[i] * pcm16k[i];
+          const rms = Math.sqrt(sumSq / pcm16k.length);
+
+          if (!effectiveVadAutoFlush) {
+            // Manual Hold-to-Speak / Start-Stop mode (Voice Practice): capture full recording,
+            // auto-flushing every ~9.5s so long passages never hit the 10s bucket limit.
+            this._chunks.push(pcm16k);
+            this._samples += pcm16k.length;
+            if (rms >= vadThreshold && !this._speechActive) {
+              this._speechActive = true;
+              try { this.onsoundstart?.(); } catch {}
+              try { this.onspeechstart?.(); } catch {}
+            }
+            if (this._samples >= Math.round(9.5 * 16000)) {
+              void this._flushNow({ stopAfter: false });
+            }
+            return;
+          }
+
+          // Continuous VAD mode (Voice Cast) or single-turn VAD mode (NPC Chat Mic)
+          if (rms >= vadThreshold) {
+            if (!this._speechActive) {
+              this._speechActive = true;
+              try { this.onsoundstart?.(); } catch {}
+              try { this.onspeechstart?.(); } catch {}
+            }
+            this._clearSilenceTimer();
+            this._chunks.push(pcm16k);
+            this._samples += pcm16k.length;
+            if (this._samples >= maxSamples) {
+              if (!this.continuous) {
+                this.stop();
+              } else {
+                void this._flushNow({ stopAfter: false });
+              }
+            }
+          } else if (this._speechActive) {
+            this._chunks.push(pcm16k);
+            this._samples += pcm16k.length;
+            if (!this._silenceTimer) {
+              this._silenceTimer = setTimeout(() => {
+                this._silenceTimer = null;
+                if (!this._running || this._stopping || this._aborted) return;
+                if (!this.continuous) {
+                  this.stop();
+                } else {
+                  void this._flushNow({ stopAfter: false });
+                }
+              }, trailingSilenceMs);
+              this._silenceTimer.unref?.();
+            }
+          }
+        });
+
+        try { this.onstart?.(); } catch {}
+        try { this.onaudiostart?.(); } catch {}
+        void modelReadyPromise;
+      }).catch(err => {
+        if (this._aborted) return;
+        this._stopMicHardware();
+        this._running = false;
+        this._stopping = false;
+        const name = String(err?.name || "");
+        const code = (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError")
+          ? "not-allowed"
+          : (name === "NotFoundError" || name === "DevicesNotFoundError")
+            ? "audio-capture"
+            : "audio-capture";
+        try { this.onerror?.({ error: code, message: String(err?.message || err) }); } catch {}
+        try { this.onend?.(); } catch {}
+      });
+    }
+
+    stop() {
+      if (!this._running || this._stopping) return;
+      this._stopping = true;
+      this._stopMicHardware();
+      const hasBuffered = this._samples >= 1600;
+      if (hasBuffered) {
+        void this._flushNow({ stopAfter: true });
+      } else if (this._inFlight.size > 0) {
+        Promise.allSettled([...this._inFlight]).then(() => this._finishEnd());
+      } else {
+        this._finishEnd();
+      }
+    }
+
+    abort() {
+      this._aborted = true;
+      this._running = false;
+      this._stopping = false;
+      this._chunks = [];
+      this._samples = 0;
+      this._speechActive = false;
+      this._stopMicHardware();
+    }
+  };
+}

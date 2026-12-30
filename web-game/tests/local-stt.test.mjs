@@ -1,0 +1,321 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import {
+  SENSEVOICE_MODEL,
+  LOCAL_STT_WORKER_VERSION,
+  isIosDevice,
+  isIosNonSafariBrowser,
+  normalizeNativeSpeechLang,
+  mapLangToSenseVoiceId,
+  decodeSenseVoiceText,
+  downsamplePcmTo16k,
+  createLocalSttManager,
+  createLiteRtSpeechRecognition,
+} from '../v2/local-stt.js';
+import { createVoiceCastController, matchVoiceCommand } from '../v2/voice-cast.js';
+import { bindMobileVoicePractice } from '../v2/voice-practice.js';
+
+test('iOS Chrome detection & Apple WebKit Cantonese locale normalization', () => {
+  const iosChrome = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.103 Mobile/15E148 Safari/604.1' };
+  const ipadChrome = { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.103 Mobile/15E148 Safari/604.1' };
+  const iosFirefox = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15' };
+  const iosSafari = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1' };
+  const ipadDesktopSafari = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15', maxTouchPoints: 5 };
+  const desktopChrome = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
+
+  assert.equal(isIosDevice(iosChrome), true);
+  assert.equal(isIosDevice(ipadDesktopSafari), true);
+  assert.equal(isIosDevice(desktopChrome), false);
+
+  assert.equal(isIosNonSafariBrowser(iosChrome), true);
+  assert.equal(isIosNonSafariBrowser(ipadChrome), true);
+  assert.equal(isIosNonSafariBrowser(iosFirefox), true);
+  assert.equal(isIosNonSafariBrowser(iosSafari), false);
+  assert.equal(isIosNonSafariBrowser(ipadDesktopSafari), false);
+  assert.equal(isIosNonSafariBrowser(desktopChrome), false);
+
+  // Apple WebKit expects zh-HK (like Voice Practice), while Desktop Chrome keeps yue-Hant-HK
+  assert.equal(normalizeNativeSpeechLang('yue-Hant-HK', iosSafari), 'zh-HK');
+  assert.equal(normalizeNativeSpeechLang('yue-Hant-HK', ipadDesktopSafari), 'zh-HK');
+  assert.equal(normalizeNativeSpeechLang('yue-Hant-HK', desktopChrome), 'yue-Hant-HK');
+  assert.equal(normalizeNativeSpeechLang('en-US', iosSafari), 'en-US');
+});
+
+test('SenseVoiceSmall language routing, CTC text cleaning, and 48kHz->16kHz downsampling', () => {
+  assert.equal(mapLangToSenseVoiceId('yue-Hant-HK'), 7);
+  assert.equal(mapLangToSenseVoiceId('zh-HK'), 7);
+  assert.equal(mapLangToSenseVoiceId('zh-Hant'), 7);
+  assert.equal(mapLangToSenseVoiceId('zh-CN'), 3);
+  assert.equal(mapLangToSenseVoiceId('en-US'), 4);
+  assert.equal(mapLangToSenseVoiceId('auto'), 0);
+
+  const decodedYue = decodeSenseVoiceText('<|yue|><|EMO_UNKNOWN|><|Speech|><|withitn|>启动自动扩展军势▁Amazon▁S3▁用嚟储存档案。');
+  assert.equal(decodedYue.detectedLang, 'yue');
+  assert.equal(decodedYue.text, '启动自动扩展军势 Amazon S3 用嚟储存档案。');
+
+  // Simplified Cantonese output from SenseVoiceSmall matches Voice Cast spells cleanly
+  assert.deepEqual(matchVoiceCommand('启动自动扩展军势', 'yue-Hant-HK'), {
+    tool: 'cast_cloud_art',
+    spells: ['fireball'],
+  });
+  assert.deepEqual(matchVoiceCommand('开启私有云界', 'yue-Hant-HK'), {
+    tool: 'cast_cloud_art',
+    spells: ['storm'],
+  });
+
+  // 48kHz -> 16kHz (3:1 exact downsampling)
+  const pcm48 = new Float32Array(4800);
+  for (let i = 0; i < pcm48.length; i++) pcm48[i] = 0.25;
+  const pcm16 = downsamplePcmTo16k(pcm48, 48000, 16000);
+  assert.equal(pcm16.length, 1600);
+  assert.ok(Math.abs(pcm16[0] - 0.25) < 1e-6);
+});
+
+test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncAccessHandle OPFS, and WASM XNNPACK', () => {
+  const workerSrc = readFileSync(new URL('../v2/local-stt-worker.js', import.meta.url), 'utf8');
+  assert.match(workerSrc, /@litertjs\/core@2\.6\.0/);
+  assert.match(workerSrc, /self\.Module\s*=\s*\{[\s\S]*locateFile/);
+  assert.match(workerSrc, /createSyncAccessHandle/);
+  assert.match(workerSrc, /accelerator:\s*"wasm"/);
+  assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
+  assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-155');
+});
+
+test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
+  const posted = [];
+  const statuses = [];
+  let terminated = false;
+
+  class MockWorker {
+    constructor(url) {
+      this.url = String(url);
+      this.listeners = new Map();
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    emit(type, data) {
+      for (const fn of this.listeners.get(type) || []) fn({ data });
+    }
+    postMessage(msg) {
+      posted.push(msg);
+      if (msg.type === 'init') {
+        queueMicrotask(() => {
+          this.emit('message', { type: 'progress', progress: 0.5, label: 'Downloading LiteRT STT 115/231 MB' });
+          this.emit('message', { type: 'init-result', id: msg.id, ok: true });
+        });
+      } else if (msg.type === 'transcribe') {
+        queueMicrotask(() => {
+          this.emit('message', {
+            type: 'transcribe-result',
+            id: msg.id,
+            ok: true,
+            text: '启动自动扩展军势',
+            detectedLang: 'yue',
+          });
+        });
+      }
+    }
+    terminate() { terminated = true; }
+  }
+
+  const stt = createLocalSttManager({
+    WorkerCtor: MockWorker,
+    onStatus: s => statuses.push({ ...s }),
+  });
+  await stt.ensureReady();
+  assert.equal(stt.getStatus().status, 'ready');
+  assert.ok(statuses.some(s => s.status === 'loading' && s.progress === 0.5));
+
+  const pcm = new Float32Array(3200);
+  pcm.fill(0.1);
+  const res = await stt.transcribe(pcm, 'yue-Hant-HK');
+  assert.equal(res.text, '启动自动扩展军势');
+  assert.equal(res.detectedLang, 'yue');
+  assert.equal(posted.find(m => m.type === 'transcribe')?.lang, 'yue-Hant-HK');
+
+  stt.dispose();
+  assert.equal(terminated, true);
+});
+
+test('createLiteRtSpeechRecognition captures mic PCM, transcribes on-device, and maps real mic deny to not-allowed', async () => {
+  let captureCb = null;
+  let tracksStopped = 0;
+  const mockStt = {
+    async ensureReady() { return true; },
+    async transcribe(pcm, lang) {
+      return { text: lang.startsWith('yue') ? '启动自动扩展军势' : 'Auto Scaling Army', detectedLang: 'yue' };
+    },
+  };
+  const mockWin = {
+    navigator: {
+      mediaDevices: {
+        async getUserMedia() {
+          return {
+            getTracks: () => [{ stop: () => { tracksStopped += 1; } }],
+          };
+        },
+      },
+    },
+    AudioContext: class {
+      constructor() { this.state = 'running'; this.sampleRate = 16000; }
+      createMediaStreamSource() { return { disconnect() {} }; }
+      close() { this.state = 'closed'; return Promise.resolve(); }
+    },
+  };
+
+  // 1. Hold-to-Speak manual flush mode (Voice Practice)
+  const HoldRec = createLiteRtSpeechRecognition(mockStt, {
+    windowRef: mockWin,
+    vadAutoFlush: false,
+    attachCapture: (_ctx, _src, onPcm) => {
+      captureCb = onPcm;
+      return { disconnect() {} };
+    },
+  });
+  const rec = new HoldRec();
+  rec.lang = 'yue-Hant-HK';
+  let audioStarted = false;
+  let finalTranscript = '';
+  let ended = false;
+  rec.onaudiostart = () => { audioStarted = true; };
+  rec.onresult = ev => { finalTranscript = ev.results[ev.resultIndex][0].transcript; };
+  rec.onend = () => { ended = true; };
+  rec.start();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(audioStarted, true);
+  const voiceChunk = new Float32Array(3200);
+  voiceChunk.fill(0.2);
+  captureCb(voiceChunk);
+  rec.stop();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(finalTranscript, '启动自动扩展军势');
+  assert.equal(ended, true);
+  assert.equal(tracksStopped, 1);
+
+  // 2. Real user mic permission denial -> emits not-allowed
+  const deniedWin = {
+    navigator: {
+      mediaDevices: {
+        async getUserMedia() {
+          const e = new Error('Permission denied');
+          e.name = 'NotAllowedError';
+          throw e;
+        },
+      },
+    },
+    AudioContext: mockWin.AudioContext,
+  };
+  const DeniedRec = createLiteRtSpeechRecognition(mockStt, { windowRef: deniedWin });
+  const rec2 = new DeniedRec();
+  let errCode = '';
+  rec2.onerror = ev => { errCode = ev.error; };
+  rec2.start();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(errCode, 'not-allowed');
+});
+
+test('Voice Cast & Voice Practice transparently fail over from iOS Chrome service-not-allowed to LiteRT STT', async () => {
+  // 1. Voice Cast reactive failover on service-not-allowed (NOT falsely marked "denied"!)
+  const statuses = [];
+  const commands = [];
+  class BlockedNativeRec {
+    start() {
+      queueMicrotask(() => this.onerror?.({ error: 'service-not-allowed' }));
+    }
+    abort() {}
+    stop() {}
+  }
+  class FakeLiteRtRec {
+    constructor() { this._isLiteRtFallback = true; }
+    start() {
+      queueMicrotask(() => {
+        this.onstart?.();
+        const r = [{ transcript: '启动自动扩展军势' }];
+        r.isFinal = true;
+        this.onresult?.({ resultIndex: 0, results: [r] });
+      });
+    }
+    abort() {}
+    stop() {}
+  }
+
+  const vc = createVoiceCastController({
+    SpeechRecognitionCtor: BlockedNativeRec,
+    FallbackSpeechRecognitionCtor: FakeLiteRtRec,
+    lang: 'yue-Hant-HK',
+    onStatus: s => statuses.push(s.status),
+    onCommand: cmd => commands.push(cmd),
+  });
+  vc.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(vc.isUsingFallback(), true);
+  assert.ok(!statuses.includes('denied'), 'must not show Mic Denied when LiteRT fallback takes over');
+  assert.deepEqual(commands, [{ tool: 'cast_cloud_art', spells: ['fireball'] }]);
+  vc.dispose();
+
+  // 2. Voice Practice proactive failover on iOS Chrome (CriOS)
+  const elements = new Map();
+  const makeEl = () => ({
+    textContent: '', disabled: false, hidden: false, style: { setProperty() {} },
+    addEventListener() {}, setAttribute() {}, replaceChildren() {}, appendChild() {},
+  });
+  const docRef = {
+    createElement: makeEl,
+    querySelector: () => makeEl(),
+    getElementById: id => {
+      if (!elements.has(id)) elements.set(id, makeEl());
+      return elements.get(id);
+    },
+  };
+  let fallbackStarted = false;
+  class FakePracticeLiteRtRec {
+    constructor() { this._isLiteRtFallback = true; }
+    start() {
+      fallbackStarted = true;
+      this.onaudiostart?.();
+    }
+    stop() {
+      const r = [{ transcript: 'Amazon S3 stores objects in buckets.' }];
+      r.isFinal = true;
+      this.onresult?.({ resultIndex: 0, results: [r] });
+      this.onend?.();
+    }
+    abort() {}
+  }
+  const winRef = {
+    location: { hash: '', pathname: '/voice-practice.html' },
+    navigator: {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1',
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    history: { replaceState() {} },
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+  };
+  const vp = bindMobileVoicePractice({
+    documentRef: docRef,
+    windowRef: winRef,
+    autoConnect: false,
+    SpeechRecognitionClass: BlockedNativeRec,
+    FallbackSpeechRecognitionClass: FakePracticeLiteRtRec,
+    localStt: { getStatus: () => ({ status: 'ready', progress: 1, label: '' }), onStatusChange: () => () => {} },
+  });
+  vp.setSession({
+    id: 's1', status: 'ready', mode: 'graded_read_aloud',
+    readingTexts: { 'en-US': 'Amazon S3 stores objects in buckets.' },
+    languages: [{ id: 'en-US', label: 'English', speechLocale: 'en-US' }],
+    defaultLanguage: 'en-US', language: 'en-US', attempts: 0, maxAttempts: 6,
+  });
+  vp.speak();
+  assert.equal(fallbackStarted, true, 'iOS Chrome should proactively use LiteRT STT');
+  vp.releaseSpeech();
+  assert.equal(docRef.getElementById('mobile-voice-transcript').textContent, 'Amazon S3 stores objects in buckets.');
+  vp.suspend();
+});

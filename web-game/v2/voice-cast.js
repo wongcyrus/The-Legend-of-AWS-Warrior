@@ -1,3 +1,5 @@
+import { normalizeNativeSpeechLang } from "./local-stt.js?v=20261230-155";
+
 export const VALID_SPELLS = Object.freeze([
   "lightning",
   "fireball",
@@ -84,11 +86,11 @@ const COMBO_PATTERNS = [
 const BASE_SPELL_PATTERNS = [
   {
     id: "lightning",
-    patterns: ["lambda", "lamda", "lamba", "lander", "ramda", "藍達", "蘭達", "藍打", "爛打", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "雷切", "雷七", "雷砌", "雷車", "來切", "類切", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他", "電擊", "电击"],
+    patterns: ["lambda", "lamda", "lamba", "lander", "ramda", "藍達", "蘭達", "藍打", "爛打", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "事件雷切", "事件雷电", "雷切", "雷七", "雷砌", "雷車", "來切", "類切", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他", "電擊", "电击"],
   },
   {
     id: "fireball",
-    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bscaling\b/, /\bec2\b/, /\be\s*c\s*2\b/, "easy 2", "easy to", "fireball", "fire", "clone", "army", "影分身", "引分身", "應分身", "營分身", "分身", "粉身", "彈性", "弹性", "彈星", "軍勢", "军势", "火球", "火求", "貨球", "放火", "噴火", "喷火"],
+    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bscaling\b/, /\bec2\b/, /\be\s*c\s*2\b/, "easy 2", "easy to", "fireball", "fire", "clone", "army", "自動擴展", "自动扩展", "自动扩张", "影分身", "引分身", "應分身", "營分身", "分身", "粉身", "彈性", "弹性", "彈星", "軍勢", "军势", "火球", "火求", "貨球", "放火", "噴火", "喷火"],
   },
   {
     id: "frost",
@@ -96,11 +98,11 @@ const BASE_SPELL_PATTERNS = [
   },
   {
     id: "storm",
-    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, /\bbpc\b/, "barrier", "ward", "私有雲", "私有云", "私雲", "結界", "结界", "潔界", "節界", "盾界", "開盾", "开盾", "防護", "防护"],
+    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, /\bbpc\b/, "barrier", "ward", "私有雲", "私有云", "私有云界", "私雲", "私云", "結界", "结界", "潔界", "節界", "盾界", "開盾", "开盾", "防護", "防护"],
   },
   {
     id: "shockwave",
-    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "revive", "復甦", "复苏", "福蘇", "補血", "补血", "保血", "寶血", "布血", "回血", "回雪", "加血", "家血", "治療", "治疗", "救命"],
+    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "revive", "跨區復甦", "跨区复苏", "復甦", "复苏", "福蘇", "補血", "补血", "保血", "寶血", "布血", "回血", "回雪", "加血", "家血", "治療", "治疗", "救命"],
   },
 ];
 
@@ -364,6 +366,8 @@ function commandSignature(cmd) {
 
 export function createVoiceCastController({
   SpeechRecognitionCtor = null,
+  FallbackSpeechRecognitionCtor = null,
+  preferFallback = false,
   localAi = null,
   onCommand = null,
   onHeard = null,
@@ -374,9 +378,22 @@ export function createVoiceCastController({
   watchdogMs = 45000,
   now = () => Date.now(),
 } = {}) {
-  const resolveCtor = () => {
+  const resolveNativeCtor = () => {
     if (typeof SpeechRecognitionCtor === "function") return SpeechRecognitionCtor;
     return globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition || null;
+  };
+  const resolveFallbackCtor = () => (typeof FallbackSpeechRecognitionCtor === "function" ? FallbackSpeechRecognitionCtor : null);
+  let usingFallback = Boolean(preferFallback && resolveFallbackCtor());
+  const resolveCtor = () => {
+    const fb = resolveFallbackCtor();
+    const native = resolveNativeCtor();
+    if (usingFallback && fb) return fb;
+    if (native) return native;
+    if (fb) {
+      usingFallback = true;
+      return fb;
+    }
+    return null;
   };
 
   let currentLang = String(lang || "yue-Hant-HK");
@@ -553,7 +570,7 @@ export function createVoiceCastController({
     }
     teardownRecognition({ abort: true });
     const rec = new Ctor();
-    rec.lang = currentLang;
+    rec.lang = usingFallback ? currentLang : normalizeNativeSpeechLang(currentLang);
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 5;
@@ -606,6 +623,16 @@ export function createVoiceCastController({
 
     rec.onerror = event => {
       const code = String(event?.error || "");
+      // When iOS Chrome WKWebView or restricted browsers reject Web Speech with service-not-allowed
+      // (or language-not-supported), transparently fail over to the LiteRT.js mic recognizer.
+      if ((code === "service-not-allowed" || code === "language-not-supported") && !usingFallback && resolveFallbackCtor()) {
+        usingFallback = true;
+        consecutiveErrors = 0;
+        lastErrorCode = "";
+        emitStatus("reconnecting", "litert-fallback");
+        attachAndStart();
+        return;
+      }
       if (code === "not-allowed" || code === "service-not-allowed") {
         active = false;
         clearRestartTimer();
@@ -739,6 +766,7 @@ export function createVoiceCastController({
     getLang: () => currentLang,
     isActive: () => active,
     isPaused: () => pauseReasons.size > 0,
+    isUsingFallback: () => usingFallback,
     isSupported: () => Boolean(resolveCtor()),
     dispose,
   };
