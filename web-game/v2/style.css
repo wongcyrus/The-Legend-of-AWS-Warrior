@@ -1411,6 +1411,17 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   text-overflow: ellipsis;
 }
 .voice-cast-pill.is-final { border-color: #ffd381; color: #ffe8b6; }
+.voice-cast-pill.is-error {
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  max-width: min(340px, 82vw);
+  white-space: normal;
+  word-break: break-word;
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #fecaca;
+  cursor: pointer;
+}
 
 /* Collapsible Gear Drawer (.player-hud.is-compact & #hud-gear-toggle) */
 .player-hud.is-compact { padding: 10px 12px; }

@@ -6,9 +6,10 @@ import { t } from "./i18n.js?v=20261229-129";
 import {
   isIosNonSafariBrowser,
   canUseLiteRtMicFallback,
+  prepareMicAudioSession,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-158";
+} from "./local-stt.js?v=20261230-159";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";
@@ -1392,6 +1393,7 @@ export function bindMobileVoicePractice({
         setTranscript("");
         showStatus("Microphone did not start. Check that a microphone is connected and allowed, or use the phone microphone (QR) on desktop.");
       }, active._isLiteRtFallback ? 30000 : 10000);
+      prepareMicAudioSession(windowRef?.navigator);
       active.start();
     } catch {
       stopRecognition();

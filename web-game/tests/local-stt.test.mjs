@@ -7,12 +7,16 @@ import {
   isIosDevice,
   isIosNonSafariBrowser,
   normalizeNativeSpeechLang,
+  prepareMicAudioSession,
+  restorePlaybackAudioSession,
   mapLangToSenseVoiceId,
   decodeSenseVoiceText,
   downsamplePcmTo16k,
   createLocalSttManager,
   createLiteRtSpeechRecognition,
 } from '../v2/local-stt.js';
+import { SoundEffects } from '../v2/audio.js';
+import { BackgroundMusic } from '../v2/bgm.js';
 import { createVoiceCastController, matchVoiceCommand } from '../v2/voice-cast.js';
 import { bindMobileVoicePractice } from '../v2/voice-practice.js';
 
@@ -80,7 +84,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-158');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-159');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -415,4 +419,74 @@ test('LiteRT mic creates AudioContext after getUserMedia, recovers from InvalidS
   assert.equal(started, true);
   assert.equal(errEvt, null);
   rec.abort();
+});
+
+test('iOS WebKit audioSession "playback" switches to "play-and-record" before getUserMedia and SFX/BGM do not clobber it', async () => {
+  const audioSession = { type: 'playback' };
+  const origNav = globalThis.navigator;
+  // Verify SoundEffects & BackgroundMusic never downgrade "play-and-record" back to "playback"
+  const soundSrc = readFileSync(new URL('../v2/audio.js', import.meta.url), 'utf8');
+  const bgmSrc = readFileSync(new URL('../v2/bgm.js', import.meta.url), 'utf8');
+  assert.match(soundSrc, /curType !== "play-and-record"/);
+  assert.match(bgmSrc, /curType !== "play-and-record"/);
+
+  // Verify prepareMicAudioSession + restorePlaybackAudioSession helpers
+  const prev = prepareMicAudioSession({ audioSession });
+  assert.equal(prev, 'playback');
+  assert.equal(audioSession.type, 'play-and-record');
+  restorePlaybackAudioSession({ audioSession }, prev);
+  assert.equal(audioSession.type, 'playback');
+
+  // Simulate real iOS WebKit MediaDevices.cpp throwing InvalidStateError if audioSession.type === "playback"
+  const mockStt = {
+    getStatus: () => ({ status: 'ready', progress: 1, label: '' }),
+    async ensureReady() { return true; },
+    async transcribe() { return { text: '', detectedLang: '' }; },
+  };
+  let observedSessionAtGum = null;
+  const mockWin = {
+    navigator: {
+      audioSession,
+      mediaDevices: {
+        async getUserMedia() {
+          observedSessionAtGum = audioSession.type;
+          if (audioSession.type !== 'play-and-record' && audioSession.type !== 'auto') {
+            const e = new Error('AudioSession category is not compatible with audio capture.');
+            e.name = 'InvalidStateError';
+            throw e;
+          }
+          const track = { readyState: 'live', stop() {} };
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        },
+      },
+    },
+    AudioContext: class {
+      constructor() { this.state = 'running'; this.sampleRate = 16000; }
+      createMediaStreamSource() { return { disconnect() {} }; }
+      close() { this.state = 'closed'; return Promise.resolve(); }
+    },
+  };
+
+  const Rec = createLiteRtSpeechRecognition(mockStt, {
+    windowRef: mockWin,
+    attachCapture: () => ({ disconnect() {} }),
+  });
+  const rec = new Rec();
+  let started = false;
+  let errEvt = null;
+  rec.onstart = () => { started = true; };
+  rec.onerror = ev => { errEvt = ev; };
+  rec.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(observedSessionAtGum, 'play-and-record');
+  assert.equal(started, true);
+  assert.equal(errEvt, null);
+  assert.equal(audioSession.type, 'play-and-record');
+
+  // Stopping mic restores previous playback session cleanly
+  rec.abort();
+  assert.equal(audioSession.type, 'playback');
+  assert.equal(typeof SoundEffects, 'function');
+  assert.equal(typeof BackgroundMusic, 'function');
+  assert.equal(globalThis.navigator, origNav);
 });

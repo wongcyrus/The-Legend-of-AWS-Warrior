@@ -163,7 +163,8 @@ export class BackgroundMusic {
   async unlock() {
     if (!this.available || !this.enabled || this.masterMuted || this.volume <= 0) return false;
     try {
-      if (globalThis.navigator?.audioSession && globalThis.navigator.audioSession.type !== "playback") {
+      const curType = globalThis.navigator?.audioSession?.type;
+      if (globalThis.navigator?.audioSession && curType !== "playback" && curType !== "play-and-record") {
         globalThis.navigator.audioSession.type = "playback";
       }
     } catch { /* Non-WebKit browsers ignore audioSession. */ }

@@ -152,7 +152,8 @@ export class SoundEffects {
     this.unlockSpeech();
     if (!this.available || this.muted || this.volume === 0) return false;
     try {
-      if (globalThis.navigator?.audioSession && globalThis.navigator.audioSession.type !== "playback") {
+      const curType = globalThis.navigator?.audioSession?.type;
+      if (globalThis.navigator?.audioSession && curType !== "playback" && curType !== "play-and-record") {
         globalThis.navigator.audioSession.type = "playback";
       }
     } catch { /* Non-WebKit browsers ignore audioSession. */ }

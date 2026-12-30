@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang } from "./local-stt.js?v=20261230-158";
+import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-159";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",
@@ -687,6 +687,7 @@ export function createVoiceCastController({
     };
 
     recognition = rec;
+    prepareMicAudioSession();
     try {
       rec.start();
       lastActivityAt = Number(now());

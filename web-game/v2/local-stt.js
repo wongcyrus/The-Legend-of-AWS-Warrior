@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-158";
+export const LOCAL_STT_WORKER_VERSION = "20261230-159";
 
 export const SENSEVOICE_MODEL = Object.freeze({
   id: "litert-community/SenseVoiceSmall",
@@ -208,6 +208,43 @@ export function attachPcmCapture(audioCtx, sourceNode, onPcm16k) {
     },
   };
 }
+
+/**
+ * Switches Apple WebKit's navigator.audioSession.type to "play-and-record" before
+ * microphone capture. In iOS/iPadOS WebKit (Safari & Chrome WKWebView), calling
+ * getUserMedia({ audio: true }) while audioSession.type === "playback" (set by
+ * game SFX/BGM unlock) throws InvalidStateError: "AudioSession category is not
+ * compatible with audio capture."
+ */
+export function prepareMicAudioSession(nav = globalThis.navigator) {
+  try {
+    const session = nav?.audioSession;
+    if (!session) return null;
+    const prev = session.type;
+    if (prev !== "play-and-record") {
+      try {
+        session.type = "play-and-record";
+      } catch {
+        try { session.type = "auto"; } catch {}
+      }
+    }
+    return prev;
+  } catch {
+    return null;
+  }
+}
+
+export function restorePlaybackAudioSession(nav = globalThis.navigator, prevType = "auto") {
+  try {
+    const session = nav?.audioSession;
+    if (!session) return;
+    if (session.type === "play-and-record") {
+      session.type = prevType && prevType !== "play-and-record" ? prevType : "auto";
+    }
+  } catch {}
+}
+
+let activeMicSessionCount = 0;
 
 export function canUseLiteRtMicFallback(win = globalThis.window) {
   const nav = win?.navigator || globalThis.navigator;
@@ -440,6 +477,9 @@ export function createLiteRtSpeechRecognition(
       this._silenceTimer = null;
       this._inFlight = new Set();
       this._results = [];
+      this._audioSessionHeld = false;
+      this._prevAudioSessionType = null;
+      this._audioSessionNav = null;
     }
 
     _clearSilenceTimer() {
@@ -447,6 +487,17 @@ export function createLiteRtSpeechRecognition(
         clearTimeout(this._silenceTimer);
         this._silenceTimer = null;
       }
+    }
+
+    _releaseAudioSession() {
+      if (!this._audioSessionHeld) return;
+      this._audioSessionHeld = false;
+      activeMicSessionCount = Math.max(0, activeMicSessionCount - 1);
+      if (activeMicSessionCount === 0) {
+        restorePlaybackAudioSession(this._audioSessionNav, this._prevAudioSessionType);
+      }
+      this._audioSessionNav = null;
+      this._prevAudioSessionType = null;
     }
 
     _stopMicHardware() {
@@ -468,6 +519,7 @@ export function createLiteRtSpeechRecognition(
           if (ctx.state !== "closed") void ctx.close?.();
         } catch {}
       }
+      this._releaseAudioSession();
     }
 
     _emitResult(transcript) {
@@ -569,9 +621,18 @@ export function createLiteRtSpeechRecognition(
         return;
       }
 
-      // IMPORTANT for iOS WebKit: call getUserMedia() synchronously inside the user tap gesture,
-      // and create AudioContext AFTER getUserMedia activates iOS AVAudioSession PlayAndRecord
-      // (creating AudioContext before getUserMedia causes WebKit createMediaStreamSource InvalidStateError).
+      // IMPORTANT for iOS WebKit:
+      // 1. Switch navigator.audioSession.type from "playback" (game SFX/BGM) to "play-and-record"
+      //    BEFORE getUserMedia(), otherwise WebKit MediaDevices.cpp throws InvalidStateError.
+      // 2. Call getUserMedia() synchronously inside the user tap gesture, and create AudioContext
+      //    AFTER getUserMedia activates iOS AVAudioSession PlayAndRecord.
+      if (!this._audioSessionHeld) {
+        this._audioSessionNav = nav;
+        this._prevAudioSessionType = prepareMicAudioSession(nav);
+        this._audioSessionHeld = true;
+        activeMicSessionCount += 1;
+      }
+
       const modelReadyPromise = Promise.resolve(this._stt.ensureReady()).catch(err => {
         if (!this._aborted && this._running) {
           this._stopMicHardware();
@@ -597,6 +658,12 @@ export function createLiteRtSpeechRecognition(
         const name = String(err?.name || "");
         if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
           throw err;
+        }
+        if (name === "InvalidStateError") {
+          try {
+            if (nav?.audioSession) nav.audioSession.type = "auto";
+          } catch {}
+          return getUserMedia({ audio: true });
         }
         if (micConstraints.audio !== true) {
           return getUserMedia({ audio: true });

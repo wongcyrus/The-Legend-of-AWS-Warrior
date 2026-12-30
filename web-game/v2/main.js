@@ -64,8 +64,8 @@ import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261226-106";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-32";
-import { SoundEffects } from "./audio.js?v=20261226-103";
-import { BackgroundMusic } from "./bgm.js?v=20261226-103";
+import { SoundEffects } from "./audio.js?v=20261230-159";
+import { BackgroundMusic } from "./bgm.js?v=20261230-159";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js?v=20261228-113";
 import { CombatJuice, HITSTOP_PRESETS } from "./juice.js?v=20261226-106";
@@ -82,7 +82,7 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261230-158";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261230-159";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
@@ -92,11 +92,12 @@ import {
   isIosNonSafariBrowser,
   canUseLiteRtMicFallback,
   normalizeNativeSpeechLang,
+  prepareMicAudioSession,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-158";
+} from "./local-stt.js?v=20261230-159";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-158";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-159";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -5820,6 +5821,7 @@ class Game {
               done();
             };
             rec.onend = done;
+            prepareMicAudioSession();
             try { rec.start(); } catch { done(); }
           };
           chatMic.onclick = () => {
@@ -10769,23 +10771,26 @@ class Game {
       if (sttLoading) {
         pill.hidden = false;
         pill.textContent = sttInfo.label || `Loading LiteRT STT (${sttPct}%)…`;
-        pill.classList.remove("is-final");
+        pill.classList.remove("is-final", "is-error");
       } else if (sttTranscribing) {
         pill.hidden = false;
         pill.textContent = curUiLang === "zh-HK" ? "🧠 LiteRT 辨識中…" : curUiLang === "zh-CN" ? "🧠 LiteRT 识别中…" : "🧠 Transcribing (LiteRT)…";
-        pill.classList.remove("is-final");
+        pill.classList.remove("is-final", "is-error");
       } else if ((st === "error" || st === "denied") && info?.reason) {
         pill.hidden = false;
-        pill.textContent = `⚠️ ${String(info.reason).slice(0, 96)}`;
+        pill.textContent = `⚠️ ${String(info.reason).slice(0, 240)}`;
+        pill.title = "Tap to copy error";
         pill.classList.remove("is-final");
+        pill.classList.add("is-error");
       } else if (active && !paused && usingLiteRt && sttInfo.status === "ready" && st === "listening") {
         if (pill.hidden || pill.textContent.startsWith("Downloading") || pill.textContent.startsWith("Loading") || pill.textContent.startsWith("Compiling") || pill.textContent.startsWith("⚠️")) {
           pill.hidden = false;
           pill.textContent = curUiLang === "zh-HK" ? "🎙️ LiteRT 麥克風就緒，請說話…" : curUiLang === "zh-CN" ? "🎙️ LiteRT 麦克风就绪，请说话…" : "🎙️ LiteRT Mic Ready — Speak!";
-          pill.classList.remove("is-final");
+          pill.classList.remove("is-final", "is-error");
         }
       } else if (!active || paused) {
         pill.hidden = true;
+        pill.classList.remove("is-error");
       }
     };
     this._renderVoiceCastButton = () => renderBtn(lastStatusInfo);
@@ -10808,6 +10813,18 @@ class Game {
       pill.id = "voice-cast-pill";
       pill.className = "voice-cast-pill";
       pill.hidden = true;
+      pill.addEventListener("click", () => {
+        if (!pill.classList.contains("is-error")) return;
+        const msg = String(pill.textContent || "").trim();
+        if (!msg) return;
+        navigator.clipboard?.writeText?.(msg).then(() => {
+          const orig = pill.textContent;
+          pill.textContent = `📋 Copied: ${orig}`;
+          setTimeout(() => {
+            if (pill.textContent === `📋 Copied: ${orig}`) pill.textContent = orig;
+          }, 1500);
+        }).catch(() => {});
+      });
       wrap.appendChild(btn);
       wrap.appendChild(pill);
       document.body.appendChild(wrap);
