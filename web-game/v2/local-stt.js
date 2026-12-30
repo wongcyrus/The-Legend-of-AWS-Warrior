@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-157";
+export const LOCAL_STT_WORKER_VERSION = "20261230-158";
 
 export const SENSEVOICE_MODEL = Object.freeze({
   id: "litert-community/SenseVoiceSmall",
@@ -90,7 +90,7 @@ const WORKLET_CODE = `
 class AwsWarriorPcmProcessor extends AudioWorkletProcessor {
   process(inputs) {
     const ch = inputs && inputs[0] && inputs[0][0];
-    if (ch && ch.length) this.port.postMessage(ch);
+    if (ch && ch.length) this.port.postMessage(new Float32Array(ch));
     return true;
   }
 }
@@ -569,19 +569,9 @@ export function createLiteRtSpeechRecognition(
         return;
       }
 
-      // IMPORTANT for iOS WebKit: initiate getUserMedia() & AudioContext synchronously inside user gesture!
-      let audioCtx = null;
-      try {
-        audioCtx = new AudioCtx();
-        if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
-          void audioCtx.resume().catch(() => {});
-        }
-      } catch {
-        audioCtx = null;
-      }
-      this._audioCtx = audioCtx;
-
-      // Kick off LiteRT SenseVoiceSmall worker boot/download in parallel with mic prompt!
+      // IMPORTANT for iOS WebKit: call getUserMedia() synchronously inside the user tap gesture,
+      // and create AudioContext AFTER getUserMedia activates iOS AVAudioSession PlayAndRecord
+      // (creating AudioContext before getUserMedia causes WebKit createMediaStreamSource InvalidStateError).
       const modelReadyPromise = Promise.resolve(this._stt.ensureReady()).catch(err => {
         if (!this._aborted && this._running) {
           this._stopMicHardware();
@@ -594,8 +584,6 @@ export function createLiteRtSpeechRecognition(
         return false;
       });
 
-      // On iOS/iPadOS WebKit, simple `{ audio: true }` avoids OverconstrainedError on Bluetooth/built-in mics;
-      // on desktop, try echo-cancelled constraints with automatic `{ audio: true }` fallback.
       const micConstraints = isIosDevice(nav)
         ? { audio: true }
         : {
@@ -621,39 +609,60 @@ export function createLiteRtSpeechRecognition(
           try { for (const t of stream.getTracks?.() || []) t.stop?.(); } catch {}
           return;
         }
-        this._stream = stream;
-        if (!this._audioCtx) {
-          try { this._audioCtx = new AudioCtx(); } catch {}
-        }
-        if (this._audioCtx?.state === "suspended") {
-          try { void this._audioCtx.resume?.().catch(() => {}); } catch {}
-        }
-        if (!this._audioCtx) {
-          this._stopMicHardware();
+        const audioTracks = stream.getAudioTracks?.() || [];
+        if (!audioTracks.length || audioTracks[0]?.readyState === "ended") {
+          try { for (const t of stream.getTracks?.() || []) t.stop?.(); } catch {}
           this._running = false;
-          try { this.onerror?.({ error: "audio-capture", message: "AudioContext unavailable" }); } catch {}
+          try { this.onerror?.({ error: "audio-capture", message: "[mic-track] No live audio track" }); } catch {}
           try { this.onend?.(); } catch {}
           return;
+        }
+        this._stream = stream;
+
+        // Open a fresh AudioContext after PlayAndRecord session is active; retry once if createMediaStreamSource
+        // hits WebKit InvalidStateError due to sample rate or context state transition.
+        const openContextAndSource = () => {
+          const ctx = new AudioCtx();
+          try {
+            if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+              void ctx.resume().catch(() => {});
+            }
+            const src = ctx.createMediaStreamSource(stream);
+            return { ctx, src };
+          } catch (err) {
+            try {
+              if (ctx.state !== "closed") void ctx.close?.();
+            } catch {}
+            throw err;
+          }
+        };
+        try {
+          const opened = openContextAndSource();
+          this._audioCtx = opened.ctx;
+          this._source = opened.src;
+        } catch (srcErr1) {
+          try {
+            const opened = openContextAndSource();
+            this._audioCtx = opened.ctx;
+            this._source = opened.src;
+          } catch (srcErr2) {
+            this._stopMicHardware();
+            this._running = false;
+            const err = srcErr2 || srcErr1;
+            try {
+              this.onerror?.({
+                error: "audio-capture",
+                message: `[mic-src] ${err?.name || "AudioError"}: ${err?.message || err}`,
+              });
+            } catch {}
+            try { this.onend?.(); } catch {}
+            return;
+          }
         }
 
         const maxSamples = Math.max(16000 * 3, Math.round(maxSegmentSec * 16000));
         const effectiveVadAutoFlush = Boolean(vadAutoFlush || !this.continuous);
         const trailingSilenceMs = this.continuous ? silenceMs : singleTurnSilenceMs;
-
-        try {
-          this._source = this._audioCtx.createMediaStreamSource(stream);
-        } catch (srcErr) {
-          this._stopMicHardware();
-          this._running = false;
-          try {
-            this.onerror?.({
-              error: "audio-capture",
-              message: `${srcErr?.name || "AudioError"}: ${srcErr?.message || srcErr}`,
-            });
-          } catch {}
-          try { this.onend?.(); } catch {}
-          return;
-        }
         this._processor = attachCapture(this._audioCtx, this._source, pcm16k => {
           if (!this._running || this._stopping || this._aborted || !pcm16k || !pcm16k.length) return;
           let sumSq = 0;
@@ -726,7 +735,7 @@ export function createLiteRtSpeechRecognition(
         this._running = false;
         this._stopping = false;
         const name = String(err?.name || "");
-        const detail = `${name || "MicError"}: ${err?.message || err}`;
+        const detail = `[mic-gum] ${name || "MicError"}: ${err?.message || err}`;
         const code = (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError")
           ? "not-allowed"
           : "audio-capture";

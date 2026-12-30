@@ -243,27 +243,9 @@
   async function loadModelBytes() {
     const modelUrl = HF_BASE + MODEL_FILE;
     const totalMb = Math.round(MODEL_BYTES / (1024 * 1024));
-    let opfsHandle = null;
-
-    // 1. Check OPFS cache first (works in both iOS Chrome/Safari and Desktop Chrome)
-    try {
-      const storage = self.navigator && self.navigator.storage;
-      if (storage && typeof storage.getDirectory === "function") {
-        const dir = await storage.getDirectory();
-        opfsHandle = await dir.getFileHandle(OPFS_MODEL_NAME, { create: true });
-        const existing = await opfsHandle.getFile();
-        if (existing.size === MODEL_BYTES) {
-          postProgress(0.88, "Loading cached LiteRT speech model…");
-          const bytes = new Uint8Array(await existing.arrayBuffer());
-          if (hasValidTfliteMagic(bytes)) return bytes;
-        }
-      }
-    } catch {
-      opfsHandle = null;
-    }
-
-    // 2. Check CacheStorage fallback
     const cacheStorage = self.caches || null;
+
+    // 1. Check CacheStorage first (most reliable across iOS Chrome WKWebView & Safari; zero file-lock InvalidStateError).
     if (cacheStorage) {
       try {
         const cache = await cacheStorage.open(CACHE_NAME);
@@ -278,130 +260,112 @@
       } catch {}
     }
 
-    // 3. Download once from HuggingFace with progress reporting
+    // 2. Check OPFS cache (fully guarded so iOS WebKit OPFS InvalidStateError can never abort load).
+    try {
+      const storage = self.navigator && self.navigator.storage;
+      if (storage && typeof storage.getDirectory === "function") {
+        const dir = await storage.getDirectory();
+        const fh = await dir.getFileHandle(OPFS_MODEL_NAME, { create: false });
+        const existing = await fh.getFile();
+        if (existing.size === MODEL_BYTES) {
+          postProgress(0.88, "Loading cached LiteRT speech model…");
+          const bytes = new Uint8Array(await existing.arrayBuffer());
+          if (hasValidTfliteMagic(bytes)) return bytes;
+        }
+      }
+    } catch {}
+
+    // 3. Download once directly into a single pre-allocated Uint8Array (no duplicate merge copy, no OPFS lock risk).
     postProgress(0.15, "Downloading LiteRT STT 0/" + totalMb + " MB…");
-    const resp = await fetch(modelUrl, { credentials: "omit" });
+    let resp;
+    try {
+      resp = await fetch(modelUrl, { credentials: "omit" });
+    } catch (fetchErr) {
+      throw new Error("[fetch] " + ((fetchErr && fetchErr.name) || "Error") + ": " + ((fetchErr && fetchErr.message) || fetchErr));
+    }
     if (!resp.ok || !resp.body) {
-      throw new Error("LiteRT speech model download failed (" + resp.status + ")");
+      throw new Error("[fetch] HTTP " + resp.status);
     }
     const contentLen = Number(resp.headers.get("content-length")) || MODEL_BYTES;
     const reader = resp.body.getReader();
 
-    // 3a. Preferred iOS-safe OPFS streaming write via createSyncAccessHandle() (zero extra JS RAM copy!)
-    if (opfsHandle && typeof opfsHandle.createSyncAccessHandle === "function") {
-      let syncHandle = null;
-      let offset = 0;
-      let lastPct = -1;
-      try {
-        syncHandle = await opfsHandle.createSyncAccessHandle();
-        syncHandle.truncate(0);
-        while (true) {
-          const step = await reader.read();
-          if (step.done) break;
-          const chunk = step.value;
-          if (!chunk || !chunk.byteLength) continue;
-          syncHandle.write(chunk, { at: offset });
-          offset += chunk.byteLength;
-          const ratio = Math.min(1, offset / contentLen);
-          const pct = Math.round(ratio * 100);
-          if (pct !== lastPct) {
-            lastPct = pct;
-            const mb = Math.round(offset / (1024 * 1024));
-            postProgress(0.15 + ratio * 0.73, "Downloading LiteRT STT " + mb + "/" + totalMb + " MB");
-          }
-        }
-        syncHandle.flush();
-        syncHandle.close();
-        syncHandle = null;
-        if (self.navigator && self.navigator.storage && typeof self.navigator.storage.persist === "function") {
-          await self.navigator.storage.persist().catch(() => false);
-        }
-        const savedFile = await opfsHandle.getFile();
-        const bytes = new Uint8Array(await savedFile.arrayBuffer());
-        if (!hasValidTfliteMagic(bytes)) throw new Error("Corrupted LiteRT speech model download");
-        return bytes;
-      } catch (err) {
-        if (syncHandle) {
-          try { syncHandle.truncate(0); } catch {}
-          try { syncHandle.close(); } catch {}
-        }
-        // Only abort immediately if bytes were already partially streamed from reader;
-        // if OPFS handle open failed before reading, fall through to CacheStorage/memory!
-        if (offset > 0) throw err;
-      }
-    }
-
-    // 3b. OPFS createWritable() fallback (Desktop Chromium when SyncAccessHandle is absent)
-    if (opfsHandle && typeof opfsHandle.createWritable === "function") {
-      let writer = null;
-      let offset = 0;
-      let lastPct = -1;
-      try {
-        writer = await opfsHandle.createWritable();
-        while (true) {
-          const step = await reader.read();
-          if (step.done) break;
-          const chunk = step.value;
-          if (!chunk || !chunk.byteLength) continue;
-          await writer.write(chunk);
-          offset += chunk.byteLength;
-          const ratio = Math.min(1, offset / contentLen);
-          const pct = Math.round(ratio * 100);
-          if (pct !== lastPct) {
-            lastPct = pct;
-            const mb = Math.round(offset / (1024 * 1024));
-            postProgress(0.15 + ratio * 0.73, "Downloading LiteRT STT " + mb + "/" + totalMb + " MB");
-          }
-        }
-        await writer.close();
-        const savedFile = await opfsHandle.getFile();
-        const bytes = new Uint8Array(await savedFile.arrayBuffer());
-        if (!hasValidTfliteMagic(bytes)) throw new Error("Corrupted LiteRT speech model download");
-        return bytes;
-      } catch (err) {
-        if (writer) {
-          try { await writer.abort(); } catch {}
-        }
-        if (offset > 0) throw err;
-      }
-    }
-
-    // 3c. In-memory buffer + CacheStorage fallback (Private Browsing / no OPFS)
-    const chunks = [];
-    let received = 0;
+    let buf = new Uint8Array(contentLen);
+    let offset = 0;
     let lastPct = -1;
-    while (true) {
-      const step = await reader.read();
-      if (step.done) break;
-      const chunk = step.value;
-      if (!chunk || !chunk.byteLength) continue;
-      chunks.push(chunk);
-      received += chunk.byteLength;
-      const ratio = Math.min(1, received / contentLen);
-      const pct = Math.round(ratio * 100);
-      if (pct !== lastPct) {
-        lastPct = pct;
-        const mb = Math.round(received / (1024 * 1024));
-        postProgress(0.15 + ratio * 0.73, "Downloading LiteRT STT " + mb + "/" + totalMb + " MB");
+    try {
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        const chunk = step.value;
+        if (!chunk || !chunk.byteLength) continue;
+        if (offset + chunk.byteLength > buf.byteLength) {
+          const grown = new Uint8Array(Math.max(buf.byteLength * 2, offset + chunk.byteLength));
+          grown.set(buf.subarray(0, offset), 0);
+          buf = grown;
+        }
+        buf.set(chunk, offset);
+        offset += chunk.byteLength;
+        const ratio = Math.min(1, offset / contentLen);
+        const pct = Math.round(ratio * 100);
+        if (pct !== lastPct) {
+          lastPct = pct;
+          const mb = Math.round(offset / (1024 * 1024));
+          postProgress(0.15 + ratio * 0.73, "Downloading LiteRT STT " + mb + "/" + totalMb + " MB");
+        }
       }
+    } catch (readErr) {
+      throw new Error("[download] " + ((readErr && readErr.name) || "Error") + ": " + ((readErr && readErr.message) || readErr));
     }
-    const merged = new Uint8Array(received);
-    let pos = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      merged.set(chunks[i], pos);
-      pos += chunks[i].byteLength;
+
+    const bytes = offset === buf.byteLength ? buf : buf.slice(0, offset);
+    if (!hasValidTfliteMagic(bytes)) {
+      throw new Error("[download] Corrupted model (" + bytes.byteLength + " bytes)");
     }
-    if (!hasValidTfliteMagic(merged)) throw new Error("Corrupted LiteRT speech model download");
+
+    // 4. Best-effort persistent caching (CacheStorage first, then OPFS createSyncAccessHandle).
+    // Storage failures are strictly non-fatal so iOS WebKit storage limits never block STT.
+    let cached = false;
     if (cacheStorage) {
       try {
         const cache = await cacheStorage.open(CACHE_NAME);
-        await cache.put(modelUrl, new Response(merged, {
+        await cache.put(modelUrl, new Response(bytes, {
           status: 200,
-          headers: { "Content-Type": "application/octet-stream", "Content-Length": String(merged.byteLength) },
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(bytes.byteLength),
+          },
         }));
+        cached = true;
       } catch {}
     }
-    return merged;
+    if (!cached) {
+      let syncHandle = null;
+      try {
+        const storage = self.navigator && self.navigator.storage;
+        if (storage && typeof storage.getDirectory === "function") {
+          const dir = await storage.getDirectory();
+          const fh = await dir.getFileHandle(OPFS_MODEL_NAME, { create: true });
+          if (typeof fh.createSyncAccessHandle === "function") {
+            syncHandle = await fh.createSyncAccessHandle();
+            syncHandle.truncate(0);
+            syncHandle.write(bytes, { at: 0 });
+            syncHandle.flush();
+            syncHandle.close();
+            syncHandle = null;
+            cached = true;
+          }
+        }
+      } catch {
+        if (syncHandle) {
+          try { syncHandle.close(); } catch {}
+        }
+      }
+    }
+    if (cached && self.navigator && self.navigator.storage && typeof self.navigator.storage.persist === "function") {
+      void self.navigator.storage.persist().catch(() => false);
+    }
+
+    return bytes;
   }
 
   async function ensureModel() {
@@ -411,12 +375,17 @@
 
     initPromise = (async () => {
       postProgress(0.05, "Loading LiteRT.js runtime…");
-      const mod = await import(LITERT_CDN_BASE + "/+esm");
+      let mod;
+      try {
+        mod = await import(LITERT_CDN_BASE + "/+esm");
+      } catch (impErr) {
+        throw new Error("[esm] " + ((impErr && impErr.name) || "Error") + ": " + ((impErr && impErr.message) || impErr));
+      }
       const loadLiteRt = mod && mod.loadLiteRt;
       const loadAndCompile = mod && mod.loadAndCompile;
       TensorCtor = mod && mod.Tensor;
       if (typeof loadLiteRt !== "function" || typeof loadAndCompile !== "function" || !TensorCtor) {
-        throw new Error("LiteRT.js CDN module missing loadLiteRt/loadAndCompile/Tensor");
+        throw new Error("[esm] LiteRT.js CDN module missing loadLiteRt/loadAndCompile/Tensor");
       }
 
       // Fix Emscripten WASM lookup inside classic Web Worker (document.currentScript is undefined).
@@ -431,25 +400,33 @@
         await loadLiteRt(LITERT_CDN_BASE + "/wasm/");
       } catch (loadErr) {
         if (!/already/i.test(String((loadErr && loadErr.message) || loadErr))) {
-          throw loadErr;
+          throw new Error("[wasm] " + ((loadErr && loadErr.name) || "Error") + ": " + ((loadErr && loadErr.message) || loadErr));
         }
       }
 
       postProgress(0.12, "Loading Cantonese/English vocab…");
-      const [mvnText, tokText] = await Promise.all([
-        fetchCachedText(HF_BASE + "am.mvn"),
-        fetchCachedText(HF_BASE + "tokens.txt"),
-      ]);
-      const mvn = parseAmMvn(mvnText);
-      cmvnShift = mvn.shift;
-      cmvnScale = mvn.scale;
-      vocab = parseTokensTxt(tokText);
+      try {
+        const [mvnText, tokText] = await Promise.all([
+          fetchCachedText(HF_BASE + "am.mvn"),
+          fetchCachedText(HF_BASE + "tokens.txt"),
+        ]);
+        const mvn = parseAmMvn(mvnText);
+        cmvnShift = mvn.shift;
+        cmvnScale = mvn.scale;
+        vocab = parseTokensTxt(tokText);
+      } catch (vocErr) {
+        throw new Error("[vocab] " + ((vocErr && vocErr.name) || "Error") + ": " + ((vocErr && vocErr.message) || vocErr));
+      }
 
       const modelBytes = await loadModelBytes();
       if (disposed) throw new Error("STT worker disposed");
 
       postProgress(0.92, "Compiling LiteRT XNNPACK model…");
-      compiledModel = await loadAndCompile(modelBytes, { accelerator: "wasm" });
+      try {
+        compiledModel = await loadAndCompile(modelBytes, { accelerator: "wasm" });
+      } catch (compErr) {
+        throw new Error("[compile] " + ((compErr && compErr.name) || "Error") + ": " + ((compErr && compErr.message) || compErr));
+      }
       const inputs = typeof compiledModel.getInputDetails === "function"
         ? compiledModel.getInputDetails()
         : [];

@@ -80,7 +80,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-157');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-158');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -156,6 +156,7 @@ test('createLiteRtSpeechRecognition captures mic PCM, transcribes on-device, and
       mediaDevices: {
         async getUserMedia() {
           return {
+            getAudioTracks: () => [{ readyState: 'live', stop: () => { tracksStopped += 1; } }],
             getTracks: () => [{ stop: () => { tracksStopped += 1; } }],
           };
         },
@@ -345,4 +346,73 @@ test('Voice Cast preserves exact error reason when rec.onend fires right after r
   assert.equal(last.status, 'error');
   assert.match(last.reason, /WASM OOM test/);
   vc.dispose();
+});
+
+test('LiteRT mic creates AudioContext after getUserMedia, recovers from InvalidStateError retry, and tags worker stages', async () => {
+  const workerSrc = readFileSync(new URL('../v2/local-stt-worker.js', import.meta.url), 'utf8');
+  for (const tag of ['[esm]', '[wasm]', '[vocab]', '[fetch]', '[download]', '[compile]']) {
+    assert.ok(workerSrc.includes(tag), `worker should include stage tag ${tag}`);
+  }
+  // CacheStorage is checked before OPFS so iOS WKWebView OPFS InvalidStateError never blocks startup
+  assert.ok(workerSrc.indexOf('cacheStorage.open(CACHE_NAME)') < workerSrc.indexOf('createSyncAccessHandle'));
+
+  const order = [];
+  let sourceAttempts = 0;
+  let closedContexts = 0;
+  const mockStt = {
+    getStatus: () => ({ status: 'ready', progress: 1, label: '' }),
+    async ensureReady() { return true; },
+    async transcribe() { return { text: '', detectedLang: '' }; },
+  };
+  const mockWin = {
+    navigator: {
+      mediaDevices: {
+        async getUserMedia() {
+          order.push('getUserMedia');
+          const track = { readyState: 'live', stop() {} };
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        },
+      },
+    },
+    AudioContext: class {
+      constructor() {
+        order.push('AudioContext');
+        this.state = 'running';
+        this.sampleRate = 16000;
+      }
+      createMediaStreamSource() {
+        sourceAttempts += 1;
+        if (sourceAttempts === 1) {
+          const e = new Error('Invalid state error');
+          e.name = 'InvalidStateError';
+          throw e;
+        }
+        return { disconnect() {} };
+      }
+      close() {
+        closedContexts += 1;
+        this.state = 'closed';
+        return Promise.resolve();
+      }
+    },
+  };
+
+  const Rec = createLiteRtSpeechRecognition(mockStt, {
+    windowRef: mockWin,
+    attachCapture: () => ({ disconnect() {} }),
+  });
+  const rec = new Rec();
+  let started = false;
+  let errEvt = null;
+  rec.onstart = () => { started = true; };
+  rec.onerror = ev => { errEvt = ev; };
+  rec.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(order[0], 'getUserMedia', 'getUserMedia must run before new AudioContext()');
+  assert.equal(order[1], 'AudioContext');
+  assert.equal(sourceAttempts, 2, 'should retry once after InvalidStateError');
+  assert.equal(closedContexts, 1, 'failed first AudioContext must be closed cleanly');
+  assert.equal(started, true);
+  assert.equal(errEvt, null);
+  rec.abort();
 });

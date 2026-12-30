@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang } from "./local-stt.js?v=20261230-157";
+import { normalizeNativeSpeechLang } from "./local-stt.js?v=20261230-158";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",
@@ -694,15 +694,16 @@ export function createVoiceCastController({
       emitStatus("listening");
       return true;
     } catch (err) {
+      const detail = `[rec-start] ${err?.name ? `${err.name}: ` : ""}${err?.message || err || "start failed"}`;
       consecutiveErrors += 1;
-      if (active && !disposed && consecutiveErrors < 6) {
-        emitStatus("reconnecting", String(err?.message || err || "restarting"));
+      if (!usingFallback && active && !disposed && consecutiveErrors < 6) {
+        emitStatus("reconnecting", detail);
         scheduleRestart({ forceFresh: true });
         return true;
       }
       active = false;
       clearWatchdog();
-      emitStatus("error", String(err?.message || err || "start failed"));
+      emitStatus("error", detail);
       return false;
     }
   }
