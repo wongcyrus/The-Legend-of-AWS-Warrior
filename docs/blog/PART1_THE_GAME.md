@@ -168,7 +168,7 @@ Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)*
 
 <Youtube id="PNX1R4VDG3c" />
 
-> **[INSERT IMAGE: docs/images/part1_v90_cinematic_arts_2x2.jpg — Full-Screen Cinematic Cloud Arts: Auto Scaling Army, Seven Rings of Aegis, GuardDuty Threat Nova and Dedicated Fiber Beam]**
+> **[INSERT IMAGE: docs/images/part1_v90_cinematic_arts_2x2.jpg — V2 Cloud Arts & 3D Combat Showcase: Fargate Blade Barrage, Upward 3D Dedicated Fiber Beam vs. Flying Wyvern, Aurora Excalibur Molten 3D Trench, and Step Functions Malevolent Shrine]**
 
 #### What Makes V2 Cloud Arts Feel Like an Anime Boss Fight
 - **MP-Driven `Ready` / `Base` / `Combos` / `Ult` Picker**: Select any affordable art in one click, cycle with `I` / `[` `]`, combine keys `3-7` + `RMB / K`, click **Cast** inside the Combat Guide, or speak it via **`🎤 Voice Cast`**. Every cast is atomically authorized on the server (`POST /voice/casts`), and multi-kill waves share one grading batch.
