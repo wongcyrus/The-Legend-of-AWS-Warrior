@@ -64,7 +64,7 @@ import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261226-106";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-32";
-import { SoundEffects } from "./audio.js?v=20261230-159";
+import { SoundEffects } from "./audio.js?v=20261230-160";
 import { BackgroundMusic } from "./bgm.js?v=20261230-159";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js?v=20261228-113";
@@ -82,7 +82,7 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261230-159";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261230-160";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
@@ -95,9 +95,9 @@ import {
   prepareMicAudioSession,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-159";
+} from "./local-stt.js?v=20261230-160";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-159";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-160";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -10783,7 +10783,7 @@ class Game {
         pill.classList.remove("is-final");
         pill.classList.add("is-error");
       } else if (active && !paused && usingLiteRt && sttInfo.status === "ready" && st === "listening") {
-        if (pill.hidden || pill.textContent.startsWith("Downloading") || pill.textContent.startsWith("Loading") || pill.textContent.startsWith("Compiling") || pill.textContent.startsWith("⚠️")) {
+        if (pill.hidden || pill.textContent.startsWith("Downloading") || pill.textContent.startsWith("Loading") || pill.textContent.startsWith("Compiling") || pill.textContent.startsWith("🧠") || pill.textContent.startsWith("⚠️")) {
           pill.hidden = false;
           pill.textContent = curUiLang === "zh-HK" ? "🎙️ LiteRT 麥克風就緒，請說話…" : curUiLang === "zh-CN" ? "🎙️ LiteRT 麦克风就绪，请说话…" : "🎙️ LiteRT Mic Ready — Speak!";
           pill.classList.remove("is-final", "is-error");
@@ -10860,6 +10860,17 @@ class Game {
             ? `听到：“${clean.slice(0, 42)}”`
             : `Heard: "${clean.slice(0, 42)}"`;
         pill.classList.toggle("is-final", Boolean(isFinal));
+      },
+      onSpeechStart: () => {
+        if (!pill || !this.voiceCast?.isUsingFallback?.() || sttInfo.status !== "ready") return;
+        const curUiLang = typeof getLanguage === "function" ? getLanguage() : "en";
+        pill.hidden = false;
+        pill.textContent = curUiLang === "zh-HK"
+          ? "🎙️ 正在聆聽語音…"
+          : curUiLang === "zh-CN"
+            ? "🎙️ 正在聆听语音…"
+            : "🎙️ Hearing voice…";
+        pill.classList.remove("is-final", "is-error");
       },
       onStatus: info => renderBtn(info),
       onCommand: (cmd, meta) => {

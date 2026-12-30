@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-159";
+export const LOCAL_STT_WORKER_VERSION = "20261230-160";
 
 export const SENSEVOICE_MODEL = Object.freeze({
   id: "litert-community/SenseVoiceSmall",
@@ -122,27 +122,56 @@ function ensureWorkletLoaded(audioCtx) {
  */
 export function attachPcmCapture(audioCtx, sourceNode, onPcm16k) {
   let closed = false;
-  let workletNode = null;
-  let scriptNode = null;
   const muteNode = typeof audioCtx?.createGain === "function" ? audioCtx.createGain() : null;
   if (muteNode) muteNode.gain.value = 0;
 
+  // Keep strong references on the returned handle so WebKit GC cannot collect live audio nodes.
+  const handle = {
+    workletNode: null,
+    scriptNode: null,
+    muteNode,
+    disconnect() {
+      closed = true;
+      try {
+        if (handle.workletNode) {
+          sourceNode.disconnect(handle.workletNode);
+          handle.workletNode.disconnect();
+          handle.workletNode.port.onmessage = null;
+          handle.workletNode = null;
+        }
+      } catch {}
+      try {
+        if (handle.scriptNode) {
+          sourceNode.disconnect(handle.scriptNode);
+          handle.scriptNode.disconnect();
+          handle.scriptNode.onaudioprocess = null;
+          handle.scriptNode = null;
+        }
+      } catch {}
+      try {
+        handle.muteNode?.disconnect();
+        handle.muteNode = null;
+      } catch {}
+    },
+  };
+
   const attachScriptFallback = () => {
-    if (closed || scriptNode || typeof audioCtx?.createScriptProcessor !== "function") return false;
+    if (closed || handle.scriptNode || typeof audioCtx?.createScriptProcessor !== "function") return false;
     try {
-      scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
-      scriptNode.onaudioprocess = ev => {
+      const node = audioCtx.createScriptProcessor(4096, 1, 1);
+      handle.scriptNode = node;
+      node.onaudioprocess = ev => {
         if (closed) return;
         const raw = ev?.inputBuffer?.getChannelData?.(0);
         if (!raw || !raw.length) return;
         onPcm16k(downsamplePcmTo16k(raw, audioCtx.sampleRate || 48000, 16000));
       };
-      sourceNode.connect(scriptNode);
+      sourceNode.connect(node);
       if (muteNode) {
-        scriptNode.connect(muteNode);
+        node.connect(muteNode);
         muteNode.connect(audioCtx.destination);
       } else {
-        scriptNode.connect(audioCtx.destination);
+        node.connect(audioCtx.destination);
       }
       return true;
     } catch {
@@ -161,19 +190,20 @@ export function attachPcmCapture(audioCtx, sourceNode, onPcm16k) {
       .then(() => {
         if (closed) return;
         try {
-          workletNode = new AudioWorkletNode(audioCtx, "aws-warrior-pcm-processor");
-          workletNode.port.onmessage = ev => {
+          const node = new AudioWorkletNode(audioCtx, "aws-warrior-pcm-processor");
+          handle.workletNode = node;
+          node.port.onmessage = ev => {
             if (closed) return;
             const raw = ev?.data;
             if (!raw || !raw.length) return;
             onPcm16k(downsamplePcmTo16k(raw, audioCtx.sampleRate || 48000, 16000));
           };
-          sourceNode.connect(workletNode);
+          sourceNode.connect(node);
           if (muteNode) {
-            workletNode.connect(muteNode);
+            node.connect(muteNode);
             muteNode.connect(audioCtx.destination);
           } else {
-            workletNode.connect(audioCtx.destination);
+            node.connect(audioCtx.destination);
           }
         } catch {
           attachScriptFallback();
@@ -187,26 +217,7 @@ export function attachPcmCapture(audioCtx, sourceNode, onPcm16k) {
     attachScriptFallback();
   }
 
-  return {
-    disconnect() {
-      closed = true;
-      try {
-        if (workletNode) {
-          sourceNode.disconnect(workletNode);
-          workletNode.disconnect();
-          workletNode.port.onmessage = null;
-        }
-      } catch {}
-      try {
-        if (scriptNode) {
-          sourceNode.disconnect(scriptNode);
-          scriptNode.disconnect();
-          scriptNode.onaudioprocess = null;
-        }
-      } catch {}
-      try { muteNode?.disconnect(); } catch {}
-    },
-  };
+  return handle;
 }
 
 /**
@@ -441,10 +452,10 @@ export function createLiteRtSpeechRecognition(
   {
     windowRef = undefined,
     vadAutoFlush = true,
-    silenceMs = 750,
+    silenceMs = 700,
     singleTurnSilenceMs = 1100,
-    maxSegmentSec = 8.5,
-    vadThreshold = 0.008,
+    maxSegmentSec = 5.0,
+    vadThreshold = 0.005,
     attachCapture = attachPcmCapture,
   } = {},
 ) {
@@ -480,6 +491,8 @@ export function createLiteRtSpeechRecognition(
       this._audioSessionHeld = false;
       this._prevAudioSessionType = null;
       this._audioSessionNav = null;
+      this._noiseFloor = vadThreshold * 0.5;
+      this._cleanupListeners = [];
     }
 
     _clearSilenceTimer() {
@@ -494,6 +507,7 @@ export function createLiteRtSpeechRecognition(
       this._audioSessionHeld = false;
       activeMicSessionCount = Math.max(0, activeMicSessionCount - 1);
       if (activeMicSessionCount === 0) {
+        try { globalThis.__awsWarriorMicCaptureActive = false; } catch {}
         restorePlaybackAudioSession(this._audioSessionNav, this._prevAudioSessionType);
       }
       this._audioSessionNav = null;
@@ -502,6 +516,10 @@ export function createLiteRtSpeechRecognition(
 
     _stopMicHardware() {
       this._clearSilenceTimer();
+      while (this._cleanupListeners.length) {
+        const fn = this._cleanupListeners.pop();
+        try { fn(); } catch {}
+      }
       try { this._processor?.disconnect?.(); } catch {}
       try { this._source?.disconnect?.(); } catch {}
       this._processor = null;
@@ -572,7 +590,7 @@ export function createLiteRtSpeechRecognition(
         .catch(err => {
           if (!this._aborted && this._running) {
             try {
-              this.onerror?.({ error: "network", message: String(err?.message || err) });
+              this.onerror?.({ error: "litert-transcribe", message: String(err?.message || err) });
             } catch {}
           }
         })
@@ -631,6 +649,7 @@ export function createLiteRtSpeechRecognition(
         this._prevAudioSessionType = prepareMicAudioSession(nav);
         this._audioSessionHeld = true;
         activeMicSessionCount += 1;
+        try { globalThis.__awsWarriorMicCaptureActive = true; } catch {}
       }
 
       const modelReadyPromise = Promise.resolve(this._stt.ensureReady()).catch(err => {
@@ -727,6 +746,42 @@ export function createLiteRtSpeechRecognition(
           }
         }
 
+        // Keep mic AudioContext alive across iOS interruptions/suspensions and detect OS track teardown.
+        const ctx = this._audioCtx;
+        const tryResumeCtx = () => {
+          if (!this._running || this._stopping || this._aborted || !ctx) return;
+          if (ctx.state === "suspended" || ctx.state === "interrupted") {
+            void ctx.resume?.().catch(() => {});
+          }
+        };
+        if (ctx && typeof ctx.addEventListener === "function") {
+          ctx.addEventListener("statechange", tryResumeCtx);
+          this._cleanupListeners.push(() => ctx.removeEventListener?.("statechange", tryResumeCtx));
+        }
+        const doc = win?.document || globalThis.document;
+        if (doc && typeof doc.addEventListener === "function") {
+          doc.addEventListener("pointerdown", tryResumeCtx, { passive: true });
+          this._cleanupListeners.push(() => doc.removeEventListener?.("pointerdown", tryResumeCtx));
+        }
+        const primaryTrack = audioTracks[0];
+        if (primaryTrack && typeof primaryTrack.addEventListener === "function") {
+          const onTrackEnded = () => {
+            if (!this._running || this._stopping || this._aborted) return;
+            this._stopMicHardware();
+            this._running = false;
+            try {
+              this.onerror?.({
+                error: "audio-capture",
+                message: "[mic-ended] Microphone interrupted by OS — tap Voice Cast to resume",
+              });
+            } catch {}
+            try { this.onend?.(); } catch {}
+          };
+          primaryTrack.addEventListener("ended", onTrackEnded);
+          this._cleanupListeners.push(() => primaryTrack.removeEventListener?.("ended", onTrackEnded));
+        }
+
+        this._noiseFloor = vadThreshold * 0.5;
         const maxSamples = Math.max(16000 * 3, Math.round(maxSegmentSec * 16000));
         const effectiveVadAutoFlush = Boolean(vadAutoFlush || !this.continuous);
         const trailingSilenceMs = this.continuous ? silenceMs : singleTurnSilenceMs;
@@ -758,8 +813,15 @@ export function createLiteRtSpeechRecognition(
             return;
           }
 
+          // Adaptive noise floor keeps continuous Voice Cast sensitive to soft 2nd/3rd utterances
+          // while preventing steady BGM/room hum from holding speech open forever.
+          const dynamicThreshold = Math.max(vadThreshold, Math.min(0.018, this._noiseFloor * 2.2));
+          if (!this._speechActive && rms < dynamicThreshold) {
+            this._noiseFloor = this._noiseFloor * 0.96 + rms * 0.04;
+          }
+
           // Continuous VAD mode (Voice Cast) or single-turn VAD mode (NPC Chat Mic)
-          if (rms >= vadThreshold) {
+          if (rms >= dynamicThreshold) {
             if (!this._speechActive) {
               this._speechActive = true;
               try { this.onsoundstart?.(); } catch {}

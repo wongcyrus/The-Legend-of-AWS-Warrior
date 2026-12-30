@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-159";
+import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-160";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",
@@ -371,6 +371,7 @@ export function createVoiceCastController({
   localAi = null,
   onCommand = null,
   onHeard = null,
+  onSpeechStart = null,
   onStatus = null,
   shouldSuppress = null,
   lang = "yue-Hant-HK",
@@ -588,7 +589,10 @@ export function createVoiceCastController({
     };
 
     rec.onsoundstart = () => { lastActivityAt = Number(now()); };
-    rec.onspeechstart = () => { lastActivityAt = Number(now()); };
+    rec.onspeechstart = () => {
+      lastActivityAt = Number(now());
+      try { onSpeechStart?.(); } catch {}
+    };
 
     rec.onresult = event => {
       if (!active || disposed || !event?.results) return;
@@ -650,6 +654,9 @@ export function createVoiceCastController({
         clearRestartTimer();
         clearWatchdog();
         emitStatus("error", detail);
+      } else if (code === "litert-transcribe") {
+        // Non-fatal single-segment worker error: keep live mic capture running.
+        lastErrorCode = "";
       } else if (code === "no-speech" || code === "aborted") {
         // Expected silence / recycle pause: keep listening seamlessly when onend fires.
         lastErrorCode = code;

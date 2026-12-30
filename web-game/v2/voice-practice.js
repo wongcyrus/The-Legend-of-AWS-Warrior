@@ -9,7 +9,7 @@ import {
   prepareMicAudioSession,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-159";
+} from "./local-stt.js?v=20261230-160";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";

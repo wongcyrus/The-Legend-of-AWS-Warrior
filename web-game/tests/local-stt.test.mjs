@@ -84,7 +84,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-159');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-160');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -489,4 +489,110 @@ test('iOS WebKit audioSession "playback" switches to "play-and-record" before ge
   assert.equal(typeof SoundEffects, 'function');
   assert.equal(typeof BackgroundMusic, 'function');
   assert.equal(globalThis.navigator, origNav);
+});
+
+test('continuous LiteRT Voice Cast handles multiple back-to-back utterances, suppresses TTS during mic capture, and auto-resumes interrupted AudioContext', async () => {
+  let captureCb = null;
+  let resumeCalls = 0;
+  let stateChangeFn = null;
+  let transcribeCall = 0;
+  const mockStt = {
+    getStatus: () => ({ status: 'ready', progress: 1, label: '' }),
+    async ensureReady() { return true; },
+    async transcribe() {
+      transcribeCall += 1;
+      const phrases = ['启动自动扩展军势', '开启私有云界', '事件雷切'];
+      return { text: phrases[(transcribeCall - 1) % phrases.length], detectedLang: 'yue' };
+    },
+  };
+  let ctxInstance = null;
+  const mockWin = {
+    navigator: {
+      mediaDevices: {
+        async getUserMedia() {
+          const track = { readyState: 'live', stop() {}, addEventListener() {}, removeEventListener() {} };
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        },
+      },
+    },
+    AudioContext: class {
+      constructor() {
+        ctxInstance = this;
+        this.state = 'running';
+        this.sampleRate = 16000;
+      }
+      addEventListener(ev, fn) { if (ev === 'statechange') stateChangeFn = fn; }
+      removeEventListener() {}
+      resume() {
+        resumeCalls += 1;
+        this.state = 'running';
+        return Promise.resolve();
+      }
+      createMediaStreamSource() { return { disconnect() {} }; }
+      close() { this.state = 'closed'; return Promise.resolve(); }
+    },
+  };
+
+  let ttsCalls = 0;
+  const sfx = new SoundEffects({
+    createContext: null,
+    synthesis: { speak() { ttsCalls += 1; }, cancel() {}, getVoices: () => [] },
+    Utterance: class { constructor(t) { this.text = t; } },
+    storage: { getItem: () => null, setItem() {} },
+  });
+
+  const LiteRtRec = createLiteRtSpeechRecognition(mockStt, {
+    windowRef: mockWin,
+    vadAutoFlush: true,
+    silenceMs: 30,
+    attachCapture: (_ctx, _src, onPcm) => { captureCb = onPcm; return { disconnect() {} }; },
+  });
+
+  const commands = [];
+  const vc = createVoiceCastController({
+    SpeechRecognitionCtor: null,
+    FallbackSpeechRecognitionCtor: LiteRtRec,
+    preferFallback: true,
+    lang: 'yue-Hant-HK',
+    debounceMs: 0,
+    onCommand: cmd => {
+      commands.push(cmd);
+      // Attempting speakAttack while LiteRT mic is active must NOT call window.speechSynthesis.speak()!
+      sfx.speakAttack('影分身・彈性軍勢');
+    },
+  });
+
+  vc.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(globalThis.__awsWarriorMicCaptureActive, true);
+
+  // Utterance 1 on the SAME recognition instance
+  const voice = new Float32Array(3200).fill(0.15);
+  const silence = new Float32Array(1600);
+  captureCb(voice);
+  captureCb(silence);
+  await new Promise(r => setTimeout(r, 60));
+
+  // Simulate iOS AudioContext interruption between utterance 1 and 2
+  ctxInstance.state = 'interrupted';
+  stateChangeFn?.();
+  assert.equal(resumeCalls, 1, 'interrupted AudioContext should auto-resume');
+
+  // Utterance 2 & 3 on the EXACT SAME recognition instance (without toggling Voice Cast!)
+  captureCb(voice);
+  captureCb(silence);
+  await new Promise(r => setTimeout(r, 60));
+  captureCb(voice);
+  captureCb(silence);
+  await new Promise(r => setTimeout(r, 60));
+
+  assert.equal(commands.length, 3, 'all 3 back-to-back utterances must fire commands');
+  assert.deepEqual(commands.map(c => c.spells[0]), ['fireball', 'storm', 'lightning']);
+  assert.equal(ttsCalls, 0, 'speechSynthesis.speak must be suppressed while LiteRT mic is active on iOS');
+
+  vc.dispose();
+  assert.equal(globalThis.__awsWarriorMicCaptureActive, false);
+  // Once Voice Cast is turned off, speakAttack works normally again
+  assert.equal(sfx.speakAttack('事件雷切'), true);
+  assert.equal(ttsCalls, 1);
 });
