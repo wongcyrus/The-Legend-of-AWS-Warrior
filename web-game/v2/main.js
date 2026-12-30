@@ -82,7 +82,7 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261230-160";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261230-161";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
@@ -95,9 +95,9 @@ import {
   prepareMicAudioSession,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-160";
+} from "./local-stt.js?v=20261230-161";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-160";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-161";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 

@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-160";
+import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-161";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",
@@ -435,7 +435,10 @@ export function createVoiceCastController({
     if (!cmd || isSuppressed()) return false;
     const sig = commandSignature(cmd);
     const ts = Number(now());
-    if (sig && sig === lastSig && ts - lastSigAt < debounceMs) {
+    // LiteRT emits discrete final utterances (never streaming duplicate interims), so use a snappy
+    // 600ms repeat cooldown instead of the 2200ms Web Speech interim-dedupe window.
+    const effectiveDebounce = usingFallback ? Math.min(debounceMs, 600) : debounceMs;
+    if (sig && sig === lastSig && ts - lastSigAt < effectiveDebounce) {
       return false;
     }
     lastSig = sig;

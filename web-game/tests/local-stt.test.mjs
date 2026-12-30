@@ -84,7 +84,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-160');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-161');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -595,4 +595,74 @@ test('continuous LiteRT Voice Cast handles multiple back-to-back utterances, sup
   // Once Voice Cast is turned off, speakAttack works normally again
   assert.equal(sfx.speakAttack('事件雷切'), true);
   assert.equal(ttsCalls, 1);
+});
+
+test('LiteRT VAD preserves 250ms pre-roll on soft speech and allows rapid 600ms repeat casting', async () => {
+  let captureCb = null;
+  const seenLengths = [];
+  const mockStt = {
+    getStatus: () => ({ status: 'ready', progress: 1, label: '' }),
+    async ensureReady() { return true; },
+    async transcribe(pcm) {
+      seenLengths.push(pcm.length);
+      return { text: '火球', detectedLang: 'yue' };
+    },
+  };
+  const mockWin = {
+    navigator: {
+      mediaDevices: {
+        async getUserMedia() {
+          const track = { readyState: 'live', stop() {}, addEventListener() {}, removeEventListener() {} };
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        },
+      },
+    },
+    AudioContext: class {
+      constructor() { this.state = 'running'; this.sampleRate = 16000; }
+      addEventListener() {}
+      removeEventListener() {}
+      createMediaStreamSource() { return { disconnect() {} }; }
+      close() { this.state = 'closed'; return Promise.resolve(); }
+    },
+  };
+
+  let fakeNow = 10000;
+  const commands = [];
+  const LiteRtRec = createLiteRtSpeechRecognition(mockStt, {
+    windowRef: mockWin,
+    vadAutoFlush: true,
+    silenceMs: 30,
+    attachCapture: (_ctx, _src, onPcm) => { captureCb = onPcm; return { disconnect() {} }; },
+  });
+  const vc = createVoiceCastController({
+    SpeechRecognitionCtor: null,
+    FallbackSpeechRecognitionCtor: LiteRtRec,
+    preferFallback: true,
+    lang: 'yue-Hant-HK',
+    debounceMs: 2200, // default 2.2s should clamp to 600ms on LiteRT!
+    now: () => fakeNow,
+    onCommand: cmd => commands.push(cmd),
+  });
+
+  vc.start();
+  await new Promise(r => setTimeout(r, 20));
+
+  // Quiet opening consonant (pre-roll) + soft voice (0.0035 RMS, below old 0.005 threshold!)
+  const preConsonant = new Float32Array(1600).fill(0.0015);
+  const softVoice = new Float32Array(2000).fill(0.0035);
+  const silence = new Float32Array(1600);
+  captureCb(preConsonant);
+  captureCb(softVoice);
+  captureCb(silence);
+  await new Promise(r => setTimeout(r, 55));
+
+  // Only 700ms later (well below old 2200ms debounce!): same spell should fire immediately!
+  fakeNow += 700;
+  captureCb(softVoice);
+  captureCb(silence);
+  await new Promise(r => setTimeout(r, 55));
+
+  assert.equal(commands.length, 2, 'soft repeat spell 700ms later should fire without waiting 2.2s');
+  assert.ok(seenLengths[0] >= 3600, `pre-roll should be prepended (got ${seenLengths[0]} samples)`);
+  vc.dispose();
 });

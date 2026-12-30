@@ -454,13 +454,13 @@
     const nSamples = Math.max(WIN_LEN, srcLen);
     const scaled = new Float32Array(nSamples);
 
-    // Dynamic peak auto-gain for quiet mobile microphone recordings (up to 6x)
+    // Dynamic peak auto-gain for quiet/distant mobile microphone recordings (up to 10x)
     let peak = 0.0001;
     for (let i = 0; i < srcLen; i++) {
       const a = Math.abs(pcmFloat32[i]);
       if (a > peak) peak = a;
     }
-    const gain = peak < 0.25 && peak > 0.003 ? Math.min(0.85 / peak, 6.0) : 1.0;
+    const gain = peak < 0.3 && peak > 0.0012 ? Math.min(0.88 / peak, 10.0) : 1.0;
     for (let i = 0; i < srcLen; i++) {
       const clamped = Math.max(-1, Math.min(1, pcmFloat32[i] * gain));
       scaled[i] = clamped * 32768.0;
@@ -553,7 +553,7 @@
     let sumSq = 0;
     for (let i = 0; i < slice.length; i++) sumSq += slice[i] * slice[i];
     const rms = slice.length ? Math.sqrt(sumSq / slice.length) : 0;
-    if (rms < 0.0018) return { text: "", detectedLang: "" };
+    if (rms < 0.0009) return { text: "", detectedLang: "" };
 
     const { speech, lfrLen } = extractSenseVoiceFeatures(slice, inputFrames);
     const tSpeech = new TensorCtor(speech, [1, 560, inputFrames]);

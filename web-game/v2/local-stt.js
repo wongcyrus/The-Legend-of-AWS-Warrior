@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-160";
+export const LOCAL_STT_WORKER_VERSION = "20261230-161";
 
 export const SENSEVOICE_MODEL = Object.freeze({
   id: "litert-community/SenseVoiceSmall",
@@ -452,10 +452,11 @@ export function createLiteRtSpeechRecognition(
   {
     windowRef = undefined,
     vadAutoFlush = true,
-    silenceMs = 700,
-    singleTurnSilenceMs = 1100,
-    maxSegmentSec = 5.0,
-    vadThreshold = 0.005,
+    silenceMs = 360,
+    singleTurnSilenceMs = 950,
+    maxSegmentSec = 3.5,
+    vadThreshold = 0.0028,
+    preRollMs = 250,
     attachCapture = attachPcmCapture,
   } = {},
 ) {
@@ -492,6 +493,8 @@ export function createLiteRtSpeechRecognition(
       this._prevAudioSessionType = null;
       this._audioSessionNav = null;
       this._noiseFloor = vadThreshold * 0.5;
+      this._preRoll = [];
+      this._preRollSamples = 0;
       this._cleanupListeners = [];
     }
 
@@ -664,15 +667,16 @@ export function createLiteRtSpeechRecognition(
         return false;
       });
 
-      const micConstraints = isIosDevice(nav)
-        ? { audio: true }
-        : {
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          };
+      // Prefer hardware AEC + noise suppression + AGC (supported on iOS 15+ VoiceProcessingIO
+      // as well as desktop) so game SFX/BGM never drowns out or delays the player's next spell;
+      // automatically fall back to plain { audio: true } on any browser rejecting constraints.
+      const micConstraints = {
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      };
       const micPromise = getUserMedia(micConstraints).catch(err => {
         const name = String(err?.name || "");
         if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
@@ -684,10 +688,7 @@ export function createLiteRtSpeechRecognition(
           } catch {}
           return getUserMedia({ audio: true });
         }
-        if (micConstraints.audio !== true) {
-          return getUserMedia({ audio: true });
-        }
-        throw err;
+        return getUserMedia({ audio: true });
       });
 
       micPromise.then(stream => {
@@ -782,7 +783,10 @@ export function createLiteRtSpeechRecognition(
         }
 
         this._noiseFloor = vadThreshold * 0.5;
-        const maxSamples = Math.max(16000 * 3, Math.round(maxSegmentSec * 16000));
+        this._preRoll = [];
+        this._preRollSamples = 0;
+        const maxPreRollSamples = Math.max(0, Math.round((preRollMs / 1000) * 16000));
+        const maxSamples = Math.max(16000 * 2.5, Math.round(maxSegmentSec * 16000));
         const effectiveVadAutoFlush = Boolean(vadAutoFlush || !this.continuous);
         const trailingSilenceMs = this.continuous ? silenceMs : singleTurnSilenceMs;
         this._processor = attachCapture(this._audioCtx, this._source, pcm16k => {
@@ -813,17 +817,30 @@ export function createLiteRtSpeechRecognition(
             return;
           }
 
-          // Adaptive noise floor keeps continuous Voice Cast sensitive to soft 2nd/3rd utterances
-          // while preventing steady BGM/room hum from holding speech open forever.
-          const dynamicThreshold = Math.max(vadThreshold, Math.min(0.018, this._noiseFloor * 2.2));
+          // Asymmetric noise floor: rises very slowly (immune to loud spell SFX bursts!)
+          // and decays rapidly so sensitivity returns immediately after every cast.
+          const dynamicThreshold = Math.max(vadThreshold, Math.min(0.011, this._noiseFloor * 1.85));
           if (!this._speechActive && rms < dynamicThreshold) {
-            this._noiseFloor = this._noiseFloor * 0.96 + rms * 0.04;
+            if (rms < this._noiseFloor) {
+              this._noiseFloor = this._noiseFloor * 0.84 + rms * 0.16;
+            } else {
+              this._noiseFloor = this._noiseFloor * 0.992 + rms * 0.008;
+            }
           }
 
           // Continuous VAD mode (Voice Cast) or single-turn VAD mode (NPC Chat Mic)
           if (rms >= dynamicThreshold) {
             if (!this._speechActive) {
               this._speechActive = true;
+              // Prepend pre-roll ring buffer so initial consonants of short spells are never clipped.
+              if (this._preRoll.length) {
+                for (const pre of this._preRoll) {
+                  this._chunks.push(pre);
+                  this._samples += pre.length;
+                }
+                this._preRoll = [];
+                this._preRollSamples = 0;
+              }
               try { this.onsoundstart?.(); } catch {}
               try { this.onspeechstart?.(); } catch {}
             }
@@ -851,6 +868,12 @@ export function createLiteRtSpeechRecognition(
                 }
               }, trailingSilenceMs);
               this._silenceTimer.unref?.();
+            }
+          } else if (maxPreRollSamples > 0) {
+            this._preRoll.push(pcm16k);
+            this._preRollSamples += pcm16k.length;
+            while (this._preRoll.length > 1 && this._preRollSamples - this._preRoll[0].length >= maxPreRollSamples) {
+              this._preRollSamples -= this._preRoll.shift().length;
             }
           }
         });
@@ -893,6 +916,8 @@ export function createLiteRtSpeechRecognition(
       this._stopping = false;
       this._chunks = [];
       this._samples = 0;
+      this._preRoll = [];
+      this._preRollSamples = 0;
       this._speechActive = false;
       this._stopMicHardware();
     }
