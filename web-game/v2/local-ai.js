@@ -112,9 +112,13 @@ function cleanReplyText(raw) {
     .trim();
 }
 
+export const LOCAL_AI_WORKER_VERSION = "20261230-154";
+
 export function createLocalAiManager({
   onStatus = null,
   loadEngine = null,
+  WorkerCtor = undefined,
+  workerUrl = undefined,
   navigator = globalThis.navigator,
   timeoutMs = 30000,
 } = {}) {
@@ -124,6 +128,14 @@ export function createLocalAiManager({
   let engine = null;
   let loadPromise = null;
   let disposed = false;
+
+  // Main-thread serialization lock for non-worker/injected engines so overlapping calls never collide.
+  let serialTail = Promise.resolve();
+  function serializeCall(fn) {
+    const next = serialTail.then(fn, fn);
+    serialTail = next.catch(() => {});
+    return next;
+  }
 
   function emit(nextStatus, nextProgress = progress, nextReason = reason) {
     status = nextStatus;
@@ -142,7 +154,104 @@ export function createLocalAiManager({
 
   const LITERT_CDN_BASE = "https://cdn.jsdelivr.net/npm/@litert-lm/core@0.15.0";
 
-  async function defaultLoadEngine(reportProgress) {
+  async function loadWorkerEngine(reportProgress) {
+    const ResolvedWorker = WorkerCtor !== undefined
+      ? WorkerCtor
+      : (typeof globalThis.Worker === "function" ? globalThis.Worker : null);
+    if (typeof ResolvedWorker !== "function") return null;
+
+    const url = workerUrl || new URL(`./local-ai-worker.js?v=${LOCAL_AI_WORKER_VERSION}`, import.meta.url);
+    let worker;
+    try {
+      worker = new ResolvedWorker(url);
+    } catch {
+      return null;
+    }
+
+    let reqSeq = 1;
+    let initPending = null;
+    const pending = new Map();
+    let closed = false;
+
+    const rejectAll = msg => {
+      const err = new Error(msg || "Local AI worker closed");
+      if (initPending) {
+        const p = initPending;
+        initPending = null;
+        p.reject(err);
+      }
+      for (const p of pending.values()) p.reject(err);
+      pending.clear();
+    };
+
+    const onMessage = event => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "progress") {
+        reportProgress?.(msg.progress, msg.label || "");
+        return;
+      }
+      if (msg.type === "init-result" && initPending && msg.id === initPending.id) {
+        const p = initPending;
+        initPending = null;
+        if (msg.ok) p.resolve(true);
+        else p.reject(new Error(msg.error || "Worker model load failed"));
+        return;
+      }
+      if (msg.type === "result" && pending.has(msg.id)) {
+        const p = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.ok) p.resolve(msg.text);
+        else p.reject(new Error(msg.error || "Worker generation failed"));
+      }
+    };
+
+    const onError = event => {
+      const detail = String(event?.message || event?.error?.message || "Local AI worker error");
+      closed = true;
+      rejectAll(detail);
+    };
+
+    worker.addEventListener?.("message", onMessage);
+    worker.addEventListener?.("error", onError);
+
+    try {
+      const initId = reqSeq++;
+      await new Promise((resolve, reject) => {
+        initPending = { id: initId, resolve, reject };
+        worker.postMessage({ type: "init", id: initId });
+      });
+    } catch (err) {
+      closed = true;
+      try { worker.removeEventListener?.("message", onMessage); } catch {}
+      try { worker.removeEventListener?.("error", onError); } catch {}
+      try { worker.terminate?.(); } catch {}
+      throw err;
+    }
+
+    return {
+      isWorker: true,
+      generate(prompt, opts = {}) {
+        if (closed || disposed) return Promise.reject(new Error("Local AI worker disposed"));
+        const id = reqSeq++;
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          worker.postMessage({ type: "generate", id, prompt, opts });
+        });
+      },
+      dispose() {
+        if (closed) return;
+        closed = true;
+        rejectAll("Local AI worker disposed");
+        try { worker.postMessage({ type: "dispose", id: reqSeq++ }); } catch {}
+        try { worker.removeEventListener?.("message", onMessage); } catch {}
+        try { worker.removeEventListener?.("error", onError); } catch {}
+        try { worker.terminate?.(); } catch {}
+      },
+    };
+  }
+
+  async function defaultLoadMainThreadEngine(reportProgress) {
     // Load @litert-lm/core from CDN (never bundled locally) when WebGPU is available.
     reportProgress?.(0.05);
     const mod = await import(/* @vite-ignore */ `${LITERT_CDN_BASE}/+esm`);
@@ -242,7 +351,15 @@ export function createLocalAiManager({
           },
           sessionConfig: {
             maxOutputTokens: Math.max(16, Math.min(256, Number(opts.maxTokens) || 120)),
-            samplerParams: SamplerType?.GREEDY != null ? { type: SamplerType.GREEDY } : undefined,
+            samplerParams: (Number(opts.temperature) > 0.15 && SamplerType?.TOP_P != null)
+              ? {
+                type: SamplerType.TOP_P,
+                k: 40,
+                p: 0.92,
+                temperature: Math.min(1.2, Number(opts.temperature)),
+                seed: Math.floor(Math.random() * 2147483647),
+              }
+              : (SamplerType?.GREEDY != null ? { type: SamplerType.GREEDY } : undefined),
           },
         });
         let text = "";
@@ -282,6 +399,34 @@ export function createLocalAiManager({
         await rawEngine.dispose?.();
       },
     };
+  }
+
+  async function defaultLoadEngine(reportProgress) {
+    // Prefer running LiteRT-LM + WebGPU + OPFS in a dedicated Web Worker so model
+    // loading and token generation never block the 3D game UI / render loop.
+    try {
+      const workerEng = await loadWorkerEngine(reportProgress);
+      if (workerEng) return workerEng;
+    } catch (workerErr) {
+      // If storage quota failed or the model download itself failed, propagate directly
+      // rather than retrying the exact same 2 GB download on the main thread.
+      const msg = String(workerErr?.message || workerErr || "");
+      if (/Insufficient browser storage|Model download failed|Incomplete download|OPFS storage unavailable/i.test(msg)) {
+        throw workerErr;
+      }
+      console.warn?.("[LocalAI] Web Worker unavailable, falling back to main thread:", msg);
+    }
+    return defaultLoadMainThreadEngine(reportProgress);
+  }
+
+  function runEngineGenerate(prompt, opts = {}) {
+    if (!engine) return Promise.reject(new Error("Engine unavailable"));
+    // Worker engines serialize internally (and support coalesceKey dropping);
+    // main-thread / injected engines serialize via serializeCall().
+    if (engine.isWorker) {
+      return withTimeout(engine.generate(prompt, opts), timeoutMs);
+    }
+    return serializeCall(() => withTimeout(engine.generate(prompt, opts), timeoutMs));
   }
 
   function startBackgroundLoad() {
@@ -353,10 +498,7 @@ export function createLocalAiManager({
       `Message: ${JSON.stringify(String(text || "").slice(0, 160))}`,
     ].join("\n");
     try {
-      const raw = await withTimeout(
-        engine.generate(prompt, { maxTokens: 64, temperature: 0.1 }),
-        timeoutMs,
-      );
+      const raw = await runEngineGenerate(prompt, { maxTokens: 64, temperature: 0.1 });
       const parsed = parseModerationJson(typeof raw === "string" ? raw : raw?.text);
       if (parsed) return parsed;
     } catch {
@@ -417,10 +559,7 @@ export function createLocalAiManager({
     promptLines.push(`Prompt: ${String(message || "Say something fresh in character about this place or AWS.").slice(0, 220)}`);
     const prompt = promptLines.join("\n");
     try {
-      const raw = await withTimeout(
-        engine.generate(prompt, { systemPrompt: systemLines.join("\n"), maxTokens: 120, temperature: 0.65 }),
-        timeoutMs,
-      );
+      const raw = await runEngineGenerate(prompt, { systemPrompt: systemLines.join("\n"), maxTokens: 120, temperature: 0.65 });
       const text = cleanReplyText(typeof raw === "string" ? raw : raw?.text);
       if (text) return { text, source: "gemma4" };
     } catch (err) {
@@ -485,10 +624,12 @@ export function createLocalAiManager({
       ? `Spoken transcript: ${JSON.stringify(clean.slice(0, 160))}\nOther ASR phonetic candidates: ${JSON.stringify(extraAlts.slice(0, 4))}\nJSON:`
       : `Spoken transcript: ${JSON.stringify(clean.slice(0, 160))}\nJSON:`;
     try {
-      const raw = await withTimeout(
-        engine.generate(prompt, { systemPrompt, maxTokens: 64, temperature: 0.05 }),
-        timeoutMs,
-      );
+      const raw = await runEngineGenerate(prompt, {
+        systemPrompt,
+        maxTokens: 64,
+        temperature: 0.05,
+        coalesceKey: "voice-cast",
+      });
       return parseMagicToolJson(typeof raw === "string" ? raw : raw?.text);
     } catch {
       return null;

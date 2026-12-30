@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   GEMMA4_MODEL,
   GEMMA4_MODEL_URL,
+  LOCAL_AI_WORKER_VERSION,
   detectWebGpuSupport,
   createLocalAiManager,
 } from '../v2/local-ai.js';
@@ -102,4 +104,88 @@ test('createLocalAiManager uses injected Gemma 4 engine for moderation JSON, tim
 
   ai.dispose();
   assert.equal(ai.getStatus().status, 'idle');
+});
+
+test('createLocalAiManager runs inference via Web Worker, forwards progress, passes coalesceKey, and terminates on dispose', async () => {
+  const createdUrls = [];
+  const posted = [];
+  let terminated = false;
+
+  class MockWorker {
+    constructor(url) {
+      createdUrls.push(String(url));
+      this.listeners = new Map();
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    emit(type, payload) {
+      for (const fn of (this.listeners.get(type) || [])) fn(payload);
+    }
+    postMessage(msg) {
+      posted.push(msg);
+      if (msg.type === 'init') {
+        queueMicrotask(() => {
+          this.emit('message', { data: { type: 'progress', progress: 0.5, label: 'Downloading 900/1915 MB' } });
+          this.emit('message', { data: { type: 'init-result', id: msg.id, ok: true } });
+        });
+      } else if (msg.type === 'generate') {
+        queueMicrotask(() => {
+          const text = msg.opts?.coalesceKey === 'voice-cast'
+            ? '{"tool":"cast_cloud_art","spells":["lightning"]}'
+            : '<think>plan</think>Guard the VPC perimeter!';
+          this.emit('message', { data: { type: 'result', id: msg.id, ok: true, text } });
+        });
+      }
+    }
+    terminate() {
+      terminated = true;
+    }
+  }
+
+  const statuses = [];
+  const ai = createLocalAiManager({
+    navigator: { gpu: { requestAdapter: async () => ({}) } },
+    WorkerCtor: MockWorker,
+    onStatus: s => statuses.push({ ...s }),
+  });
+
+  assert.equal(await ai.startBackgroundLoad(), true);
+  assert.equal(ai.getStatus().status, 'ready');
+  assert.equal(createdUrls.length, 1);
+  assert.ok(createdUrls[0].includes(`local-ai-worker.js?v=${LOCAL_AI_WORKER_VERSION}`));
+  assert.ok(statuses.some(s => s.status === 'loading' && s.progress === 0.5 && s.reason.includes('900/1915')));
+
+  const cmd = await ai.resolveMagicCommand('zap the monster', ['zap the monster'], 'en-US');
+  assert.deepEqual(cmd, { tool: 'cast_cloud_art', spells: ['lightning'] });
+  const vcPost = posted.find(m => m.type === 'generate' && m.opts?.coalesceKey === 'voice-cast');
+  assert.ok(vcPost, 'Voice Cast calls must tag coalesceKey="voice-cast" for stale-request dropping');
+
+  const npc = await ai.replyAsNpc({ npcName: 'Warden', message: 'Hi', fallbackReply: 'Fallback' });
+  assert.deepEqual(npc, { text: 'Guard the VPC perimeter!', source: 'gemma4' });
+
+  ai.dispose();
+  assert.equal(terminated, true);
+  assert.equal(ai.getStatus().status, 'idle');
+});
+
+test('local-ai-worker.js stays a classic worker (for importScripts) and uses valid LiteRT-LM sampler keys (k, p, temperature, seed)', () => {
+  const src = readFileSync(new URL('../v2/local-ai-worker.js', import.meta.url), 'utf8');
+  // Classic workers cannot have static top-level ES import/export syntax; they use dynamic import() so importScripts() stays defined for @litertjs/wasm-utils.
+  assert.doesNotMatch(src, /^\s*(?:import\s+[^(\n]|export\s+)/m);
+  // Regression guard against LiteRT-LM WASM Abort() when passing topK/topP instead of k/p/temperature/seed.
+  assert.doesNotMatch(src, /\b(?:topK|topP)\s*:/);
+  assert.match(src, /\bk:\s*40\b/);
+  assert.match(src, /\bp:\s*0\.92\b/);
+  assert.match(src, /\bseed:/);
+  // Regression guard: inside Web Workers document.currentScript is undefined, so self.Module.locateFile
+  // must resolve litertlm_wasm_internal.wasm against jsDelivr's /wasm/ directory (avoiding origin 404).
+  assert.match(src, /self\.Module\s*=\s*\{[\s\S]*locateFile/);
+  assert.match(src, /coalesceKey/);
 });
