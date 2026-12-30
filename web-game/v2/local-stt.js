@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-155";
+export const LOCAL_STT_WORKER_VERSION = "20261230-157";
 
 export const SENSEVOICE_MODEL = Object.freeze({
   id: "litert-community/SenseVoiceSmall",
@@ -587,18 +587,33 @@ export function createLiteRtSpeechRecognition(
           this._stopMicHardware();
           this._running = false;
           this._stopping = false;
-          try { this.onerror?.({ error: "network", message: String(err?.message || err) }); } catch {}
+          const detail = String(err?.message || err || "LiteRT STT load failed");
+          try { this.onerror?.({ error: "litert-failed", message: detail }); } catch {}
           try { this.onend?.(); } catch {}
         }
         return false;
       });
 
-      const micPromise = getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+      // On iOS/iPadOS WebKit, simple `{ audio: true }` avoids OverconstrainedError on Bluetooth/built-in mics;
+      // on desktop, try echo-cancelled constraints with automatic `{ audio: true }` fallback.
+      const micConstraints = isIosDevice(nav)
+        ? { audio: true }
+        : {
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          };
+      const micPromise = getUserMedia(micConstraints).catch(err => {
+        const name = String(err?.name || "");
+        if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+          throw err;
+        }
+        if (micConstraints.audio !== true) {
+          return getUserMedia({ audio: true });
+        }
+        throw err;
       });
 
       micPromise.then(stream => {
@@ -616,7 +631,7 @@ export function createLiteRtSpeechRecognition(
         if (!this._audioCtx) {
           this._stopMicHardware();
           this._running = false;
-          try { this.onerror?.({ error: "audio-capture", message: "AudioContext failed" }); } catch {}
+          try { this.onerror?.({ error: "audio-capture", message: "AudioContext unavailable" }); } catch {}
           try { this.onend?.(); } catch {}
           return;
         }
@@ -625,7 +640,20 @@ export function createLiteRtSpeechRecognition(
         const effectiveVadAutoFlush = Boolean(vadAutoFlush || !this.continuous);
         const trailingSilenceMs = this.continuous ? silenceMs : singleTurnSilenceMs;
 
-        this._source = this._audioCtx.createMediaStreamSource(stream);
+        try {
+          this._source = this._audioCtx.createMediaStreamSource(stream);
+        } catch (srcErr) {
+          this._stopMicHardware();
+          this._running = false;
+          try {
+            this.onerror?.({
+              error: "audio-capture",
+              message: `${srcErr?.name || "AudioError"}: ${srcErr?.message || srcErr}`,
+            });
+          } catch {}
+          try { this.onend?.(); } catch {}
+          return;
+        }
         this._processor = attachCapture(this._audioCtx, this._source, pcm16k => {
           if (!this._running || this._stopping || this._aborted || !pcm16k || !pcm16k.length) return;
           let sumSq = 0;
@@ -645,6 +673,12 @@ export function createLiteRtSpeechRecognition(
             if (this._samples >= Math.round(9.5 * 16000)) {
               void this._flushNow({ stopAfter: false });
             }
+            return;
+          }
+
+          // In continuous Voice Cast mode, don't enqueue ambient noise chunks until LiteRT model finishes loading.
+          const sttState = this._stt.getStatus?.()?.status;
+          if (this.continuous && sttState && sttState !== "ready" && sttState !== "transcribing") {
             return;
           }
 
@@ -692,12 +726,11 @@ export function createLiteRtSpeechRecognition(
         this._running = false;
         this._stopping = false;
         const name = String(err?.name || "");
+        const detail = `${name || "MicError"}: ${err?.message || err}`;
         const code = (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError")
           ? "not-allowed"
-          : (name === "NotFoundError" || name === "DevicesNotFoundError")
-            ? "audio-capture"
-            : "audio-capture";
-        try { this.onerror?.({ error: code, message: String(err?.message || err) }); } catch {}
+          : "audio-capture";
+        try { this.onerror?.({ error: code, message: detail }); } catch {}
         try { this.onend?.(); } catch {}
       });
     }

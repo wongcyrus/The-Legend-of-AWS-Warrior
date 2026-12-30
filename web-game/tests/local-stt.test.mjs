@@ -80,7 +80,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-155');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-157');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -318,4 +318,31 @@ test('Voice Cast & Voice Practice transparently fail over from iOS Chrome servic
   vp.releaseSpeech();
   assert.equal(docRef.getElementById('mobile-voice-transcript').textContent, 'Amazon S3 stores objects in buckets.');
   vp.suspend();
+});
+
+test('Voice Cast preserves exact error reason when rec.onend fires right after rec.onerror', async () => {
+  const events = [];
+  class FailingLiteRtRec {
+    constructor() { this._isLiteRtFallback = true; }
+    start() {
+      queueMicrotask(() => {
+        this.onerror?.({ error: 'litert-failed', message: 'WASM OOM test' });
+        this.onend?.();
+      });
+    }
+    abort() {}
+    stop() {}
+  }
+  const vc = createVoiceCastController({
+    SpeechRecognitionCtor: null,
+    FallbackSpeechRecognitionCtor: FailingLiteRtRec,
+    preferFallback: true,
+    onStatus: s => events.push({ status: s.status, reason: s.reason }),
+  });
+  vc.start();
+  await new Promise(r => setTimeout(r, 20));
+  const last = events.at(-1);
+  assert.equal(last.status, 'error');
+  assert.match(last.reason, /WASM OOM test/);
+  vc.dispose();
 });

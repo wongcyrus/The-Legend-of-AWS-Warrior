@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang } from "./local-stt.js?v=20261230-155";
+import { normalizeNativeSpeechLang } from "./local-stt.js?v=20261230-157";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",
@@ -404,6 +404,7 @@ export function createVoiceCastController({
   let watchdogTimer = null;
   let consecutiveErrors = 0;
   let lastErrorCode = "";
+  let lastStatus = "stopped";
   let lastActivityAt = 0;
   let lastSig = "";
   let lastSigAt = -Infinity;
@@ -421,6 +422,7 @@ export function createVoiceCastController({
   };
 
   function emitStatus(status, reason = "") {
+    lastStatus = status;
     try {
       onStatus?.({ status, active, paused: pauseReasons.size > 0, lang: currentLang, reason });
     } catch {
@@ -513,6 +515,9 @@ export function createVoiceCastController({
 
   function ensureWatchdog() {
     clearWatchdog();
+    // On LiteRT fallback, getUserMedia runs continuously on its own; restarting from a background
+    // timer breaks iOS WebKit's user-gesture requirement.
+    if (usingFallback) return;
     const interval = Number(watchdogMs);
     if (!Number.isFinite(interval) || interval <= 0) return;
     const tickMs = Math.max(2000, Math.min(15000, Math.floor(interval / 3)));
@@ -623,6 +628,7 @@ export function createVoiceCastController({
 
     rec.onerror = event => {
       const code = String(event?.error || "");
+      const detail = event?.message ? `${code}: ${event.message}` : code;
       // When iOS Chrome WKWebView or restricted browsers reject Web Speech with service-not-allowed
       // (or language-not-supported), transparently fail over to the LiteRT.js mic recognizer.
       if ((code === "service-not-allowed" || code === "language-not-supported") && !usingFallback && resolveFallbackCtor()) {
@@ -637,7 +643,13 @@ export function createVoiceCastController({
         active = false;
         clearRestartTimer();
         clearWatchdog();
-        emitStatus("denied", code);
+        emitStatus("denied", detail);
+      } else if (code === "litert-failed" || (usingFallback && code === "audio-capture")) {
+        // Don't spin in setTimeout retries on LiteRT init/mic failures (iOS requires a fresh tap for getUserMedia).
+        active = false;
+        clearRestartTimer();
+        clearWatchdog();
+        emitStatus("error", detail);
       } else if (code === "no-speech" || code === "aborted") {
         // Expected silence / recycle pause: keep listening seamlessly when onend fires.
         lastErrorCode = code;
@@ -645,12 +657,12 @@ export function createVoiceCastController({
         lastErrorCode = code;
         consecutiveErrors += 1;
         // Keep active = true and auto-recover instead of halting voice input.
-        emitStatus("reconnecting", code);
+        emitStatus("reconnecting", detail);
         if (consecutiveErrors >= 6) {
           active = false;
           clearRestartTimer();
           clearWatchdog();
-          emitStatus("error", code);
+          emitStatus("error", detail);
         } else {
           scheduleRestart({ forceFresh: true });
         }
@@ -659,7 +671,16 @@ export function createVoiceCastController({
 
     rec.onend = () => {
       if (!active || disposed) {
-        if (!disposed) emitStatus("stopped");
+        // Preserve "error" / "denied" status instead of clobbering it with "stopped"!
+        if (!disposed && lastStatus !== "error" && lastStatus !== "denied") emitStatus("stopped");
+        return;
+      }
+      // On LiteRT fallback, never auto-restart getUserMedia from a background timer (iOS requires user gesture).
+      if (usingFallback) {
+        active = false;
+        clearRestartTimer();
+        clearWatchdog();
+        if (lastStatus !== "error" && lastStatus !== "denied") emitStatus("stopped");
         return;
       }
       scheduleRestart({ forceFresh: false });

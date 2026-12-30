@@ -82,7 +82,7 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261230-155";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261230-157";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
 import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
@@ -94,9 +94,9 @@ import {
   normalizeNativeSpeechLang,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-155";
+} from "./local-stt.js?v=20261230-157";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-155";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-157";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -10741,8 +10741,10 @@ class Game {
       const labelBase = curUiLang === "zh-HK" ? "語音施法" : curUiLang === "zh-CN" ? "语音施法" : "Voice Cast";
       const naLabel = curUiLang === "zh-HK" ? "🎤 不支援語音" : curUiLang === "zh-CN" ? "🎤 不支持语音" : "🎤 Voice N/A";
       const deniedLabel = curUiLang === "zh-HK" ? "🎤 麥克風被拒" : curUiLang === "zh-CN" ? "🎤 麦克风被拒" : "🎤 Mic Denied";
+      const errLabel = curUiLang === "zh-HK" ? "⚠️ 語音錯誤" : curUiLang === "zh-CN" ? "⚠️ 语音错误" : "⚠️ Voice Error";
       const usingLiteRt = Boolean(this.voiceCast?.isUsingFallback?.());
       const sttLoading = active && !paused && usingLiteRt && sttInfo.status === "loading";
+      const sttTranscribing = active && !paused && usingLiteRt && sttInfo.status === "transcribing";
       const sttPct = Math.round((sttInfo.progress || 0) * 100);
       btn.classList.toggle("is-active", active && !paused);
       btn.setAttribute("aria-pressed", String(active));
@@ -10750,20 +10752,39 @@ class Game {
         ? `⏸ ${labelBase} (${tag})`
         : sttLoading
           ? `⏳ LiteRT ${sttPct}%`
-          : st === "reconnecting"
-            ? `🟡 ${labelBase} (${tag})…`
-            : active
-              ? `🔴 ${labelBase} (${tag})`
-              : st === "unsupported"
-                ? naLabel
-                : st === "denied"
-                  ? deniedLabel
-                  : `🎤 ${labelBase} (${tag})`;
-      if (sttLoading && pill && sttInfo.label) {
+          : sttTranscribing
+            ? `🧠 LiteRT (${tag})…`
+            : st === "reconnecting"
+              ? `🟡 ${labelBase} (${tag})…`
+              : active
+                ? `🔴 ${labelBase} (${tag})`
+                : st === "unsupported"
+                  ? naLabel
+                  : st === "denied"
+                    ? deniedLabel
+                    : st === "error"
+                      ? errLabel
+                      : `🎤 ${labelBase} (${tag})`;
+      if (!pill) return;
+      if (sttLoading) {
         pill.hidden = false;
-        pill.textContent = sttInfo.label;
+        pill.textContent = sttInfo.label || `Loading LiteRT STT (${sttPct}%)…`;
         pill.classList.remove("is-final");
-      } else if ((!active || paused) && pill) {
+      } else if (sttTranscribing) {
+        pill.hidden = false;
+        pill.textContent = curUiLang === "zh-HK" ? "🧠 LiteRT 辨識中…" : curUiLang === "zh-CN" ? "🧠 LiteRT 识别中…" : "🧠 Transcribing (LiteRT)…";
+        pill.classList.remove("is-final");
+      } else if ((st === "error" || st === "denied") && info?.reason) {
+        pill.hidden = false;
+        pill.textContent = `⚠️ ${String(info.reason).slice(0, 96)}`;
+        pill.classList.remove("is-final");
+      } else if (active && !paused && usingLiteRt && sttInfo.status === "ready" && st === "listening") {
+        if (pill.hidden || pill.textContent.startsWith("Downloading") || pill.textContent.startsWith("Loading") || pill.textContent.startsWith("Compiling") || pill.textContent.startsWith("⚠️")) {
+          pill.hidden = false;
+          pill.textContent = curUiLang === "zh-HK" ? "🎙️ LiteRT 麥克風就緒，請說話…" : curUiLang === "zh-CN" ? "🎙️ LiteRT 麦克风就绪，请说话…" : "🎙️ LiteRT Mic Ready — Speak!";
+          pill.classList.remove("is-final");
+        }
+      } else if (!active || paused) {
         pill.hidden = true;
       }
     };
@@ -10859,6 +10880,11 @@ class Game {
         btn.title = "SpeechRecognition is not available in this browser.";
       } else {
         btn.addEventListener("click", () => {
+          // Don't accidentally cancel an active first-run LiteRT model download on an impatient tap!
+          if (this.voiceCast.isActive?.() && this.voiceCast.isUsingFallback?.() && sttInfo.status === "loading") {
+            renderBtn(lastStatusInfo);
+            return;
+          }
           const curLang = typeof getLanguage === "function" ? getLanguage() : "en";
           this.voiceCast.setLang(curLang === "zh-HK" ? "yue-Hant-HK" : curLang === "zh-CN" ? "zh-CN" : "en-US");
           this.voiceCast.toggle();

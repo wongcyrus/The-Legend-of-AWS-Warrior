@@ -325,16 +325,19 @@
           try { syncHandle.truncate(0); } catch {}
           try { syncHandle.close(); } catch {}
         }
-        throw err;
+        // Only abort immediately if bytes were already partially streamed from reader;
+        // if OPFS handle open failed before reading, fall through to CacheStorage/memory!
+        if (offset > 0) throw err;
       }
     }
 
     // 3b. OPFS createWritable() fallback (Desktop Chromium when SyncAccessHandle is absent)
     if (opfsHandle && typeof opfsHandle.createWritable === "function") {
-      const writer = await opfsHandle.createWritable();
+      let writer = null;
       let offset = 0;
       let lastPct = -1;
       try {
+        writer = await opfsHandle.createWritable();
         while (true) {
           const step = await reader.read();
           if (step.done) break;
@@ -356,8 +359,10 @@
         if (!hasValidTfliteMagic(bytes)) throw new Error("Corrupted LiteRT speech model download");
         return bytes;
       } catch (err) {
-        try { await writer.abort(); } catch {}
-        throw err;
+        if (writer) {
+          try { await writer.abort(); } catch {}
+        }
+        if (offset > 0) throw err;
       }
     }
 
