@@ -10897,6 +10897,9 @@ class Game {
     el._preventFocusStealBound = true;
     const stopFocus = event => {
       if (event?.type === "pointerdown" && event.pointerType === "touch") return;
+      // Only prevent focus steal when pressing an actual button so scrollbar dragging
+      // on scrollable containers (e.g. #magic-preset-bar on Windows/macOS) stays native.
+      if (!event?.target?.closest?.("button, [role='button']")) return;
       event?.preventDefault?.();
     };
     el.addEventListener("mousedown", stopFocus);
