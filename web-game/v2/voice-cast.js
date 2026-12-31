@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-161";
+import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-163";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",
@@ -783,6 +783,20 @@ export function createVoiceCastController({
     }
   }
 
+  function setPreferFallback(nextPrefer) {
+    const fb = resolveFallbackCtor();
+    const native = resolveNativeCtor();
+    const nextUsing = Boolean((nextPrefer && fb) || (!native && fb));
+    if (nextUsing === usingFallback) return usingFallback;
+    usingFallback = nextUsing;
+    if (active && !disposed && pauseReasons.size === 0) {
+      consecutiveErrors = 0;
+      lastErrorCode = "";
+      attachAndStart();
+    }
+    return usingFallback;
+  }
+
   function dispose() {
     disposed = true;
     pauseReasons.clear();
@@ -796,6 +810,7 @@ export function createVoiceCastController({
     resume,
     toggle,
     setLang,
+    setPreferFallback,
     getLang: () => currentLang,
     isActive: () => active,
     isPaused: () => pauseReasons.size > 0,

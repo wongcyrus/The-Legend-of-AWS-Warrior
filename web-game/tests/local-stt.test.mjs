@@ -4,11 +4,15 @@ import { readFileSync } from 'node:fs';
 import {
   SENSEVOICE_MODEL,
   LOCAL_STT_WORKER_VERSION,
+  STT_ENGINE_STORAGE_KEY,
   isIosDevice,
   isIosNonSafariBrowser,
   normalizeNativeSpeechLang,
   prepareMicAudioSession,
   restorePlaybackAudioSession,
+  readSttEnginePreference,
+  saveSttEnginePreference,
+  shouldPreferLiteRtStt,
   mapLangToSenseVoiceId,
   decodeSenseVoiceText,
   downsamplePcmTo16k,
@@ -84,7 +88,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-161');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-163');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -713,4 +717,121 @@ test('Voice Cast button click blurs itself / focuses canvas and focused HUD butt
   assert.match(keyDownSection, /if \(event\.code === "Space"\) \{\s*if \(onInteractiveControl\) return;/);
   assert.match(keyDownSection, /\["KeyW", "KeyA", "KeyS", "KeyD"\]\.includes\(event\.code\)/);
   assert.match(keyDownSection, /event\.target\?\.blur\?\.\(\)/);
+});
+
+test('Settings Speech Recognition preference lets Windows 11 switch between Browser Web Speech and On-Device LiteRT.js live', async () => {
+  const store = new Map();
+  const mockStorage = {
+    getItem: k => store.has(k) ? store.get(k) : null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  const win11Chrome = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36' };
+  const iosChrome = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1' };
+
+  assert.equal(readSttEnginePreference(mockStorage), 'auto');
+  assert.equal(shouldPreferLiteRtStt({ mode: 'auto', hasNativeSpeech: true, nav: win11Chrome, canLiteRt: true }), false);
+  assert.equal(shouldPreferLiteRtStt({ mode: 'auto', hasNativeSpeech: true, nav: iosChrome, canLiteRt: true }), true);
+  assert.equal(shouldPreferLiteRtStt({ mode: 'litert', hasNativeSpeech: true, nav: win11Chrome, canLiteRt: true }), true);
+  assert.equal(shouldPreferLiteRtStt({ mode: 'browser', hasNativeSpeech: true, nav: win11Chrome, canLiteRt: true }), false);
+  assert.equal(shouldPreferLiteRtStt({ mode: 'litert', hasNativeSpeech: true, nav: win11Chrome, canLiteRt: false }), false);
+
+  assert.equal(saveSttEnginePreference('litert', mockStorage), 'litert');
+  assert.equal(store.get(STT_ENGINE_STORAGE_KEY), 'litert');
+  assert.equal(readSttEnginePreference(mockStorage), 'litert');
+  assert.equal(saveSttEnginePreference('invalid-value', mockStorage), 'auto');
+
+  // Live switching on active Voice Cast controller without reload
+  let nativeStarts = 0;
+  let litertStarts = 0;
+  class NativeRec {
+    start() { nativeStarts += 1; this.onstart?.(); }
+    abort() {}
+    stop() {}
+  }
+  class LiteRtRec {
+    constructor() { this._isLiteRtFallback = true; }
+    start() { litertStarts += 1; this.onstart?.(); }
+    abort() {}
+    stop() {}
+  }
+  const vc = createVoiceCastController({
+    SpeechRecognitionCtor: NativeRec,
+    FallbackSpeechRecognitionCtor: LiteRtRec,
+    preferFallback: false,
+  });
+  vc.start();
+  assert.equal(vc.isUsingFallback(), false);
+  assert.equal(nativeStarts, 1);
+
+  // Switch Windows 11 user to On-Device LiteRT.js in Settings
+  vc.setPreferFallback(true);
+  assert.equal(vc.isUsingFallback(), true);
+  assert.equal(litertStarts, 1);
+
+  // Switch back to Browser Built-in
+  vc.setPreferFallback(false);
+  assert.equal(vc.isUsingFallback(), false);
+  assert.equal(nativeStarts, 2);
+  vc.dispose();
+
+  // Verify Voice Practice on Windows 11 honors localStorage stt-engine="litert"
+  store.set(STT_ENGINE_STORAGE_KEY, 'litert');
+  const elements = new Map();
+  const makeEl = () => ({
+    textContent: '', disabled: false, hidden: false, style: { setProperty() {} },
+    addEventListener() {}, setAttribute() {}, replaceChildren() {}, appendChild() {},
+  });
+  const docRef = {
+    createElement: makeEl,
+    querySelector: () => makeEl(),
+    getElementById: id => {
+      if (!elements.has(id)) elements.set(id, makeEl());
+      return elements.get(id);
+    },
+  };
+  let practiceLiteRtStarted = false;
+  class PracticeLiteRtRec {
+    constructor() { this._isLiteRtFallback = true; }
+    start() { practiceLiteRtStarted = true; this.onaudiostart?.(); }
+    stop() { this.onend?.(); }
+    abort() {}
+  }
+  const vp = bindMobileVoicePractice({
+    documentRef: docRef,
+    windowRef: {
+      location: { hash: '', pathname: '/game-v2.html' },
+      navigator: win11Chrome,
+      localStorage: mockStorage,
+      sessionStorage: mockStorage,
+      history: { replaceState() {} },
+      addEventListener() {},
+      setTimeout,
+      clearTimeout,
+    },
+    autoConnect: false,
+    SpeechRecognitionClass: NativeRec,
+    FallbackSpeechRecognitionClass: PracticeLiteRtRec,
+    localStt: { getStatus: () => ({ status: 'ready', progress: 1, label: '' }), onStatusChange: () => () => {} },
+  });
+  vp.setSession({
+    id: 'win11-s1', status: 'ready', mode: 'graded_read_aloud',
+    readingTexts: { 'en-US': 'Amazon S3 stores objects.' },
+    languages: [{ id: 'en-US', label: 'English', speechLocale: 'en-US' }],
+    defaultLanguage: 'en-US', language: 'en-US', attempts: 0, maxAttempts: 6,
+  });
+  vp.speak();
+  assert.equal(practiceLiteRtStarted, true, 'Windows 11 Voice Practice should use LiteRT when selected in Settings');
+  vp.suspend();
+
+  // Verify Settings HTML and all 3 locales include the Speech Recognition controls
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(html, /id="stt-engine"/);
+  assert.match(html, /id="settings-stt-status"/);
+  for (const loc of ['en.json', 'zh-HK.json', 'zh-CN.json']) {
+    const json = JSON.parse(readFileSync(new URL(`../v2/locales/${loc}`, import.meta.url), 'utf8'));
+    for (const key of ['settings.sttEngine', 'settings.sttAuto', 'settings.sttBrowser', 'settings.sttLiteRt']) {
+      assert.ok(json[key], `${loc} missing ${key}`);
+    }
+  }
 });

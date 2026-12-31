@@ -1,4 +1,40 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-161";
+export const LOCAL_STT_WORKER_VERSION = "20261230-163";
+
+export const STT_ENGINE_STORAGE_KEY = "aws-warrior:v2:stt-engine";
+export const STT_ENGINE_MODES = Object.freeze(["auto", "browser", "litert"]);
+
+export function readSttEnginePreference(storage = undefined) {
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const raw = String(store?.getItem?.(STT_ENGINE_STORAGE_KEY) || "").trim().toLowerCase();
+    return STT_ENGINE_MODES.includes(raw) ? raw : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveSttEnginePreference(mode, storage = undefined) {
+  const clean = String(mode || "").trim().toLowerCase();
+  const next = STT_ENGINE_MODES.includes(clean) ? clean : "auto";
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    store?.setItem?.(STT_ENGINE_STORAGE_KEY, next);
+  } catch {}
+  return next;
+}
+
+export function shouldPreferLiteRtStt({
+  mode = "auto",
+  hasNativeSpeech = false,
+  nav = globalThis.navigator,
+  canLiteRt = false,
+} = {}) {
+  if (!canLiteRt) return false;
+  const clean = String(mode || "auto").trim().toLowerCase();
+  if (clean === "litert") return true;
+  if (clean === "browser") return !hasNativeSpeech;
+  return !hasNativeSpeech || isIosNonSafariBrowser(nav);
+}
 
 export const SENSEVOICE_MODEL = Object.freeze({
   id: "litert-community/SenseVoiceSmall",

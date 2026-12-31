@@ -20,7 +20,7 @@
     }
   </script>
   <link rel="modulepreload" href="./v2/vendor/three/build/three.module.js">
-  <link rel="modulepreload" href="./v2/main.js?v=20261230-162">
+  <link rel="modulepreload" href="./v2/main.js?v=20261230-163">
   <link rel="modulepreload" href="./v2/assets.js?v=20261229-128">
   <link rel="modulepreload" href="./v2/world.js?v=20261230-152">
   <link rel="modulepreload" href="./v2/physics.js?v=20261229-151">
@@ -845,6 +845,20 @@
           <label for="attack-voice" data-i18n="settings.attackVoice">聲線 / Voice</label>
           <select id="attack-voice" class="settings-select" title="Available Cantonese system voices; male voices depend on your device"></select>
         </div>
+        <div class="settings-field">
+          <label for="stt-engine" data-i18n="settings.sttEngine">Speech Recognition</label>
+          <select id="stt-engine" class="settings-select" title="Choose Browser Web Speech API or On-Device LiteRT.js SenseVoiceSmall (offline Cantonese/Mandarin/English on Windows 11, macOS, Linux, and iOS)">
+            <option value="auto" selected data-i18n="settings.sttAuto">Auto (Browser / iOS LiteRT.js)</option>
+            <option value="browser" data-i18n="settings.sttBrowser">Browser Built-in (Web Speech API)</option>
+            <option value="litert" data-i18n="settings.sttLiteRt">On-Device LiteRT.js (SenseVoice · Offline)</option>
+          </select>
+        </div>
+        <div class="settings-field">
+          <div id="settings-stt-status" class="settings-ai-status" data-status="idle" role="status" aria-live="polite">
+            <span class="settings-ai-dot" aria-hidden="true"></span>
+            <span class="settings-ai-text">Voice STT: Auto</span>
+          </div>
+        </div>
       </section>
       <section class="settings-group" aria-labelledby="settings-graphics-heading">
         <h3 id="settings-graphics-heading" data-i18n="settings.graphicsGroup">Graphics</h3>
@@ -884,7 +898,7 @@
       <button id="settings-close" type="button" class="primary-close-btn" autofocus data-i18n="common.done">Done</button>
     </div>
   </dialog>
-  <script src="./v2/main.js?v=20261230-162" type="module"></script>
+  <script src="./v2/main.js?v=20261230-163" type="module"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));

@@ -82,22 +82,26 @@ import { SHIELDS, ShieldGuard } from "./shields.js?v=20261217-mp-sync-32";
 import { equipmentIcon, nextWeapon } from "./equipment-ui.js?v=20261027-equipment-bar-1";
 import { AWS_SERVICES, AWS_LANDMARKS, BUILDING_SERVICES, CLOUD_REGIONS, missionServices } from "./aws-theme.js?v=20261222-58";
 import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20261229-128";
-import { bindServiceReader } from "./aws-service-reader.js?v=20261230-161";
+import { bindServiceReader } from "./aws-service-reader.js?v=20261230-163";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-162";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-163";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
 import {
+  STT_ENGINE_STORAGE_KEY,
   isIosNonSafariBrowser,
   canUseLiteRtMicFallback,
   normalizeNativeSpeechLang,
   prepareMicAudioSession,
+  readSttEnginePreference,
+  saveSttEnginePreference,
+  shouldPreferLiteRtStt,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-161";
+} from "./local-stt.js?v=20261230-163";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-162";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-163";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -5410,7 +5414,9 @@ class Game {
           localStorage.removeItem(MP_NAME_KEY);
           localStorage.removeItem("aws-warrior:v2:quality");
           localStorage.removeItem("aws-warrior:v2:task-font-size");
+          localStorage.removeItem(STT_ENGINE_STORAGE_KEY);
         } catch {}
+        this.applySttEnginePreference?.("auto", { preload: false });
         this.characterProfile = null;
         this.displayName = "";
         this.multiplayer?.setDisplayName?.("");
@@ -5423,6 +5429,21 @@ class Game {
         if (settingsDialog?.open) settingsDialog.close?.();
         this.openCharacterSetup?.({ editing: false });
       };
+    }
+    const sttEngineSelect = document.getElementById("stt-engine");
+    if (sttEngineSelect) {
+      sttEngineSelect.value = readSttEnginePreference();
+      if (typeof window !== "undefined" && !canUseLiteRtMicFallback(window)) {
+        const opt = sttEngineSelect.querySelector?.('option[value="litert"]');
+        if (opt) opt.disabled = true;
+      }
+      sttEngineSelect.onchange = () => {
+        const mode = saveSttEnginePreference(sttEngineSelect.value);
+        this.applySttEnginePreference?.(mode, { preload: mode === "litert" });
+        sttEngineSelect.blur?.();
+        this.renderer?.domElement?.focus?.({ preventScroll: true });
+      };
+      this.updateSttStatusIndicator?.();
     }
     const cameraViewSelect = document.getElementById("camera-view");
     if (cameraViewSelect) {
@@ -5584,6 +5605,7 @@ class Game {
         updateVoices();
         updateSound();
         this.syncCameraViewportUI();
+        this.updateSttStatusIndicator?.();
         if (!settingsDialog.open) {
           settingsDialog.showModal?.();
           this.sound?.play?.("dialogOpen");
@@ -5766,11 +5788,17 @@ class Game {
           chatMic.title = "Speech recognition unavailable in this browser";
         } else {
           const origPlaceholder = chatInput?.placeholder || "";
-          let useNpcLiteRt = Boolean(canLiteRt && (!NativeSpeechRec || isIosNonSafariBrowser(navigator)));
+          let reactiveNpcLiteRt = false;
           let unsubNpcStt = null;
           const startNpcMic = () => {
             const stt = canLiteRt ? (this.localStt || (this.localStt = getSharedLocalSttManager())) : null;
             const FallbackRec = stt ? createLiteRtSpeechRecognition(stt, { windowRef: window, vadAutoFlush: true }) : null;
+            const useNpcLiteRt = reactiveNpcLiteRt || shouldPreferLiteRtStt({
+              mode: readSttEnginePreference(),
+              hasNativeSpeech: Boolean(NativeSpeechRec),
+              nav: navigator,
+              canLiteRt: Boolean(FallbackRec),
+            });
             const Ctor = (useNpcLiteRt && FallbackRec) ? FallbackRec : (NativeSpeechRec || FallbackRec);
             if (!Ctor) return;
             const rec = new Ctor();
@@ -5816,8 +5844,8 @@ class Game {
             };
             rec.onerror = ev => {
               const code = String(ev?.error || "");
-              if ((code === "service-not-allowed" || code === "language-not-supported") && !useNpcLiteRt && FallbackRec) {
-                useNpcLiteRt = true;
+              if ((code === "service-not-allowed" || code === "language-not-supported") && !reactiveNpcLiteRt && FallbackRec) {
+                reactiveNpcLiteRt = true;
                 try { rec.onend = null; rec.onerror = null; rec.abort?.(); } catch {}
                 this._npcMicActive = false;
                 this._npcMicRec = null;
@@ -10717,6 +10745,68 @@ class Game {
     return speechLang;
   }
 
+  updateSttStatusIndicator(sttOverride = null) {
+    if (typeof document === "undefined") return;
+    const mode = readSttEnginePreference();
+    const select = document.getElementById("stt-engine");
+    if (select && select.value !== mode) select.value = mode;
+    const el = document.getElementById("settings-stt-status");
+    if (!el) return;
+    const hasNative = typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const canLiteRt = typeof window !== "undefined" && canUseLiteRtMicFallback(window);
+    const usingLiteRt = Boolean(
+      this.voiceCast?.isUsingFallback?.() ||
+      shouldPreferLiteRtStt({
+        mode,
+        hasNativeSpeech: hasNative,
+        nav: typeof navigator !== "undefined" ? navigator : undefined,
+        canLiteRt,
+      }),
+    );
+    const sttState = sttOverride || this.localStt?.getStatus?.() || { status: "idle", progress: 0, label: "" };
+    const textEl = el.querySelector(".settings-ai-text");
+    if (!usingLiteRt) {
+      el.dataset.status = hasNative ? "ready" : "unavailable";
+      if (textEl) {
+        textEl.textContent = hasNative
+          ? `Voice STT: Browser Web Speech (${mode === "browser" ? "Manual" : "Auto"})`
+          : "Voice STT: Unavailable in this browser";
+      }
+      return;
+    }
+    const pct = Math.round(Math.max(0, Math.min(1, Number(sttState.progress) || 0)) * 100);
+    el.dataset.status = sttState.status === "transcribing" ? "ready" : (sttState.status || "idle");
+    if (!textEl) return;
+    if (sttState.status === "ready" || sttState.status === "transcribing") {
+      textEl.textContent = "LiteRT.js STT: Ready (SenseVoice On-Device)";
+    } else if (sttState.status === "loading") {
+      textEl.textContent = sttState.label || `LiteRT.js STT: Loading ${pct}%…`;
+    } else if (sttState.status === "error") {
+      textEl.textContent = `LiteRT.js STT: ${sttState.label || "Load failed"}`;
+    } else {
+      textEl.textContent = "LiteRT.js STT: Ready to load on first use (231 MB cached)";
+    }
+  }
+
+  applySttEnginePreference(mode = readSttEnginePreference(), { preload = false } = {}) {
+    const clean = saveSttEnginePreference(mode);
+    const hasNative = typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const canLiteRt = typeof window !== "undefined" && canUseLiteRtMicFallback(window);
+    const preferLiteRt = shouldPreferLiteRtStt({
+      mode: clean,
+      hasNativeSpeech: hasNative,
+      nav: typeof navigator !== "undefined" ? navigator : undefined,
+      canLiteRt,
+    });
+    this.voiceCast?.setPreferFallback?.(preferLiteRt);
+    this._renderVoiceCastButton?.();
+    if (preload && preferLiteRt && this.localStt && typeof this.localStt.ensureReady === "function") {
+      void this.localStt.ensureReady().catch(() => {});
+    }
+    this.updateSttStatusIndicator?.();
+    return preferLiteRt;
+  }
+
   initVoiceCast() {
     if (this._voiceCastInitDone) return;
     this._voiceCastInitDone = true;
@@ -10732,10 +10822,12 @@ class Game {
     const FallbackSpeechRecognitionCtor = canLiteRt && this.localStt
       ? createLiteRtSpeechRecognition(this.localStt, { windowRef: window, vadAutoFlush: true })
       : null;
-    const preferLiteRtFallback = Boolean(
-      FallbackSpeechRecognitionCtor &&
-      (!SpeechRecognitionCtor || isIosNonSafariBrowser(typeof navigator !== "undefined" ? navigator : undefined)),
-    );
+    const preferLiteRtFallback = shouldPreferLiteRtStt({
+      mode: readSttEnginePreference(),
+      hasNativeSpeech: Boolean(SpeechRecognitionCtor),
+      nav: typeof navigator !== "undefined" ? navigator : undefined,
+      canLiteRt: Boolean(FallbackSpeechRecognitionCtor),
+    });
     let btn = null;
     let pill = null;
     let lastStatusInfo = { status: "stopped", active: false, paused: false, lang: speechLang };
@@ -10808,8 +10900,10 @@ class Game {
       this.localStt.onStatusChange(next => {
         sttInfo = next || sttInfo;
         renderBtn(lastStatusInfo);
+        this.updateSttStatusIndicator?.(sttInfo);
       });
     }
+    this.updateSttStatusIndicator?.(sttInfo);
     if (typeof document !== "undefined" && document.body && !document.getElementById("voice-cast-wrap")) {
       const wrap = document.createElement("div");
       wrap.id = "voice-cast-wrap";

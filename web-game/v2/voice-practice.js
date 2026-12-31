@@ -7,9 +7,11 @@ import {
   isIosNonSafariBrowser,
   canUseLiteRtMicFallback,
   prepareMicAudioSession,
+  readSttEnginePreference,
+  shouldPreferLiteRtStt,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-161";
+} from "./local-stt.js?v=20261230-163";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";
@@ -906,15 +908,25 @@ export function bindMobileVoicePractice({
       ? createLiteRtSpeechRecognition(resolvedLocalStt, { windowRef, vadAutoFlush: false })
       : null
   );
-  let useLiteRtFallback = Boolean(
-    ResolvedFallbackSpeechRecognition &&
-    (!NativeSpeechRecognition || isIosNonSafariBrowser(windowRef?.navigator)),
-  );
-  const resolveSpeechRecognitionClass = () => (
-    useLiteRtFallback && ResolvedFallbackSpeechRecognition
+  let reactiveLiteRtFallback = false;
+  let useLiteRtFallback = shouldPreferLiteRtStt({
+    mode: readSttEnginePreference(windowRef?.localStorage),
+    hasNativeSpeech: Boolean(NativeSpeechRecognition),
+    nav: windowRef?.navigator,
+    canLiteRt: Boolean(ResolvedFallbackSpeechRecognition),
+  });
+  const resolveSpeechRecognitionClass = () => {
+    const pref = readSttEnginePreference(windowRef?.localStorage);
+    useLiteRtFallback = reactiveLiteRtFallback || shouldPreferLiteRtStt({
+      mode: pref,
+      hasNativeSpeech: Boolean(NativeSpeechRecognition),
+      nav: windowRef?.navigator,
+      canLiteRt: Boolean(ResolvedFallbackSpeechRecognition),
+    });
+    return useLiteRtFallback && ResolvedFallbackSpeechRecognition
       ? ResolvedFallbackSpeechRecognition
-      : (NativeSpeechRecognition || ResolvedFallbackSpeechRecognition || null)
-  );
+      : (NativeSpeechRecognition || ResolvedFallbackSpeechRecognition || null);
+  };
   SpeechRecognitionClass = resolveSpeechRecognitionClass();
   const get = id => documentRef.getElementById(id);
   const status = get("mobile-voice-status");
@@ -1343,6 +1355,7 @@ export function bindMobileVoicePractice({
           !useLiteRtFallback &&
           ResolvedFallbackSpeechRecognition
         ) {
+          reactiveLiteRtFallback = true;
           useLiteRtFallback = true;
           const prev = recognition;
           recognition = null;
