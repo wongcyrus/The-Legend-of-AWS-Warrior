@@ -413,6 +413,7 @@
   "settings.qualityMed": "Medium (Balanced)",
   "settings.qualityHigh": "High (Sharper shadows)",
   "settings.cameraView": "Camera view (E)",
+  "settings.debugHud": "Show debug HUD (FPS, keyboard & voice diagnostics)",
   "camera.default": "Default",
   "camera.close": "Close",
   "camera.wide": "Wide",

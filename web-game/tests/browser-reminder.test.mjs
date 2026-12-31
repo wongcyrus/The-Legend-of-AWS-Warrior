@@ -74,15 +74,28 @@ test('Chrome reminder banner is wired in game-v2.html, voice-practice.html, and 
   }
 });
 
-test('Extended Debug Mode supports both ?debug=1 and ?kbdDebug=1 with Copy, collapse toggle, FPS/GPU, Voice/STT, and error telemetry', () => {
+test('Extended Debug Mode supports Settings toggle, ?debug=1/?kbdDebug=1, reliable iOS/desktop Copy, selectable text, and full telemetry', () => {
   const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  const cssSrc = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
+  assert.match(html, /id="settings-debug-toggle"/);
+  assert.match(html, /data-i18n="settings\.debugHud"/);
   assert.match(mainSrc, /\(\?:debug\|kbdDebug\)=1/);
+  assert.match(mainSrc, /this\.setDebugHudEnabled =/);
   assert.match(mainSrc, /window\.__awsWarriorDebug = snapshot;/);
   assert.match(mainSrc, /window\.__awsWarriorKbdDebug = snapshot;/);
   assert.match(mainSrc, /id="kbd-debug-copy"/);
   assert.match(mainSrc, /id="kbd-debug-toggle"/);
+  assert.match(mainSrc, /document\.execCommand\("copy"\)/);
+  assert.match(mainSrc, /window\.getSelection\?\.\(\)/);
   assert.match(mainSrc, /PERF fps:/);
   assert.match(mainSrc, /VOX\s+/);
   assert.match(mainSrc, /SYS\s+ai:/);
   assert.match(mainSrc, /window\.addEventListener\("unhandledrejection"/);
+  assert.match(cssSrc, /\.kbd-debug-pill\s*\{[^}]*pointer-events:\s*auto/);
+  assert.match(cssSrc, /\.kbd-debug-body\s*\{[^}]*user-select:\s*text/);
+  for (const lang of ['en', 'zh-HK', 'zh-CN']) {
+    const json = JSON.parse(readFileSync(new URL(`../v2/locales/${lang}.json`, import.meta.url), 'utf8'));
+    assert.ok(json['settings.debugHud'], `${lang} missing settings.debugHud`);
+  }
 });

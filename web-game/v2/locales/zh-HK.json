@@ -413,6 +413,7 @@
   "settings.qualityMed": "中（平衡）",
   "settings.qualityHigh": "高（更清晰陰影）",
   "settings.cameraView": "鏡頭視角 (E)",
+  "settings.debugHud": "顯示除錯資訊列（FPS、鍵盤與語音診斷）",
   "camera.default": "預設",
   "camera.close": "近景",
   "camera.wide": "廣角",

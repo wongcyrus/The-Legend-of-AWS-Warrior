@@ -1430,7 +1430,7 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   left: 12px;
   bottom: 44px;
   z-index: 40;
-  pointer-events: none;
+  pointer-events: auto;
   padding: 6px 9px 7px;
   border-radius: 8px;
   border: 1px solid rgba(125, 255, 208, 0.45);
@@ -1485,6 +1485,9 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   white-space: pre-wrap;
   word-break: break-word;
   font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .chrome-reminder-banner {
   position: fixed;

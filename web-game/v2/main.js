@@ -85,7 +85,7 @@ import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20
 import { bindServiceReader } from "./aws-service-reader.js?v=20261230-166";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-170";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-172";
 import { bindChromeReminderBanner } from "./browser-reminder.js?v=20261230-170";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
@@ -5485,8 +5485,10 @@ class Game {
           localStorage.removeItem("aws-warrior:v2:quality");
           localStorage.removeItem("aws-warrior:v2:task-font-size");
           localStorage.removeItem(STT_ENGINE_STORAGE_KEY);
+          localStorage.removeItem("aws-warrior:v2:debug-hud");
         } catch {}
         this.applySttEnginePreference?.("auto", { preload: false });
+        this.setDebugHudEnabled?.(false, { persist: false });
         this.characterProfile = null;
         this.displayName = "";
         this.multiplayer?.setDisplayName?.("");
@@ -5521,6 +5523,13 @@ class Game {
       this.syncCameraViewportUI();
       cameraViewSelect.onchange = () => {
         this.setCameraViewport(cameraViewSelect.value);
+      };
+    }
+    const settingsDebugToggle = document.getElementById("settings-debug-toggle");
+    if (settingsDebugToggle) {
+      settingsDebugToggle.checked = Boolean(this._debugHudEnabled);
+      settingsDebugToggle.onchange = () => {
+        this.setDebugHudEnabled?.(Boolean(settingsDebugToggle.checked), { persist: true });
       };
     }
     const updateVoices = () => {
@@ -5663,6 +5672,8 @@ class Game {
         updateSound();
         this.syncCameraViewportUI();
         this.updateSttStatusIndicator?.();
+        const dbgToggle = document.getElementById("settings-debug-toggle");
+        if (dbgToggle) dbgToggle.checked = Boolean(this._debugHudEnabled);
         if (!settingsDialog.open) {
           settingsDialog.showModal?.();
           this.sound?.play?.("dialogOpen");
@@ -10936,7 +10947,7 @@ class Game {
 
   _initKbdDebug() {
     if (this._kbdDebug) return;
-    const BUILD_TAG = "v20261230-171";
+    const BUILD_TAG = "v20261230-172";
     this._kbdDebug = {
       build: BUILD_TAG,
       downCount: 0,
@@ -11072,103 +11083,175 @@ class Game {
       window.__awsWarriorDebug = snapshot;
       window.__awsWarriorKbdDebug = snapshot;
     }
-    const query = typeof location !== "undefined" ? String(location.search || "") : "";
-    const showHud = /(?:^|[?&])(?:debug|kbdDebug)=1(?:&|$)/i.test(query);
-    if (!showHud || typeof document === "undefined" || !document.body) return;
-    if (typeof window !== "undefined" && !this._debugErrBound) {
-      this._debugErrBound = true;
-      window.addEventListener("error", ev => {
-        this._kbdDebug.errCount += 1;
-        this._kbdDebug.lastErr = String(ev?.message || ev?.error?.message || "window error").slice(0, 90);
-        this._updateKbdDebugPill?.();
-      });
-      window.addEventListener("unhandledrejection", ev => {
-        this._kbdDebug.errCount += 1;
-        const r = ev?.reason;
-        this._kbdDebug.lastErr = String(r?.message || r || "unhandled rejection").slice(0, 90);
-        this._updateKbdDebugPill?.();
-      });
-    }
-    let pill = document.getElementById("kbd-debug-pill");
-    if (!pill) {
-      pill = document.createElement("div");
-      pill.id = "kbd-debug-pill";
-      pill.className = "kbd-debug-pill";
-      pill.innerHTML =
-        `<div class="kbd-debug-head">` +
-          `<span class="kbd-debug-title">DEBUG ${BUILD_TAG} · ${platformTag}</span>` +
-          `<div class="kbd-debug-actions">` +
-            `<button type="button" id="kbd-debug-copy" class="kbd-debug-btn" title="Copy JSON debug snapshot">Copy</button>` +
-            `<button type="button" id="kbd-debug-toggle" class="kbd-debug-btn" title="Collapse or expand debug HUD">&minus;</button>` +
-          `</div>` +
-        `</div>` +
-        `<pre class="kbd-debug-body" id="kbd-debug-body"></pre>`;
-      document.body.appendChild(pill);
-    }
-    this._preventFocusSteal?.(pill);
-    this._kbdDebugCollapsed = false;
-    const bodyEl = pill.querySelector("#kbd-debug-body");
-    const copyBtn = pill.querySelector("#kbd-debug-copy");
-    const toggleBtn = pill.querySelector("#kbd-debug-toggle");
-    if (copyBtn && !copyBtn._bound) {
-      copyBtn._bound = true;
-      copyBtn.addEventListener("click", () => {
-        const text = JSON.stringify(snapshot(), null, 2);
-        const orig = copyBtn.textContent;
-        const markCopied = () => {
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => { copyBtn.textContent = orig; }, 1200);
-        };
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(text).then(markCopied).catch(() => {
-            copyBtn.textContent = "Err";
-            setTimeout(() => { copyBtn.textContent = orig; }, 1200);
-          });
+    const DEBUG_STORAGE_KEY = "aws-warrior:v2:debug-hud";
+    const copyDebugText = async text => {
+      const legacyCopy = () => {
+        if (typeof document === "undefined" || !document.body || typeof document.execCommand !== "function") return false;
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;";
+        document.body.appendChild(ta);
+        let ok = false;
+        try {
+          ta.focus({ preventScroll: true });
+          ta.select();
+          ta.setSelectionRange?.(0, text.length);
+          ok = Boolean(document.execCommand("copy"));
+        } catch {
+          ok = false;
+        } finally {
+          ta.remove();
         }
-        this._ensureCanvasKeyboardFocus?.({ force: true });
-      });
-    }
-    if (toggleBtn && !toggleBtn._bound) {
-      toggleBtn._bound = true;
-      toggleBtn.addEventListener("click", () => {
-        this._kbdDebugCollapsed = !this._kbdDebugCollapsed;
-        toggleBtn.textContent = this._kbdDebugCollapsed ? "+" : "−";
-        pill.classList.toggle("is-collapsed", this._kbdDebugCollapsed);
-        this._updateKbdDebugPill?.();
-        this._ensureCanvasKeyboardFocus?.({ force: true });
-      });
-    }
-    this._kbdDebugPill = pill;
-    this._updateKbdDebugPill = () => {
-      if (!this._kbdDebugPill || !bodyEl) return;
-      const s = snapshot();
-      const posStr = s.pos ? `${s.pos.x},${s.pos.y},${s.pos.z}` : "-";
-      const heapStr = s.heapMb !== null ? ` heap:${s.heapMb}MB` : "";
-      const triStr = s.triangles >= 1000 ? `${(s.triangles / 1000).toFixed(1)}k` : String(s.triangles);
-      const voiceState = s.voiceActive ? (s.voicePaused ? "paused" : "on") : "off";
-      const sttExtra = s.sttStatus === "loading"
-        ? ` ${s.sttProgress}%`
-        : s.lastSttMs > 0 ? ` (${s.lastSttMs}ms)` : "";
-      this._kbdDebugPill.classList.toggle("has-error", s.errCount > 0);
-      if (this._kbdDebugCollapsed) {
-        bodyEl.textContent =
-          `FPS:${s.fps} (${s.frameMs}ms) | ${s.ctrlState} keys:${s.activeKeys} down:${s.downCount} blur:${s.blurCount} | ${s.voiceEngine}:${voiceState} | err:${s.errCount}`;
-        return;
+        return ok;
+      };
+      // On iOS/iPadOS WKWebView, run synchronous execCommand("copy") first while the click
+      // user-gesture token is still active; fall back to navigator.clipboard.writeText.
+      if (isIosDevice()) {
+        if (legacyCopy()) return true;
+        if (navigator.clipboard?.writeText) {
+          try { await navigator.clipboard.writeText(text); return true; } catch {}
+        }
+        return false;
       }
-      const lines = [
-        `PERF fps:${s.fps} (${s.frameMs}ms max:${s.maxFrameMs}ms) q:${s.quality} dpr:${s.dpr} draw:${s.drawCalls} tri:${triStr}${heapStr}`,
-        `KBD  down:${s.downCount} up:${s.upCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0} active:${s.activeEl} last:${s.lastKey || "-"} keys:${s.activeKeys}`,
-        `HERO state:${s.ctrlState} gnd:${s.grounded ? 1 : 0} pos:${posStr} vel:${s.velZ} map:${s.mapId} mobs:${s.aliveEnemies} fx:${s.activeFx} cin:${s.cinematic ? 1 : 0} grd:${s.guard ? 1 : 0} ddg:${s.dodge ? 1 : 0}`,
-        `VOX  ${s.voiceEngine}(pref:${s.sttPref}):${voiceState} lang:${s.voiceLang || "-"} stt:${s.sttStatus}${sttExtra} sess:${s.audioSession} sfx:${s.sfxState} mic:${s.micCaptureActive ? 1 : 0} vc:${s.voiceCastFlag ? 1 : 0}`,
-        `SYS  ai:${s.aiStatus} coop:${s.coop} inf:${s.infinitiveMagic ? 1 : 0} lock:${s.lockedTarget || "-"} err:${s.errCount}${s.lastErr ? ` (${s.lastErr})` : ""}`,
-      ];
-      if (s.lastHeard || s.lastCmd) {
-        lines.push(`LAST heard:"${s.lastHeard.slice(0, 28)}" cmd:${s.lastCmd || "-"}`);
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(text); return true; } catch {}
       }
-      bodyEl.textContent = lines.join("\n");
+      return legacyCopy();
     };
-    this._updateKbdDebugPill();
-    this._kbdDebugInterval = setInterval(() => this._updateKbdDebugPill?.(), 350);
+    this._copyTextReliably = copyDebugText;
+    const ensureDebugHudMounted = () => {
+      if (typeof document === "undefined" || !document.body) return null;
+      if (typeof window !== "undefined" && !this._debugErrBound) {
+        this._debugErrBound = true;
+        window.addEventListener("error", ev => {
+          this._kbdDebug.errCount += 1;
+          this._kbdDebug.lastErr = String(ev?.message || ev?.error?.message || "window error").slice(0, 90);
+          this._updateKbdDebugPill?.();
+        });
+        window.addEventListener("unhandledrejection", ev => {
+          this._kbdDebug.errCount += 1;
+          const r = ev?.reason;
+          this._kbdDebug.lastErr = String(r?.message || r || "unhandled rejection").slice(0, 90);
+          this._updateKbdDebugPill?.();
+        });
+      }
+      let pill = this._kbdDebugPill || document.getElementById("kbd-debug-pill");
+      if (!pill) {
+        pill = document.createElement("div");
+        pill.id = "kbd-debug-pill";
+        pill.className = "kbd-debug-pill";
+        pill.innerHTML =
+          `<div class="kbd-debug-head">` +
+            `<span class="kbd-debug-title">DEBUG ${BUILD_TAG} · ${platformTag}</span>` +
+            `<div class="kbd-debug-actions">` +
+              `<button type="button" id="kbd-debug-copy" class="kbd-debug-btn" title="Copy JSON debug snapshot">Copy</button>` +
+              `<button type="button" id="kbd-debug-toggle" class="kbd-debug-btn" title="Collapse or expand debug HUD">&minus;</button>` +
+            `</div>` +
+          `</div>` +
+          `<pre class="kbd-debug-body" id="kbd-debug-body"></pre>`;
+        document.body.appendChild(pill);
+      }
+      this._preventFocusSteal?.(pill.querySelector("#kbd-debug-toggle"));
+      const bodyEl = pill.querySelector("#kbd-debug-body");
+      const copyBtn = pill.querySelector("#kbd-debug-copy");
+      const toggleBtn = pill.querySelector("#kbd-debug-toggle");
+      if (copyBtn && !copyBtn._bound) {
+        copyBtn._bound = true;
+        copyBtn.addEventListener("click", () => {
+          const text = `${bodyEl?.textContent || ""}\n\n${JSON.stringify(snapshot(), null, 2)}`;
+          const orig = copyBtn.textContent;
+          void copyDebugText(text).then(ok => {
+            copyBtn.textContent = ok ? "Copied!" : "Select text";
+            setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+            this._restoreKeyboardAfterOverlay?.();
+          });
+        });
+      }
+      if (toggleBtn && !toggleBtn._bound) {
+        toggleBtn._bound = true;
+        toggleBtn.addEventListener("click", () => {
+          this._kbdDebugCollapsed = !this._kbdDebugCollapsed;
+          toggleBtn.textContent = this._kbdDebugCollapsed ? "+" : "−";
+          pill.classList.toggle("is-collapsed", this._kbdDebugCollapsed);
+          this._updateKbdDebugPill?.();
+          this._ensureCanvasKeyboardFocus?.({ force: true });
+        });
+      }
+      this._kbdDebugPill = pill;
+      this._updateKbdDebugPill = () => {
+        if (!this._debugHudEnabled || !this._kbdDebugPill || !bodyEl) return;
+        // Pause DOM text replacement while the user is actively selecting text inside the debug HUD!
+        const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+        if (sel && !sel.isCollapsed && sel.anchorNode && this._kbdDebugPill.contains(sel.anchorNode)) {
+          return;
+        }
+        const s = snapshot();
+        const posStr = s.pos ? `${s.pos.x},${s.pos.y},${s.pos.z}` : "-";
+        const heapStr = s.heapMb !== null ? ` heap:${s.heapMb}MB` : "";
+        const triStr = s.triangles >= 1000 ? `${(s.triangles / 1000).toFixed(1)}k` : String(s.triangles);
+        const voiceState = s.voiceActive ? (s.voicePaused ? "paused" : "on") : "off";
+        const sttExtra = s.sttStatus === "loading"
+          ? ` ${s.sttProgress}%`
+          : s.lastSttMs > 0 ? ` (${s.lastSttMs}ms)` : "";
+        this._kbdDebugPill.classList.toggle("has-error", s.errCount > 0);
+        if (this._kbdDebugCollapsed) {
+          bodyEl.textContent =
+            `FPS:${s.fps} (${s.frameMs}ms) | ${s.ctrlState} keys:${s.activeKeys} down:${s.downCount} blur:${s.blurCount} | ${s.voiceEngine}:${voiceState} | err:${s.errCount}`;
+          return;
+        }
+        const lines = [
+          `PERF fps:${s.fps} (${s.frameMs}ms max:${s.maxFrameMs}ms) q:${s.quality} dpr:${s.dpr} draw:${s.drawCalls} tri:${triStr}${heapStr}`,
+          `KBD  down:${s.downCount} up:${s.upCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0} active:${s.activeEl} last:${s.lastKey || "-"} keys:${s.activeKeys}`,
+          `HERO state:${s.ctrlState} gnd:${s.grounded ? 1 : 0} pos:${posStr} vel:${s.velZ} map:${s.mapId} mobs:${s.aliveEnemies} fx:${s.activeFx} cin:${s.cinematic ? 1 : 0} grd:${s.guard ? 1 : 0} ddg:${s.dodge ? 1 : 0}`,
+          `VOX  ${s.voiceEngine}(pref:${s.sttPref}):${voiceState} lang:${s.voiceLang || "-"} stt:${s.sttStatus}${sttExtra} sess:${s.audioSession} sfx:${s.sfxState} mic:${s.micCaptureActive ? 1 : 0} vc:${s.voiceCastFlag ? 1 : 0}`,
+          `SYS  ai:${s.aiStatus} coop:${s.coop} inf:${s.infinitiveMagic ? 1 : 0} lock:${s.lockedTarget || "-"} err:${s.errCount}${s.lastErr ? ` (${s.lastErr})` : ""}`,
+        ];
+        if (s.lastHeard || s.lastCmd) {
+          lines.push(`LAST heard:"${s.lastHeard.slice(0, 28)}" cmd:${s.lastCmd || "-"}`);
+        }
+        bodyEl.textContent = lines.join("\n");
+      };
+      return pill;
+    };
+    this.setDebugHudEnabled = (enabled, { persist = true } = {}) => {
+      const next = Boolean(enabled);
+      this._debugHudEnabled = next;
+      if (persist) {
+        try {
+          if (next) localStorage.setItem(DEBUG_STORAGE_KEY, "1");
+          else localStorage.removeItem(DEBUG_STORAGE_KEY);
+        } catch {}
+      }
+      const toggleEl = typeof document !== "undefined" ? document.getElementById("settings-debug-toggle") : null;
+      if (toggleEl) toggleEl.checked = next;
+      if (next) {
+        const pill = ensureDebugHudMounted();
+        if (pill) pill.hidden = false;
+        this._updateKbdDebugPill?.();
+        if (!this._kbdDebugInterval) {
+          this._kbdDebugInterval = setInterval(() => this._updateKbdDebugPill?.(), 350);
+        }
+      } else {
+        if (this._kbdDebugInterval) {
+          clearInterval(this._kbdDebugInterval);
+          this._kbdDebugInterval = null;
+        }
+        if (this._kbdDebugPill) this._kbdDebugPill.hidden = true;
+      }
+      return next;
+    };
+    const query = typeof location !== "undefined" ? String(location.search || "") : "";
+    const urlEnabled = /(?:^|[?&])(?:debug|kbdDebug)=1(?:&|$)/i.test(query);
+    let savedEnabled = false;
+    try { savedEnabled = typeof localStorage !== "undefined" && localStorage.getItem(DEBUG_STORAGE_KEY) === "1"; } catch {}
+    if (urlEnabled || savedEnabled) {
+      this.setDebugHudEnabled(true, { persist: false });
+    } else {
+      this._debugHudEnabled = false;
+      const toggleEl = typeof document !== "undefined" ? document.getElementById("settings-debug-toggle") : null;
+      if (toggleEl) toggleEl.checked = false;
+    }
   }
 
   _recordKeyEvent(phase, event, moveKey) {
@@ -11399,13 +11482,17 @@ class Game {
         if (!pill.classList.contains("is-error")) return;
         const msg = String(pill.textContent || "").trim();
         if (!msg) return;
-        navigator.clipboard?.writeText?.(msg).then(() => {
+        const doCopy = this._copyTextReliably
+          ? this._copyTextReliably(msg)
+          : (navigator.clipboard?.writeText?.(msg).then(() => true).catch(() => false) ?? Promise.resolve(false));
+        void doCopy.then(ok => {
+          if (!ok) return;
           const orig = pill.textContent;
           pill.textContent = `📋 Copied: ${orig}`;
           setTimeout(() => {
             if (pill.textContent === `📋 Copied: ${orig}`) pill.textContent = orig;
           }, 1500);
-        }).catch(() => {});
+        });
       });
       wrap.appendChild(btn);
       wrap.appendChild(pill);
