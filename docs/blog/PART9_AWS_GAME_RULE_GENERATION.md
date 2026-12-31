@@ -389,6 +389,15 @@ Four deterministic guardrails keep every generated pack syllabus-aligned and cla
 
 ![Offline-to-Online Rule Pack Supply Chain](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part7_rule_pack_supply_chain_diagram.jpg)
 
+```mermaid
+flowchart LR
+    GEN["Offline: aws-game-rule-builder<br/>(Account A Bedrock + Account B 3-Mode Proof)"] -->|"Public samples"| PUB["aws-game-rule-sample<br/>(001 create / 002 modify / 003 debug)"]
+    GEN -->|"Private assignments"| PRIV["aws-game-rule-private<br/>(tests/game01/ + atomic memory)"]
+    PUB -->|"CDK build asset (prune: false)"| S3["S3 GameSourceBucket<br/>sources/sample.zip & sources/game01.zip"]
+    PRIV -->|"upload_game_source.py CLI"| S3
+    S3 -->|"Consumed at gameplay runtime"| GAME["The-Legend-of-AWS-Warrior<br/>(Separate Serverless WebSocket + Durable Lambda Grader)"]
+```
+
 ### Hands-On CLI Playbook: Generate, Verify & Deploy a New Assignment Pack
 
 #### Step 1: Sync Curated AWS Skills & Run Offline Unit Tests

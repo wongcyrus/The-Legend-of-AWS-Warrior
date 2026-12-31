@@ -30,6 +30,61 @@ Every stateful mission follows a deterministic **Two-Turn WebSocket Lifecycle** 
 
 ![Serverless Durable Stateful Grader — End-to-End Execution Flow](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part6_durable_grader_sequence_diagram.jpg)
 
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Student as Browser (game-v2.html / tasks.html)
+    participant APIGW as CloudFront -> API Gateway REST & WS (/Prod/*, /ws)
+    participant Router as StatefulGameWebSocketHandlerFunction<br/>(Stateless Router)
+    participant DDB as DynamoDB<br/>(GraderConfig / Guard / TaskState / Marks)
+    participant Durable as StatefulGameCommandFunction<br/>(Python 3.14 Lambda Durable Execution)
+    participant AcctB as Student AWS Account B<br/>(Isolated Subprocess / boto3)
+    participant S3 as S3 Buckets<br/>(GameSource / TestResult)
+
+    Note over Student,DDB: Discovery, Live STS Session Check & Cognito RS256 Auth
+    Student->>APIGW: GET /Prod/awsaccount?action=status & GET /Prod/grader-options
+    APIGW-->>Student: Live STS status + enabled Python Lab Packs
+    Student->>APIGW: WSS connect + action: "subscribe" (Cognito JWT)
+    APIGW->>Router: Verify Cognito RS256 JWT (cached JWKS)
+
+    Note over Student,AcctB: TURN 1 — Press G Near Golden NPC Guide (Setup + Ready)
+    Student->>Router: action: "talk" (game, npcId) — UI locks NPCs & shows SETTING UP...
+    Router->>DDB: Check GraderConfigTable + cooldown + acquire WebSocketExecutionGuard (TTL 600s / HTTP 409)
+    Router-)Durable: Async Invoke (InvocationType: Event)
+    Router-->>Student: HTTP 200 (Immediate ack — never hits 29s timeout)
+    Durable->>S3: Download & zip-slip verify sources/<game>.zip
+    Durable->>DDB: Render per-task (game:task_id) Jinja2 session_data once (0 secrets saved)
+    Durable->>AcctB: cfn.create_stack(setup.cfn.yaml) (<1s, forwards LabRoleArn & LabInstanceProfileName)
+    loop Adaptive Durable Wait (10s -> 20s -> 30s, $0 compute while suspended!)
+        Durable->>Durable: context.wait(Duration.from_seconds(...)) -> SuspendExecution
+        Durable->>AcctB: describe_stacks() + describe_stack_events() (~0.5s wake-up)
+        Durable-->>Student: post_to_connection: RUNNING "[Setup · 0:30] CREATE_IN_PROGRESS ..."
+    end
+    Durable->>AcctB: Run test_02_ready.py in credential-isolated subprocess
+    Durable->>DDB: Persist phase=check + Release ExecutionGuard
+    Durable-->>Student: status: "OK" + rendered Challenge Mode brief (challenge.md)
+
+    Note over Student,AcctB: Student solves mission in AWS Console / CLI / SDK / IaC
+
+    Note over Student,AcctB: TURN 2 — Defeat Monster to Grade (Challenge -> Check -> Archetype Cleanup)
+    Student->>Router: action: "talk" — UI locks NPCs & shows GRADING...
+    Router->>DDB: Acquire WebSocketExecutionGuard
+    Router-)Durable: Async Invoke
+    Durable->>AcctB: Run optional test_04_challenge.py + test_05_check.py (isolated subprocess)
+    alt Check FAILED
+        Durable->>Durable: _rewind_challenge_on_check_failure() (challenge -> PENDING)
+        Durable->>S3: Upload HTML pytest report to TestResultBucket
+        Durable->>DDB: Log FailedTestTable + preserve report_url + Release Guard
+        Durable-->>Student: status: "FAILED" + report_url -> Open Task / View Report (#report-dialog)
+    else Check PASSED
+        Durable->>S3: Upload passed HTML pytest report to TestResultBucket (TestRunner.run_phase)
+        Durable->>DDB: Write-once PassedTestTable (LogUrl) + +20 MP + visited_npcs + total_tasks/all_completed
+        Durable->>AcctB: Archetype cleanup: <1s async DeleteStack (modify/debug) OR test_06_cleanup.py (create)
+        Durable->>DDB: Release ExecutionGuard
+        Durable-->>Student: status: "COMPLETED" (+ all_completed celebration) -> Open Result / View My Marks
+    end
+```
+
 ### Architectural Separation Between the Two Lambdas
 
 - **`StatefulGameWebSocketHandlerFunction` (`game_ws_handler/app.py`) — Stateless Fast Ingress**:

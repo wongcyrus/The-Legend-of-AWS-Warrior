@@ -100,6 +100,17 @@ In live [Part 3](https://builder.aws.com/content/3LSP4dVRXYqj236nRRP5a47qTce/the
 
 ![Hardened Strands JS Voice Question Loop and Cost Guardrails](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part8_voice_loop_cost_guardrail_diagram.jpg)
 
+```mermaid
+flowchart LR
+    M["1. interview_miner<br/>(Nova Web Grounding<br/>$0.03/req via measuredSend)"] -->|"Budget < $50"| FC["2. aws_docs_fact_checker<br/>(Ergo 1.0 + read_aws_sources<br/>URL memoization & sourceCache)"]
+    FC -->|"per-step delta:<br/>acc - prevNodeUsage"| L["3. trilingual_localizer<br/>(Qwen3-Next-80B:<br/>en-US / zh-HK / zh-CN)"]
+    L --> C["4. calibration_critic<br/>(Ergo 1.0 Factual Review +<br/>3-Way Live Grader)"]
+    C -->|"Fail"| EA{"Identical (stage, critique)<br/>x2 in Attempt Ledger?"}
+    EA -->|"Yes"| STOP["Early Abort<br/>(earlyAborted: true)"]
+    EA -->|"No + Budget < $50"| FC
+    M -.->|"Any node >= $50"| CAP["CostLimitExceededError<br/>Flush Batch Checkpoint & Exit"]
+```
+
 ### Deterministic Quality & Loop Guardrails Built Into `VoiceAgent`
 
 Across [`src/VoiceAgent/question-quality.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoiceAgent/question-quality.mjs) and [`src/VoiceAgent/question-generator.mjs`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoiceAgent/question-generator.mjs), we combined our earlier Strands JS loop hardening (per-step `prevNodeUsage` Graph deltas, Attempt Ledger + 2-cycle early abort, partial-slot `continueOnError` resume, single canonical `read_aws_sources` reader excluding competing MCP `aws___read_documentation`, and hard `--max-cost-usd=50` `CostLimitExceededError` caps) with **four new quality guardrails**:

@@ -32,6 +32,19 @@ Watch hands-free Voice Cast Mode and on-device **Gemma 4 E2B WebGPU** running li
 
 > **[INSERT IMAGE: `docs/images/part12_voice_cast_local_webai_architecture.jpg` — Upload via AWS Builder Center's Insert Image button so it hosts on `prod-assets.cosmic.aws.dev` and avoids HTTP 422 `INVALID_ASSET_DOMAIN`.]**
 
+```mermaid
+flowchart LR
+    Mic["Player Microphone"] --> Eng{"Speech Engine<br/>(Settings Selector)"}
+    Eng -->|"Desktop Auto / Browser"| WebSpeech["Browser Web Speech API<br/>(0 MB, maxAlternatives=5)"]
+    Eng -->|"iOS Chrome CriOS / Offline"| LiteRtStt["LiteRT.js Web Worker<br/>(SenseVoiceSmall INT8 231 MB OPFS<br/>512-pt FFT + Kaldi 80-Mel + Latest-Wins)"]
+    WebSpeech --> T1{"Tier 1: 0 ms Keyword &<br/>Phonetic Homophone Matcher"}
+    LiteRtStt --> T1
+    T1 -->|"Direct Match"| Allow["Strict JSON Tool Allowlist<br/>(parseMagicToolJson)"]
+    T1 -->|"Ambiguous (5 ASR Candidates)"| Gemma["Tier 2: Off-Thread Gemma 4 E2B<br/>Classic Web Worker (WebGPU + 1.9 GB OPFS)<br/>$0.00/token · 55 FPS"]
+    Gemma --> Allow
+    Allow -->|"Cloud Art Cast"| Auth["Zero-Trust AWS Lambda + DynamoDB<br/>(POST /voice/casts MP Reservation)"]
+```
+
 *Two-Tier Hybrid Local Voice Pipeline: 0 ms client-side phonetic/keyword matching + on-device Gemma 4 E2B WebGPU fallback backed by OPFS cache, feeding a strict JSON tool allowlist and Zero-Trust AWS Lambda/DynamoDB MP authorization.*
 
 Notice the strict security separation between **client-side intent parsing** and **cloud-side game authority**:

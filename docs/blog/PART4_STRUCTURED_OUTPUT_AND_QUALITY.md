@@ -202,6 +202,17 @@ This is an isolated internal review invocation, not a fifth graph node or anothe
 
 > **[INSERT IMAGE: docs/images/aws_warrior_v2_part4_question_quality_pipeline_diagram.png — AWS Strands Question Quality Pipeline: Structured Output, Evidence-Backed Review & Calibration]**
 
+```mermaid
+flowchart LR
+    N1["1. interview_miner<br/>(Typed Zod Schema)"] --> N2["2. aws_docs_fact_checker<br/>(Server-Owned AWS Source Passages)"]
+    N2 --> N3["3. trilingual_localizer<br/>(en-US / zh-HK / zh-CN<br/>Technical Term Check)"]
+    N3 --> REV{"Isolated FactualReviewAgent<br/>(Supported Verdict per Claim<br/>+ Empty Issues List)"}
+    REV -->|"Contradicted / Insufficient"| N2
+    REV -->|"All Claims Supported"| CAL["4. calibration_critic<br/>(3-Way Live Grader Calibration)"]
+    CAL -->|"Pass"| DRAFT["Saved Draft for Human Review<br/>(qualityReviews Trace)"]
+    CAL -->|"Needs Revision"| N2
+```
+
 The factual reviewer receives the question, source claims, source passages, and technical glossary. It does not receive synthetic scores or the writer's approval.
 
 Every distinct claim field needs a supported verdict. A top-level `passed=true` cannot override a contradicted, insufficient, or omitted field.
