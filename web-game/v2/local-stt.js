@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-165";
+export const LOCAL_STT_WORKER_VERSION = "20261230-166";
 
 export const STT_ENGINE_STORAGE_KEY = "aws-warrior:v2:stt-engine";
 export const STT_ENGINE_MODES = Object.freeze(["auto", "browser", "litert"]);
@@ -338,6 +338,8 @@ export function createLocalSttManager({
   let initPromise = null;
   let reqSeq = 1;
   let initPending = null;
+  let inFlightId = null;
+  const queuedJobs = [];
   const pending = new Map();
   const listeners = new Set();
   let disposed = false;
@@ -366,13 +368,46 @@ export function createLocalSttManager({
 
   function rejectAll(msg) {
     const err = new Error(msg || "LiteRT STT worker closed");
+    inFlightId = null;
     if (initPending) {
       const p = initPending;
       initPending = null;
       p.reject(err);
     }
+    while (queuedJobs.length > 0) {
+      const q = queuedJobs.shift();
+      q.copy = null;
+      q.reject(err);
+    }
     for (const p of pending.values()) p.reject(err);
     pending.clear();
+  }
+
+  function dispatchNext() {
+    if (disposed || !worker || inFlightId !== null || queuedJobs.length === 0) return;
+    const job = queuedJobs.shift();
+    const buf = job.copy.buffer;
+    job.copy = null;
+    inFlightId = job.id;
+    pending.set(job.id, { resolve: job.resolve, reject: job.reject });
+    emit("transcribing", 1, "Transcribing on-device…");
+    try {
+      worker.postMessage({
+        type: "transcribe",
+        id: job.id,
+        lang: job.lang,
+        dropStale: job.dropStale,
+        pcmBuffer: buf,
+      }, [buf]);
+    } catch {
+      worker.postMessage({
+        type: "transcribe",
+        id: job.id,
+        lang: job.lang,
+        dropStale: job.dropStale,
+        pcmBuffer: buf,
+      });
+    }
   }
 
   function spawnWorker() {
@@ -407,11 +442,20 @@ export function createLocalSttManager({
       if (msg.type === "transcribe-result" && pending.has(msg.id)) {
         const p = pending.get(msg.id);
         pending.delete(msg.id);
-        if (pending.size === 0 && status === "transcribing") {
+        if (msg.id === inFlightId) inFlightId = null;
+        if (msg.ok) {
+          p.resolve({
+            text: String(msg.text || ""),
+            detectedLang: String(msg.detectedLang || ""),
+            dropped: Boolean(msg.dropped),
+          });
+        } else {
+          p.reject(new Error(msg.error || "Transcription failed"));
+        }
+        dispatchNext();
+        if (inFlightId === null && queuedJobs.length === 0 && pending.size === 0 && status === "transcribing") {
           emit("ready", 1, "");
         }
-        if (msg.ok) p.resolve({ text: String(msg.text || ""), detectedLang: String(msg.detectedLang || "") });
-        else p.reject(new Error(msg.error || "Transcription failed"));
       }
     });
     w.addEventListener?.("error", event => {
@@ -456,14 +500,22 @@ export function createLocalSttManager({
     if (!worker || disposed) return { text: "", detectedLang: "" };
     const id = reqSeq++;
     const copy = pcmFloat32 instanceof Float32Array ? pcmFloat32.slice() : new Float32Array(pcmFloat32);
-    emit("transcribing", 1, "Transcribing on-device…");
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      try {
-        worker.postMessage({ type: "transcribe", id, lang, dropStale: Boolean(dropStale), pcmBuffer: copy.buffer }, [copy.buffer]);
-      } catch {
-        worker.postMessage({ type: "transcribe", id, lang, dropStale: Boolean(dropStale), pcmBuffer: copy.buffer });
+    const shouldDrop = Boolean(dropStale);
+    if (shouldDrop && queuedJobs.length > 0) {
+      // Main-thread latest-wins coalescing: because LiteRT WASM runs synchronously inside
+      // the worker thread, evicting stale waiting jobs BEFORE postMessage guarantees that
+      // only the newest continuous Voice Cast utterance executes (zero backlog, zero wasted IPC).
+      for (let i = queuedJobs.length - 1; i >= 0; i--) {
+        if (queuedJobs[i].dropStale) {
+          const stale = queuedJobs.splice(i, 1)[0];
+          stale.copy = null;
+          stale.resolve({ text: "", detectedLang: "", dropped: true });
+        }
       }
+    }
+    return new Promise((resolve, reject) => {
+      queuedJobs.push({ id, lang, dropStale: shouldDrop, copy, resolve, reject });
+      dispatchNext();
     });
   }
 

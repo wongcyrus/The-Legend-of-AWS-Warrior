@@ -1,4 +1,4 @@
-import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-165";
+import { normalizeNativeSpeechLang, prepareMicAudioSession } from "./local-stt.js?v=20261230-166";
 
 export const VALID_SPELLS = Object.freeze([
   "lightning",

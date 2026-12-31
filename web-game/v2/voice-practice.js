@@ -11,7 +11,7 @@ import {
   shouldPreferLiteRtStt,
   getSharedLocalSttManager,
   createLiteRtSpeechRecognition,
-} from "./local-stt.js?v=20261230-165";
+} from "./local-stt.js?v=20261230-166";
 
 const DESKTOP_KEY = "aws-warrior:voice:desktop";
 const MOBILE_KEY = "aws-warrior:voice:mobile";

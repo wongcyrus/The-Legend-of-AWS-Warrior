@@ -88,7 +88,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-165');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-166');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -910,4 +910,76 @@ test('iOS memory leak & backlog prevention: 4096-sample worklet batching, dropSt
   assert.equal(calls[0].dropStale, true);
   assert.deepEqual(emittedSizes, [1, 1], 'continuous results array must stay bounded at length 1');
   rec.abort();
+});
+
+test('createLocalSttManager single-flight main-thread queue drops stale Voice Cast jobs while preserving full FIFO for Voice Practice', async () => {
+  const dispatched = [];
+  const pendingReplies = [];
+  class ControlledWorker {
+    constructor() { this.listeners = new Map(); }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    emit(type, data) {
+      for (const fn of this.listeners.get(type) || []) fn({ data });
+    }
+    postMessage(msg) {
+      if (msg.type === 'init') {
+        queueMicrotask(() => this.emit('message', { type: 'init-result', id: msg.id, ok: true }));
+      } else if (msg.type === 'transcribe') {
+        dispatched.push({ id: msg.id, lang: msg.lang });
+        pendingReplies.push(() => this.emit('message', {
+          type: 'transcribe-result',
+          id: msg.id,
+          ok: true,
+          text: `run-${msg.lang}`,
+          detectedLang: msg.lang,
+        }));
+      }
+    }
+    terminate() {}
+  }
+
+  const stt = createLocalSttManager({ WorkerCtor: ControlledWorker });
+  await stt.ensureReady();
+  const pcm = new Float32Array(2000).fill(0.1);
+
+  // Fire 5 Voice Cast (dropStale: true) jobs while #1 is in flight: #2/#3/#4 must be dropped BEFORE postMessage!
+  const p1 = stt.transcribe(pcm, 's1', { dropStale: true });
+  const p2 = stt.transcribe(pcm, 's2', { dropStale: true });
+  const p3 = stt.transcribe(pcm, 's3', { dropStale: true });
+  const p4 = stt.transcribe(pcm, 's4', { dropStale: true });
+  const p5 = stt.transcribe(pcm, 's5', { dropStale: true });
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.equal(dispatched.length, 1, 'only 1 job should be in flight to the worker');
+  assert.deepEqual(await p2, { text: '', detectedLang: '', dropped: true });
+  assert.deepEqual(await p3, { text: '', detectedLang: '', dropped: true });
+  assert.deepEqual(await p4, { text: '', detectedLang: '', dropped: true });
+
+  // Finish #1 -> should immediately dispatch #5 (the latest!)
+  pendingReplies.shift()();
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(dispatched.map(d => d.lang), ['s1', 's5']);
+  pendingReplies.shift()();
+  const [r1, r5] = await Promise.all([p1, p5]);
+  assert.equal(r1.text, 'run-s1');
+  assert.equal(r5.text, 'run-s5');
+
+  // Fire 3 Voice Practice (dropStale: false) jobs -> ALL 3 must execute in strict FIFO order!
+  dispatched.length = 0;
+  const f1 = stt.transcribe(pcm, 'vp1', { dropStale: false });
+  const f2 = stt.transcribe(pcm, 'vp2', { dropStale: false });
+  const f3 = stt.transcribe(pcm, 'vp3', { dropStale: false });
+  await new Promise(r => setTimeout(r, 10));
+  while (pendingReplies.length) {
+    pendingReplies.shift()();
+    await new Promise(r => setTimeout(r, 5));
+  }
+  const vpRes = await Promise.all([f1, f2, f3]);
+  assert.deepEqual(vpRes.map(r => r.text), ['run-vp1', 'run-vp2', 'run-vp3']);
+  assert.deepEqual(dispatched.map(d => d.lang), ['vp1', 'vp2', 'vp3']);
+  stt.dispose();
 });
