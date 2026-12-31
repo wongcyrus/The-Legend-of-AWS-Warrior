@@ -1127,11 +1127,9 @@ test('every two-, three-, and four-spell selection casts one fused move without 
 
 test('Ctrl+Alt+M gives visible HUD feedback, avoids top-bar focus traps, and allows free casting at 0 MP', async () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
-  // 1. Capture-phase window listener & top-bar control blur/canvas-refocus guarantees
+  // 1. Capture-phase window listener & settings dialog close canvas-refocus guarantees
   assert.match(main, /window\.addEventListener\("keydown",\s*event\s*=>\s*this\.toggleInfinitiveMagic\(event\),\s*true\)/);
-  assert.match(main, /voiceSelect\.onchange\s*=\s*\(\)\s*=>\s*\{[\s\S]*?voiceSelect\.blur\?\.\(\);[\s\S]*?this\.renderer\?\.domElement\?\.focus\?\.\(\);/);
-  assert.match(main, /quality\.onchange\s*=\s*\(\)\s*=>\s*\{[\s\S]*?quality\.blur\?\.\(\);[\s\S]*?this\.renderer\?\.domElement\?\.focus\?\.\(\);/);
-  assert.match(main, /soundVolume\.onchange\s*=\s*\(\)\s*=>\s*\{[\s\S]*?soundVolume\.blur\?\.\(\);[\s\S]*?this\.renderer\?\.domElement\?\.focus\?\.\(\);/);
+  assert.match(main, /settingsDialog\.addEventListener\("close",\s*\(\)\s*=>\s*\{[\s\S]*?this\._restoreKeyboardAfterOverlay\?\.\(\);/);
 
   // 2. Runtime behavior: visible MP/HUD/status feedback, toggleSpell during wallet checking, and 0-MP 0-cooldown casting
   const mpClasses = new Set();

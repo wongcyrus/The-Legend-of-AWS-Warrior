@@ -804,13 +804,14 @@ test('Settings Speech Recognition preference lets Windows 11 switch between Brow
   // Live switching on active Voice Cast controller without reload
   let nativeStarts = 0;
   let litertStarts = 0;
+  let lastLitertRec = null;
   class NativeRec {
     start() { nativeStarts += 1; this.onstart?.(); }
     abort() {}
     stop() {}
   }
   class LiteRtRec {
-    constructor() { this._isLiteRtFallback = true; }
+    constructor() { this._isLiteRtFallback = true; lastLitertRec = this; }
     start() { litertStarts += 1; this.onstart?.(); }
     abort() {}
     stop() {}
@@ -829,11 +830,26 @@ test('Settings Speech Recognition preference lets Windows 11 switch between Brow
   assert.equal(vc.isUsingFallback(), true);
   assert.equal(litertStarts, 1);
 
+  // Changing language in LiteRT mode must update rec.lang IN PLACE without restarting getUserMedia!
+  vc.setLang('en-US');
+  assert.equal(lastLitertRec.lang, 'en-US');
+  assert.equal(litertStarts, 1, 'LiteRT setLang must not tear down / restart active mic capture');
+
   // Switch back to Browser Built-in
   vc.setPreferFallback(false);
   assert.equal(vc.isUsingFallback(), false);
   assert.equal(nativeStarts, 2);
   vc.dispose();
+
+  // Verify Settings dialog defers live mic switch until close and never blurs/focuses inert canvas inside <select> onchange
+  const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /deferVoiceRestart:\s*Boolean\(settingsDialog\?\.open\)/);
+  assert.match(mainSrc, /this\._flushDeferredVoiceSettings\?\.\(\);\s*this\._restoreKeyboardAfterOverlay\?\.\(\);/);
+  assert.match(mainSrc, /id = "kbd-focus-nudge"/);
+  assert.doesNotMatch(mainSrc, /sttEngineSelect\.blur\?\.\(\)/);
+  assert.doesNotMatch(mainSrc, /cameraViewSelect\.blur\?\.\(\)/);
+  assert.doesNotMatch(mainSrc, /voiceSelect\.blur\?\.\(\)/);
+  assert.doesNotMatch(mainSrc, /quality\.blur\?\.\(\)/);
 
   // Verify Voice Practice on Windows 11 honors localStorage stt-engine="litert"
   store.set(STT_ENGINE_STORAGE_KEY, 'litert');

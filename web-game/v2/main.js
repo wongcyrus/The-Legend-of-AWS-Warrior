@@ -85,7 +85,7 @@ import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20
 import { bindServiceReader } from "./aws-service-reader.js?v=20261230-166";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-163";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-168";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
 import {
@@ -102,7 +102,7 @@ import {
   createLiteRtSpeechRecognition,
 } from "./local-stt.js?v=20261230-166";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-167";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-168";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -745,7 +745,8 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
     }
     const moveKeyEarly = this._resolveMoveKey(event);
     this._params?.game?._recordKeyEvent?.("down", event, moveKeyEarly);
-    if (event.target?.closest?.("input, textarea, select, dialog[open]") || event.target?.isContentEditable) return;
+    const isNudge = event.target?.id === "kbd-focus-nudge";
+    if (!isNudge && (event.target?.closest?.("input, textarea, select, dialog[open]") || event.target?.isContentEditable)) return;
     const game = this._params.game;
     if (game?.player && !game.player.GetComponent("HealthComponent")?.IsAlive?.()) {
       if (!event.repeat && ["Space", "Enter", "KeyJ", "KeyH"].includes(event.code)) {
@@ -5268,9 +5269,15 @@ class Game {
     });
     const manual = document.getElementById("combat-manual");
     document.getElementById("manual-button").onclick = () => this.showCombatManual();
-    document.getElementById("manual-close").onclick = () => manual.close();
+    const closeManual = () => {
+      if (manual.open) {
+        manual.close();
+        this._restoreKeyboardAfterOverlay?.();
+      }
+    };
+    document.getElementById("manual-close").onclick = closeManual;
     const manualCloseX = document.getElementById("manual-close-x");
-    if (manualCloseX) manualCloseX.onclick = () => manual.close();
+    if (manualCloseX) manualCloseX.onclick = closeManual;
     const manualTabs = [...(manual?.querySelectorAll?.("[data-manual-tab]") || [])];
     manualTabs.forEach(tabBtn => {
       tabBtn.onclick = () => {
@@ -5296,7 +5303,7 @@ class Game {
         }
       });
     }
-    manual.addEventListener("close", () => this.renderer?.domElement.focus());
+    manual.addEventListener("close", () => this._restoreKeyboardAfterOverlay?.());
     this.spell = "lightning";
     this.magicLevel = 1;
     Object.entries(SPELLS).forEach(([id, spell], index) => {
@@ -5491,9 +5498,10 @@ class Game {
       }
       sttEngineSelect.onchange = () => {
         const mode = saveSttEnginePreference(sttEngineSelect.value);
-        this.applySttEnginePreference?.(mode, { preload: mode === "litert" });
-        sttEngineSelect.blur?.();
-        this.renderer?.domElement?.focus?.({ preventScroll: true });
+        this.applySttEnginePreference?.(mode, {
+          preload: mode === "litert",
+          deferVoiceRestart: Boolean(settingsDialog?.open),
+        });
       };
       this.updateSttStatusIndicator?.();
     }
@@ -5502,8 +5510,6 @@ class Game {
       this.syncCameraViewportUI();
       cameraViewSelect.onchange = () => {
         this.setCameraViewport(cameraViewSelect.value);
-        cameraViewSelect.blur?.();
-        this.renderer?.domElement?.focus?.();
       };
     }
     const updateVoices = () => {
@@ -5524,8 +5530,6 @@ class Game {
       this.sound.selectVoice(voiceSelect.value);
       this.sound.unlockSpeech();
       this.sound.speakAttack(SPELLS[this.spell].label);
-      voiceSelect.blur?.();
-      this.renderer?.domElement?.focus?.();
     };
     this.sound.synthesis?.addEventListener("voiceschanged", updateVoices);
     updateVoices();
@@ -5593,15 +5597,8 @@ class Game {
         if (pct > 0 && this.bgm.enabled && !this.bgm.masterMuted) this.bgm.unlock();
         updateSound();
       };
-      bgmVolume.onchange = () => {
-        bgmVolume.blur?.();
-        this.renderer?.domElement?.focus?.();
-      };
-      bgmVolume.onpointerup = () => {
-        bgmVolume.blur?.();
-        this.renderer?.domElement?.focus?.();
-      };
     }
+    this._preventFocusSteal?.(soundButton);
     soundButton.onclick = () => {
       const sfxAudible = Boolean(this.sound.available && !this.sound.muted && this.sound.volume > 0);
       const bgmAudible = Boolean(this.bgm?.available && this.bgm.enabled && !this.bgm.masterMuted && this.bgm.volume > 0);
@@ -5615,8 +5612,7 @@ class Game {
         unlockSound();
       }
       updateSound();
-      soundButton.blur?.();
-      this.renderer?.domElement?.focus?.();
+      this._ensureCanvasKeyboardFocus?.({ force: true });
     };
     if (settingsSoundToggle) {
       settingsSoundToggle.onchange = () => {
@@ -5636,17 +5632,15 @@ class Game {
       if (pct > 0 && !this.sound.muted) this.sound.unlock().then(updateSound);
       updateSound();
     };
-    soundVolume.onchange = () => {
-      soundVolume.blur?.();
-      this.renderer?.domElement?.focus?.();
-    };
-    soundVolume.onpointerup = () => {
-      soundVolume.blur?.();
-      this.renderer?.domElement?.focus?.();
-    };
     if (settingsButton && settingsDialog) {
       const closeSettings = () => {
-        if (settingsDialog.open) settingsDialog.close();
+        if (settingsDialog.open) {
+          settingsDialog.close();
+          // Flush deferred STT switch & re-anchor iPadOS First Responder synchronously inside
+          // the click gesture (the HTML dialog "close" event fires asynchronously in a later task).
+          this._flushDeferredVoiceSettings?.();
+          this._restoreKeyboardAfterOverlay?.();
+        }
       };
       settingsButton.onclick = () => {
         this.guard?.release?.();
@@ -5665,7 +5659,10 @@ class Game {
       };
       if (settingsClose) settingsClose.onclick = closeSettings;
       if (settingsCloseX) settingsCloseX.onclick = closeSettings;
-      settingsDialog.addEventListener("close", () => this.renderer?.domElement?.focus?.());
+      settingsDialog.addEventListener("close", () => {
+        this._flushDeferredVoiceSettings?.();
+        this._restoreKeyboardAfterOverlay?.();
+      });
       if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
         const outside = e => {
           const r = settingsDialog.getBoundingClientRect();
@@ -5755,7 +5752,7 @@ class Game {
       if (voiceType) voiceType.addEventListener("change", () => this.renderInGameVoiceMarks());
       if (voiceFilter) voiceFilter.addEventListener("change", () => this.renderInGameVoiceMarks());
       marksDialog.addEventListener("close", () => {
-        if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement.focus();
+        if (!document.querySelector?.("dialog[open]")) this._restoreKeyboardAfterOverlay?.();
       });
     }
     const reportDialog = document.getElementById("report-dialog");
@@ -5796,7 +5793,7 @@ class Game {
           reportStatus.hidden = true;
           reportStatus.textContent = "";
         }
-        if (!document.querySelector?.("dialog[open]")) this.renderer?.domElement.focus();
+        if (!document.querySelector?.("dialog[open]")) this._restoreKeyboardAfterOverlay?.();
       });
     }
     const rpgDialogue = document.getElementById("rpg-dialogue");
@@ -5991,8 +5988,7 @@ class Game {
           return;
         }
       }
-      if (document.activeElement?.closest?.("dialog")) document.activeElement.blur?.();
-      this.renderer?.domElement?.focus?.({ preventScroll: true });
+      this._restoreKeyboardAfterOverlay?.();
     });
     document.getElementById("key-form").onsubmit = event => this.submitKeyDialog(event);
     this._awsConnectUi = bindAwsConnectPanel({
@@ -6113,8 +6109,7 @@ class Game {
       skipTaskBtn.onclick = () => this.skipTask();
     }
     taskDialog.addEventListener("close", () => {
-      if (document.activeElement?.closest?.("dialog")) document.activeElement.blur?.();
-      this.renderer?.domElement?.focus?.({ preventScroll: true });
+      this._restoreKeyboardAfterOverlay?.();
     });
     document.getElementById("home-button").onclick = () => this.returnHome();
     document.getElementById("reload-button").onclick = () => location.reload();
@@ -6125,8 +6120,6 @@ class Game {
       this.quality = quality.value;
       localStorage.setItem("aws-warrior:v2:quality", this.quality);
       this.applyQuality();
-      quality.blur?.();
-      this.renderer?.domElement?.focus?.();
     };
     const heroBar = document.getElementById("hero-bar");
     if (heroBar) {
@@ -10824,9 +10817,79 @@ class Game {
   syncVoiceCastLanguage() {
     const uiLang = typeof getLanguage === "function" ? getLanguage() : "en";
     const speechLang = uiLang === "zh-HK" ? "yue-Hant-HK" : uiLang === "zh-CN" ? "zh-CN" : "en-US";
-    this.voiceCast?.setLang?.(speechLang);
+    const settingsOpen = typeof document !== "undefined" && Boolean(document.getElementById?.("settings-dialog")?.open);
+    if (settingsOpen && this.voiceCast?.isActive?.() && !this.voiceCast?.isUsingFallback?.()) {
+      this._pendingVoiceLang = speechLang;
+    } else {
+      this._pendingVoiceLang = null;
+      this.voiceCast?.setLang?.(speechLang);
+      if (!settingsOpen && typeof document !== "undefined" && !document.querySelector?.("dialog[open]")) {
+        this._restoreKeyboardAfterOverlay?.();
+      }
+    }
     this._renderVoiceCastButton?.();
     return speechLang;
+  }
+
+  _restoreKeyboardAfterOverlay({ nudgeIos = true } = {}) {
+    if (typeof document === "undefined") return;
+    if (document.querySelector?.("dialog[open]")) return;
+    const canvas = this.renderer?.domElement;
+    if (!canvas) return;
+    const focusCanvas = () => {
+      if (document.querySelector?.("dialog[open]")) return;
+      if (nudgeIos && isIosDevice() && document.body) {
+        // Re-anchor iPadOS WKWebView/UIKit hardware keyboard First Responder after
+        // native <select> popovers or modal <dialog> overlays dismiss:
+        // focus an offscreen inputmode="none" element (no OSK) then atomically hand focus
+        // straight to <canvas> without .blur() limbo or IME activation.
+        let nudge = document.getElementById("kbd-focus-nudge");
+        if (!nudge) {
+          nudge = document.createElement("input");
+          nudge.id = "kbd-focus-nudge";
+          nudge.type = "text";
+          nudge.setAttribute("inputmode", "none");
+          nudge.setAttribute("autocomplete", "off");
+          nudge.setAttribute("autocorrect", "off");
+          nudge.setAttribute("autocapitalize", "off");
+          nudge.setAttribute("spellcheck", "false");
+          nudge.setAttribute("aria-hidden", "true");
+          nudge.tabIndex = -1;
+          nudge.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;";
+          document.body.appendChild(nudge);
+        }
+        try { nudge.focus({ preventScroll: true }); } catch {}
+        nudge.value = "";
+      }
+      try { canvas.focus?.({ preventScroll: true }); } catch {}
+    };
+    focusCanvas();
+    if (this._overlayFocusTimer) clearTimeout(this._overlayFocusTimer);
+    this._overlayFocusTimer = setTimeout(() => {
+      this._overlayFocusTimer = null;
+      focusCanvas();
+    }, 80);
+  }
+
+  _flushDeferredVoiceSettings() {
+    let restarted = false;
+    if (this._pendingVoicePreferFallback !== null && this._pendingVoicePreferFallback !== undefined) {
+      const nextPrefer = Boolean(this._pendingVoicePreferFallback);
+      this._pendingVoicePreferFallback = null;
+      this.voiceCast?.setPreferFallback?.(nextPrefer);
+      restarted = true;
+    }
+    if (this._pendingVoiceLang) {
+      const nextLang = this._pendingVoiceLang;
+      this._pendingVoiceLang = null;
+      this.voiceCast?.setLang?.(nextLang);
+      restarted = true;
+    }
+    if (restarted) {
+      this._renderVoiceCastButton?.();
+      this.updateSttStatusIndicator?.();
+      setTimeout(() => this._restoreKeyboardAfterOverlay?.({ nudgeIos: true }), 180);
+    }
   }
 
   _preventFocusSteal(el) {
@@ -10897,8 +10960,10 @@ class Game {
     this._updateKbdDebugPill = () => {
       if (!this._kbdDebugPill) return;
       const s = snapshot();
+      const p = this.player?._position;
+      const posStr = p ? `${Math.round(p.x || 0)},${Math.round(p.z || 0)}` : "-";
       this._kbdDebugPill.textContent =
-        `KBD down:${s.downCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0}\n` +
+        `KBD down:${s.downCount} up:${s.upCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0} pos:${posStr}\n` +
         `active:${s.activeEl} last:${s.lastKey || "-"} keys:${s.activeKeys} state:${s.ctrlState} cin:${s.cinematic ? 1 : 0} voice:${s.voiceEngine}:${s.voiceActive ? "on" : "off"}`;
     };
     this._updateKbdDebugPill();
@@ -10946,15 +11011,17 @@ class Game {
     if (!el) return;
     const hasNative = typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     const canLiteRt = typeof window !== "undefined" && canUseLiteRtMicFallback(window);
-    const usingLiteRt = Boolean(
-      this.voiceCast?.isUsingFallback?.() ||
-      shouldPreferLiteRtStt({
-        mode,
-        hasNativeSpeech: hasNative,
-        nav: typeof navigator !== "undefined" ? navigator : undefined,
-        canLiteRt,
-      }),
-    );
+    const usingLiteRt = this._pendingVoicePreferFallback !== null && this._pendingVoicePreferFallback !== undefined
+      ? Boolean(this._pendingVoicePreferFallback)
+      : Boolean(
+          this.voiceCast?.isUsingFallback?.() ||
+          shouldPreferLiteRtStt({
+            mode,
+            hasNativeSpeech: hasNative,
+            nav: typeof navigator !== "undefined" ? navigator : undefined,
+            canLiteRt,
+          }),
+        );
     const sttState = sttOverride || this.localStt?.getStatus?.() || { status: "idle", progress: 0, label: "" };
     const textEl = el.querySelector(".settings-ai-text");
     if (!usingLiteRt) {
@@ -10980,7 +11047,7 @@ class Game {
     }
   }
 
-  applySttEnginePreference(mode = readSttEnginePreference(), { preload = false } = {}) {
+  applySttEnginePreference(mode = readSttEnginePreference(), { preload = false, deferVoiceRestart = false } = {}) {
     const clean = saveSttEnginePreference(mode);
     const hasNative = typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     const canLiteRt = typeof window !== "undefined" && canUseLiteRtMicFallback(window);
@@ -10990,7 +11057,14 @@ class Game {
       nav: typeof navigator !== "undefined" ? navigator : undefined,
       canLiteRt,
     });
-    this.voiceCast?.setPreferFallback?.(preferLiteRt);
+    if (deferVoiceRestart && this.voiceCast?.isActive?.()) {
+      // Defer tearing down & restarting mic capture until Settings closes so native iPadOS
+      // <select> dismissal, modal <dialog> teardown, and getUserMedia() never collide on First Responder.
+      this._pendingVoicePreferFallback = preferLiteRt;
+    } else {
+      this._pendingVoicePreferFallback = null;
+      this.voiceCast?.setPreferFallback?.(preferLiteRt);
+    }
     this._renderVoiceCastButton?.();
     if (preload && preferLiteRt && this.localStt && typeof this.localStt.ensureReady === "function") {
       void this.localStt.ensureReady().catch(() => {});
@@ -11574,11 +11648,11 @@ class Game {
     }
     const closeMp = () => {
       mpDialog?.close?.();
-      this.renderer?.domElement?.focus?.();
+      this._restoreKeyboardAfterOverlay?.();
     };
     if (mpClose) mpClose.onclick = closeMp;
     if (mpCloseX) mpCloseX.onclick = closeMp;
-    if (mpDialog) mpDialog.addEventListener?.("close", () => this.renderer?.domElement?.focus?.());
+    if (mpDialog) mpDialog.addEventListener?.("close", () => this._restoreKeyboardAfterOverlay?.());
     if (mpForm) mpForm.onsubmit = event => this.submitMultiplayerDialog(event);
     for (const radioId of ["mp-mode-coop", "mp-mode-solo"]) {
       const radio = document.getElementById(radioId);

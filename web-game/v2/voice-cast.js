@@ -791,7 +791,14 @@ export function createVoiceCastController({
     if (!cleaned || cleaned === currentLang) return;
     currentLang = cleaned;
     if (active && !disposed && pauseReasons.size === 0) {
-      attachAndStart();
+      if (usingFallback && recognition) {
+        // LiteRT reads recognition.lang on every segment; update in place without tearing down
+        // getUserMedia / AudioContext (avoids iOS audio-session & keyboard focus churn).
+        recognition.lang = currentLang;
+        emitStatus(lastStatus || "listening");
+      } else {
+        attachAndStart();
+      }
     }
   }
 

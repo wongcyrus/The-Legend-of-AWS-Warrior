@@ -319,6 +319,7 @@ test('BackgroundMusic persists masterMuted, ignores setVolume while muted, and a
 test('main.js guards Sound On/Off button against gesture-unlock races and Space focus traps', () => {
   const main = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
   assert.match(main, /unlockSoundFromGesture[\s\S]*?#sound-button/);
-  assert.match(main, /soundButton\.blur\?\.\(\)/);
+  assert.match(main, /this\._preventFocusSteal\?\.\(soundButton\)/);
+  assert.match(main, /soundButton\.onclick\s*=\s*\(\)\s*=>\s*\{[\s\S]*?this\._ensureCanvasKeyboardFocus\?\.\(\{ force: true \}\);/);
   assert.match(main, /this\.bgm\.read\?\.\("master-muted"\) === null/);
 });

@@ -270,8 +270,19 @@ export function bindLanguageSelectors({ root = undefined, onChanged = null, focu
     select._i18nBound = true;
     select.addEventListener("change", async () => {
       await setLanguage(select.value, { persist: true, root: doc });
-      select.blur?.();
-      if (typeof focusTarget === "function") focusTarget()?.focus?.({ preventScroll: true });
+      const inOpenDialog = Boolean(select.closest?.("dialog[open]") || doc.querySelector?.("dialog[open]"));
+      if (inOpenDialog) return;
+      if (typeof focusTarget === "function") {
+        const target = focusTarget();
+        if (target && typeof target.focus === "function") {
+          try { target.focus({ preventScroll: true }); } catch {}
+          setTimeout(() => {
+            if (!doc.querySelector?.("dialog[open]")) {
+              try { target.focus({ preventScroll: true }); } catch {}
+            }
+          }, 80);
+        }
+      }
     });
   }
 
