@@ -763,13 +763,15 @@ body.magic-cinematic .credits,
 body.magic-cinematic .player-hud,
 body.magic-cinematic .quest-card,
 body.magic-cinematic .minimap,
-body.magic-cinematic #voice-cast-btn,
-body.magic-cinematic #voice-cast-pill,
 body.magic-cinematic #team-chat-toggle,
 body.magic-cinematic #team-chat-panel,
 body.magic-cinematic #npc-bubbles {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+body.magic-cinematic #voice-cast-btn,
+body.magic-cinematic #voice-cast-pill {
+  opacity: 0.72;
 }
 body.has-mission-banner #cloud-art-title,
 body:has(#mission-result-banner:not([hidden])) #cloud-art-title {
@@ -1421,6 +1423,21 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   border-color: rgba(248, 113, 113, 0.72);
   color: #fecaca;
   cursor: pointer;
+}
+.kbd-debug-pill {
+  position: fixed;
+  left: 12px;
+  bottom: 44px;
+  z-index: 40;
+  pointer-events: none;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(125, 255, 208, 0.45);
+  background: rgba(6, 16, 22, 0.88);
+  color: #a7f3d0;
+  font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  max-width: min(560px, 92vw);
 }
 
 /* Collapsible Gear Drawer (.player-hud.is-compact & #hud-gear-toggle) */

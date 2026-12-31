@@ -708,21 +708,75 @@ test('matchVoiceCommand handles empirical Cantonese SenseVoiceSmall Simplified h
   }
 });
 
-test('Voice Cast button click blurs itself / focuses canvas, handles iPadOS keyCode 229 via event.code, and restores focus after voice/cinematics', () => {
+test('Voice Cast prevents focus steal without blur() limbo, uses capture-phase window keys + IME fallback, keeps voice HUD interactive in cinematics, and suppresses TTS in both engines', () => {
   const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
-  // #voice-cast-btn click must blur itself and call _ensureCanvasKeyboardFocus
-  assert.match(mainSrc, /this\.voiceCast\.toggle\(\);\s*btn\.blur\?\.\(\);\s*this\._ensureCanvasKeyboardFocus\?\.\(\);/);
-  // Must map WASD/Arrow/Shift by event.code/key directly so iPadOS IME keyCode=229 never drops movement
+  const cssSrc = readFileSync(new URL('../v2/style.css', import.meta.url), 'utf8');
+  // #voice-cast-btn must prevent focus steal via mousedown/pointerdown and never call destructive btn.blur() before canvas.focus()
+  assert.match(mainSrc, /this\._preventFocusSteal\?\.\(btn\);/);
+  assert.match(mainSrc, /this\.voiceCast\.toggle\(\);\s*this\._ensureCanvasKeyboardFocus\?\.\(\{ force: true \}\);/);
+  assert.doesNotMatch(mainSrc, /active\.blur\?\.\(\);\s*\}\s*catch\s*\{\}\s*\}\s*try\s*\{\s*this\.renderer\?\.domElement\?\.focus/);
+  // Must map WASD/Arrow/Shift by event.code/key/keyCode + Chinese IME fallback directly
   assert.match(mainSrc, /_resolveMoveKey\(event\)/);
   assert.match(mainSrc, /code === "KeyW" \|\| code === "ArrowUp"/);
+  assert.match(mainSrc, /kc === 87 \|\| kc === 38/);
+  assert.match(mainSrc, /key === "田" \|\| key === "ㄊ"/);
   assert.match(mainSrc, /this\._keys\[moveKey\] = true;/);
   assert.match(mainSrc, /this\._keys\[moveKey\] = false;/);
-  // Must listen on window too (deduped via WeakSet) and restore focus after Voice Cast & magic cinematics
-  assert.match(mainSrc, /window\.addEventListener\("keydown", e => this\._onKeyDown\(e\), false\)/);
+  // Must listen on window in CAPTURE phase (deduped via WeakSet) and avoid async iOS focus churn
+  assert.match(mainSrc, /window\.addEventListener\("keydown", e => this\._onKeyDown\(e\), true\)/);
+  assert.match(mainSrc, /window\.addEventListener\("keyup", e => this\._onKeyUp\(e\), true\)/);
+  assert.match(mainSrc, /if \(!force && !stuckOnControl && isIosDevice\(\)\) return;/);
   assert.match(mainSrc, /if \(info\?\.status === "listening"\)\s*\{\s*this\._ensureCanvasKeyboardFocus\?\.\(\);/);
   assert.match(mainSrc, /if \(!cinematic\) this\._ensureCanvasKeyboardFocus\?\.\(\);/);
   // Voice-triggered block must auto-release so guard.active cannot stick
   assert.match(mainSrc, /this\._voiceBlockTimer = setTimeout/);
+  // #voice-cast-btn and #voice-cast-pill must NOT be set to pointer-events: none during magic-cinematic
+  assert.doesNotMatch(cssSrc, /body\.magic-cinematic #voice-cast-btn[^}]*pointer-events:\s*none/);
+  assert.match(cssSrc, /body\.magic-cinematic #voice-cast-btn,\s*body\.magic-cinematic #voice-cast-pill\s*\{\s*opacity:\s*0\.72;\s*\}/);
+
+  // Browser Web Speech Voice Cast must ALSO suppress SoundEffects.speakAttack() so AVSpeechSynthesizer
+  // never hijacks iOS AVAudioSession during Browser Web Speech either!
+  let spokenCount = 0;
+  const sfx = new SoundEffects({
+    storage: null,
+    synthesis: {
+      speak: () => { spokenCount += 1; },
+      cancel: () => {},
+      getVoices: () => [{ lang: 'zh-HK', name: 'Sinji', voiceURI: 'sinji', localService: true }],
+    },
+    Utterance: class { constructor(t) { this.text = t; } },
+  });
+  class NativeSpeechRec {
+    start() { this.onstart?.(); }
+    abort() {}
+    stop() {}
+  }
+  const vc = createVoiceCastController({
+    SpeechRecognitionCtor: NativeSpeechRec,
+    preferFallback: false,
+  });
+  try {
+    assert.equal(sfx.speakAttack('事件雷切'), true);
+    assert.equal(spokenCount, 1);
+    vc.start();
+    assert.equal(globalThis.__awsWarriorVoiceCastActive, true);
+    assert.equal(sfx.speakAttack('影分身・彈性軍勢'), false);
+    assert.equal(spokenCount, 1);
+    vc.pause('voice-task');
+    assert.equal(globalThis.__awsWarriorVoiceCastActive, false);
+    assert.equal(sfx.speakAttack('影分身・彈性軍勢'), true);
+    assert.equal(spokenCount, 2);
+    vc.resume('voice-task');
+    assert.equal(globalThis.__awsWarriorVoiceCastActive, true);
+    assert.equal(sfx.speakAttack('跨區復甦'), false);
+    vc.stop();
+    assert.equal(globalThis.__awsWarriorVoiceCastActive, false);
+    assert.equal(sfx.speakAttack('事件雷切'), true);
+    assert.equal(spokenCount, 3);
+  } finally {
+    vc.dispose();
+    globalThis.__awsWarriorVoiceCastActive = false;
+  }
 });
 
 test('Settings Speech Recognition preference lets Windows 11 switch between Browser Web Speech and On-Device LiteRT.js live', async () => {

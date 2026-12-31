@@ -495,10 +495,15 @@ export function createVoiceCastController({
     }
   }
 
+  function setVoiceCastActiveFlag(isOn) {
+    try { globalThis.__awsWarriorVoiceCastActive = Boolean(isOn); } catch {}
+  }
+
   function teardownRecognition({ abort = true } = {}) {
     clearRestartTimer();
     clearWatchdog();
     firedInterimSlots.clear();
+    setVoiceCastActiveFlag(false);
     const rec = recognition;
     recognition = null;
     if (rec) {
@@ -648,12 +653,14 @@ export function createVoiceCastController({
       }
       if (code === "not-allowed" || code === "service-not-allowed") {
         active = false;
+        setVoiceCastActiveFlag(false);
         clearRestartTimer();
         clearWatchdog();
         emitStatus("denied", detail);
       } else if (code === "litert-failed" || (usingFallback && code === "audio-capture")) {
         // Don't spin in setTimeout retries on LiteRT init/mic failures (iOS requires a fresh tap for getUserMedia).
         active = false;
+        setVoiceCastActiveFlag(false);
         clearRestartTimer();
         clearWatchdog();
         emitStatus("error", detail);
@@ -670,6 +677,7 @@ export function createVoiceCastController({
         emitStatus("reconnecting", detail);
         if (consecutiveErrors >= 6) {
           active = false;
+          setVoiceCastActiveFlag(false);
           clearRestartTimer();
           clearWatchdog();
           emitStatus("error", detail);
@@ -681,6 +689,7 @@ export function createVoiceCastController({
 
     rec.onend = () => {
       if (!active || disposed) {
+        setVoiceCastActiveFlag(false);
         // Preserve "error" / "denied" status instead of clobbering it with "stopped"!
         if (!disposed && lastStatus !== "error" && lastStatus !== "denied") emitStatus("stopped");
         return;
@@ -688,6 +697,7 @@ export function createVoiceCastController({
       // On LiteRT fallback, never auto-restart getUserMedia from a background timer (iOS requires user gesture).
       if (usingFallback) {
         active = false;
+        setVoiceCastActiveFlag(false);
         clearRestartTimer();
         clearWatchdog();
         if (lastStatus !== "error" && lastStatus !== "denied") emitStatus("stopped");
@@ -698,6 +708,7 @@ export function createVoiceCastController({
 
     recognition = rec;
     prepareMicAudioSession();
+    setVoiceCastActiveFlag(true);
     try {
       rec.start();
       lastActivityAt = Number(now());
@@ -713,6 +724,7 @@ export function createVoiceCastController({
         return true;
       }
       active = false;
+      setVoiceCastActiveFlag(false);
       clearWatchdog();
       emitStatus("error", detail);
       return false;

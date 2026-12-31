@@ -235,7 +235,7 @@ export class SoundEffects {
   unlockSpeech() {
     if (this.speechUnlocked || !this.synthesis || !this.Utterance ||
         this.muted || this.paused || !this.volume ||
-        globalThis.__awsWarriorMicCaptureActive) return;
+        globalThis.__awsWarriorMicCaptureActive || globalThis.__awsWarriorVoiceCastActive) return;
     try {
       const utterance = new this.Utterance(" ");
       utterance.volume = 0;
@@ -246,10 +246,11 @@ export class SoundEffects {
   }
 
   speakAttack(name) {
-    // Never invoke window.speechSynthesis while live LiteRT mic capture is running:
+    // Never invoke window.speechSynthesis while live mic capture or Voice Cast is running:
     // on iOS/iPadOS WebKit, AVSpeechSynthesizer steals AVAudioSession and permanently
-    // interrupts/mutes active getUserMedia tracks & AudioContexts after the 1st spell.
-    if (globalThis.__awsWarriorMicCaptureActive) return false;
+    // interrupts/mutes active getUserMedia tracks, AudioContexts, and webkitSpeechRecognition
+    // (and causes self-triggering mic feedback on desktop).
+    if (globalThis.__awsWarriorMicCaptureActive || globalThis.__awsWarriorVoiceCastActive) return false;
     if (!this.synthesis || !this.Utterance || this.muted || this.paused || !this.volume) return false;
     try {
       this.stopSpeech();

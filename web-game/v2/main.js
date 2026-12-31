@@ -64,7 +64,7 @@ import { createRenderer, WebGLUnavailableError } from "./renderer.js";
 import { findMeleeTargets, findMovementBlockers } from "./combat.js?v=20261226-106";
 import { GuidePatrol, guideArchetype } from "./guides.js?v=20261029-guides-1";
 import { DEFAULT_HERO, HEROES, getHeroProfile, readSavedHero, saveHeroChoice, selectAnimationClip, computeAnimalAttackSlash, computeRobotAttackSlash } from "./heroes.js?v=20261217-mp-sync-32";
-import { SoundEffects } from "./audio.js?v=20261230-160";
+import { SoundEffects } from "./audio.js?v=20261230-167";
 import { BackgroundMusic } from "./bgm.js?v=20261230-159";
 import { WEAPONS, FINISHES, AdventureProgress, DodgeMotion } from "./adventure.js?v=20261217-mp-sync-32";
 import { CombatFeedback } from "./feedback.js?v=20261228-113";
@@ -90,6 +90,7 @@ import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroC
 import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
 import {
   STT_ENGINE_STORAGE_KEY,
+  isIosDevice,
   isIosNonSafariBrowser,
   canUseLiteRtMicFallback,
   normalizeNativeSpeechLang,
@@ -101,7 +102,7 @@ import {
   createLiteRtSpeechRecognition,
 } from "./local-stt.js?v=20261230-166";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-166";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-167";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -710,10 +711,10 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
     super._Init();
     this._handledKeyEvents = typeof WeakSet === "function" ? new WeakSet() : null;
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      // Fallback window listeners catch iPadOS WKWebView hardware keyboard events
-      // even when DOM focus drifts off <canvas> after mic/audio session transitions.
-      window.addEventListener("keydown", e => this._onKeyDown(e), false);
-      window.addEventListener("keyup", e => this._onKeyUp(e), false);
+      // Capture-phase window listeners catch iPadOS WKWebView hardware keyboard events
+      // before any child element or HUD layer can intercept/stop propagation.
+      window.addEventListener("keydown", e => this._onKeyDown(e), true);
+      window.addEventListener("keyup", e => this._onKeyUp(e), true);
     }
   }
 
@@ -721,11 +722,19 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
     const code = event?.code || "";
     const key = typeof event?.key === "string" ? event.key.toLowerCase() : "";
     const kc = Number(event?.keyCode) || 0;
-    if (code === "KeyW" || code === "ArrowUp" || key === "w" || kc === 87) return "forward";
-    if (code === "KeyS" || code === "ArrowDown" || key === "s" || kc === 83) return "backward";
-    if (code === "KeyA" || code === "ArrowLeft" || key === "a" || kc === 65) return "left";
-    if (code === "KeyD" || code === "ArrowRight" || key === "d" || kc === 68) return "right";
+    if (code === "KeyW" || code === "ArrowUp" || key === "w" || key === "arrowup" || kc === 87 || kc === 38) return "forward";
+    if (code === "KeyS" || code === "ArrowDown" || key === "s" || key === "arrowdown" || kc === 83 || kc === 40) return "backward";
+    if (code === "KeyA" || code === "ArrowLeft" || key === "a" || key === "arrowleft" || kc === 65 || kc === 37) return "left";
+    if (code === "KeyD" || code === "ArrowRight" || key === "d" || key === "arrowright" || kc === 68 || kc === 39) return "right";
     if (code === "ShiftLeft" || code === "ShiftRight" || key === "shift" || kc === 16) return "shift";
+    // Fallback when iPadOS Traditional Chinese (Cangjie/Sucheng/Zhuyin) hardware keyboard
+    // sends an empty event.code with the IME radical character.
+    if (!code && key) {
+      if (key === "田" || key === "ㄊ") return "forward";
+      if (key === "尸" || key === "ㄋ") return "backward";
+      if (key === "日" || key === "ㄇ") return "left";
+      if (key === "木" || key === "ㄎ") return "right";
+    }
     return null;
   }
 
@@ -734,7 +743,9 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (this._handledKeyEvents.has(event)) return;
       this._handledKeyEvents.add(event);
     }
-    if (event.target?.closest?.("input, textarea, select, dialog[open]")) return;
+    const moveKeyEarly = this._resolveMoveKey(event);
+    this._params?.game?._recordKeyEvent?.("down", event, moveKeyEarly);
+    if (event.target?.closest?.("input, textarea, select, dialog[open]") || event.target?.isContentEditable) return;
     const game = this._params.game;
     if (game?.player && !game.player.GetComponent("HealthComponent")?.IsAlive?.()) {
       if (!event.repeat && ["Space", "Enter", "KeyJ", "KeyH"].includes(event.code)) {
@@ -841,13 +852,12 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (!event.repeat) this._params.game.tryJump?.({ fromInput: true });
       return;
     }
-    const moveKey = this._resolveMoveKey(event);
+    const moveKey = moveKeyEarly;
     if (moveKey) {
       if (moveKey !== "shift") {
         event.preventDefault();
         if (onInteractiveControl) {
-          try { event.target?.blur?.(); } catch {}
-          this._params.game?.renderer?.domElement?.focus?.({ preventScroll: true });
+          this._params.game?._ensureCanvasKeyboardFocus?.({ force: true });
         }
       }
       // Set movement flags directly by event.code/key so iPadOS Chinese IME (keyCode === 229)
@@ -868,6 +878,8 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (this._handledKeyEvents.has(event)) return;
       this._handledKeyEvents.add(event);
     }
+    const moveKey = this._resolveMoveKey(event);
+    this._params?.game?._recordKeyEvent?.("up", event, moveKey);
     if (event.code === "KeyL" || event.key?.toLowerCase() === "l") this._params.game.guard.release();
     if (event.code === "KeyJ") this._keys.space = false;
     if (event.code === "Space") {
@@ -875,7 +887,6 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._params.game?.physics?.setJumpHeld?.(false);
       return;
     }
-    const moveKey = this._resolveMoveKey(event);
     if (moveKey) {
       this._keys[moveKey] = false;
     }
@@ -6164,11 +6175,19 @@ class Game {
       }
     }
     window.addEventListener("blur", () => {
+      if (this._kbdDebug) {
+        this._kbdDebug.blurCount += 1;
+        this._updateKbdDebugPill?.();
+      }
       this.guard.release();
       if (this.player) Object.keys(this.player.GetComponent("BasicCharacterControllerInput")._keys)
         .forEach(key => { this.player.GetComponent("BasicCharacterControllerInput")._keys[key] = false; });
     });
     window.addEventListener("focus", () => {
+      if (this._kbdDebug) {
+        this._kbdDebug.focusCount += 1;
+        this._updateKbdDebugPill?.();
+      }
       this._ensureCanvasKeyboardFocus?.();
     });
     if (typeof document !== "undefined") {
@@ -6176,6 +6195,21 @@ class Game {
         if (!document.hidden) this._ensureCanvasKeyboardFocus?.();
       });
     }
+    for (const sel of [
+      "#magic-cast",
+      "#magic-bar",
+      "#magic-preset-bar",
+      "#magic-tabs",
+      "#weapon-bar",
+      "#shield-bar",
+      "#home-button",
+      "#summit-blessing-btn",
+      "#action-dock",
+      "footer.controls",
+    ]) {
+      this._preventFocusSteal?.(document.querySelector?.(sel));
+    }
+    this._initKbdDebug?.();
     window.addEventListener("storage", event => {
       if (event.key === MARKS_RESET_KEY) {
         this.syncProgress();
@@ -10795,15 +10829,112 @@ class Game {
     return speechLang;
   }
 
-  _ensureCanvasKeyboardFocus() {
+  _preventFocusSteal(el) {
+    if (!el || el._preventFocusStealBound || typeof el.addEventListener !== "function") return;
+    el._preventFocusStealBound = true;
+    const stopFocus = event => {
+      if (event?.type === "pointerdown" && event.pointerType === "touch") return;
+      event?.preventDefault?.();
+    };
+    el.addEventListener("mousedown", stopFocus);
+    el.addEventListener("pointerdown", stopFocus);
+  }
+
+  _initKbdDebug() {
+    if (this._kbdDebug) return;
+    this._kbdDebug = {
+      downCount: 0,
+      upCount: 0,
+      moveDownCount: 0,
+      blurCount: 0,
+      focusCount: 0,
+      lastKey: "",
+      lastMoveKey: "",
+      lastTarget: "",
+    };
+    const describeEl = el => {
+      if (!el) return "null";
+      const tag = el.tagName || "NODE";
+      return el.id ? `${tag}#${el.id}` : tag;
+    };
+    const snapshot = () => {
+      const ctrl = this.player?.GetComponent?.("BasicCharacterController");
+      const keys = this.player?.GetComponent?.("BasicCharacterControllerInput")?._keys || {};
+      const activeKeys = [
+        keys.forward ? "W" : "",
+        keys.backward ? "S" : "",
+        keys.left ? "A" : "",
+        keys.right ? "D" : "",
+        keys.shift ? "Sh" : "",
+      ].filter(Boolean).join("") || "-";
+      return {
+        ...this._kbdDebug,
+        activeEl: typeof document !== "undefined" ? describeEl(document.activeElement) : "n/a",
+        hasFocus: typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : null,
+        activeKeys,
+        ctrlState: ctrl?._stateMachine?._currentState?.Name || "none",
+        cinematic: Boolean(this._magicCinematicActive),
+        guard: Boolean(this.guard?.active),
+        dodge: Boolean(this.dodge?.active),
+        voiceActive: Boolean(this.voiceCast?.isActive?.()),
+        voiceEngine: this.voiceCast?.isUsingFallback?.() ? "litert" : "browser",
+      };
+    };
+    this._getKbdDebugSnapshot = snapshot;
+    if (typeof window !== "undefined") {
+      window.__awsWarriorKbdDebug = snapshot;
+    }
+    const showHud = typeof location !== "undefined" && /(?:^|[?&])kbdDebug=1(?:&|$)/.test(String(location.search || ""));
+    if (!showHud || typeof document === "undefined" || !document.body) return;
+    let pill = document.getElementById("kbd-debug-pill");
+    if (!pill) {
+      pill = document.createElement("div");
+      pill.id = "kbd-debug-pill";
+      pill.className = "kbd-debug-pill";
+      document.body.appendChild(pill);
+    }
+    this._kbdDebugPill = pill;
+    this._updateKbdDebugPill = () => {
+      if (!this._kbdDebugPill) return;
+      const s = snapshot();
+      this._kbdDebugPill.textContent =
+        `KBD down:${s.downCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0}\n` +
+        `active:${s.activeEl} last:${s.lastKey || "-"} keys:${s.activeKeys} state:${s.ctrlState} cin:${s.cinematic ? 1 : 0} voice:${s.voiceEngine}:${s.voiceActive ? "on" : "off"}`;
+    };
+    this._updateKbdDebugPill();
+    this._kbdDebugInterval = setInterval(() => this._updateKbdDebugPill?.(), 400);
+  }
+
+  _recordKeyEvent(phase, event, moveKey) {
+    if (!this._kbdDebug) return;
+    if (phase === "down") {
+      this._kbdDebug.downCount += 1;
+      if (moveKey) {
+        this._kbdDebug.moveDownCount += 1;
+        this._kbdDebug.lastMoveKey = moveKey;
+      }
+      this._kbdDebug.lastKey = `${event?.code || ""}/${event?.key || ""}/${event?.keyCode || 0}`;
+      const t = event?.target;
+      this._kbdDebug.lastTarget = t ? `${t.tagName || "NODE"}${t.id ? `#${t.id}` : ""}` : "null";
+    } else if (phase === "up") {
+      this._kbdDebug.upCount += 1;
+    }
+    this._updateKbdDebugPill?.();
+  }
+
+  _ensureCanvasKeyboardFocus({ force = false } = {}) {
     if (typeof document === "undefined") return;
     if (document.querySelector?.("dialog[open]")) return;
+    const canvas = this.renderer?.domElement;
+    if (!canvas) return;
     const active = document.activeElement;
     if (active && active.closest?.("input, textarea, select, [contenteditable='true']")) return;
-    if (active && active !== this.renderer?.domElement && active.closest?.("button, a, summary")) {
-      try { active.blur?.(); } catch {}
-    }
-    try { this.renderer?.domElement?.focus?.({ preventScroll: true }); } catch {}
+    if (active === canvas) return;
+    // Never call active.blur() before canvas.focus(): on iPadOS WKWebView, calling .blur()
+    // resigns UIKit First Responder into limbo before programmatic .focus() can reclaim it.
+    const stuckOnControl = Boolean(active && active.closest?.("button, a, summary"));
+    if (!force && !stuckOnControl && isIosDevice()) return;
+    try { canvas.focus?.({ preventScroll: true }); } catch {}
   }
 
   updateSttStatusIndicator(sttOverride = null) {
@@ -11086,20 +11217,18 @@ class Game {
         btn.textContent = "🎤 Voice N/A";
         btn.title = "SpeechRecognition is not available in this browser.";
       } else {
+        this._preventFocusSteal?.(btn);
         btn.addEventListener("click", () => {
           // Don't accidentally cancel an active first-run LiteRT model download on an impatient tap!
           if (this.voiceCast.isActive?.() && this.voiceCast.isUsingFallback?.() && sttInfo.status === "loading") {
             renderBtn(lastStatusInfo);
-            btn.blur?.();
-            this._ensureCanvasKeyboardFocus?.();
+            this._ensureCanvasKeyboardFocus?.({ force: true });
             return;
           }
           const curLang = typeof getLanguage === "function" ? getLanguage() : "en";
           this.voiceCast.setLang(curLang === "zh-HK" ? "yue-Hant-HK" : curLang === "zh-CN" ? "zh-CN" : "en-US");
           this.voiceCast.toggle();
-          btn.blur?.();
-          this._ensureCanvasKeyboardFocus?.();
-          setTimeout(() => this._ensureCanvasKeyboardFocus?.(), 150);
+          this._ensureCanvasKeyboardFocus?.({ force: true });
         });
       }
     }
