@@ -26,19 +26,7 @@ Why does `aws-game-rule-builder` build directly on **`strands.Agent` + `ContextO
 | **Loop 3: Outer Live Verification & Fault-Isolated Fixer** | Read-only `global.amazon.ergo-1.0` Fairness Reviewer (`TaskFairnessReview` Pydantic `@model_validator`, SHA-256 cached) + 3-mode Account B pytest + Gate 1 `metadata.json` + `global.amazon.ergo-1.0` Fixer (`clear_history=True`, Attempt Ledger, 2-cycle `early_abort`, `--max-cost-usd` cap) | Proves student Console solvability with zero undocumented assertions, verifies real AWS runtime state across all 3 modes, skips redundant Fairness Reviews when core files didn't change, and cuts off hopeless retries after 2 identical failure signatures. |
 | **Loop 4: Cross-Run Pitfall Distillation** | **`$0` Python `TaskLessonsMemory`** (`agents/task_lessons.py`) persisted atomically (`NamedTemporaryFile` → `fsync` → `os.replace`) in `task_lessons.json` (`8` pinned baseline rules + up to `7` distilled failure rules) | Turns yesterday's live Fixer failure into tomorrow's Generator first-pass instinct — driving clean missions straight to zero-shot passes (`0` Fixer calls). |
 
-```mermaid
-flowchart TD
-    L1["Loop 1: Idea Agent (Nova 2 Lite) + Direction Gate + Titan Embed V2 Dedup"] --> L2["Loop 2: Generator (global.amazon.ergo-1.0, max_tokens=32768) + AgentSkills + AWS Knowledge MCP"]
-    L2 --> V0{"$0 Local Validators (cfn-lint, VocLabPolicy, AST, init.py, research cap)"}
-    V0 -->|Errors| L2
-    V0 -->|Pass| Rev["Loop 3a: Read-Only Fairness Reviewer (global.amazon.ergo-1.0, SHA-256 cached)"]
-    Rev -->|Fairness Fail| Fix["Loop 3b: Fault-Isolated Fixer (global.amazon.ergo-1.0, Attempt Ledger, 2-cycle early_abort)"]
-    Rev -->|Pass| Pytest["3-Mode Live Account B Pytest (full_answer, skip_answer, wrong_answer)"]
-    Pytest -->|Any Mode Fail| Fix
-    Fix --> V0
-    Pytest -->|All 3 Pass| Gate1["Gate 1: Measured metadata.json (JUnit timings + marks) + Loop 4 TaskLessonsMemory"]
-    Gate1 --> Pack["Save to aws-game-rule-private -> Gate 2 upload_game_source.py -> S3 GameSourceBucket"]
-```
+![4-Loop Autonomous AWS Mission Generation Pipeline on Amazon Ergo 1.0](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part10_four_loop_ergo_pipeline.jpg)
 
 ---
 

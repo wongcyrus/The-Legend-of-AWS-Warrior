@@ -33,20 +33,6 @@ AWS Warrior V2 is 100% serverless, provisioned with **AWS SAM ([template.yaml](h
 
 > **[INSERT IMAGE: docs/images/aws_warrior_v2_architecture_diagram.png — The Legend of AWS Warrior V2 Architecture Diagram]**
 
-```mermaid
-graph TD
-  A[PC Browser and Smartphone QR] --> B[Amazon CloudFront and Private S3]
-  A --> C[Amazon API Gateway REST API]
-  C --> D[Core .NET 8 Lab Grader Lambda]
-  D --> E[Student AWS Learner Lab Account]
-  C --> F[Node.js 22 VoicePractice Referee Lambda]
-  F --> G[Amazon DynamoDB VoicePracticeTable]
-  F --> H[Async Self-Invoking Grading Worker]
-  H --> I[Amazon Bedrock AgentCore Runtime]
-  I --> J[Amazon Bedrock Nova 2 Lite]
-  H --> K[Amazon SQS VoiceFailureQueue DLQ]
-```
-
 ---
 
 ## 3. Why `API Gateway -> Lambda -> AgentCore Runtime`? The Zero-Trust Referee Pattern
@@ -58,15 +44,6 @@ When architects inspect our voice practice pipeline (`API Gateway -> VoicePracti
 In our design, **`VoicePracticeFunction` (Lambda) is the Trusted Referee (Control Plane)** while **`VoiceAgentRuntime` (AgentCore) is an Untrusted AI Sandbox (Data Plane)**.
 
 > **[INSERT IMAGE: docs/images/aws_warrior_v2_zero_trust_referee_diagram.png — Zero-Trust Referee Pattern Diagram]**
-
-```mermaid
-graph LR
-  A[Lab PC x-api-key and Phone Bearer Token] --> B[API Gateway 29s Timeout]
-  B --> C[Trusted Referee Lambda: Auth, Quota and Score Sum]
-  C --> D[DynamoDB VoicePracticeTable]
-  C --> E[Untrusted AI Sandbox: Bedrock AgentCore with Zero DB Access]
-  E --> F[Amazon Bedrock Nova 2 Lite temperature 0]
-```
 
 Five concrete engineering requirements drive this separation:
 

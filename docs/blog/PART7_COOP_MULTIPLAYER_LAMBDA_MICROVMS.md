@@ -97,23 +97,7 @@ Instead, we built **Option C**: a fast **per-user DynamoDB profile cache** in fr
 
 Every deployment guarantees Co-op never blocks lab grading through **5 independent fallback layers**:
 
-```mermaid
-flowchart TD
-    Start["Student Opens Game"] --> L1{"Layer 1 & 2<br/>multiplayer=true & 3D Portal?"}
-    L1 -->|No / Exam Mode / tasks.html| Solo["Guaranteed Safe Solo<br/>(Zero /mp/* or wss:// traffic)"]
-    L1 -->|Yes| L3{"Layer 3: ?solo=1 or<br/>Co-op Unchecked?"}
-    L3 -->|Yes| Solo
-    L3 -->|No| L5{"Layer 5: Instructor<br/>Kill-Switch Enabled?"}
-    L5 -->|Disabled in ~2s| Solo
-    L5 -->|Enabled| Join["POST /Prod/mp/join<br/>(Fill-First Bin Packing)"]
-    Join --> Full{"cloudlands at 150 Cap?<br/>(4429 Room full)"}
-    Full -->|No| Active["Connected to cloudlands"]
-    Full -->|Yes & maxVMs >= 2| Overflow["Auto-Route to cloudlands-2<br/>(45s fullUntil hint)"]
-    Active --> L4{"Layer 4: 3 Socket Faults<br/>in 60s Window?"}
-    Overflow --> L4
-    L4 -->|Tripped <100ms| Solo
-    L4 -->|Healthy| Coop["Live 3D Co-op Active"]
-```
+![5-Layer Standalone Safe-Solo Circuit Breaker & Fill-First MicroVM Overflow](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part7_safe_solo_fallback_flow.jpg)
 
 | Layer | Control / Trigger | Recovery Time | What It Guarantees |
 | - | - | - | - |

@@ -31,18 +31,6 @@ Now imagine flipping that loop upside down:
 
 Everything in AWS Warrior V2 is engineered around a **Zero-New-Tab Quest Loop**: students stay inside the 3D game for authentication, AWS account connection status, mission briefs, live CloudFormation progress, combat grading, interactive `pytest-html` reports, and marks — leaving the game *only* to build inside their real AWS Console or terminal.
 
-```mermaid
-flowchart LR
-    Enter["1. Choose Warrior & Connect AWS<br/>(Cognito + Learner Lab or Role)"] --> Guide["2. Approach Golden NPC<br/>(Press G across 7 Realms)"]
-    Guide --> Setup["3. Async CFN Setup<br/>(Live Timer & Busy Lockout)"]
-    Setup --> Build["4. Build / Modify / Debug<br/>(Real AWS Account B)"]
-    Build --> Fight["5. Slay Any 3D Monster<br/>(Triggers Live pytest)"]
-    Fight --> Result{"Grader Verdict"}
-    Result -->|PASS| Reward["+20 MP, +20 HP, +5 Power<br/>Marks Saved & Village Repaired"]
-    Result -->|NEEDS FIX| Report["In-Game pytest-html Report<br/>Fix in AWS & Slay Again"]
-    Report --> Build
-```
-
 ![3D RPG AWS Mission Gameplay Loop](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part5_rpg_mission_loop_diagram.jpg)
 
 Let's examine each stage of the classroom journey and the engineering details that keep it resilient under real lecture-hall pressure.

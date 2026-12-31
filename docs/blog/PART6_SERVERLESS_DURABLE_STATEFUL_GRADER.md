@@ -87,27 +87,7 @@ To support both 4-hour **AWS Academy Learner Lab** cohorts and advanced **AWS Fr
 
 Following [AWS IAM confused-deputy prevention best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html), we ship a 1-click CloudFormation template at [`web-game/resources/templates/account-b-role.cfn.yaml`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/resources/templates/account-b-role.cfn.yaml) (verified with `cfn-lint` at 0 errors and 0 warnings):
 
-```mermaid
-sequenceDiagram
-    actor Student
-    participant UI as Game / Portal UI
-    participant API as AwsAccountFunction (Account A)
-    participant CFN as AWS CloudFormation (Account B)
-    participant STS as AWS STS
-    participant Grader as StatefulGameCommandFunction
-
-    Student->>UI: Open Account -> AWS Free Plan (Role)
-    UI->>API: GET /Prod/awsaccount?action=status
-    API-->>UI: graderAccountId, personal ExternalId, 1-click Quick-Create URL
-    Student->>CFN: Click Launch CloudFormation Stack (pre-filled params)
-    CFN-->>Student: Creates AwsWarriorGraderRole (+ optional LabRole)
-    Student->>UI: Enter 12-digit Account ID (auto-builds Role ARN)
-    UI->>API: POST /Prod/awsaccount { role_arn }
-    API->>STS: sts:AssumeRole(RoleArn, ExternalId, DurationSeconds=3600)
-    STS-->>API: Verified Account ID (short-lived token discarded)
-    API-->>UI: Connected · Account 111111111111 · Role
-    Note over Grader,STS: On every setup/check/cleanup run,<br/>Grader assumes AwsWarriorGraderRole fresh (1h role-chaining cap)
-```
+![Zero-Key Cross-Account IAM Role & Confused-Deputy Prevention Flow](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part6_cross_account_role_flow.jpg)
 
 Key IAM security controls enforced across [`cdk/lib/warrior-stack.ts`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/cdk/lib/warrior-stack.ts) and [`account-b-role.cfn.yaml`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/resources/templates/account-b-role.cfn.yaml):
 

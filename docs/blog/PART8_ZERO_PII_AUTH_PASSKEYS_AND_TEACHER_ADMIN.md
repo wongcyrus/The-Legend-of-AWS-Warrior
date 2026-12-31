@@ -89,14 +89,7 @@ When `-c emailOtp=true` is enabled, CDK sets `AllowedFirstAuthFactors: ['PASSWOR
 
 Normally, enabling `EMAIL_OTP` forces storing real student emails inside Cognito, DynamoDB, and S3. To keep **100% Zero-PII inside AWS Warrior V2** alongside passwordless Email OTP onboarding, we pair AWS Warrior V2 with our open-source [**AWS Zero-PII Alias Inbox**](https://github.com/wongcyrus/aws-zero-pii-alias-inbox) — detailed in [**Part 1: Closed-Loop Zero-PII Alias Inbox**](https://builder.aws.com/content/3NbdRyXs427ycP4y83VCy8gIHRn/part-1-building-a-closed-loop-zero-pii-alias-inbox-on-amazon-ses-and-aws-serverless) and [**Part 2: Zero-PII AI Email Concierge on Amazon Ergo 1.0**](https://builder.aws.com/content/3NbeMiR217mH5T3xqGS5NgfcIDL/part-2-hands-on-with-amazon-ergo-10-building-a-zero-pii-ai-email-concierge-on-amazon-ses-and-strands-agents):
 
-```mermaid
-flowchart LR
-    Roster["Instructor Roster Export (5-word aliases only)"] -->|Bulk Provision| Cognito["AWS Warrior Cognito (EMAIL_OTP + WEB_AUTHN, Zero Real Emails)"]
-    Cognito -->|Amazon SES OTP from noreply@example.org| Admission["Zero-PII Alias Inbox (SES + MailAdmission TLS/DMARC/Sender Lock)"]
-    Admission -->|Plain-Text Extract, Raw S3 Deleted Immediately| ShortDB["DynamoDB ShortLivedMessages (15-Min Auto-Expiry)"]
-    ShortDB -->|1-Click Copy Code| Student["Student Portal or AI Email Concierge (Part 2)"]
-    Student -->|Sign In + Click Add Passkey| Cognito
-```
+![Zero-PII Cognito EMAIL_OTP + Closed-Loop Amazon SES Alias Inbox & Passkey Bootstrap](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part8_zero_pii_alias_otp_flow.jpg)
 
 Because the Alias Inbox operates purely at the standard email layer, **zero code changes are needed inside Cognito or AWS Warrior V2**:
 
