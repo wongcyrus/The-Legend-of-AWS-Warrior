@@ -197,10 +197,15 @@ test('V2 displays both supplied logos from the shared branding directory with ac
   }
 });
 
-test('the game title uses the supplied AWS logo while keeping Warrior as text', () => {
+test('the game title uses the supplied 2025 AWS logo SVG while keeping Warrior as text', () => {
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.ok(existsSync(new URL('../resources/branding/aws-logo.webp', import.meta.url)));
-  assert.match(html, /<h1><img class="aws-title-logo" src="\.\/resources\/branding\/aws-logo\.webp" alt="AWS" width="400" height="360"> Warrior /);
+  const svgUrl = new URL('../resources/branding/aws-logo.svg', import.meta.url);
+  assert.ok(existsSync(svgUrl));
+  assert.equal(existsSync(new URL('../resources/branding/aws-logo.webp', import.meta.url)), false);
+  const svg = readFileSync(svgUrl, 'utf8');
+  assert.match(svg, /fill="#ff6200"/);
+  assert.match(svg, /fill="#161d26"/);
+  assert.match(html, /<h1><img class="aws-title-logo" src="\.\/resources\/branding\/aws-logo\.svg" alt="AWS" width="713" height="476"> Warrior /);
   assert.match(html, /<title>AWS Warrior - V2<\/title>/);
   assert.match(html, /Warrior <span>V2<\/span>/);
   assert.doesNotMatch(html, /\bbeta\b/i);
@@ -2883,14 +2888,14 @@ test('GameApi challenge vs detailed guide zero-leakage, unlock_instruction actio
 
   // Verify HTML & SW cache bump + task-dialog guide controls
   const html = readFileSync(new URL('../game-v2.html', import.meta.url), 'utf8');
-  assert.match(html, /v2\/style\.css\?v=20261230-172/);
+  assert.match(html, /v2\/style\.css\?v=20261230-173/);
   assert.match(html, /v2\/main\.js\?v=20261230-172/);
   assert.match(html, /id="task-marks-bar"/);
   assert.match(html, /id="unlock-guide-btn"/);
   assert.match(html, /id="task-tab-challenge"/);
   assert.match(html, /id="task-tab-detailed"/);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261230-172/);
+  assert.match(sw, /aws-warrior-assets-v20261230-173/);
 });
 
 test('Game task dialog marks badge, confirm-guarded unlock, tab switch, and My Marks Guide (-50%) badge', async () => {
