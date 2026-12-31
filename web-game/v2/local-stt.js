@@ -1,4 +1,4 @@
-export const LOCAL_STT_WORKER_VERSION = "20261230-163";
+export const LOCAL_STT_WORKER_VERSION = "20261230-165";
 
 export const STT_ENGINE_STORAGE_KEY = "aws-warrior:v2:stt-engine";
 export const STT_ENGINE_MODES = Object.freeze(["auto", "browser", "litert"]);
@@ -122,11 +122,32 @@ export function downsamplePcmTo16k(buffer, inputSampleRate = 48000, targetSample
   return out;
 }
 
+// Batch 4096 input samples (~85 ms at 48 kHz) inside the AudioWorklet thread and transfer
+// zero-copy ArrayBuffers (~11.7 msgs/s instead of 375 msgs/s) to prevent iOS WebKit
+// MessagePort & TypedArray GC pressure over multi-minute play sessions.
 const WORKLET_CODE = `
 class AwsWarriorPcmProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buf = new Float32Array(4096);
+    this._offset = 0;
+  }
   process(inputs) {
     const ch = inputs && inputs[0] && inputs[0][0];
-    if (ch && ch.length) this.port.postMessage(new Float32Array(ch));
+    if (!ch || !ch.length) return true;
+    let srcOff = 0;
+    while (srcOff < ch.length) {
+      const take = Math.min(ch.length - srcOff, this._buf.length - this._offset);
+      this._buf.set(ch.subarray(srcOff, srcOff + take), this._offset);
+      this._offset += take;
+      srcOff += take;
+      if (this._offset >= this._buf.length) {
+        const out = this._buf;
+        this._buf = new Float32Array(4096);
+        this._offset = 0;
+        this.port.postMessage(out, [out.buffer]);
+      }
+    }
     return true;
   }
 }
@@ -428,7 +449,7 @@ export function createLocalSttManager({
     }
   }
 
-  async function transcribe(pcmFloat32, lang = "auto") {
+  async function transcribe(pcmFloat32, lang = "auto", { dropStale = false } = {}) {
     if (disposed) return { text: "", detectedLang: "" };
     if (!pcmFloat32 || pcmFloat32.length < 1600) return { text: "", detectedLang: "" };
     await ensureReady();
@@ -439,9 +460,9 @@ export function createLocalSttManager({
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
       try {
-        worker.postMessage({ type: "transcribe", id, lang, pcmBuffer: copy.buffer }, [copy.buffer]);
+        worker.postMessage({ type: "transcribe", id, lang, dropStale: Boolean(dropStale), pcmBuffer: copy.buffer }, [copy.buffer]);
       } catch {
-        worker.postMessage({ type: "transcribe", id, lang, pcmBuffer: copy.buffer });
+        worker.postMessage({ type: "transcribe", id, lang, dropStale: Boolean(dropStale), pcmBuffer: copy.buffer });
       }
     });
   }
@@ -521,7 +542,9 @@ export function createLiteRtSpeechRecognition(
       this._processor = null;
       this._chunks = [];
       this._samples = 0;
+      this._speechSamples = 0;
       this._speechActive = false;
+      this._lastVoiceAt = 0;
       this._silenceTimer = null;
       this._inFlight = new Set();
       this._results = [];
@@ -582,9 +605,20 @@ export function createLiteRtSpeechRecognition(
     _emitResult(transcript) {
       const clean = String(transcript || "").trim();
       if (!clean || this._aborted) return;
-      const idx = this._results.length;
       const item = [{ transcript: clean, confidence: 0.92 }];
       item.isFinal = true;
+      if (this.continuous) {
+        // Keep results array bounded to 1 slot in continuous Voice Cast mode (zero unbounded array growth).
+        this._results = [item];
+        try {
+          this.onresult?.({
+            resultIndex: 0,
+            results: this._results,
+          });
+        } catch {}
+        return;
+      }
+      const idx = this._results.length;
       this._results.push(item);
       try {
         this.onresult?.({
@@ -595,9 +629,13 @@ export function createLiteRtSpeechRecognition(
     }
 
     _drainBufferedPcm() {
-      if (!this._chunks.length || this._samples < 1600) {
+      const speechSamples = this._speechSamples;
+      const minTotal = 1600;
+      const minSpeech = this.continuous && vadAutoFlush ? 1600 : 0;
+      if (!this._chunks.length || this._samples < minTotal || (minSpeech > 0 && speechSamples < minSpeech)) {
         this._chunks = [];
         this._samples = 0;
+        this._speechSamples = 0;
         this._speechActive = false;
         return null;
       }
@@ -609,6 +647,7 @@ export function createLiteRtSpeechRecognition(
       }
       this._chunks = [];
       this._samples = 0;
+      this._speechSamples = 0;
       this._speechActive = false;
       return merged;
     }
@@ -620,7 +659,7 @@ export function createLiteRtSpeechRecognition(
         if (stopAfter) this._finishEnd();
         return Promise.resolve();
       }
-      const p = Promise.resolve(this._stt.transcribe(pcm, this.lang))
+      const p = Promise.resolve(this._stt.transcribe(pcm, this.lang, { dropStale: Boolean(this.continuous && vadAutoFlush) }))
         .then(res => {
           if (!this._aborted && res?.text) {
             this._emitResult(res.text);
@@ -660,7 +699,9 @@ export function createLiteRtSpeechRecognition(
       this._aborted = false;
       this._chunks = [];
       this._samples = 0;
+      this._speechSamples = 0;
       this._speechActive = false;
+      this._lastVoiceAt = Date.now();
       this._results = [];
 
       const win = windowRef || globalThis.window || globalThis;
@@ -853,12 +894,16 @@ export function createLiteRtSpeechRecognition(
             return;
           }
 
-          // Asymmetric noise floor: rises very slowly (immune to loud spell SFX bursts!)
-          // and decays rapidly so sensitivity returns immediately after every cast.
-          const dynamicThreshold = Math.max(vadThreshold, Math.min(0.011, this._noiseFloor * 1.85));
+          // Asymmetric noise floor: rises very slowly (immune to loud spell SFX bursts!),
+          // decays rapidly when quiet, and relaxes gently after 8s idle so sensitivity
+          // never degrades over long multi-minute iPad sessions.
+          const dynamicThreshold = Math.max(vadThreshold, Math.min(0.0085, this._noiseFloor * 1.65));
+          const nowMs = Date.now();
           if (!this._speechActive && rms < dynamicThreshold) {
             if (rms < this._noiseFloor) {
               this._noiseFloor = this._noiseFloor * 0.84 + rms * 0.16;
+            } else if (nowMs - (this._lastVoiceAt || 0) > 8000) {
+              this._noiseFloor = Math.max(vadThreshold * 0.5, this._noiseFloor * 0.96);
             } else {
               this._noiseFloor = this._noiseFloor * 0.992 + rms * 0.008;
             }
@@ -866,8 +911,10 @@ export function createLiteRtSpeechRecognition(
 
           // Continuous VAD mode (Voice Cast) or single-turn VAD mode (NPC Chat Mic)
           if (rms >= dynamicThreshold) {
+            this._lastVoiceAt = nowMs;
             if (!this._speechActive) {
               this._speechActive = true;
+              this._speechSamples = 0;
               // Prepend pre-roll ring buffer so initial consonants of short spells are never clipped.
               if (this._preRoll.length) {
                 for (const pre of this._preRoll) {
@@ -883,6 +930,7 @@ export function createLiteRtSpeechRecognition(
             this._clearSilenceTimer();
             this._chunks.push(pcm16k);
             this._samples += pcm16k.length;
+            this._speechSamples += pcm16k.length;
             if (this._samples >= maxSamples) {
               if (!this.continuous) {
                 this.stop();
@@ -952,9 +1000,11 @@ export function createLiteRtSpeechRecognition(
       this._stopping = false;
       this._chunks = [];
       this._samples = 0;
+      this._speechSamples = 0;
       this._preRoll = [];
       this._preRollSamples = 0;
       this._speechActive = false;
+      this._results = [];
       this._stopMicHardware();
     }
   };

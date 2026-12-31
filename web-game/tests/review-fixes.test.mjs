@@ -179,9 +179,10 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const localAiWorkerTag = '20261230-156';
   const audioSessionFixTag = '20261230-159';
   const audioTtsGuardTag = '20261230-160';
-  const localSttWorkerTag = '20261230-163';
-  const voiceCastHomophoneTag = '20261230-163';
-  const keyboardFocusTag = '20261230-164';
+  const i18nSettingsTag = '20261230-163';
+  const localSttWorkerTag = '20261230-165';
+  const voiceCastHomophoneTag = '20261230-165';
+  const keyboardFocusTag = '20261230-165';
   const filesAndExpected = [
     ['../game-v2.html', [`v2/style.css?v=${audioSessionFixTag}`, `v2/main.js?v=${keyboardFocusTag}`]],
     ['../voice-practice.html', [`v2/voice-mobile.js?v=${localSttWorkerTag}`]],
@@ -189,7 +190,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
     ['../voice-marks.html', [`v2/voice-marks.js?v=${monsterSizeTag}`]],
     ['../admin.html', ['v2/admin-page.js?v=20261217-cognito-29']],
-    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./assets.js?v=${loaderOptTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${monsterSizeTag}`, `./remote-players.js?v=${enemyCamFixTag}`, `./melee-vfx.js?v=${meleeVfxTag}`, `./domain-expansion.js?v=${monsterSizeTag}`, `./anime-combat-fx.js?v=${animeFinaleTag}`, `./feedback.js?v=${animeFinaleTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${monsterSizeTag}`, `./game-save.js?v=${monsterSizeTag}`, `./audio.js?v=${audioTtsGuardTag}`, `./bgm.js?v=${audioSessionFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${enemyCamFixTag}`, `./magic-effects.js?v=${enemyCamFixTag}`, `./world.js?v=${domainCamFixTag}`, `./summit-easter-egg.js?v=${highSummitTag}`, `./physics.js?v=${terrainCraterTag}`, `./maps.js?v=${slopeDestructibleTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${loaderOptTag}`, `./aws-service-reader.js?v=${localSttWorkerTag}`, `./i18n.js?v=${voiceCastHomophoneTag}`, `./monsters.js?v=${monsterSizeTag}`, `./monster-models.js?v=${monsterSizeTag}`, `./character-setup.js?v=${displayNameSyncTag}`, `./local-ai.js?v=${localAiWorkerTag}`, `./local-stt.js?v=${localSttWorkerTag}`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${voiceCastHomophoneTag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${aegisDestroyFixTag}`]],
+    ['../v2/main.js', [`./auth.js?v=${cognitoTag}`, `./assets.js?v=${loaderOptTag}`, `./api.js?v=${cognitoTag}`, `./multiplayer-client.js?v=${monsterSizeTag}`, `./remote-players.js?v=${enemyCamFixTag}`, `./melee-vfx.js?v=${meleeVfxTag}`, `./domain-expansion.js?v=${monsterSizeTag}`, `./anime-combat-fx.js?v=${animeFinaleTag}`, `./feedback.js?v=${animeFinaleTag}`, `./game-session.js?v=${cognitoTag}`, `./minimap.js?v=${mpTag}`, `./account-api.js?v=${cognitoTag}`, `./voice-marks.js?v=${monsterSizeTag}`, `./game-save.js?v=${monsterSizeTag}`, `./audio.js?v=${audioTtsGuardTag}`, `./bgm.js?v=${audioSessionFixTag}`, `./markdown.js?v=${mpTag}`, `./heroes.js?v=${mpTag}`, `./adventure.js?v=${mpTag}`, `./shields.js?v=${mpTag}`, `./magic.js?v=${enemyCamFixTag}`, `./magic-effects.js?v=${enemyCamFixTag}`, `./world.js?v=${domainCamFixTag}`, `./summit-easter-egg.js?v=${highSummitTag}`, `./physics.js?v=${terrainCraterTag}`, `./maps.js?v=${slopeDestructibleTag}`, `./combat.js?v=${platforms3dTag}`, `./aws-world.js?v=${loaderOptTag}`, `./aws-service-reader.js?v=${localSttWorkerTag}`, `./i18n.js?v=${i18nSettingsTag}`, `./monsters.js?v=${monsterSizeTag}`, `./monster-models.js?v=${monsterSizeTag}`, `./character-setup.js?v=${displayNameSyncTag}`, `./local-ai.js?v=${localAiWorkerTag}`, `./local-stt.js?v=${localSttWorkerTag}`, `./team-chat.js?v=${teamTag}`, `./voice-cast.js?v=${voiceCastHomophoneTag}`, `./procedural-vfx.js?v=${htmlTag2}`, `./procedural-vfx-pack2.js?v=${aegisDestroyFixTag}`]],
     ['../v2/local-ai.js', [`LOCAL_AI_WORKER_VERSION = "${localAiWorkerTag}"`, `./local-ai-worker.js?v=`]],
     ['../v2/local-stt.js', [`LOCAL_STT_WORKER_VERSION = "${localSttWorkerTag}"`, `./local-stt-worker.js?v=`]],
     ['../v2/voice-cast.js', [`./local-stt.js?v=${localSttWorkerTag}`]],
@@ -210,7 +211,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261230-164/);
+  assert.match(sw, /aws-warrior-assets-v20261230-165/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 

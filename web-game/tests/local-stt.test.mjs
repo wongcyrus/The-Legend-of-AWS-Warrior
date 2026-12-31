@@ -88,7 +88,7 @@ test('local-stt-worker.js uses LiteRT.js 2.6.0, locateFile, iOS-safe createSyncA
   assert.match(workerSrc, /accelerator:\s*"wasm"/);
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.revision));
   assert.ok(workerSrc.includes(SENSEVOICE_MODEL.file));
-  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-163');
+  assert.equal(LOCAL_STT_WORKER_VERSION, '20261230-165');
 });
 
 test('createLocalSttManager routes init, progress, and transcribe RPCs through classic Web Worker', async () => {
@@ -840,4 +840,74 @@ test('Settings Speech Recognition preference lets Windows 11 switch between Brow
       assert.ok(json[key], `${loc} missing ${key}`);
     }
   }
+});
+
+test('iOS memory leak & backlog prevention: 4096-sample worklet batching, dropStale coalescing, reusable worker buffers, bounded results, and short click rejection', async () => {
+  const sttSrc = readFileSync(new URL('../v2/local-stt.js', import.meta.url), 'utf8');
+  const workerSrc = readFileSync(new URL('../v2/local-stt-worker.js', import.meta.url), 'utf8');
+  // 4096-sample batching + zero-copy Transferable in AudioWorklet (32x fewer IPC messages/allocs)
+  assert.match(sttSrc, /new Float32Array\(4096\)/);
+  assert.match(sttSrc, /this\.port\.postMessage\(out, \[out\.buffer\]\)/);
+  // Worker frees 231 MB modelBytes after compile, reuses scratch buffers, and evicts stale queued Voice Cast jobs
+  assert.match(workerSrc, /modelBytes = null;/);
+  assert.match(workerSrc, /reusableSpeechBuf/);
+  assert.match(workerSrc, /if \(dropStale && queue\.length > 0\)/);
+
+  // Verify continuous Voice Cast passes dropStale: true, ignores sub-100ms click pops, and keeps _results bounded to length 1
+  let captureCb = null;
+  const calls = [];
+  const mockStt = {
+    getStatus: () => ({ status: 'ready', progress: 1, label: '' }),
+    async ensureReady() { return true; },
+    async transcribe(pcm, lang, opts) {
+      calls.push({ len: pcm.length, lang, dropStale: Boolean(opts?.dropStale) });
+      return { text: '火球', detectedLang: 'yue' };
+    },
+  };
+  const mockWin = {
+    navigator: {
+      mediaDevices: {
+        async getUserMedia() {
+          const track = { readyState: 'live', stop() {}, addEventListener() {}, removeEventListener() {} };
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        },
+      },
+    },
+    AudioContext: class {
+      constructor() { this.state = 'running'; this.sampleRate = 16000; }
+      addEventListener() {}
+      removeEventListener() {}
+      createMediaStreamSource() { return { disconnect() {} }; }
+      close() { this.state = 'closed'; return Promise.resolve(); }
+    },
+  };
+  const LiteRtRec = createLiteRtSpeechRecognition(mockStt, {
+    windowRef: mockWin,
+    vadAutoFlush: true,
+    silenceMs: 25,
+    attachCapture: (_ctx, _src, onPcm) => { captureCb = onPcm; return { disconnect() {} }; },
+  });
+  const rec = new LiteRtRec();
+  rec.continuous = true;
+  const emittedSizes = [];
+  rec.onresult = ev => emittedSizes.push(ev.results.length);
+  rec.start();
+  await new Promise(r => setTimeout(r, 15));
+
+  // 1. Short 50ms click pop (800 samples < 1600 minSpeech) should be ignored without calling worker!
+  captureCb(new Float32Array(800).fill(0.2));
+  captureCb(new Float32Array(1600));
+  await new Promise(r => setTimeout(r, 45));
+  assert.equal(calls.length, 0, 'short click burst should not waste LiteRT WASM inference');
+
+  // 2. Two real utterances should pass dropStale=true and keep emitted results bounded to length 1
+  for (let i = 0; i < 2; i++) {
+    captureCb(new Float32Array(2400).fill(0.15));
+    captureCb(new Float32Array(1600));
+    await new Promise(r => setTimeout(r, 45));
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].dropStale, true);
+  assert.deepEqual(emittedSizes, [1, 1], 'continuous results array must stay bounded at length 1');
+  rec.abort();
 });

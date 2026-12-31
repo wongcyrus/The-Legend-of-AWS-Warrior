@@ -418,7 +418,7 @@
         throw new Error("[vocab] " + ((vocErr && vocErr.name) || "Error") + ": " + ((vocErr && vocErr.message) || vocErr));
       }
 
-      const modelBytes = await loadModelBytes();
+      let modelBytes = await loadModelBytes();
       if (disposed) throw new Error("STT worker disposed");
 
       postProgress(0.92, "Compiling LiteRT XNNPACK model…");
@@ -426,6 +426,9 @@
         compiledModel = await loadAndCompile(modelBytes, { accelerator: "wasm" });
       } catch (compErr) {
         throw new Error("[compile] " + ((compErr && compErr.name) || "Error") + ": " + ((compErr && compErr.message) || compErr));
+      } finally {
+        // Release the 231 MB raw model Uint8Array immediately after WASM compile so iOS WebKit can reclaim it.
+        modelBytes = null;
       }
       const inputs = typeof compiledModel.getInputDetails === "function"
         ? compiledModel.getInputDetails()
@@ -449,6 +452,14 @@
     }
   }
 
+  // Reusable per-worker scratch buffers to avoid repeated large TypedArray churn on iOS WebKit.
+  const fftFrame = new Float32Array(WIN_LEN);
+  const fftRe = new Float32Array(FFT_N);
+  const fftIm = new Float32Array(FFT_N);
+  const fftPower = new Float32Array(FFT_N / 2 + 1);
+  let reusableSpeechBuf = null;
+  let reusableSpeechFrames = 0;
+
   function extractSenseVoiceFeatures(pcmFloat32, maxLfrFrames) {
     const srcLen = pcmFloat32 ? pcmFloat32.length : 0;
     const nSamples = Math.max(WIN_LEN, srcLen);
@@ -468,10 +479,6 @@
 
     const numFrames = 1 + Math.floor((nSamples - WIN_LEN) / HOP_LEN);
     const fbank = new Float32Array(numFrames * NUM_MELS);
-    const frame = new Float32Array(WIN_LEN);
-    const re = new Float32Array(FFT_N);
-    const im = new Float32Array(FFT_N);
-    const power = new Float32Array(FFT_N / 2 + 1);
     const EPS = 1.1920928955078125e-7;
 
     for (let t = 0; t < numFrames; t++) {
@@ -480,19 +487,19 @@
       for (let i = 0; i < WIN_LEN; i++) mean += scaled[start + i];
       mean /= WIN_LEN;
       let prev = scaled[start] - mean;
-      frame[0] = (prev - 0.97 * prev) * hamming[0];
+      fftFrame[0] = (prev - 0.97 * prev) * hamming[0];
       for (let i = 1; i < WIN_LEN; i++) {
         const cur = scaled[start + i] - mean;
-        frame[i] = (cur - 0.97 * prev) * hamming[i];
+        fftFrame[i] = (cur - 0.97 * prev) * hamming[i];
         prev = cur;
       }
-      fft512Power(frame, re, im, power);
+      fft512Power(fftFrame, fftRe, fftIm, fftPower);
       const outOff = t * NUM_MELS;
       for (let m = 0; m < NUM_MELS; m++) {
         const bins = melFilters[m];
         let e = 0;
         for (let b = 0; b < bins.length; b += 2) {
-          e += power[bins[b]] * bins[b + 1];
+          e += fftPower[bins[b]] * bins[b + 1];
         }
         fbank[outOff + m] = Math.log(Math.max(e, EPS));
       }
@@ -502,7 +509,13 @@
     const leftPad = 3;
     const tPad = numFrames + leftPad;
     const tLfr = Math.min(maxLfrFrames, Math.ceil(numFrames / LFR_N));
-    const speech = new Float32Array(560 * maxLfrFrames);
+    if (!reusableSpeechBuf || reusableSpeechFrames !== maxLfrFrames) {
+      reusableSpeechBuf = new Float32Array(560 * maxLfrFrames);
+      reusableSpeechFrames = maxLfrFrames;
+    } else {
+      reusableSpeechBuf.fill(0);
+    }
+    const speech = reusableSpeechBuf;
 
     for (let i = 0; i < tLfr; i++) {
       for (let j = 0; j < LFR_M; j++) {
@@ -667,7 +680,26 @@
       const pcm = msg.pcmBuffer instanceof ArrayBuffer
         ? new Float32Array(msg.pcmBuffer)
         : (msg.pcm instanceof Float32Array ? msg.pcm : null);
-      queue.push({ id: msg.id, pcm: pcm, lang: msg.lang || "auto" });
+      const dropStale = Boolean(msg.dropStale);
+      if (dropStale && queue.length > 0) {
+        // In continuous Voice Cast mode, never let stale noise/utterance jobs pile up in memory:
+        // evict older pending dropStale jobs immediately so the newest utterance runs with zero backlog.
+        for (let i = queue.length - 1; i >= 0; i--) {
+          if (queue[i].dropStale) {
+            const stale = queue.splice(i, 1)[0];
+            stale.pcm = null;
+            self.postMessage({
+              type: "transcribe-result",
+              id: stale.id,
+              ok: true,
+              text: "",
+              detectedLang: "",
+              dropped: true,
+            });
+          }
+        }
+      }
+      queue.push({ id: msg.id, pcm: pcm, lang: msg.lang || "auto", dropStale: dropStale });
       drainQueue();
       return;
     }
