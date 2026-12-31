@@ -14,16 +14,16 @@ const VALID_SPELL_SET = new Set(VALID_SPELLS);
 const VALID_WEAPON_MAP = new Map(VALID_WEAPONS.map(w => [w.toLowerCase(), w]));
 
 const ANIME_AWS_PATTERNS = [
-  { artId: "kms-golden-chains", patterns: [/\bkms\b/, /\bk\s*m\s*s\b/, "golden chain", "gold chain", "金鑰", "金钥", "金藥", "金药", "鎖鏈", "锁链", "所鏈", "王之寶庫", "王之宝库", "寶庫", "宝库", "保庫", "天之鎖", "天之锁"] },
-  { artId: "shield-rho-aegis", patterns: ["shield advanced", "rho aegis", "aegis", "神盾", "神頓", "神顿", "神登", "新盾", "熾天覆七圓環", "炽天覆七圆环", "七圓環", "七圆环", "七環", "七环", "圓環", "圆环"] },
-  { artId: "kinesis-stream-slash", patterns: ["kinesis", "stream slash", "water breathing", "串流", "穿流", "水呼吸", "水之呼吸", "水夫吸", "串流斬", "串流斩", "墨浪"] },
-  { artId: "sqs-unlimited-queue", patterns: [/\bsqs\b/, /\bs\s*q\s*s\b/, "unlimited queue", "queue volley", "arrow rain", "佇列", "队列", "無限箭製", "无限箭制", "箭製", "箭制", "箭雨", "見雨"] },
-  { artId: "direct-connect-laser", patterns: ["direct connect", "fiber beam", "special beam", "laser", "光纖", "光纤", "光線", "光线", "魔貫", "魔贯", "魔館", "光殺", "光杀", "雷射", "激光"] },
-  { artId: "cloudtrail-audit-matrix", patterns: ["cloudtrail", "cloud trail", "audit matrix", "six eyes", "審計", "审计", "審記", "六眼", "陸眼", "追蹤陣", "追踪阵"] },
-  { artId: "glacier-deep-archive", patterns: ["glacier", "deep archive", "冰川", "冰穿", "兵川", "餅川", "氷河", "冰河", "千年封存", "封存"] },
-  { artId: "guardduty-threat-nova", patterns: ["guardduty", "guard duty", "threat nova", "getsuga", "月牙", "月芽", "越牙", "天衝", "天冲", "威脅斷罪", "威胁断罪"] },
-  { artId: "transit-singularity", patterns: ["transit gateway", "transit", "singularity hub", "wormhole", "中轉", "中转", "萬象天引", "万象天引", "萬像天引", "天引", "天影", "星樞", "星枢", "蟲洞", "虫洞"] },
-  { artId: "codepipeline-blade-rain", patterns: ["codepipeline", "code pipeline", "blade rain", "senbonzakura", "千本", "千笨", "千本櫻", "千本樱", "萬象一閃", "万象一闪", "部署陣", "部署阵", "步數陣"] },
+  { artId: "kms-golden-chains", patterns: [/\bkms\b/, /\bk\s*m\s*s\b/, "golden chain", "gold chain", "金鑰", "金钥", "金藥", "金药", "金若", "密鑰", "密钥", "鎖鏈", "锁链", "所鏈", "所链", "王之寶庫", "王之宝库", "王之寶付", "王之宝付", "寶庫", "宝库", "保庫", "保库", "宝付", "天之鎖", "天之锁"] },
+  { artId: "shield-rho-aegis", patterns: ["shield advanced", "rho aegis", "aegis", "神盾", "神頓", "神顿", "神登", "新盾", "天穹", "熾天覆七圓環", "炽天覆七圆环", "熾天", "炽天", "次天", "七圓環", "七圆环", "七圆幻", "七玄幻", "七環", "七环", "圓環", "圆环"] },
+  { artId: "kinesis-stream-slash", patterns: ["kinesis", "stream slash", "water breathing", "串流", "穿流", "水呼吸", "水之呼吸", "水夫吸", "串流斬", "串流斩", "串流站", "串流赞", "串流战", "墨浪"] },
+  { artId: "sqs-unlimited-queue", patterns: [/\bsqs\b/, /\bs\s*q\s*s\b/, "unlimited queue", "queue volley", "arrow rain", "佇列", "队列", "处列", "处烈", "柱列", "柱烈", "储列", "储烈", "連彈", "连弹", "連蛋", "连蛋", "炼蛋", "练蛋", "连但", "無限箭製", "无限箭制", "無限戰製", "无限战制", "无限箭", "无限战", "箭製", "箭制", "戰製", "战制", "箭雨", "見雨", "见雨", "戰雨", "战雨", "劍雨", "剑雨", "建雨"] },
+  { artId: "direct-connect-laser", patterns: ["direct connect", "fiber beam", "special beam", "laser", "光纖", "光纤", "光簽", "光签", "專線", "专线", "光線", "光线", "魔貫", "魔贯", "魔冠", "魔罐", "魔館", "魔馆", "魔官", "光殺", "光杀", "光澤", "光泽", "雷射", "鐳射", "镭射", "激光"] },
+  { artId: "cloudtrail-audit-matrix", patterns: ["cloudtrail", "cloud trail", "audit matrix", "six eyes", "審計", "审计", "審記", "审记", "六眼", "陸眼", "陆眼", "鹿眼", "录眼", "追蹤陣", "追踪阵", "萬象追蹤", "万象追踪"] },
+  { artId: "glacier-deep-archive", patterns: ["glacier", "deep archive", "冰川", "冰穿", "兵川", "餅川", "饼川", "氷河", "冰河", "千年封存", "千年疯存", "千年风存", "千年封村", "封存", "疯存", "风存", "封村"] },
+  { artId: "guardduty-threat-nova", patterns: ["guardduty", "guard duty", "threat nova", "getsuga", "月牙", "月芽", "越牙", "天衝", "天冲", "天充", "威脅斷罪", "威胁断罪", "斷罪", "断罪"] },
+  { artId: "transit-singularity", patterns: ["transit gateway", "transit", "singularity hub", "wormhole", "中轉", "中转", "中傳", "中传", "萬象天引", "万象天引", "萬像天引", "万像天引", "天引", "天影", "星樞", "星枢", "星書", "星书", "蟲洞", "虫洞"] },
+  { artId: "codepipeline-blade-rain", patterns: ["codepipeline", "code pipeline", "blade rain", "senbonzakura", "千本", "千笨", "千本櫻", "千本樱", "萬象一閃", "万象一闪", "部署陣", "部署阵", "步數陣", "步数阵"] },
 ];
 
 const VALID_ANIME_ART_SET = new Set(ANIME_AWS_PATTERNS.map(a => a.artId));
@@ -31,78 +31,78 @@ const VALID_ANIME_ART_SET = new Set(ANIME_AWS_PATTERNS.map(a => a.artId));
 const COMBO_PATTERNS = [
   {
     spells: [...VALID_SPELLS],
-    patterns: ["global deployment", "rumbling", "rumble", "ultimate", /\bult\b/, "全域部署", "全域", "全玉", "地鳴", "地鸣", "地名", "地明", "低鳴", "弟鳴", "大招", "大朝", "絕招", "绝招", "終極", "终极", "奧義", "奥义", "澳義"],
+    patterns: ["global deployment", "rumbling", "rumble", "ultimate", /\bult\b/, "全域部署", "全域", "全玉", "地鳴", "地鸣", "地名", "地明", "低鳴", "低鸣", "弟鳴", "弟鸣", "大招", "大昭", "大朝", "絕招", "绝招", "終極", "终极", "奧義", "奥义", "奥二", "澳義", "澳义", "超大規模", "超大规模", "踏境", "搭警"],
   },
   {
     spells: ["lightning", "fireball", "frost", "storm"],
-    patterns: ["aurora", "excalibur", "極光", "极光", "吉光", "急光", "擊光", "聖劍", "圣剑", "勝劍", "盛劍", "誓約勝利", "誓约胜利"],
+    patterns: ["aurora", "excalibur", "極光", "极光", "吉光", "急光", "擊光", "击光", "聖劍", "圣剑", "聖焰", "圣焰", "勝劍", "胜剑", "盛劍", "盛剑", "誓約勝利", "誓约胜利", "细弱圣利", "使曰胜利", "誓約", "誓约"],
   },
   {
     spells: ["fireball", "frost", "storm", "shockwave"],
-    patterns: ["sagemaker", "sage maker", "infinite void", "black hole", "無量空處", "无量空处", "無量", "无量", "冇量", "武量", "空處", "空处", "空出", "黑洞"],
+    patterns: ["sagemaker", "sage maker", "infinite void", "black hole", "無量空處", "无量空处", "無量空", "无量空", "冇量空", "武量空", "空處", "空处", "空出", "黑洞", "全知星圖", "全知星图", "传之星图", "星圖", "星图"],
   },
   {
     spells: ["lightning", "fireball", "frost", "shockwave"],
-    patterns: ["step functions", "step function", "malevolent shrine", "shrine", "伏魔", "服魔", "福魔", "御廚子", "御厨子", "神殿", "斬界", "斩界"],
+    patterns: ["step functions", "step function", "malevolent shrine", "shrine", "伏魔", "服魔", "福魔", "復魔", "复魔", "伏摸", "服摸", "福摸", "御廚子", "御厨子", "與廚子", "与厨子", "玉厨子", "遇厨子", "御除子", "与除子", "玉除子", "廚子", "厨子", "除子", "神殿", "無伺服器", "无服务器", "无视服器", "斬界", "斩界", "斩介"],
   },
   {
     spells: ["lightning", "fireball", "frost"],
-    patterns: [/\beks\b/, /\be\s*k\s*s\b/, "susanoo", "須佐", "须佐", "書佐", "輸佐", "虛佐", "魔神"],
+    patterns: [/\beks\b/, /\be\s*k\s*s\b/, "susanoo", "須佐", "须佐", "須座", "须座", "書佐", "书佐", "书座", "輸佐", "输佐", "输座", "虛佐", "虚佐", "虚座", "需佐", "需座", "苏佐", "苏座", "衰座", "衰佐", "能乎", "能芙", "能孚", "能夫", "容器魔神", "魔神"],
   },
   {
     spells: ["fireball", "frost", "storm"],
-    patterns: [/\bebs\b/, /\be\s*b\s*s\b/, "time rewind", "rewind", "clock", "時空", "时空", "事空", "回溯", "回數", "快照", "時間暫停", "时间暂停"],
+    patterns: [/\bebs\b/, /\be\s*b\s*s\b/, "time rewind", "rewind", "clock", "時空", "时空", "事空", "回溯", "回數", "回数", "回掃", "回扫", "回苏", "回素", "回首", "回收", "快照", "時間暫停", "时间暂停"],
   },
   {
     spells: ["lightning", "fireball", "shockwave"],
-    patterns: ["lake formation", "planetary devastation", "chibaku", "地爆", "地報", "天星", "添星", "資料湖", "数据湖"],
+    patterns: ["lake formation", "planetary devastation", "chibaku", "地爆", "地報", "地报", "地寶", "地宝", "地包", "天星", "添星", "資料湖", "资料湖", "资料和", "数据湖"],
   },
   {
     spells: ["lightning", "fireball"],
-    patterns: ["fargate", /\becs\b/, /\be\s*c\s*s\b/, "千刃", "千人", "簽刃", "天刃", "容器萬解", "容器万解", "blade barrage", "barrage"],
+    patterns: ["fargate", /\becs\b/, /\be\s*c\s*s\b/, "千刃", "千人", "千引", "千忍", "千韧", "千任", "簽刃", "签刃", "天刃", "容器萬解", "容器万解", "容气万解", "容器万界", "blade barrage", "barrage"],
   },
   {
     spells: ["lightning", "fireball", "storm", "shockwave"],
-    patterns: ["dynamo", "dynamodb", "singularity", "hollow purple", "purple", "虛式", "虚式", "虛飾", "茈", "毫秒"],
+    patterns: ["dynamo", "dynamodb", "singularity", "hollow purple", "purple", "虛式", "虚式", "虛飾", "虚饰", "虛色", "虚色", "虚实", "虚势", "虚识", "茈", "毫秒", "爆裂"],
   },
   {
     spells: ["lightning", "storm", "shockwave"],
-    patterns: ["bedrock", "titan meteor", "meteor", "基岩", "雞岩", "機岩", "計岩", "星隕", "星陨", "隕石", "陨石", "雲石", "允石", "流星", "天礙震星", "天碍震星"],
+    patterns: ["bedrock", "titan meteor", "meteor", "基岩", "雞岩", "鸡岩", "機岩", "机岩", "計岩", "计岩", "基癌", "机癌", "鸡癌", "星隕", "星陨", "星韻", "星韵", "星运", "隕石", "陨石", "陨食", "殒石", "雲石", "云石", "允石", "流星", "天礙震星", "天碍震星", "天外振星", "天外震星", "天碍振星", "震星", "振星"],
   },
   {
     spells: ["lightning", "shockwave"],
-    patterns: ["cloudfront", "cloud front", "edge flash", "炎呼吸", "炎之呼吸", "鹽呼吸", "邊緣瞬閃", "边缘瞬闪", "瞬閃", "瞬闪", "順閃"],
+    patterns: ["cloudfront", "cloud front", "edge flash", "炎呼吸", "炎之呼吸", "炎夫吸", "鹽呼吸", "盐呼吸", "盐夫吸", "沿呼吸", "沿夫吸", "嚴呼吸", "严呼吸", "言呼吸", "言夫吸", "煙呼吸", "烟呼吸", "演呼吸", "邊緣瞬閃", "边缘瞬闪", "邊緣", "边缘", "瞬閃", "瞬闪", "順閃", "顺闪", "遜閃", "逊闪", "讯闪", "信闪", "瞬间"],
   },
   {
     spells: ["frost", "storm"],
-    patterns: ["cloudwatch", "cloud watch", "omniscience", "amaterasu", "sharingan", "天照", "天造", "添照", "全知", "寫輪眼", "写轮眼"],
+    patterns: ["cloudwatch", "cloud watch", "omniscience", "amaterasu", "sharingan", "天照", "天造", "添照", "全知之眼", "全知", "寫輪眼", "写轮眼", "社轮眼", "射轮眼"],
   },
   {
     spells: ["fireball", "storm"],
-    patterns: ["almighty push", "shinra", /\balb\b/, /\ba\s*l\s*b\b/, /\belb\b/, "神羅", "神罗", "神落", "新羅", "身羅", "天征", "負載天征", "负载天征"],
+    patterns: ["almighty push", "shinra", /\balb\b/, /\ba\s*l\s*b\b/, /\belb\b/, "神羅", "神罗", "神落", "新羅", "新罗", "身羅", "身罗", "天征", "天精", "天正", "負載天征", "负载天征", "负在天精", "全部彈開", "全部弹开", "彈開", "弹开"],
   },
 ];
 
 const BASE_SPELL_PATTERNS = [
   {
     id: "lightning",
-    patterns: ["lambda", "lamda", "lamba", "lander", "ramda", "藍達", "蘭達", "藍打", "爛打", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "事件雷切", "事件雷电", "雷切", "雷七", "雷砌", "雷車", "來切", "類切", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他", "電擊", "电击"],
+    patterns: ["lambda", "lamda", "lamba", "lander", "ramda", "藍達", "蓝达", "蘭達", "兰达", "藍打", "蓝打", "爛打", "烂打", "event-driven", "event driven", "lightning", "thunder", "bolt", "zap", "瞬式", "事件雷切", "事件雷电", "事件雷", "雷切", "雷設", "雷设", "雷徹", "雷彻", "雷七", "雷砌", "雷車", "雷车", "來切", "来切", "類切", "类切", "雷電", "雷电", "閃電", "闪电", "打雷", "放電", "放电", "電佢", "电他", "電擊", "电击"],
   },
   {
     id: "fireball",
-    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bscaling\b/, /\bec2\b/, /\be\s*c\s*2\b/, "easy 2", "easy to", "fireball", "fire", "clone", "army", "自動擴展", "自动扩展", "自动扩张", "影分身", "引分身", "應分身", "營分身", "分身", "粉身", "彈性", "弹性", "彈星", "軍勢", "军势", "火球", "火求", "貨球", "放火", "噴火", "喷火"],
+    patterns: ["auto scaling", "auto-scaling", "autoscaling", /\bscaling\b/, /\bec2\b/, /\be\s*c\s*2\b/, "easy 2", "easy to", "fireball", "fire", "clone", "army", "自動擴展", "自动扩展", "自动扩张", "影分身", "引分身", "應分身", "应分身", "營分身", "营分身", "分身", "粉身", "彈性", "弹性", "彈星", "弹星", "軍勢", "军势", "火球", "火求", "貨球", "货球", "放火", "噴火", "喷火"],
   },
   {
     id: "frost",
-    patterns: [/\bs3\b/, /\bs\s*3\b/, "s three", "es three", "storage", "frost", "freeze", "frozen", "ice", "儲存", "储存", "無量儲存", "无量储存", "凍住", "冻住", "動住", "洞住", "冰凍", "冰冻", "冰封", "結冰", "结冰", "冰"],
+    patterns: [/\bs3\b/, /\bs\s*3\b/, "s three", "es three", "storage", "frost", "freeze", "frozen", "ice", "儲存", "储存", "存储", "無量儲存", "无量储存", "无量存储", "凍住", "冻住", "動住", "动住", "洞住", "冰凍", "冰冻", "冰封", "結冰", "结冰", "冰"],
   },
   {
     id: "storm",
-    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, /\bbpc\b/, "barrier", "ward", "私有雲", "私有云", "私有云界", "私雲", "私云", "結界", "结界", "潔界", "節界", "盾界", "開盾", "开盾", "防護", "防护"],
+    patterns: [/\bvpc\b/, /\bv\s*p\s*c\b/, /\bbpc\b/, "barrier", "ward", "私有雲", "私有云", "私有云界", "師有雲", "师有云", "思有云", "私雲", "私云", "雲界", "云界", "結界", "结界", "結介", "结介", "潔界", "洁界", "節界", "节界", "盾界", "開盾", "开盾", "防護", "防护"],
   },
   {
     id: "shockwave",
-    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "revive", "跨區復甦", "跨区复苏", "復甦", "复苏", "福蘇", "補血", "补血", "保血", "寶血", "布血", "回血", "回雪", "加血", "家血", "治療", "治疗", "救命"],
+    patterns: ["cross-region", "cross region", "recovery", "recover", /\bheal\b/, "healing", "revive", "跨區復甦", "跨区复苏", "跨區", "跨区", "復甦", "复苏", "福蘇", "福苏", "補血", "补血", "保血", "寶血", "宝血", "布血", "回血", "回雪", "加血", "家血", "治療", "治疗", "救命"],
   },
 ];
 
@@ -113,8 +113,8 @@ const WEAPON_PATTERNS = [
 ];
 
 const ACTION_PATTERNS = [
-  { tool: "block", patterns: [/\bblock\b/, /\bparry\b/, "guard", "格擋", "格挡", "隔擋", "革擋", "舉盾", "举盾", "擋住", "挡住", "防禦", "防御"] },
-  { tool: "dodge", patterns: [/\bdodge\b/, /\broll\b/, "evade", "閃避", "闪避", "審避", "山避", "翻滾", "翻滚", "躲開", "躲开", "閃開", "闪开"] },
+  { tool: "block", patterns: [/\bblock\b/, /\bparry\b/, "guard", "格擋", "格挡", "隔擋", "隔挡", "革擋", "革挡", "舉盾", "举盾", "擋住", "挡住", "防禦", "防御"] },
+  { tool: "dodge", patterns: [/\bdodge\b/, /\broll\b/, "evade", "閃避", "闪避", "審避", "审避", "山避", "翻滾", "翻滚", "躲開", "躲开", "閃開", "闪开"] },
 ];
 
 // Phonetic / pronunciation-similarity targets for English words (>= 5 chars, distinct from common filler words).

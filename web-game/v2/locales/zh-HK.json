@@ -671,7 +671,7 @@
   "manual.ultName.global": "[EX] 全域部署",
   "manual.ultName.rumbling": "[EX] 地鳴・超大規模踏境",
   "manual.voiceStep1Title": "開啟語音施法",
-  "manual.voiceStep1Body": "點擊右側 HUD 的「🎤 語音施法」開關並允許麥克風權限（支援 Chrome / Edge 瀏覽器語音辨識）。",
+  "manual.voiceStep1Body": "點擊右側 HUD 的「🎤 語音施法」開關並允許麥克風權限（桌面瀏覽器支援 Web Speech API，iOS / iPadOS Chrome 自動切換至本機 LiteRT.js 離線粵／普／英語音辨識）。",
   "manual.voiceStep2Title": "開口喊出招式",
   "manual.voiceStep2Body": "用廣東話、普通話或英語直接說出雲術名稱、AWS 服務、武器或戰鬥動作（會自動配合介面語言）。",
   "manual.voiceStep3Title": "沿用正常 MP 與冷卻",
@@ -703,5 +703,5 @@
   "manual.voiceTrig.comboSS": "「誓約勝利發動極光聖劍！」 · 「虛式茈發動毫秒爆裂！」 · 「領域展開伏魔御廚子！」 · 「領域展開無量空處黑洞！」",
   "manual.voiceTrig.ult": "「發動終極奧義，全域部署地鳴大招！」",
   "manual.voiceTrig.gear": "「幫我拔刀換長劍！」 · 「換重型戰斧！」 · 「徒手用拳頭！」 · 「舉起盾牌格擋！」 · 「立即閃避翻滾！」",
-  "manual.voiceTipNote": "提示：語音施法會自動跟隨介面語言（粵／普／EN），同時檢查 5 個語音候選並由本機 Gemma 4 補位辨識；開啟語音練習任務或與嚮導語音對話時會自動暫停，絕不干擾語音任務。"
+  "manual.voiceTipNote": "提示：語音施法會自動跟隨介面語言（粵／普／EN），iOS / iPadOS Chrome 會於本機以 LiteRT.js 離線辨識粵語／普通話／英語並內建多組廣東話諧音容錯；開啟語音練習任務或與嚮導語音對話時會自動暫停，絕不干擾語音任務。"
 }

@@ -666,3 +666,51 @@ test('LiteRT VAD preserves 250ms pre-roll on soft speech and allows rapid 600ms 
   assert.ok(seenLengths[0] >= 3600, `pre-roll should be prepended (got ${seenLengths[0]} samples)`);
   vc.dispose();
 });
+
+test('matchVoiceCommand handles empirical Cantonese SenseVoiceSmall Simplified homophones across all 28 arts without collisions', () => {
+  const cases = [
+    ['事件雷设。', { tool: 'cast_cloud_art', spells: ['lightning'] }],
+    ['无量储存。', { tool: 'cast_cloud_art', spells: ['frost'] }], // must NOT collide with SageMaker Infinite Void!
+    ['结介术师有云界。', { tool: 'cast_cloud_art', spells: ['storm'] }],
+    ['次天蝠七玄幻神盾天穹。', { tool: 'cast_anime_art', artId: 'shield-rho-aegis' }],
+    ['发动千引容器万解。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball'] }],
+    ['神罗负在天精。', { tool: 'cast_cloud_art', spells: ['fireball', 'storm'] }],
+    ['鹿眼审计追踪阵。', { tool: 'cast_anime_art', artId: 'cloudtrail-audit-matrix' }],
+    ['冰河绝域千年疯存。', { tool: 'cast_anime_art', artId: 'glacier-deep-archive' }],
+    ['发动天照社轮眼。', { tool: 'cast_cloud_art', spells: ['frost', 'storm'] }],
+    ['沿呼吸边缘逊闪。', { tool: 'cast_cloud_art', spells: ['lightning', 'shockwave'] }],
+    ['盐呼吸边缘逊闪。', { tool: 'cast_cloud_art', spells: ['lightning', 'shockwave'] }],
+    ['边缘信闪。', { tool: 'cast_cloud_art', spells: ['lightning', 'shockwave'] }],
+    ['水呼吸无限串流站。', { tool: 'cast_anime_art', artId: 'kinesis-stream-slash' }],
+    ['发动无限战制战雨。', { tool: 'cast_anime_art', artId: 'sqs-unlimited-queue' }],
+    ['无限战制处列连蛋。', { tool: 'cast_anime_art', artId: 'sqs-unlimited-queue' }],
+    ['处烈炼蛋。', { tool: 'cast_anime_art', artId: 'sqs-unlimited-queue' }],
+    ['王之宝付金若锁链。', { tool: 'cast_anime_art', artId: 'kms-golden-chains' }],
+    ['衰座能芙容器魔神。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost'] }],
+    ['需座能孚。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost'] }],
+    ['月牙天充威胁断罪。', { tool: 'cast_anime_art', artId: 'guardduty-threat-nova' }],
+    ['发动时空回扫快照。', { tool: 'cast_cloud_art', spells: ['fireball', 'frost', 'storm'] }],
+    ['天外振星机岩星韵。', { tool: 'cast_cloud_art', spells: ['lightning', 'storm', 'shockwave'] }],
+    ['机癌陨食。', { tool: 'cast_cloud_art', spells: ['lightning', 'storm', 'shockwave'] }],
+    ['魔冠光泽光签专线。', { tool: 'cast_anime_art', artId: 'direct-connect-laser' }],
+    ['细弱圣利发动极光圣焰。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm'] }],
+    ['虚色词发动毫秒爆裂。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'storm', 'shockwave'] }],
+    ['伏摸御除子。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'shockwave'] }],
+    ['无量空处传之星图。', { tool: 'cast_cloud_art', spells: ['fireball', 'frost', 'storm', 'shockwave'] }],
+    ['地名超大规模搭警。', { tool: 'cast_cloud_art', spells: ['lightning', 'fireball', 'frost', 'storm', 'shockwave'] }],
+  ];
+  for (const [transcript, expected] of cases) {
+    assert.deepEqual(matchVoiceCommand(transcript, 'yue-Hant-HK'), expected, `failed for "${transcript}"`);
+  }
+});
+
+test('Voice Cast button click blurs itself / focuses canvas and focused HUD buttons never block WASD movement', () => {
+  const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  // #voice-cast-btn click must blur itself and return focus to renderer canvas
+  assert.match(mainSrc, /this\.voiceCast\.toggle\(\);\s*btn\.blur\?\.\(\);\s*this\.renderer\?\.domElement\?\.focus\?\.\(\{ preventScroll: true \}\);/);
+  // WASD movement must never be blocked when a HUD <button> still has focus
+  const keyDownSection = mainSrc.slice(mainSrc.indexOf('const onInteractiveControl'), mainSrc.indexOf('super._onKeyDown(event);') + 25);
+  assert.match(keyDownSection, /if \(event\.code === "Space"\) \{\s*if \(onInteractiveControl\) return;/);
+  assert.match(keyDownSection, /\["KeyW", "KeyA", "KeyS", "KeyD"\]\.includes\(event\.code\)/);
+  assert.match(keyDownSection, /event\.target\?\.blur\?\.\(\)/);
+});

@@ -671,7 +671,7 @@
   "manual.ultName.global": "[EX] 全域部署",
   "manual.ultName.rumbling": "[EX] 地鸣・超大规模踏境",
   "manual.voiceStep1Title": "开启语音施法",
-  "manual.voiceStep1Body": "点击右侧 HUD 的「🎤 语音施法」开关并允许麦克风权限（支持 Chrome / Edge 浏览器语音识别）。",
+  "manual.voiceStep1Body": "点击右侧 HUD 的「🎤 语音施法」开关并允许麦克风权限（桌面浏览器支持 Web Speech API，iOS / iPadOS Chrome 自动切换至本地 LiteRT.js 离线粤／普／英语音识别）。",
   "manual.voiceStep2Title": "开口喊出招式",
   "manual.voiceStep2Body": "用普通话、粤语或英语直接说出云术名称、AWS 服务、武器或战斗动作（自动跟随界面语言）。",
   "manual.voiceStep3Title": "沿用正常 MP 与冷却",
@@ -703,5 +703,5 @@
   "manual.voiceTrig.comboSS": "「誓约胜利发动极光圣剑！」 · 「虚式茈发动毫秒爆裂！」 · 「领域展开伏魔御厨子！」 · 「领域展开无量空处黑洞！」",
   "manual.voiceTrig.ult": "「发动终极奥义，全域部署地鸣大招！」",
   "manual.voiceTrig.gear": "「帮我拔刀换长剑！」 · 「换重型战斧！」 · 「徒手用拳头！」 · 「举起盾牌格挡！」 · 「立即闪避翻滚！」",
-  "manual.voiceTipNote": "提示：语音施法会自动跟随界面语言（普／粵／EN），同时检查 5 个语音候选并由本地 Gemma 4 补位识别；打开语音练习任务或与向导语音对话时会自动暂停，绝不干扰语音任务。"
+  "manual.voiceTipNote": "提示：语音施法会自动跟随界面语言（普／粵／EN），iOS / iPadOS Chrome 会在本地以 LiteRT.js 离线识别粤语／普通话／英语并内置多组谐音容错；打开语音练习任务或与向导语音对话时会自动暂停，绝不干扰语音任务。"
 }

@@ -85,7 +85,7 @@ import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20
 import { bindServiceReader } from "./aws-service-reader.js?v=20261230-161";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261229-148";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-162";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
 import {
@@ -97,7 +97,7 @@ import {
   createLiteRtSpeechRecognition,
 } from "./local-stt.js?v=20261230-161";
 import { createTeamChatUi } from "./team-chat.js?v=20261223-66";
-import { createVoiceCastController } from "./voice-cast.js?v=20261230-161";
+import { createVoiceCastController } from "./voice-cast.js?v=20261230-162";
 import { createPrismParryFx } from "./procedural-vfx.js?v=20261224-90";
 import { ANIME_AWS_ARTS } from "./procedural-vfx-pack2.js?v=20261229-119";
 
@@ -801,15 +801,24 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       this._params.game.cycleCameraViewport?.(event.shiftKey ? -1 : 1);
       return;
     }
-    if (event.target?.closest?.("button, a, summary")) return;
+    const onInteractiveControl = Boolean(event.target?.closest?.("button, a, summary"));
     if (event.code === "Space") {
+      if (onInteractiveControl) return;
       event.preventDefault();
       this._keys.jump = true;
       this._params.game?.physics?.setJumpHeld?.(true);
       if (!event.repeat) this._params.game.tryJump?.({ fromInput: true });
       return;
     }
-    if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) event.preventDefault();
+    if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) {
+      event.preventDefault();
+      if (onInteractiveControl) {
+        try { event.target?.blur?.(); } catch {}
+        this._params.game?.renderer?.domElement?.focus?.({ preventScroll: true });
+      }
+    } else if (onInteractiveControl && !["ShiftLeft", "ShiftRight"].includes(event.code)) {
+      return;
+    }
     super._onKeyDown(event);
   }
 
@@ -6108,6 +6117,7 @@ class Game {
     const viewport = document.getElementById("container");
     viewport?.addEventListener("pointerdown", event => {
       if (document.querySelector("dialog[open]")) return;
+      this.renderer?.domElement?.focus?.({ preventScroll: true });
       if (event.button === 1) {
         event.preventDefault();
         this.resetCameraViewport();
@@ -10911,11 +10921,15 @@ class Game {
           // Don't accidentally cancel an active first-run LiteRT model download on an impatient tap!
           if (this.voiceCast.isActive?.() && this.voiceCast.isUsingFallback?.() && sttInfo.status === "loading") {
             renderBtn(lastStatusInfo);
+            btn.blur?.();
+            this.renderer?.domElement?.focus?.({ preventScroll: true });
             return;
           }
           const curLang = typeof getLanguage === "function" ? getLanguage() : "en";
           this.voiceCast.setLang(curLang === "zh-HK" ? "yue-Hant-HK" : curLang === "zh-CN" ? "zh-CN" : "en-US");
           this.voiceCast.toggle();
+          btn.blur?.();
+          this.renderer?.domElement?.focus?.({ preventScroll: true });
         });
       }
     }

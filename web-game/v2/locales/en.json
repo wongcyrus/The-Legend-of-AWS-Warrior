@@ -671,7 +671,7 @@
   "manual.ultName.global": "[EX] Global Deployment",
   "manual.ultName.rumbling": "[EX] Hyperscale Rumbling",
   "manual.voiceStep1Title": "Turn On Voice Cast",
-  "manual.voiceStep1Body": "Click the 🎤 Voice Cast toggle on the right HUD and grant microphone access (Chrome / Edge Web Speech API).",
+  "manual.voiceStep1Body": "Click the 🎤 Voice Cast toggle on the right HUD and grant microphone access (Desktop Web Speech API, or on-device LiteRT.js Cantonese/Mandarin/English STT on iOS / iPadOS Chrome).",
   "manual.voiceStep2Title": "Call Out Any Art",
   "manual.voiceStep2Body": "Speak an art name, AWS service, weapon, or action in English, Cantonese, or Mandarin (follows your UI language).",
   "manual.voiceStep3Title": "Normal MP & Cooldown",
@@ -703,5 +703,5 @@
   "manual.voiceTrig.comboSS": "\"Unleash Aurora Excalibur!\" · \"Fire DynamoDB hollow purple!\" · \"Open Step Functions malevolent shrine!\" · \"Open SageMaker infinite void!\"",
   "manual.voiceTrig.ult": "\"Unleash global deployment rumbling ultimate!\"",
   "manual.voiceTrig.gear": "\"Switch to my sword!\" · \"Switch to battle axe!\" · \"Fight unarmed!\" · \"Block and parry now!\" · \"Dodge roll away!\"",
-  "manual.voiceTipNote": "Tip: Voice Cast automatically follows your UI language (EN / 粵 / 普), checks 5 recognition candidates with local Gemma 4 phonetic fallback, and auto-pauses during graded Voice Practice and NPC dialogue so it never interferes with voice tasks."
+  "manual.voiceTipNote": "Tip: Voice Cast automatically follows your UI language (EN / 粵 / 普), supports on-device LiteRT.js Cantonese/Mandarin/English speech recognition on iOS/iPadOS Chrome, checks 5 recognition candidates with phonetic matching, and auto-pauses during graded Voice Practice and NPC dialogue so it never interferes with voice tasks."
 }
