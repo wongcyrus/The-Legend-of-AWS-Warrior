@@ -64,6 +64,17 @@ Our question generator ([src/VoiceAgent/question-generator.mjs](https://github.c
 
 > **[INSERT IMAGE: docs/images/aws_warrior_v2_strands_question_generator_diagram.png — AWS Strands Multi-Agent Question Generator and Dual-Level Loop Engineering]**
 
+```mermaid
+graph TD
+  N1[Node 1: interview_miner with nova_web_search] --> N2[Node 2: aws_docs_fact_checker with AWS Knowledge MCP]
+  N2 --> N3[Node 3: trilingual_localizer en-US, zh-HK, zh-CN]
+  N3 --> N4[Node 4: calibration_critic with verify_and_calibrate_question]
+  N4 -->|stage = localization| N3
+  N4 -->|stage = rubric| N2
+  N4 -->|stage = topic| N1
+  N4 -->|passed = true| DONE[Approved Calibrated Question]
+```
+
 ### 3.1 Grounding Tools: Amazon Nova Web Grounding (`tool()`) and AWS Knowledge MCP (`McpClient`)
 
 We wire two live grounding mechanisms into Strands:

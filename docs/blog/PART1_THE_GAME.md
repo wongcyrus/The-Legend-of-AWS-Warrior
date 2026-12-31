@@ -56,6 +56,16 @@ AWS Warrior V2 expands from the original 4 regions into a **7-realm open world**
 
 > **[INSERT IMAGE: docs/images/aws_warrior_v2_part1_7realms_world_map.jpg — 7-Realm Open World & 6 Astral Gate Topology]**
 
+```mermaid
+flowchart TD
+  Hub["Cloudlands Village Hub (4 Guides · 6 Astral Gates)"] --> NW["Frostpeak Highlands (3 Guides · +20% Speed)"]
+  Hub --> NE["Sunspire Desert (3 Guides · +4 HP/s Oasis)"]
+  Hub --> S["The Forgotten Vault (3 Guides · +20% Atk Speed)"]
+  Hub --> SW["IAM Citadel (3 Security Guides · Fortress Kit)"]
+  Hub --> SE["Bedrock Foundry (3 GenAI Guides · Industrial Kit)"]
+  Hub --> N["Edge Archipelago (3 Edge Guides · Harbor Kit)"]
+```
+
 | Realm | Gate from Village | Guides & Monsters | Biome Highlight / Buff |
 | - | - | - | - |
 | **1. Cloudlands Village** | Central Hub | 4 Guides · 24 Monsters · **Crystal Warden** | Safe central hub, 6 repairable buildings, 3 hidden cosmetic caches (`F`), 6 Astral Gates |
@@ -108,6 +118,16 @@ All **302 official AWS services** appear as interactive 3D plaques bearing offic
 For mic-less university lab PCs, clicking **Use Phone QR** generates a single-use capability token ([src/VoicePractice/domain.mjs](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/src/VoicePractice/domain.mjs))—never exposing the student's **Amazon Cognito JWT** or AWS credentials to the mobile browser:
 
 > **[INSERT IMAGE: docs/images/aws_warrior_v2_qr_handoff_diagram.png — Ephemeral Mobile QR-Code Handoff Architecture]**
+
+```mermaid
+graph TD
+  A["1. Lab PC Browser: Click Use Phone QR"] --> B["2. VoicePractice Lambda: Store SHA-256 Pairing Token"]
+  B --> C["3. Student Smartphone: Scan QR and Claim Session"]
+  C --> D["4. DynamoDB: Atomic Single-Claim Lock and Scoped Mobile Token"]
+  D --> E["5. Smartphone Browser: Hold Mic and Speak Answer Aloud"]
+  E --> F["6. Bedrock AgentCore: Grade Transcript and Credit MP"]
+  F --> G["7. Lab PC Browser: Refresh MP Wallet and Cast Cloud Arts"]
+```
 
 ---
 

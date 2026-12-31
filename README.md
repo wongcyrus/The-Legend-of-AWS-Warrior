@@ -80,6 +80,108 @@ below show requests and data access; dashed arrows show optional paths or suppor
 
 ![The Legend of AWS Warrior V2 — Serverless 3D RPG & GenAI Architecture](docs/images/aws_warrior_v2_readme_full_architecture.jpg)
 
+```mermaid
+flowchart TB
+    PC["PC browser<br/>Three.js V2 RPG at /, in-game Keys/Marks/Reports & Voice"]
+    Phone["Phone browser<br/>Optional voice input"]
+    CDN["CloudFront<br/>/ -> game-v2.html (or tasks.html in exam mode)<br/>/Prod/* & /ws uncached"]
+    Web["Private S3 bucket<br/>Self-hosted Three.js, SW cache, icons & 3D assets"]
+    API["API Gateway /Prod/*<br/>PC: Cognito JWT Authorizer<br/>Phone: ephemeral QR capability validated by Lambda"]
+
+    PC -->|Load frontend| CDN
+    Phone -->|Load frontend| CDN
+    CDN -->|Origin Access Control| Web
+    PC -.->|Short-lived QR transfer| Phone
+    PC -->|HTTPS API / recognised speech| API
+    Phone -->|Recognised speech text| API
+    PC -->|WebSocket /ws| WS["API Gateway WebSocket<br/>Python stateful grader"]
+
+    subgraph Stateful["Python 3.14 Native Platform & Durable Stateful Grader"]
+        PlatformApi["Python 3.14 Platform API Lambdas<br/>AuthSession (/auth/me, /game-session), AwsAccount (live STS), Marks, ResetMarks"]
+        WsHandler["Python Lambda<br/>WebSocket router (RS256 JWKS verify) & throttle guard"]
+        CmdFn["Durable Python Lambda<br/>Multi-phase setup/check/cleanup runner (pytest)"]
+        CfgFn["Python Lambda<br/>/grader-options"]
+        Student["Student AWS Account B<br/>Resources validated by Pytest"]
+        CoreDB["DynamoDB<br/>AwsAccountTable, PassedTestTable, FailedTestTable"]
+        StatefulDB["DynamoDB<br/>GraderConfigTable, TaskStateTable, GameSourceTable"]
+        RuleBucket["Private S3 GameSourceBucket<br/>sample.zip (CDK asset) + private packs"]
+        Reports["S3<br/>pytest HTML reports"]
+        API --> PlatformApi
+        PlatformApi --> CoreDB
+        PlatformApi --> Student
+        WS --> WsHandler
+        WsHandler --> StatefulDB
+        WsHandler -->|Async durable invoke| CmdFn
+        CmdFn --> RuleBucket
+        CmdFn --> StatefulDB
+        CmdFn --> CoreDB
+        CmdFn --> Reports
+        CmdFn --> Student
+        API --> CfgFn
+        CfgFn --> StatefulDB
+    end
+
+    Identity["Amazon Cognito User Pool (Essentials Tier)<br/>Managed Login v2, Passkeys (WebAuthn), teachers/students groups<br/>Admin-provisioned only (zero self-signup; optional Amazon SES EMAIL_OTP)"]
+    PC -.->|OAuth 2.0 PKCE S256 + Passkey| Identity
+    API --> Identity
+    WsHandler --> Identity
+
+    subgraph VoiceAndSaves["Voice grading, MP and V2 checkpoint saves"]
+        Voice["Node.js 22 Lambda<br/>Voice sessions, wallet, casts and game saves"]
+        Worker["Same Lambda, asynchronous invocation<br/>Grading worker"]
+        Agent["Amazon Bedrock AgentCore Runtime"]
+        Model["Amazon Bedrock Nova 2 Lite (us.amazon.nova-2-lite-v1:0)<br/>Read-aloud and Q&A transcript grading"]
+        VoiceDB["DynamoDB VoicePracticeTable<br/>Approved question bank, sessions, attempts, grades<br/>Activity progress, MP wallets, casts, game saves"]
+        Failure["SQS<br/>Failed async invocation destination"]
+        Config["Bundled JSON configuration<br/>activities.json, languages.json, game-save.json"]
+        API --> Voice
+        Voice --> Identity
+        Voice -->|Read-only passed-test verification| CoreDB
+        Voice --> VoiceDB
+        Voice -->|Enqueue grading| Worker
+        Worker --> Agent
+        Agent --> Model
+        Worker -->|Validated grades and atomic MP rewards| VoiceDB
+        CmdFn -->|Authoritative +20 MP on passed mission| VoiceDB
+        Worker -.->|Failed invocation| Failure
+        Config -.-> Voice
+    end
+
+    subgraph CoopMultiplayer["Optional Co-op Multiplayer (AWS Lambda MicroVMs)"]
+        MpControl["Python 3.14 Lambda<br/>MultiplayerControlFunction (/mp/join, /mp/status)<br/>Per-Key Name Cache & 3-Layer Blocklist"]
+        MpGuardrail["Amazon Bedrock Guardrail<br/>ApplyGuardrail (immutable v1, changed names only)"]
+        MpDB["DynamoDB MultiplayerRoomTable<br/>__config__, __profile__#*, roomId -> microvmId"]
+        MpVM["AWS Lambda MicroVM (ARM64 Node.js 22)<br/>Spatial AOI & Compact Snapshots, max 150/room, zero DB/S3 IAM"]
+        API -.->|1 req per session| MpControl
+        MpControl --> Identity
+        MpControl --> MpDB
+        MpControl -.-> MpGuardrail
+        MpControl -.->|Run / Resume / AuthToken| MpVM
+    end
+    PC -.->|Direct TLS wss:// via HTTP_INGRESS| MpVM
+
+    subgraph TeacherAdminPortal["Teacher Admin Portal (/admin.html)"]
+        AdminApi["TeacherAdminApi (/Admin/*)<br/>Cognito Authorizer + 20/40 req/s throttle + Binary .xlsx"]
+        AdminFn["Python 3.14 Lambda<br/>TeacherAdminFunction<br/>Cognito teachers-group RBAC, Bulk Provisioning, 7-Sheet .xlsx & 7 Cheating Detectors"]
+        AdminAudit["DynamoDB AdminAuditTable<br/>365-Day Audit TTL (zero passwords logged)"]
+        CDN -.->|Admin/* no-cache| AdminApi
+        AdminApi --> AdminFn
+        AdminFn --> AdminAudit
+        AdminFn -->|Read-only + reset governance| CoreDB
+        AdminFn -->|AdminCreateUser SUPPRESS & Reset Password| Identity
+        AdminFn -.->|Kill-switch & blocklist| MpDB
+        AdminFn -.->|302-service Q&A curation| VoiceDB
+    end
+
+    Logs["CloudWatch logs<br/>Default encryption"]
+    PlatformApi -.-> Logs
+    Voice -.-> Logs
+    Worker -.-> Logs
+    Agent -.-> Logs
+    WsHandler -.-> Logs
+    CmdFn -.-> Logs
+```
+
 Browser speech recognition runs on the PC or phone and may use the browser
 provider's speech service. The application backend receives text, not audio;
 there is no active recording upload or Amazon Transcribe path. The retained

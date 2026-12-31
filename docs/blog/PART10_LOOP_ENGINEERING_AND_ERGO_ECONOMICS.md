@@ -28,6 +28,20 @@ Why does `aws-game-rule-builder` build directly on **`strands.Agent` + `ContextO
 
 ![4-Loop Autonomous AWS Mission Generation Pipeline on Amazon Ergo 1.0](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part10_four_loop_ergo_pipeline.jpg)
 
+```mermaid
+flowchart TD
+    L1["Loop 1: Idea Agent (Nova 2 Lite) + Direction Gate + Titan Embed V2 Dedup"] --> L2["Loop 2: Generator (global.amazon.ergo-1.0, max_tokens=32768) + AgentSkills + AWS Knowledge MCP"]
+    L2 --> V0{"$0 Local Validators (cfn-lint, VocLabPolicy, AST, init.py, research cap)"}
+    V0 -->|Errors| L2
+    V0 -->|Pass| Rev["Loop 3a: Read-Only Fairness Reviewer (global.amazon.ergo-1.0, SHA-256 cached)"]
+    Rev -->|Fairness Fail| Fix["Loop 3b: Fault-Isolated Fixer (global.amazon.ergo-1.0, Attempt Ledger, 2-cycle early_abort)"]
+    Rev -->|Pass| Pytest["3-Mode Live Account B Pytest (full_answer, skip_answer, wrong_answer)"]
+    Pytest -->|Any Mode Fail| Fix
+    Fix --> V0
+    Pytest -->|All 3 Pass| Gate1["Gate 1: Measured metadata.json (JUnit timings + marks) + Loop 4 TaskLessonsMemory"]
+    Gate1 --> Pack["Save to aws-game-rule-private -> Gate 2 upload_game_source.py -> S3 GameSourceBucket"]
+```
+
 ---
 
 ## 2. Strands SDK Patterns, Zero-Vector-DB Titan V2 & Portable Hybrid `AgentSkills`

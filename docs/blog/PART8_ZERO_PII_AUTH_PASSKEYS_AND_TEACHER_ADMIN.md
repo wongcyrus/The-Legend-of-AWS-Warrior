@@ -91,6 +91,15 @@ Normally, enabling `EMAIL_OTP` forces storing real student emails inside Cognito
 
 ![Zero-PII Cognito EMAIL_OTP + Closed-Loop Amazon SES Alias Inbox & Passkey Bootstrap](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part8_zero_pii_alias_otp_flow.jpg)
 
+```mermaid
+flowchart LR
+    Roster["Instructor Roster Export (5-word aliases only)"] -->|Bulk Provision| Cognito["AWS Warrior Cognito (EMAIL_OTP + WEB_AUTHN, Zero Real Emails)"]
+    Cognito -->|Amazon SES OTP from noreply@example.org| Admission["Zero-PII Alias Inbox (SES + MailAdmission TLS/DMARC/Sender Lock)"]
+    Admission -->|Plain-Text Extract, Raw S3 Deleted Immediately| ShortDB["DynamoDB ShortLivedMessages (15-Min Auto-Expiry)"]
+    ShortDB -->|1-Click Copy Code| Student["Student Portal or AI Email Concierge (Part 2)"]
+    Student -->|Sign In + Click Add Passkey| Cognito
+```
+
 Because the Alias Inbox operates purely at the standard email layer, **zero code changes are needed inside Cognito or AWS Warrior V2**:
 
 1. **Five-Word Opaque Aliases:** Staff enroll a class under `--system aws-warrior`, issuing random five-word aliases (`aurora-velvet-cedar-beacon-drift@example.org`) while real emails are hashed in RAM via **AWS KMS `HMAC_256`** and never stored in plaintext.

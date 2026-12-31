@@ -68,6 +68,16 @@ Live Bedrock Converse probes against `global.amazon.ergo-1.0` uncovered **three 
 
 ![Amazon Ergo 1.0 Bedrock Converse Prompt-Caching & Reasoning Replay Flow](https://raw.githubusercontent.com/wongcyrus/The-Legend-of-AWS-Warrior/main/docs/images/aws_warrior_v2_part11_ergo_caching_decision_flow.jpg)
 
+```mermaid
+flowchart LR
+    Req["Bedrock Converse Request (global.amazon.ergo-1.0)"] --> Temp["Omit temperature & set maxTokens >= 16384/32768"]
+    Temp --> LoopType{"Invocation Pattern?"}
+    LoopType -->|"Multi-Turn Tool Loop (Project 2 Gen/Fixer)"| Implicit["Omit cacheConfig & cache_tools: Ergo implicit prefix caching hits 90.5%-90.7%"]
+    LoopType -->|"Fresh Agent / Graph Visits (Project 1 Nodes)"| SysCP["System-only CachePointBlock (type=default, no ttl): hits 42.7% without 1.25x rewrite churn"]
+    Implicit --> Replay["Verified OK: redactedContent reasoning replay + forced toolChoice & native outputConfig"]
+    SysCP --> Replay
+```
+
 Live probes also confirmed two major wins across both `strands-agents==1.69.0` and `@strands-agents/sdk@1.23.0`: (a) Ergo returns `reasoningContent` as opaque `redactedContent` bytes and **accepts replayed `redactedContent` cleanly across multi-turn tool loops**; and (b) both **forced `toolChoice`** (`strands_structured_output`) and **native `outputConfig` JSON Schema** succeed reliably.
 
 ### Don't Assume One Model Wins Every Role: Our Live `zh-HK` Cantonese Probe
