@@ -210,186 +210,90 @@ Reply with ONLY ONE compact JSON object and zero prose:
 
 ### Strict Allowlist Validation (Zero Hallucinations)
 
-Never execute raw LLM JSON directly. Every response from Gemma 4 passes through `parseMagicToolJson()`, which extracts the first JSON object and enforces strict `Set` allowlists on tools, spell IDs, anime art IDs, and weapons:
+Never execute raw LLM JSON directly. `parseMagicToolJson()` extracts the first JSON object and enforces strict `Set` allowlists on tools, spell IDs, anime art IDs, and weapons:
 
 ```javascript
 function parseMagicToolJson(raw) {
-  if (typeof raw !== "string") return null;
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
+  const s = typeof raw === "string" ? raw.indexOf("{") : -1;
+  const e = s >= 0 ? raw.lastIndexOf("}") : -1;
+  if (s === -1 || e <= s) return null;
   let parsed;
-  try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch { return null; }
+  try { parsed = JSON.parse(raw.slice(s, e + 1)); } catch { return null; }
 
   const validSpells = new Set(["lightning", "fireball", "frost", "storm", "shockwave"]);
   const validAnimeArts = new Set([
-    "kms-golden-chains", "shield-rho-aegis", "kinesis-stream-slash", "sqs-unlimited-queue",
-    "direct-connect-laser", "cloudtrail-audit-matrix", "glacier-deep-archive",
-    "guardduty-threat-nova", "transit-singularity", "codepipeline-blade-rain",
+    "kms-golden-chains", "shield-rho-aegis", "kinesis-stream-slash", "sqs-unlimited-queue", "direct-connect-laser",
+    "cloudtrail-audit-matrix", "glacier-deep-archive", "guardduty-threat-nova", "transit-singularity", "codepipeline-blade-rain",
   ]);
   const validWeapons = new Map([["sword", "Sword"], ["axe", "Axe"], ["unarmed", "Unarmed"]]);
-
   const tool = String(parsed?.tool || "").trim();
-  if (tool === "cast_anime_art" && typeof parsed.artId === "string") {
-    const artId = parsed.artId.trim().toLowerCase();
-    return validAnimeArts.has(artId) ? { tool: "cast_anime_art", artId } : null;
+
+  if (tool === "cast_anime_art" && validAnimeArts.has(String(parsed.artId || "").trim().toLowerCase())) {
+    return { tool, artId: parsed.artId.trim().toLowerCase() };
   }
   if (tool === "cast_cloud_art" && Array.isArray(parsed.spells)) {
-    const spells = [...new Set(parsed.spells.map(s => String(s).trim().toLowerCase()))]
-      .filter(id => validSpells.has(id));
-    return spells.length ? { tool: "cast_cloud_art", spells } : null;
+    const spells = [...new Set(parsed.spells.map(x => String(x).trim().toLowerCase()))].filter(id => validSpells.has(id));
+    return spells.length ? { tool, spells } : null;
   }
-  if (tool === "switch_weapon" && typeof parsed.weapon === "string") {
-    const weapon = validWeapons.get(parsed.weapon.trim().toLowerCase());
-    return weapon ? { tool: "switch_weapon", weapon } : null;
+  if (tool === "switch_weapon") {
+    const weapon = validWeapons.get(String(parsed.weapon || "").trim().toLowerCase());
+    return weapon ? { tool, weapon } : null;
   }
-  if (tool === "block" || tool === "dodge") return { tool };
-  return null; // Rejects {"tool":"none"} and any hallucinated tool/spell
+  return tool === "block" || tool === "dodge" ? { tool } : null; // Rejects "none" & hallucinations
 }
 ```
 
 ---
 
-## Step 3: The Live Debug Story — 6 Real Bugs We Hit While Recording the Demo
+## Step 3: Live Debug Battle Scars — 10 Real Bugs Across Chrome, WebGPU & iOS/iPadOS
 
-Unit tests passed on day one, yet the moment we turned on a real microphone to record a gameplay demo, **six subtle browser, ASR, and prompt bugs** surfaced one after another across nine rapid iterations (`v20261229-130` → `v20261229-139`). Walking through the real debug timeline is the fastest way to save yourself hours when building browser voice + WebAI apps:
+Unit tests passed on day one, yet turning on real microphones across Desktop Chrome and an iPad with a hardware keyboard exposed **10 production bugs**:
 
-### Bug 1: The Silent `onStatus` Object Bug ("I Clicked Voice Cast and Nothing Happened")
+### Bugs 1–6: Chrome Web Speech & Voice Cast Reliability (`v20261229-130` → `139`)
 
-**Symptom:** Clicking `🎤 Voice Cast` actually started the microphone, yet the button never turned red (`🔴 Voice Cast ON`) and the live `Heard: "..."` transcript pill stayed hidden.
-
-**Root Cause:** `createVoiceCastController` emitted a rich status object `{ status: "listening", active: true, lang }`, while `main.js` compared the object directly against a string:
-
-```javascript
-// Before (broken: info is an object, so info === "listening" is ALWAYS false!)
-onStatus: st => {
-  const active = st === "listening";
-  if (!active && pill) pill.hidden = true;
-}
-
-// After (unwraps status + tracks paused/reconnecting + localized UI language badge)
-onStatus: info => {
-  const st = typeof info === "string" ? info : info?.status;
-  const paused = st === "paused" || Boolean(info?.paused);
-  const active = typeof info === "object" && info !== null && "active" in info
-    ? Boolean(info.active)
-    : st === "listening";
-}
-```
-
-### Bug 2: Chrome Silently Halted Voice Input After 10–60 Seconds
-
-**Symptom:** Voice Cast worked for the first couple of casts, then stopped responding entirely with no error on screen.
-
-**Root Cause:** Chrome's cloud `SpeechRecognition` automatically ends sessions after brief silence (`no-speech` → `onend`), transient `network` blips, or ≈60 seconds of continuous listening. Re-calling `rec.start()` on the **same** instance after an error often threw `InvalidStateError`—and our `catch` block set `active = false`, permanently killing Voice Cast! Even when `rec.start()` succeeded, it never re-emitted `"listening"`.
-
-**Fix:** Keep `active = true` across transient errors (`no-speech`, `aborted`, `network`, `audio-capture`), spawn a **fresh** `SpeechRecognition` instance with exponential backoff (`120 ms` → `250 ms` → `500 ms` → `1,000 ms`), re-emit `"listening"` in `rec.onstart`, and run a **45-second silent-stall watchdog** that recycles Chrome's session if it ever stops emitting events. Only explicit Stop or `not-allowed` disables Voice Cast.
-
-### Bug 3: Mixed Languages + Hardcoded Pronunciation Examples Confused Detection
-
-**Symptom:** With English, Cantonese, and Mandarin triggers all mixed into one prompt, recognition was sluggish and noisy; switching the UI language didn't immediately switch the Voice Cast button or `SpeechRecognition.lang`; and putting 10 hardcoded pronunciation lookup examples into Gemma 4's prompt bloated prefill tokens unnecessarily.
-
-**Fix:**
-1. Wired `this.syncVoiceCastLanguage()` directly into `refreshLocalizedUI()`, immediately updating `SpeechRecognition.lang` (`en-US` / `yue-Hant-HK` / `zh-CN`), localizing the button & transcript pill (`🔴 語音施法 (粵)` / `聽到：「…」`, `🔴 语音施法 (普)`, `🔴 Voice Cast (EN)`), and scoping Tier-1 keyword matching to the active language.
-2. Split Gemma 4's `resolveMagicCommand()` into **three lean, dedicated single-language system prompts** (zero CJK tokens in `en-US` mode, zero hardcoded pronunciation lookup tables—trusting Gemma 4's native Jyutping / Pinyin / English phonetic reasoning across all 5 ASR candidates).
-
-### Bug 4: Single-Microphone Contention with Graded Voice Practice Tasks
-
-**Symptom:** Right after adding the auto-restart loop in Bug 2, we audited how Voice Cast interacted with our graded **Voice Practice / Q&A** dialog (`#voice-desktop-dialog`) and **NPC chat mic** (`#rpg-chat-mic`). Because Chrome only allows **one active `SpeechRecognition` per tab**, opening a graded Voice Task would abort Voice Cast—and our new auto-restart loop would steal the microphone right back 120 ms later! Worse, reading *"Amazon S3"* or *"AWS Lambda"* aloud during a graded Voice Task could fire spells in the background.
-
-**Fix:** Added reference-counted `pause(reason)` / `resume(reason)` plus a `shouldSuppress()` safety net:
+1. **Silent `onStatus` Object Mismatch:** `createVoiceCastController` emitted `{ status: "listening", active: true, lang }` while `main.js` checked `st === "listening"` (always `false`), hiding the active red button and `Heard:` pill. Fix: unwrap `info?.status` / `info?.active` / `info?.paused`.
+2. **Chrome Silently Halted After 10–60s:** `no-speech`, `network` blips, or ≈60s idle windows ended `SpeechRecognition`, and calling `rec.start()` on the same instance threw `InvalidStateError` and set `active = false`. Fix: keep `active = true` across transient errors, spawn a fresh instance with exponential backoff (`120 → 1,000 ms`), re-emit `"listening"` in `onstart`, and run a **45s silent-stall watchdog**.
+3. **Mixed-Language Prompt Pollution:** Mixing EN/粵/普 triggers bloated prefill and slowed detection. Fix: wired `syncVoiceCastLanguage()` into `refreshLocalizedUI()` and split Gemma 4 into the three single-language prompts above (zero hardcoded pronunciation lookup tables).
+4. **Mic Contention with Graded Voice Practice:** Chrome permits only one active `SpeechRecognition` per tab, so our auto-restart loop stole the mic back from graded Voice Practice (`#voice-desktop-dialog`) and `#rpg-chat-mic`. Fix: reference-counted `pause(reason)` / `resume(reason)` plus **Voice Task Stealth** (`v20261229-150`) so monsters never attack while a student speaks an AWS answer:
 
 ```javascript
-// In voice-cast.js: immediately abort recognition & stop restart/watchdog timers
+// voice-cast.js: clean mic handoff + voice-practice.js pause/resume
 function pause(reason = "external") {
   pauseReasons.add(String(reason || "external"));
-  if (active) {
-    resumeAfterPause = true;
-    teardownRecognition({ abort: true });
-    if (!disposed) emitStatus("paused", reason);
-  }
+  if (active) { resumeAfterPause = true; teardownRecognition({ abort: true }); emitStatus("paused", reason); }
 }
-
 function resume(reason = "external") {
   pauseReasons.delete(String(reason || "external"));
-  if (pauseReasons.size > 0 || disposed) return;
-  if (active && resumeAfterPause) {
-    resumeAfterPause = false;
-    attachAndStart();
-  }
+  if (pauseReasons.size === 0 && active && resumeAfterPause) { resumeAfterPause = false; attachAndStart(); }
 }
-
-// In voice-practice.js: yield microphone cleanly while Voice Task dialog is open
-if (!dialog.open) dialog.showModal();
-game.bgm?.setVoiceDuck?.(true);
-game.voiceCast?.pause?.("voice-practice");
-// ...and on dialog close:
-game.bgm?.setVoiceDuck?.(false);
-game.voiceCast?.resume?.("voice-practice");
 ```
 
-Now Voice Cast switches cleanly to `⏸ 語音施法 (粵)` / `⏸ Voice Cast (EN)` the moment a student opens a graded Voice Task or clicks the NPC mic, and resumes automatically once they return to combat. In addition, **Voice Task Stealth** (`v20261229-150`) automatically prevents nearby monsters from detecting or attacking the hero while the Voice Task dialog is open so learners never lose HP mid-answer.
-
-### Bug 5: Isolated 2-Character Words Failed—Distinct Battle-Cry Phrases Worked
-
-**Symptom:** Even with 5 ASR alternatives and Gemma 4 ready, speaking an isolated 2-character Cantonese word like `神盾` or `千刃` frequently caused Chrome's language model (which has zero sentence context) to guess common everyday homophones.
-
-**Discovery & Fix:** Speaking a **short distinct 4–8 character anime battle cry** (or 2–5 word English phrase) gave Chrome's acoustic and language model rich phrase context and immediately raised first-try hit rates. We rewrote the Combat Guide (`戰鬥指南` → `語音施法`) across all three locales to showcase short battle-cry sentences instead of bare words, and verified every single example phrase across all three locale JSONs in automated tests:
+5. **Short Battle-Cry Phrases Beat Bare 2-Char Words:** Isolated 2-character Cantonese words (`神盾`, `千刃`) lacked sentence context and misheard to common homophones. Switching Combat Guide examples to distinct 4–8 character battle cries (or 2–5 word English phrases) raised first-try accuracy immediately:
 
 | UI Language | Short Battle-Cry Phrase | Cloud Art Triggered | MP |
 | - | - | - | - |
-| `en` (`en-US`) | `"Cast Lambda lightning!"` | Event-Driven λ | 12 |
-| `en` (`en-US`) | `"Drop Bedrock titan meteor!"` | Bedrock Titan Meteor | 52 |
-| `en` (`en-US`) | `"Unleash Aurora Excalibur!"` | Aurora Excalibur | 62 |
-| `en` (`en-US`) | `"Unleash global deployment rumbling ultimate!"` | Rank EX Ultimate | 87 |
-| `zh-HK` (`yue-Hant-HK`) | `「出招，閃電雷切！」` | 瞬式・事件雷切 | 12 |
-| `zh-HK` (`yue-Hant-HK`) | `「天礙震星，召喚基岩隕石！」` | 天礙震星・基岩星隕 | 52 |
-| `zh-HK` (`yue-Hant-HK`) | `「誓約勝利，發動極光聖劍！」` | 誓約勝利・極光聖劍 | 62 |
-| `zh-HK` (`yue-Hant-HK`) | `「發動終極奧義，全域部署地鳴大招！」` | 全域部署 / 地鳴踏境 | 87 |
+| `en` (`en-US`) | `"Cast Lambda lightning!"` / `"Drop Bedrock titan meteor!"` | Event-Driven λ / Bedrock Titan Meteor | 12 / 52 |
+| `en` (`en-US`) | `"Unleash Aurora Excalibur!"` / `"Unleash global deployment rumbling ultimate!"` | Aurora Excalibur / Rank EX Ultimate | 62 / 87 |
+| `zh-HK` (`yue-Hant-HK`) | `「出招，閃電雷切！」` / `「天礙震星，召喚基岩隕石！」` | 瞬式・事件雷切 / 天礙震星・基岩星隕 | 12 / 52 |
+| `zh-HK` (`yue-Hant-HK`) | `「誓約勝利，發動極光聖劍！」` / `「發動終極奧義，全域部署地鳴大招！」` | 誓約勝利・極光聖劍 / 全域部署・地鳴 | 62 / 87 |
 
-While auditing that demo cheat sheet against `magic.js`, we also caught two stale combo recipes (`Bedrock / 隕石` and `DynamoDB / 虛式茈`) that still pointed at old 2-rune combinations from before the 28-art rebalance—fixing them immediately prevented the wrong art from firing on camera.
-
-### Bug 6: One Spoken Sentence Fired Two or Three Times
-
-**Symptom:** Once distinct battle-cry sentences recognized reliably, saying a single 3-second sentence like *「誓約勝利，發動極光聖劍！」* cast **Aurora Excalibur** twice—or even three times!
-
-**Root Cause:** With `interimResults = true`, Chrome streams multiple interim refinements (`t = 0.4s`, `t = 1.6s`) plus a final `isFinal: true` revision (`t = 2.8s`) all on the **same utterance slot `event.results[i]`**. Because the sentence lasted longer than our `900 ms` debounce window, later updates of the exact same utterance re-triggered the spell!
-
-**Fix:** Lock each utterance slot in a `firedInterimSlots` `Set` and raise the default repeat debounce to `2,200 ms` (refreshing the timestamp while a locked slot refines):
+6. **One Sentence Fired 2–3 Times:** With `interimResults = true`, slow 3-second battle cries streamed multiple interim + final updates on the same slot `event.results[i]` past our `900 ms` debounce. Fix: lock each utterance slot in `firedInterimSlots` (`Set`) and raise repeat debounce to `2,200 ms`:
 
 ```javascript
 for (let i = start; i < event.results.length; i++) {
-  const result = event.results[i];
-  const isFinal = Boolean(result?.isFinal);
+  const result = event.results[i], isFinal = Boolean(result?.isFinal);
   const primary = String(result?.[0]?.transcript || "").trim();
   if (!primary) continue;
-
-  // One spoken sentence fires at most once across all interim + final updates
-  if (firedInterimSlots.has(i)) {
-    lastSigAt = Number(now());
-    if (isFinal) firedInterimSlots.delete(i);
-    continue;
-  }
-
-  // Inspect all 5 browser ASR alternatives before falling back to Gemma 4
-  const alts = [];
-  let bestAlt = primary;
-  let matched = false;
-  const altCount = Math.min(5, Number(result?.length) || 1);
-  for (let a = 0; a < altCount; a++) {
+  if (firedInterimSlots.has(i)) { lastSigAt = Number(now()); if (isFinal) firedInterimSlots.delete(i); continue; }
+  const alts = []; let bestAlt = primary, matched = false;
+  for (let a = 0; a < Math.min(5, Number(result?.length) || 1); a++) {
     const cand = String(result?.[a]?.transcript || "").trim();
-    if (!cand) continue;
-    if (!alts.includes(cand)) alts.push(cand);
-    if (!matched && matchVoiceCommand(cand, currentLang)) {
-      bestAlt = cand;
-      matched = true;
-    }
+    if (cand && !alts.includes(cand)) alts.push(cand);
+    if (cand && !matched && matchVoiceCommand(cand, currentLang)) { bestAlt = cand; matched = true; }
   }
   handleTranscript(bestAlt, isFinal, alts, i);
 }
 ```
-
-Once slot `i` triggers on an interim event, `firedInterimSlots.add(i)` blocks every subsequent refinement AND the final revision of that sentence, while allowing the next distinct battle cry on slot `i + 1` to fire immediately.
 
 ### Bugs 7–10: Cross-Platform iOS/iPadOS WebKit, AudioWorklet Memory & Hardware Keyboard Focus (`v20261230-157` → `172`)
 
@@ -412,85 +316,37 @@ Once the browser has loaded our 1.9 GB OPFS-cached **Gemma 4 E2B** engine into W
 
 ### 4.1 Persona Grounding + Live Player State Injection
 
-Every NPC in [`web-game/v2/npc-dialogue.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/npc-dialogue.js) carries a structured `NPC_PERSONAS` entry with its role, region, greeting, and AWS exam tips (for example, the *Village keeper* knows Cloudhaven restoration and IAM least privilege; the *Ruins scholar* shares DynamoDB partition-key guidance).
-
-When a player walks up to a guide and types a question—or clicks the **🎤 NPC Chat Mic** (`#rpg-chat-mic`)—`replyAsNpc()` builds a compact, context-aware system prompt grounded in **both** the NPC's lore and the player's live RPG stats (`name`, `hero`, `HP`, `MP`, `XP`, `signedIn`), while keeping only a **6-turn sliding window** per guide so Gemma 4's `2,048`-token context budget never overflows:
+Every NPC in [`web-game/v2/npc-dialogue.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/npc-dialogue.js) carries a structured `NPC_PERSONAS` entry with role, region, lore, and AWS exam tips. When a player types or clicks **🎤** (`#rpg-chat-mic`), `replyAsNpc()` injects the NPC's lore, live player stats (`name`, `hero`, `HP`, `MP`, `XP`), and a **6-turn sliding window** to stay well inside Gemma 4's `2,048`-token context:
 
 ```javascript
-// In web-game/v2/local-ai.js — shares the exact same WebGPU engine as Voice Cast
-async function replyAsNpc({
-  npcName = "Guide",
-  npcTitle = "",
-  npcRegion = "",
-  npcBackground = "",
-  mapName = "Cloudlands",
-  playerInfo = null,
-  history = [],
-  message = "",
-  fallbackReply = "",
-} = {}) {
+// web-game/v2/local-ai.js — shares the off-thread WebGPU Worker with Voice Cast
+async function replyAsNpc({ npcName = "Guide", npcTitle = "", npcRegion = "", npcBackground = "", mapName = "Cloudlands", playerInfo = null, history = [], message = "", fallbackReply = "" } = {}) {
   const safeFallback = String(fallbackReply || "Let's keep exploring AWS together!");
-  if (disposed || status !== "ready" || !engine) {
-    return { text: safeFallback, source: "fallback" };
-  }
+  if (disposed || status !== "ready" || !engine) return { text: safeFallback, source: "fallback" };
 
   const systemLines = [
     `You are ${npcName}, ${npcTitle || "AWS Guide"}, stationed in ${npcRegion || mapName} inside the educational 3D RPG "The Legend of AWS Warrior".`,
-    "Stay in character. Reply in 1-2 short, vivid sentences with zero thinking tags or markdown. Do not repeat earlier lines.",
-  ];
-  if (npcBackground) {
-    systemLines.push(`Background & lore: ${String(npcBackground).slice(0, 480)}`);
-  }
-  if (playerInfo && typeof playerInfo === "object") {
-    const parts = [];
-    if (playerInfo.name) parts.push(`name="${String(playerInfo.name).slice(0, 24)}"`);
-    if (playerInfo.hero) parts.push(`hero=${String(playerInfo.hero).slice(0, 20)}`);
-    if (Number.isFinite(playerInfo.hp) && Number.isFinite(playerInfo.maxHp)) {
-      parts.push(`HP=${Math.round(playerInfo.hp)}/${Math.round(playerInfo.maxHp)}`);
-    }
-    if (Number.isFinite(playerInfo.mp)) parts.push(`MP=${Math.round(playerInfo.mp)}`);
-    if (Number.isFinite(playerInfo.xp)) parts.push(`XP=${Math.round(playerInfo.xp)}`);
-    if (parts.length) systemLines.push(`Player: ${parts.join(", ")}`);
-  }
+    "Stay in character. Reply in 1-2 short, vivid sentences with zero thinking tags or markdown.",
+    npcBackground ? `Background & lore: ${String(npcBackground).slice(0, 480)}` : "",
+    playerInfo ? `Player: name="${playerInfo.name || ""}", hero=${playerInfo.hero || ""}, HP=${Math.round(playerInfo.hp || 0)}/${Math.round(playerInfo.maxHp || 100)}, MP=${Math.round(playerInfo.mp || 0)}, XP=${Math.round(playerInfo.xp || 0)}` : "",
+  ].filter(Boolean);
 
-  // Keep a bounded 6-turn sliding window per NPC to stay well inside 2,048 tokens
-  const recent = Array.isArray(history) ? history.slice(-6) : [];
-  const promptLines = [];
-  if (recent.length) {
-    promptLines.push("Recent conversation:");
-    for (const turn of recent) {
-      const speaker = turn.role === "npc" ? npcName : (playerInfo?.name || "Player");
-      promptLines.push(`${speaker}: ${String(turn.text).slice(0, 200)}`);
-    }
-  }
-  promptLines.push(`Prompt: ${String(message || "Say something fresh in character.").slice(0, 220)}`);
+  const recent = (Array.isArray(history) ? history.slice(-6) : [])
+    .map(t => `${t.role === "npc" ? npcName : (playerInfo?.name || "Player")}: ${String(t.text).slice(0, 200)}`);
+  const prompt = [...(recent.length ? ["Recent conversation:", ...recent] : []), `Prompt: ${String(message || "Say something fresh in character.").slice(0, 220)}`].join("\n");
 
   try {
-    const raw = await withTimeout(
-      engine.generate(promptLines.join("\n"), {
-        systemPrompt: systemLines.join("\n"),
-        maxTokens: 120,
-        temperature: 0.65,
-      }),
-      timeoutMs,
-    );
+    const raw = await withTimeout(engine.generate(prompt, { systemPrompt: systemLines.join("\n"), maxTokens: 120, temperature: 0.65 }), timeoutMs);
     const text = cleanReplyText(typeof raw === "string" ? raw : raw?.text);
     if (text) return { text, source: "gemma4" };
-  } catch {
-    // Graceful degradation on timeout or GPU busy
-  }
+  } catch {}
   return { text: safeFallback, source: "fallback" };
 }
 ```
 
 ### 4.2 Race-Safe UI Updates, Tag Cleanup, and Mic Handoff
 
-Four small engineering guardrails keep on-device NPC chat reliable inside a 60 FPS 3D game loop:
-
-1. **Hide chat input until ready (`#rpg-chat-form`):** If a student plays on an iPad or non-WebGPU laptop, the free-form chat box stays hidden and guides seamlessly deliver their handcrafted `NPC_PERSONAS` exam tips—no broken UI or confusing error popups.
-2. **Stale-NPC race guard (`main.js`):** WebGPU generation takes ≈1–2 seconds for a 2-sentence reply. If the player closes the dialogue or walks to a different guide before the promise resolves, `sendNpcChatMessage()` checks `guideKey(curInfo) === reqKey` before touching `#rpg-dialogue-speech` so a late reply never leaks onto the wrong NPC.
-3. **Output hygiene (`cleanReplyText`):** Strips any accidental `<think>...</think>` blocks or fenced markdown so dialogue renders cleanly in the RPG speech panel, and displays a transparent **`Gemma 4`** vs. **`Fallback`** source pill.
-4. **Zero-conflict voice dictation (`#rpg-chat-mic`):** Clicking the microphone next to the NPC chat input pauses Voice Cast (`this.voiceCast?.pause?.("npc-mic")`), runs a single non-continuous `SpeechRecognition` utterance synced to the active UI language (`en-US` / `yue-Hant-HK` / `zh-CN`), feeds the transcript directly to `sendNpcChatMessage()`, and resumes Voice Cast in `done()`.
+Four guardrails keep NPC chat rock-solid inside a 60 FPS 3D loop: (1) `#rpg-chat-form` stays hidden on iPad/non-WebGPU devices so guides seamlessly show `NPC_PERSONAS` exam tips; (2) `sendNpcChatMessage()` checks `guideKey(curInfo) === reqKey` before updating `#rpg-dialogue-speech` so late replies never leak onto another NPC; (3) `cleanReplyText()` strips `<think>...</think>` or fenced markdown and shows a `Gemma 4` vs. `Fallback` pill; (4) clicking `#rpg-chat-mic` calls `voiceCast.pause("npc-mic")` and resumes on completion.
 
 | Local WebAI Feature | Shared Engine Method | Max Tokens & Decoding | Fallback Without WebGPU |
 | - | - | - | - |
