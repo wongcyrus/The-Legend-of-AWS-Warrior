@@ -10184,6 +10184,23 @@ class Game {
     }
     const elapsed = this.clock.getDelta();
     const dt = Math.min(elapsed, 1 / 30);
+    if (this._kbdDebug && elapsed > 0) {
+      const ms = elapsed * 1000;
+      const d = this._kbdDebug;
+      d.frameMs = d.frameMs ? (d.frameMs * 0.88 + ms * 0.12) : ms;
+      d.maxFrameMsWindow = Math.max(d.maxFrameMsWindow || 0, ms);
+      d.fpsFrames = (d.fpsFrames || 0) + 1;
+      const nowPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (!d.fpsWindowStart) d.fpsWindowStart = nowPerf;
+      const span = nowPerf - d.fpsWindowStart;
+      if (span >= 1000) {
+        d.fps = Math.round((d.fpsFrames * 1000) / span);
+        d.maxFrameMs = Math.round(d.maxFrameMsWindow);
+        d.fpsFrames = 0;
+        d.maxFrameMsWindow = 0;
+        d.fpsWindowStart = nowPerf;
+      }
+    }
     const simDt = this.juice ? this.juice.stepTime(dt) : dt;
     if (this.ready && this.juice && this.renderer && typeof this.renderer.setPixelRatio === "function" && elapsed > 0) {
       this.juice.recordFrame(elapsed * 1000, this.renderer);
@@ -10919,7 +10936,9 @@ class Game {
 
   _initKbdDebug() {
     if (this._kbdDebug) return;
+    const BUILD_TAG = "v20261230-171";
     this._kbdDebug = {
+      build: BUILD_TAG,
       downCount: 0,
       upCount: 0,
       moveDownCount: 0,
@@ -10928,12 +10947,46 @@ class Game {
       lastKey: "",
       lastMoveKey: "",
       lastTarget: "",
+      fps: 0,
+      frameMs: 0,
+      maxFrameMs: 0,
+      maxFrameMsWindow: 0,
+      fpsFrames: 0,
+      fpsWindowStart: 0,
+      sttStartAt: 0,
+      lastSttMs: 0,
+      lastHeard: "",
+      lastCmd: "",
+      errCount: 0,
+      lastErr: "",
     };
     const describeEl = el => {
       if (!el) return "null";
       const tag = el.tagName || "NODE";
       return el.id ? `${tag}#${el.id}` : tag;
     };
+    const detectPlatformTag = () => {
+      try {
+        const ua = String(navigator?.userAgent || "");
+        const os = isIosDevice() ? "iOS"
+          : /Windows/i.test(ua) ? "Win"
+          : /Mac OS X|Macintosh/i.test(ua) ? "Mac"
+          : /Android/i.test(ua) ? "Android"
+          : /Linux/i.test(ua) ? "Linux"
+          : "Web";
+        const br = /CriOS\//i.test(ua) ? "CriOS"
+          : /EdgA?\/|EdgiOS\//i.test(ua) ? "Edge"
+          : /Firefox\/|FxiOS\//i.test(ua) ? "Firefox"
+          : /OPR\/|OPiOS\//i.test(ua) ? "Opera"
+          : /Chrome\//i.test(ua) ? "Chrome"
+          : /Safari\//i.test(ua) ? "Safari"
+          : "Browser";
+        return `${os}-${br}`;
+      } catch {
+        return "Web";
+      }
+    };
+    const platformTag = detectPlatformTag();
     const snapshot = () => {
       const ctrl = this.player?.GetComponent?.("BasicCharacterController");
       const keys = this.player?.GetComponent?.("BasicCharacterControllerInput")?._keys || {};
@@ -10944,44 +10997,178 @@ class Game {
         keys.right ? "D" : "",
         keys.shift ? "Sh" : "",
       ].filter(Boolean).join("") || "-";
+      const pos = this.player?._position;
+      const velZ = Number(ctrl?._velocity?.z) || 0;
+      const renderInfo = this.renderer?.info?.render;
+      const mem = typeof performance !== "undefined" ? performance.memory : null;
+      const heapMb = mem && Number.isFinite(mem.usedJSHeapSize)
+        ? Math.round(mem.usedJSHeapSize / (1024 * 1024))
+        : null;
+      const sttState = this.localStt?.getStatus?.() || { status: "idle", progress: 0 };
+      const aiState = this.localAi?.getStatus?.() || { status: "idle" };
+      const aliveEnemies = Array.isArray(this.enemies)
+        ? this.enemies.filter(a => a && a._active !== false && a.GetComponent?.("HealthComponent")?.IsAlive?.()).length
+        : 0;
+      const activeFx = (this.magicEffects?.active?.length || 0) + (this.magicEffects?.procVfx?.length || 0);
+      const coopOn = Boolean(this.multiplayer?.isCoopActive?.());
+      const coopPeers = coopOn ? Math.max(this.multiplayer?.onlinePlayers?.size || 0, this.multiplayer?.mapPlayerCount || 0) : 0;
+      const audioSess = (() => { try { return navigator?.audioSession?.type || "n/a"; } catch { return "n/a"; } })();
       return {
-        ...this._kbdDebug,
+        build: BUILD_TAG,
+        platform: platformTag,
+        fps: this._kbdDebug.fps || (this._kbdDebug.frameMs > 0 ? Math.round(1000 / this._kbdDebug.frameMs) : 0),
+        frameMs: Math.round(this._kbdDebug.frameMs || 0),
+        maxFrameMs: this._kbdDebug.maxFrameMs || 0,
+        quality: this.quality || "medium",
+        dpr: Number((this.renderer?.getPixelRatio?.() ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1) ?? 1).toFixed(2)),
+        drawCalls: renderInfo?.calls ?? 0,
+        triangles: renderInfo?.triangles ?? 0,
+        heapMb,
+        downCount: this._kbdDebug.downCount,
+        upCount: this._kbdDebug.upCount,
+        moveDownCount: this._kbdDebug.moveDownCount,
+        blurCount: this._kbdDebug.blurCount,
+        focusCount: this._kbdDebug.focusCount,
+        lastKey: this._kbdDebug.lastKey,
+        lastMoveKey: this._kbdDebug.lastMoveKey,
+        lastTarget: this._kbdDebug.lastTarget,
         activeEl: typeof document !== "undefined" ? describeEl(document.activeElement) : "n/a",
         hasFocus: typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : null,
         activeKeys,
         ctrlState: ctrl?._stateMachine?._currentState?.Name || "none",
+        grounded: ctrl?.jumpGrounded !== false,
+        pos: pos ? { x: Number((pos.x || 0).toFixed(1)), y: Number((pos.y || 0).toFixed(1)), z: Number((pos.z || 0).toFixed(1)) } : null,
+        velZ: Number(velZ.toFixed(1)),
+        mapId: this.map?.id || "none",
+        aliveEnemies,
+        activeFx,
+        lockedTarget: this.lockedTargetId || null,
         cinematic: Boolean(this._magicCinematicActive),
         guard: Boolean(this.guard?.active),
         dodge: Boolean(this.dodge?.active),
+        infinitiveMagic: Boolean(this.infinitiveMagic),
         voiceActive: Boolean(this.voiceCast?.isActive?.()),
+        voicePaused: Boolean(this.voiceCast?.isPaused?.()),
         voiceEngine: this.voiceCast?.isUsingFallback?.() ? "litert" : "browser",
+        sttPref: readSttEnginePreference(),
+        voiceLang: this.voiceCast?.getLang?.() || "",
+        sttStatus: sttState.status || "idle",
+        sttProgress: Math.round((Number(sttState.progress) || 0) * 100),
+        lastSttMs: this._kbdDebug.lastSttMs || 0,
+        lastHeard: this._kbdDebug.lastHeard || "",
+        lastCmd: this._kbdDebug.lastCmd || "",
+        audioSession: audioSess,
+        sfxState: this.sound?.context?.state || "none",
+        micCaptureActive: Boolean(globalThis.__awsWarriorMicCaptureActive),
+        voiceCastFlag: Boolean(globalThis.__awsWarriorVoiceCastActive),
+        aiStatus: aiState.status || "idle",
+        coop: coopOn ? `online(${coopPeers})` : "solo",
+        errCount: this._kbdDebug.errCount,
+        lastErr: this._kbdDebug.lastErr,
       };
     };
     this._getKbdDebugSnapshot = snapshot;
     if (typeof window !== "undefined") {
+      window.__awsWarriorDebug = snapshot;
       window.__awsWarriorKbdDebug = snapshot;
     }
-    const showHud = typeof location !== "undefined" && /(?:^|[?&])kbdDebug=1(?:&|$)/.test(String(location.search || ""));
+    const query = typeof location !== "undefined" ? String(location.search || "") : "";
+    const showHud = /(?:^|[?&])(?:debug|kbdDebug)=1(?:&|$)/i.test(query);
     if (!showHud || typeof document === "undefined" || !document.body) return;
+    if (typeof window !== "undefined" && !this._debugErrBound) {
+      this._debugErrBound = true;
+      window.addEventListener("error", ev => {
+        this._kbdDebug.errCount += 1;
+        this._kbdDebug.lastErr = String(ev?.message || ev?.error?.message || "window error").slice(0, 90);
+        this._updateKbdDebugPill?.();
+      });
+      window.addEventListener("unhandledrejection", ev => {
+        this._kbdDebug.errCount += 1;
+        const r = ev?.reason;
+        this._kbdDebug.lastErr = String(r?.message || r || "unhandled rejection").slice(0, 90);
+        this._updateKbdDebugPill?.();
+      });
+    }
     let pill = document.getElementById("kbd-debug-pill");
     if (!pill) {
       pill = document.createElement("div");
       pill.id = "kbd-debug-pill";
       pill.className = "kbd-debug-pill";
+      pill.innerHTML =
+        `<div class="kbd-debug-head">` +
+          `<span class="kbd-debug-title">DEBUG ${BUILD_TAG} · ${platformTag}</span>` +
+          `<div class="kbd-debug-actions">` +
+            `<button type="button" id="kbd-debug-copy" class="kbd-debug-btn" title="Copy JSON debug snapshot">Copy</button>` +
+            `<button type="button" id="kbd-debug-toggle" class="kbd-debug-btn" title="Collapse or expand debug HUD">&minus;</button>` +
+          `</div>` +
+        `</div>` +
+        `<pre class="kbd-debug-body" id="kbd-debug-body"></pre>`;
       document.body.appendChild(pill);
+    }
+    this._preventFocusSteal?.(pill);
+    this._kbdDebugCollapsed = false;
+    const bodyEl = pill.querySelector("#kbd-debug-body");
+    const copyBtn = pill.querySelector("#kbd-debug-copy");
+    const toggleBtn = pill.querySelector("#kbd-debug-toggle");
+    if (copyBtn && !copyBtn._bound) {
+      copyBtn._bound = true;
+      copyBtn.addEventListener("click", () => {
+        const text = JSON.stringify(snapshot(), null, 2);
+        const orig = copyBtn.textContent;
+        const markCopied = () => {
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => { copyBtn.textContent = orig; }, 1200);
+        };
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(text).then(markCopied).catch(() => {
+            copyBtn.textContent = "Err";
+            setTimeout(() => { copyBtn.textContent = orig; }, 1200);
+          });
+        }
+        this._ensureCanvasKeyboardFocus?.({ force: true });
+      });
+    }
+    if (toggleBtn && !toggleBtn._bound) {
+      toggleBtn._bound = true;
+      toggleBtn.addEventListener("click", () => {
+        this._kbdDebugCollapsed = !this._kbdDebugCollapsed;
+        toggleBtn.textContent = this._kbdDebugCollapsed ? "+" : "−";
+        pill.classList.toggle("is-collapsed", this._kbdDebugCollapsed);
+        this._updateKbdDebugPill?.();
+        this._ensureCanvasKeyboardFocus?.({ force: true });
+      });
     }
     this._kbdDebugPill = pill;
     this._updateKbdDebugPill = () => {
-      if (!this._kbdDebugPill) return;
+      if (!this._kbdDebugPill || !bodyEl) return;
       const s = snapshot();
-      const p = this.player?._position;
-      const posStr = p ? `${Math.round(p.x || 0)},${Math.round(p.z || 0)}` : "-";
-      this._kbdDebugPill.textContent =
-        `KBD down:${s.downCount} up:${s.upCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0} pos:${posStr}\n` +
-        `active:${s.activeEl} last:${s.lastKey || "-"} keys:${s.activeKeys} state:${s.ctrlState} cin:${s.cinematic ? 1 : 0} voice:${s.voiceEngine}:${s.voiceActive ? "on" : "off"}`;
+      const posStr = s.pos ? `${s.pos.x},${s.pos.y},${s.pos.z}` : "-";
+      const heapStr = s.heapMb !== null ? ` heap:${s.heapMb}MB` : "";
+      const triStr = s.triangles >= 1000 ? `${(s.triangles / 1000).toFixed(1)}k` : String(s.triangles);
+      const voiceState = s.voiceActive ? (s.voicePaused ? "paused" : "on") : "off";
+      const sttExtra = s.sttStatus === "loading"
+        ? ` ${s.sttProgress}%`
+        : s.lastSttMs > 0 ? ` (${s.lastSttMs}ms)` : "";
+      this._kbdDebugPill.classList.toggle("has-error", s.errCount > 0);
+      if (this._kbdDebugCollapsed) {
+        bodyEl.textContent =
+          `FPS:${s.fps} (${s.frameMs}ms) | ${s.ctrlState} keys:${s.activeKeys} down:${s.downCount} blur:${s.blurCount} | ${s.voiceEngine}:${voiceState} | err:${s.errCount}`;
+        return;
+      }
+      const lines = [
+        `PERF fps:${s.fps} (${s.frameMs}ms max:${s.maxFrameMs}ms) q:${s.quality} dpr:${s.dpr} draw:${s.drawCalls} tri:${triStr}${heapStr}`,
+        `KBD  down:${s.downCount} up:${s.upCount} move:${s.moveDownCount} blur:${s.blurCount} focus:${s.hasFocus ? 1 : 0} active:${s.activeEl} last:${s.lastKey || "-"} keys:${s.activeKeys}`,
+        `HERO state:${s.ctrlState} gnd:${s.grounded ? 1 : 0} pos:${posStr} vel:${s.velZ} map:${s.mapId} mobs:${s.aliveEnemies} fx:${s.activeFx} cin:${s.cinematic ? 1 : 0} grd:${s.guard ? 1 : 0} ddg:${s.dodge ? 1 : 0}`,
+        `VOX  ${s.voiceEngine}(pref:${s.sttPref}):${voiceState} lang:${s.voiceLang || "-"} stt:${s.sttStatus}${sttExtra} sess:${s.audioSession} sfx:${s.sfxState} mic:${s.micCaptureActive ? 1 : 0} vc:${s.voiceCastFlag ? 1 : 0}`,
+        `SYS  ai:${s.aiStatus} coop:${s.coop} inf:${s.infinitiveMagic ? 1 : 0} lock:${s.lockedTarget || "-"} err:${s.errCount}${s.lastErr ? ` (${s.lastErr})` : ""}`,
+      ];
+      if (s.lastHeard || s.lastCmd) {
+        lines.push(`LAST heard:"${s.lastHeard.slice(0, 28)}" cmd:${s.lastCmd || "-"}`);
+      }
+      bodyEl.textContent = lines.join("\n");
     };
     this._updateKbdDebugPill();
-    this._kbdDebugInterval = setInterval(() => this._updateKbdDebugPill?.(), 400);
+    this._kbdDebugInterval = setInterval(() => this._updateKbdDebugPill?.(), 350);
   }
 
   _recordKeyEvent(phase, event, moveKey) {
@@ -11178,7 +11365,18 @@ class Game {
     this._renderVoiceCastButton = () => renderBtn(lastStatusInfo);
     if (this.localStt) {
       this.localStt.onStatusChange(next => {
+        const prevStatus = sttInfo?.status;
         sttInfo = next || sttInfo;
+        if (this._kbdDebug) {
+          const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+          if (sttInfo.status === "transcribing" && prevStatus !== "transcribing") {
+            this._kbdDebug.sttStartAt = nowMs;
+          } else if (prevStatus === "transcribing" && sttInfo.status !== "transcribing" && this._kbdDebug.sttStartAt > 0) {
+            this._kbdDebug.lastSttMs = Math.max(1, Math.round(nowMs - this._kbdDebug.sttStartAt));
+            this._kbdDebug.sttStartAt = 0;
+          }
+          this._updateKbdDebugPill?.();
+        }
         renderBtn(lastStatusInfo);
         this.updateSttStatusIndicator?.(sttInfo);
       });
@@ -11232,6 +11430,10 @@ class Game {
         const raw = typeof info === "string" ? info : info?.transcript;
         const isFinal = typeof info === "object" && info !== null ? Boolean(info.isFinal) : Boolean(isFinalArg);
         const clean = String(raw || "").trim();
+        if (this._kbdDebug && clean) {
+          this._kbdDebug.lastHeard = clean.slice(0, 60);
+          this._updateKbdDebugPill?.();
+        }
         if (!clean) {
           pill.hidden = true;
           return;
@@ -11264,6 +11466,11 @@ class Game {
       },
       onCommand: (cmd, meta) => {
         if (!cmd || !this.ready) return;
+        if (this._kbdDebug) {
+          this._kbdDebug.lastCmd = cmd.artId || (Array.isArray(cmd.spells) ? cmd.spells.join("+") : cmd.weapon || cmd.tool || "");
+          if (meta?.transcript) this._kbdDebug.lastHeard = String(meta.transcript).trim().slice(0, 60);
+          this._updateKbdDebugPill?.();
+        }
         if (pill && meta?.transcript) {
           pill.hidden = false;
           pill.textContent = `⚡ "${String(meta.transcript).slice(0, 32)}"`;

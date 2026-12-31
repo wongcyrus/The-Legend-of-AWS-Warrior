@@ -73,3 +73,16 @@ test('Chrome reminder banner is wired in game-v2.html, voice-practice.html, and 
     assert.ok(json['browser.dismiss'], `${lang} missing browser.dismiss`);
   }
 });
+
+test('Extended Debug Mode supports both ?debug=1 and ?kbdDebug=1 with Copy, collapse toggle, FPS/GPU, Voice/STT, and error telemetry', () => {
+  const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /\(\?:debug\|kbdDebug\)=1/);
+  assert.match(mainSrc, /window\.__awsWarriorDebug = snapshot;/);
+  assert.match(mainSrc, /window\.__awsWarriorKbdDebug = snapshot;/);
+  assert.match(mainSrc, /id="kbd-debug-copy"/);
+  assert.match(mainSrc, /id="kbd-debug-toggle"/);
+  assert.match(mainSrc, /PERF fps:/);
+  assert.match(mainSrc, /VOX\s+/);
+  assert.match(mainSrc, /SYS\s+ai:/);
+  assert.match(mainSrc, /window\.addEventListener\("unhandledrejection"/);
+});

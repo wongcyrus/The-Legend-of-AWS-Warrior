@@ -1431,14 +1431,60 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   bottom: 44px;
   z-index: 40;
   pointer-events: none;
-  padding: 5px 9px;
-  border-radius: 6px;
+  padding: 6px 9px 7px;
+  border-radius: 8px;
   border: 1px solid rgba(125, 255, 208, 0.45);
-  background: rgba(6, 16, 22, 0.88);
+  background: rgba(6, 16, 22, 0.9);
   color: #a7f3d0;
-  font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 600 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  max-width: min(760px, calc(100vw - 24px));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(6px);
+}
+.kbd-debug-pill.has-error {
+  border-color: rgba(248, 113, 113, 0.78);
+}
+.kbd-debug-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(125, 255, 208, 0.22);
+}
+.kbd-debug-pill.is-collapsed .kbd-debug-head {
+  margin-bottom: 2px;
+}
+.kbd-debug-title {
+  color: #fde68a;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.kbd-debug-actions {
+  display: inline-flex;
+  gap: 5px;
+  pointer-events: auto;
+}
+.kbd-debug-btn {
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(167, 243, 208, 0.45);
+  background: rgba(16, 42, 48, 0.88);
+  color: #d1fae5;
+  font: 700 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+.kbd-debug-btn:hover {
+  background: rgba(30, 72, 80, 0.95);
+  border-color: #fde68a;
+  color: #fff;
+}
+.kbd-debug-body {
+  margin: 0;
   white-space: pre-wrap;
-  max-width: min(560px, 92vw);
+  word-break: break-word;
+  font: inherit;
 }
 .chrome-reminder-banner {
   position: fixed;
