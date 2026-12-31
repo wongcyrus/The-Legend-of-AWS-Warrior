@@ -486,12 +486,13 @@ test('standalone index.html, marks.html, and tasks.html wire up module entry poi
   assert.doesNotMatch(gameV2Html, /id="save-aws-credentials"/);
   assert.match(gameV2Html, /href="\.\/tasks\.html"/);
 
-  // Only external third-party links (AWS docs, AWS CloudFormation quick-create, and Kenney/CC0) may open in a new tab
+  // Only external third-party links (AWS docs, AWS CloudFormation quick-create, Kenney/CC0, and Chrome download) may open in a new tab
   const blankLinks = [...gameV2Html.matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)].map(m => m[0]);
-  assert.equal(blankLinks.length, 3);
+  assert.equal(blankLinks.length, 4);
   assert.ok(blankLinks.some(tag => /id="service-source"/.test(tag)));
   assert.ok(blankLinks.some(tag => /id="aws-quick-create-link"/.test(tag)));
   assert.ok(blankLinks.some(tag => /kenney\.nl/.test(tag)));
+  assert.ok(blankLinks.some(tag => /google\.com\/chrome/.test(tag)));
 
   // Modern CSS dialog scroll containment and single-scroll modal layout
   assert.match(styleCss, /dialog:modal\s*\{\s*overscroll-behavior:\s*contain/);

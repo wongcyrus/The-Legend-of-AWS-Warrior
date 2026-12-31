@@ -6,13 +6,19 @@
   <meta name="theme-color" content="#182e30">
   <title data-i18n="voiceMobile.title">AWS Warrior - Voice Practice</title>
   <link rel="icon" type="image/x-icon" href="./favicon.ico?v=hkiit-1">
-  <link rel="stylesheet" href="./v2/style.css?v=20261217-mp-sync-32">
+  <link rel="stylesheet" href="./v2/style.css?v=20261230-170">
 </head>
 <body class="voice-mobile-page">
   <main class="voice-mobile-card" aria-labelledby="mobile-voice-title">
     <div class="portal-header-row">
       <span class="eyebrow" data-i18n="voiceMobile.eyebrow">AWS WARRIOR · LEARNING PRACTICE</span>
       <select class="nav-lang-select" data-lang-select data-lang-compact="1" aria-label="Language" data-i18n-aria-label="common.language"></select>
+    </div>
+    <div id="chrome-reminder-banner" class="chrome-reminder-banner is-inline" role="status" aria-live="polite" hidden>
+      <span class="chrome-reminder-icon" aria-hidden="true">&#127760;</span>
+      <span class="chrome-reminder-text" data-i18n="browser.chromeReminder">For the best 3D graphics, Voice Cast, and local AI experience, Google Chrome is recommended.</span>
+      <a class="chrome-reminder-link" href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer" data-i18n="browser.getChrome">Get Chrome</a>
+      <button id="chrome-reminder-close" type="button" class="chrome-reminder-close" data-i18n-aria-label="browser.dismiss" aria-label="Dismiss browser reminder">&times;</button>
     </div>
     <div class="voice-header-row">
       <h1 id="mobile-voice-title" data-i18n="voiceMobile.heading">Read a service passage aloud</h1>
@@ -54,6 +60,6 @@
     <button id="mobile-refresh" type="button" disabled data-i18n="voice.retryConnection">Retry connection</button>
     <a href="./game-v2.html" data-i18n="common.openGame">Open AWS Warrior</a>
   </main>
-  <script type="module" src="./v2/voice-mobile.js?v=20261230-166"></script>
+  <script type="module" src="./v2/voice-mobile.js?v=20261230-170"></script>
 </body>
 </html>

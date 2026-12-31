@@ -85,7 +85,8 @@ import { loadServiceImages, setServiceImagesDeferred } from "./aws-world.js?v=20
 import { bindServiceReader } from "./aws-service-reader.js?v=20261230-166";
 import { SPELLS, COMBO_ARTS, FULL_RELEASE_RANGE, comboArtFor, spellDamage, MagicWallet, MagicCombat, CLOUD_ART_CATALOG, availableCloudArts, canonicalSpellKey, computeMagicCameraPose, resolveMagicAimDirection, rankLockableTargets, cycleLockedTarget } from "./magic.js?v=20261230-153";
 import { MagicEffects } from "./magic-effects.js?v=20261230-153";
-import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-168";
+import { initI18n, t, getLanguage } from "./i18n.js?v=20261230-170";
+import { bindChromeReminderBanner } from "./browser-reminder.js?v=20261230-170";
 import { colorPresetById, loadCharacterProfile, saveCharacterProfile, applyHeroColorTint, createCharacterSetupModal } from "./character-setup.js?v=20261229-132";
 import { createLocalAiManager } from "./local-ai.js?v=20261230-156";
 import {
@@ -5254,6 +5255,16 @@ class Game {
         onChanged: () => this.refreshLocalizedUI(),
         focusTarget: () => this.renderer?.domElement,
       }).then(() => this.refreshLocalizedUI());
+    }
+    if (typeof bindChromeReminderBanner === "function" && typeof document !== "undefined") {
+      const chromeBanner = document.getElementById("chrome-reminder-banner");
+      const chromeClose = document.getElementById("chrome-reminder-close");
+      this._preventFocusSteal?.(chromeBanner);
+      bindChromeReminderBanner({
+        bannerEl: chromeBanner,
+        closeEl: chromeClose,
+        onDismiss: () => this._ensureCanvasKeyboardFocus?.({ force: true }),
+      });
     }
     bindServiceReader(this, THREE);
     document.getElementById("game-save-retry").onclick = () =>

@@ -757,6 +757,7 @@ dialog input { width: 100%; padding: 10px; background: #0f272c; color: #fff; bor
   transition: opacity 0.26s ease;
 }
 body.magic-cinematic .masthead,
+body.magic-cinematic .chrome-reminder-banner,
 body.magic-cinematic .location,
 body.magic-cinematic .controls,
 body.magic-cinematic .credits,
@@ -1438,6 +1439,70 @@ body:has(#mission-result-banner:not([hidden])) #mp-toasts { top: calc(var(--miss
   font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap;
   max-width: min(560px, 92vw);
+}
+.chrome-reminder-banner {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(740px, calc(100vw - 32px));
+  padding: 8px 12px 8px 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 180, 84, 0.65);
+  background: rgba(13, 30, 36, 0.94);
+  color: #fff3d6;
+  font-size: 12.5px;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+}
+.chrome-reminder-banner.is-inline {
+  position: static;
+  transform: none;
+  max-width: none;
+  border-radius: 10px;
+  margin: 10px 0 4px;
+  flex-wrap: wrap;
+}
+.chrome-reminder-icon { font-size: 15px; flex: none; }
+.chrome-reminder-text { flex: 1 1 auto; }
+.chrome-reminder-link {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 211, 129, 0.72);
+  background: rgba(255, 180, 84, 0.2);
+  color: #ffe8b6;
+  font-weight: 700;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.chrome-reminder-link:hover {
+  background: rgba(255, 180, 84, 0.34);
+  text-decoration: none;
+}
+.chrome-reminder-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+  color: #f4d59d;
+  background: transparent;
+  border: 1px solid rgba(244, 213, 157, 0.35);
+}
+.chrome-reminder-close:hover {
+  background: rgba(244, 213, 157, 0.16);
 }
 
 /* Collapsible Gear Drawer (.player-hud.is-compact & #hud-gear-toggle) */
