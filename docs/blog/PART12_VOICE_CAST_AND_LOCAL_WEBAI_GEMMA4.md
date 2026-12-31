@@ -1,4 +1,4 @@
-> **12-Part Technical Blog Series:** **Part 12 (This Post)** is a deep-dive hands-on guide to building **Hands-Free Voice Cast Mode** and **Live In-Character NPC Chat** with **On-Device Local WebAI (`Gemma 4 E2B` on WebGPU via `@litert-lm/core` and OPFS)** inside a vanilla-JS 3D Action RPG—with full production code, Chrome Web Speech battle scars, and **$0.00/token** local inference economics. Read the full series starting from [Part 1 (The Game)](https://builder.aws.com/content/3LS44Q4LyiYOfUK1aatHL43DMUC), [Part 2 (Zero-Trust AgentCore Design)](https://builder.aws.com/content/3LSIrGdoptFKZ6lJxQv2Vj4lwat), [Part 5 (3D RPG Labs & Trilingual UI)](https://builder.aws.com/content/3NdXRpqU2d0OrNodoCtW80Rb1rj/the-legend-of-aws-warrior-part-5-3d-rpg-labs-playing-real-aws-labs-trilingual-ui-and-cc0-bgm), [Part 7 (150-Player Co-op MicroVMs)](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms), and [Part 11 (Fail-Fast Pricing & Voice Q&A)](https://builder.aws.com/content/3NdlaF0faoCY36ReyHF8Kyptb6e/the-legend-of-aws-warrior-part-11-cost-and-voice-qa-fail-fast-aws-pricing-and-ergo-10-voice-qanda).
+> **12-Part Technical Blog Series:** **Part 12 (This Post)** is a deep-dive hands-on guide to building **Hands-Free Voice Cast Mode** and **Live In-Character NPC Chat** with **Off-Thread Local WebAI (`Gemma 4 E2B` WebGPU Worker via `@litert-lm/core` and OPFS)** and **On-Device Offline Speech Recognition (`SenseVoiceSmall` INT8 via Google `@litertjs/core` WASM XNNPACK)** inside a vanilla-JS 3D Action RPG—with full production code, Chrome & iOS/iPadOS WebKit battle scars, live Debug HUD telemetry, and **$0.00/token** local inference economics. Read the full series starting from [Part 1 (The Game)](https://builder.aws.com/content/3LS44Q4LyiYOfUK1aatHL43DMUC), [Part 2 (Zero-Trust AgentCore Design)](https://builder.aws.com/content/3LSIrGdoptFKZ6lJxQv2Vj4lwat), [Part 5 (3D RPG Labs & Trilingual UI)](https://builder.aws.com/content/3NdXRpqU2d0OrNodoCtW80Rb1rj/the-legend-of-aws-warrior-part-5-3d-rpg-labs-playing-real-aws-labs-trilingual-ui-and-cc0-bgm), [Part 7 (150-Player Co-op MicroVMs)](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms), and [Part 11 (Fail-Fast Pricing & Voice Q&A)](https://builder.aws.com/content/3NdlaF0faoCY36ReyHF8Kyptb6e/the-legend-of-aws-warrior-part-11-cost-and-voice-qa-fail-fast-aws-pricing-and-ergo-10-voice-qanda).
 
 ## Why Build Hands-Free Voice Cast on Local WebAI?
 
@@ -12,10 +12,11 @@ Sending every interim voice transcript from 150 concurrent classroom players to 
 2. **Unbounded token spend:** Continuous microphone listening generates dozens of partial utterances per minute per student.
 3. **Privacy & zero-PII boundaries:** Casual classroom chatter picked up by an open mic should never leave the student's browser.
 
-Our solution is a **Two-Tier Hybrid Local Voice Pipeline** that runs **100% inside the browser** at **$0.00 inference cost**, while still enforcing **Zero-Trust server-side MP authorization** (`POST /voice/casts`) whenever a Cloud Art actually fires:
+Our solution is a **Dual-Worker Hybrid Local Voice Pipeline** that runs **100% inside the browser** at **$0.00 inference & ASR cost**, while still enforcing **Zero-Trust server-side MP authorization** (`POST /voice/casts`) whenever a Cloud Art actually fires:
 
-- **Tier 1 (0 ms, works on every browser):** Streaming `Web Speech API` (`maxAlternatives = 5`) paired with UI-language-scoped keyword matching and bounded Damerau-Levenshtein phonetic matching.
-- **Tier 2 (On-Device WebGPU fallback):** Optional local **Gemma 4 E2B** (`gemma-4-E2B-it-web.litertlm`, `2.0 GB` cached permanently in browser **OPFS**) loaded via `@litert-lm/core` WebGPU, receiving all 5 browser ASR phonetic candidates and returning a strictly validated JSON tool call.
+- **Dual Speech Input (`Settings → Speech Recognition Engine`):** Fast native **Browser `Web Speech API`** (`maxAlternatives = 5`, `0 MB` download, default on Desktop Chrome/Safari/Edge) **OR** our **100% offline On-Device LiteRT.js Web Worker** (`@litertjs/core@2.6.0` WASM XNNPACK + **`SenseVoiceSmall` INT8**, `231 MB` cached in OPFS with native Cantonese `yue`, Mandarin `zh`, and English `en`)—enabled automatically on **iOS/iPadOS Chrome (`CriOS`)** where Apple WKWebView blocks `webkitSpeechRecognition`, and selectable anytime on Windows 11, macOS, and Linux.
+- **Tier 1 (0 ms, works on every device):** UI-language-scoped keyword & Cantonese homophone matching (`86/86` verified Cloud Art phrases) plus bounded Damerau-Levenshtein phonetic matching.
+- **Tier 2 (Off-Thread WebGPU Worker fallback):** Optional local **Gemma 4 E2B** (`gemma-4-E2B-it-web.litertlm`, `1.92 GB` cached permanently in browser **OPFS**) running inside a dedicated **classic Web Worker (`local-ai-worker.js`)** via `@litert-lm/core@0.15.0` WebGPU (`55 FPS`, `20 ms maxFrameMs` during inference), receiving all 5 ASR candidates and returning a strictly validated JSON tool call.
 
 ---
 
@@ -40,13 +41,18 @@ Notice the strict security separation between **client-side intent parsing** and
 
 ---
 
-## Step 1: Running Local WebAI (Gemma 4 E2B) in Any Vanilla-JS Web App
+## Step 1: Running Gemma 4 E2B Off-Thread in a Classic Web Worker (`local-ai-worker.js`)
 
-Our entire local AI engine lives in a single zero-bundler ES module: [`web-game/v2/local-ai.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-ai.js). You do not need Vite, Webpack, or a backend proxy to run it—just WebGPU in a modern Chromium browser.
+Our local AI manager spans two zero-bundler files: the main-thread facade [`web-game/v2/local-ai.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-ai.js) and the dedicated classic Web Worker [`web-game/v2/local-ai-worker.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-ai-worker.js). You do not need Vite, Webpack, or a backend proxy—just WebGPU in a modern desktop Chromium browser.
 
-### 1.1 Safe WebGPU Detection & Non-Blocking Background Load
+### 1.1 Why a *Classic* Web Worker (Not Main Thread, Not `{ type: "module" }`)
 
-Never block initial page render or crash on Safari/iPad/older laptops without WebGPU. Check `navigator.gpu.requestAdapter()` safely, load `@litert-lm/core` dynamically from CDN only when WebGPU is present, and degrade gracefully to Tier-1 keyword matching everywhere else:
+Running LiteRT-LM directly on the main thread caused noticeable Three.js frame stalls during prefill and decoding. Moving `Engine.create()` and `sendMessageStreaming()` into a dedicated Web Worker fixed UI freezes completely (**55 FPS, `20 ms` max frame time** on live Intel Gen-12LP WebGPU hardware), and revealed four critical real-world rules:
+
+1. **Classic Worker for `importScripts()` + dynamic `import()`:** `@litertjs/wasm-utils` loads its internal WASM glue via `importScripts()`, which only exists in classic workers, while dynamic `import()` still loads `@litert-lm/core@0.15.0/+esm` natively inside Chromium workers.
+2. **Explicit `self.Module.locateFile`:** Inside a Web Worker, `document.currentScript` is `undefined`, so Emscripten resolves `.wasm` relative to your app origin (404) unless you point `self.Module.locateFile` to `https://cdn.jsdelivr.net/npm/@litert-lm/core@0.15.0/wasm/`.
+3. **Strict `{ k, p, temperature, seed }` Sampler Fields (Fixing Live WASM `Aborted()`):** Passing `topK`/`topP` to `@litert-lm/core@0.15.0` silently leaves `k=0, p=0`, causing the Top-P sampler to return `token_id = -1` and abort the entire WASM runtime on the very first reply. Always pass exact `{ type: SamplerType.TOP_P, k: 40, p: 0.92, temperature, seed }` (or `SamplerType.GREEDY`).
+4. **iOS/Mobile & Low-RAM OOM Guard + `<script type="importmap">` Ordering:** Guard iOS/Android/iPadOS and `<4 GB` RAM (`navigator.deviceMemory < 4`) from attempting a `1.92 GB` model load (preventing WebKit tab kills), and always place `<script type="importmap">` *before* `<link rel="modulepreload">` in HTML for iOS Chrome/Safari compatibility.
 
 ```javascript
 export const GEMMA4_MODEL = Object.freeze({
@@ -68,111 +74,69 @@ export function detectWebGpuSupport(nav = globalThis.navigator) {
 }
 ```
 
-Pinning both the exact Hugging Face commit `revision` and exact `bytes` (`2,008,432,640` bytes ≈ `1,915 MB`) guarantees deterministic cache hits and catches interrupted downloads before handing the file to WASM.
+Pinning both the exact Hugging Face commit `revision` and exact `bytes` (`2,008,432,640` bytes ≈ `1,915 MB`) guarantees deterministic OPFS cache hits (booting in `2–4s` on repeat visits) and catches interrupted downloads before handing the stream to WASM.
 
-### 1.2 OPFS Cache-First Download (Fixing `model_data.cc:368`)
+### 1.2 OPFS Cache-First Download & Worker Sampler Setup
 
-One of the hardest WebAI production pitfalls with **LiteRT-LM WASM** is passing a live redirected Hugging Face `fetch()` stream directly into `Engine.create()`. Hugging Face serves large `.litertlm` weights through multi-hop CDN redirects, which frequently triggers WASM `model_data.cc:368` fetch/range errors and forces a 2 GB re-download on every refresh.
-
-The fix is to **stream the model into the browser's Origin Private File System (OPFS) first** using a `TransformStream` for live MB progress, verify `cachedFile.size === GEMMA4_MODEL.bytes`, call `navigator.storage.persist()`, and then pass `cachedFile.stream()` into `Engine.create()`:
+Passing a live redirected Hugging Face `fetch()` stream directly into `Engine.create()` frequently triggers LiteRT-LM WASM `model_data.cc:368` range errors and forces a 2 GB re-download on every refresh. Inside `local-ai-worker.js`, we **stream the model into browser OPFS first**, verify `cachedFile.size === GEMMA4_MODEL.bytes`, call `navigator.storage.persist()`, and serialize all generation calls through a single-flight coalescing queue:
 
 ```javascript
+// Inside web-game/v2/local-ai-worker.js (classic Web Worker)
 const LITERT_CDN_BASE = "https://cdn.jsdelivr.net/npm/@litert-lm/core@0.15.0";
 
-async function defaultLoadEngine(reportProgress) {
-  const mod = await import(/* @vite-ignore */ `${LITERT_CDN_BASE}/+esm`);
-  const { Engine, loadLiteRtLm, SamplerType } = mod;
+self.Module = {
+  locateFile: file => (/^https?:\/\//i.test(file) ? file : `${LITERT_CDN_BASE}/wasm/${file.replace(/^\/+/, "")}`),
+};
 
-  await loadLiteRtLm(`${LITERT_CDN_BASE}/wasm/`);
+const mod = await import(`${LITERT_CDN_BASE}/+esm`);
+const { Engine, loadLiteRtLm, SamplerType } = mod;
+await loadLiteRtLm(`${LITERT_CDN_BASE}/wasm/`);
 
-  const OPFS_FILE_NAME = "gemma4-e2b-it-web.litertlm";
-  const totalMb = Math.round(GEMMA4_MODEL.bytes / (1024 * 1024));
-  let modelInput = null;
-  let opfsHandle = null;
+// 1. Check OPFS cache (2-4s boot on repeat visits) or stream via TransformStream into OPFS
+const dir = await self.navigator.storage.getDirectory();
+const opfsHandle = await dir.getFileHandle(OPFS_FILE_NAME, { create: true });
+let existing = await opfsHandle.getFile();
+if (existing.size !== GEMMA4_MODEL.bytes) {
+  const resp = await fetch(GEMMA4_MODEL_URL);
+  await resp.body.pipeThrough(progressStream).pipeTo(await opfsHandle.createWritable());
+  existing = await opfsHandle.getFile();
+  await self.navigator.storage.persist?.().catch?.(() => false);
+}
 
-  // 1. Check OPFS cache first (instant reload on repeat visits)
-  const storage = navigator?.storage;
-  if (storage?.getDirectory) {
-    const dir = await storage.getDirectory();
-    opfsHandle = await dir.getFileHandle(OPFS_FILE_NAME, { create: true });
-    const existing = await opfsHandle.getFile();
-    if (existing.size === GEMMA4_MODEL.bytes) {
-      reportProgress?.(0.92, "Loading cached Gemma 4 E2B…");
-      modelInput = existing.stream();
-    } else {
-      const est = await storage.estimate?.();
-      if (est && (est.quota - est.usage) < GEMMA4_MODEL.bytes) {
-        throw new Error("Insufficient browser storage for Gemma 4");
-      }
-    }
+// 2. Initialize WebGPU engine off the main thread
+const rawEngine = await Engine.create({
+  model: existing.stream(),
+  mainExecutorSettings: { maxNumTokens: 2048 },
+});
+
+function buildSamplerParams(opts) {
+  const temp = Number(opts?.temperature);
+  if (Number.isFinite(temp) && temp > 0.15 && SamplerType?.TOP_P != null) {
+    // @litert-lm/core@0.15.0 requires { k, p, temperature, seed } — NOT topK/topP!
+    return { type: SamplerType.TOP_P, k: 40, p: 0.92, temperature: Math.min(1.2, temp), seed: Math.floor(Math.random() * 2147483647) };
   }
-
-  // 2. Download to OPFS with live progress before initializing WASM
-  if (!modelInput) {
-    const resp = await fetch(GEMMA4_MODEL_URL);
-    if (!resp.ok || !resp.body) throw new Error(`Download failed (${resp.status})`);
-    let received = 0;
-    const writer = await opfsHandle.createWritable();
-    await resp.body
-      .pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          received += chunk.byteLength || 0;
-          const ratio = Math.min(1, received / GEMMA4_MODEL.bytes);
-          reportProgress?.(0.35 + ratio * 0.57, `Downloading ${Math.round(received / 1048576)}/${totalMb} MB`);
-          controller.enqueue(chunk);
-        },
-      }))
-      .pipeTo(writer);
-
-    const cachedFile = await opfsHandle.getFile();
-    if (cachedFile.size !== GEMMA4_MODEL.bytes) {
-      throw new Error(`Incomplete download (${cachedFile.size}/${GEMMA4_MODEL.bytes})`);
-    }
-    await navigator?.storage?.persist?.().catch?.(() => false);
-    modelInput = cachedFile.stream();
-  }
-
-  // 3. Hand verified local OPFS file stream to LiteRT-LM WebGPU Engine
-  const rawEngine = await Engine.create({
-    model: modelInput,
-    mainExecutorSettings: { maxNumTokens: 2048 },
-  });
-
-  return {
-    async generate(prompt, opts = {}) {
-      const conv = await rawEngine.createConversation({
-        preface: {
-          messages: [{ role: "system", content: opts.systemPrompt || "Be concise." }],
-          extra_context: { enable_thinking: false },
-        },
-        sessionConfig: {
-          maxOutputTokens: Math.max(16, Math.min(256, Number(opts.maxTokens) || 120)),
-          samplerParams: SamplerType?.GREEDY != null ? { type: SamplerType.GREEDY } : undefined,
-        },
-      });
-      let text = "";
-      try {
-        for await (const chunk of conv.sendMessageStreaming(prompt)) {
-          text += typeof chunk === "string" ? chunk : (chunk?.text || chunk?.content || "");
-        }
-      } finally {
-        await conv?.delete?.(); // Critical: free KV-cache VRAM after every call!
-      }
-      return text;
-    },
-    async dispose() {
-      await rawEngine.close?.();
-      await rawEngine.dispose?.();
-    },
-  };
+  return SamplerType?.GREEDY != null ? { type: SamplerType.GREEDY } : undefined;
 }
 ```
 
-Three production details in that `generate()` wrapper matter enormously on consumer GPUs:
+Three generation rules keep VRAM and latency bounded on consumer GPUs:
 
-1. **`extra_context: { enable_thinking: false }`:** Gemma 4 supports chain-of-thought thinking tokens. Disabling thinking for real-time voice command routing cuts output tokens from `150+` down to `≈15` tokens (`{"tool":"cast_cloud_art","spells":["lightning"]}`), turning latency from seconds into a fraction of a second.
-2. **`SamplerType.GREEDY` + `maxOutputTokens: 64`:** Deterministic greedy decoding eliminates random JSON syntax glitches and bounds worst-case inference time.
-3. **`finally { await conv?.delete?.(); }`:** Every LiteRT-LM conversation allocates GPU KV-cache buffers. Always delete the conversation in a `finally` block so long gaming sessions never leak WebGPU memory.
+1. **`extra_context: { enable_thinking: false }`:** Disables chain-of-thought thinking tokens for voice routing (`150+` tokens → `≈15` tokens).
+2. **`SamplerType.GREEDY` (voice routing) & valid `k/p/seed` `TOP_P` (NPC chat):** Deterministic JSON for spells and crash-free creative replies for guides.
+3. **`finally { await conv?.delete?.(); }` + single-flight `coalesceKey` queue:** Frees WebGPU KV-cache buffers after every turn and drops superseded queued Voice Cast requests cleanly.
+
+---
+
+## Step 1.5: On-Device LiteRT.js (`SenseVoiceSmall`) Offline Web Worker STT
+
+Testing on **iOS/iPadOS Chrome (`CriOS`)** exposed a platform wall: Apple's `WKWebView` exposes `window.webkitSpeechRecognition`, yet calling `.start()` fails immediately with `service-not-allowed`, while `navigator.mediaDevices.getUserMedia()` works fine.
+
+Rather than sending raw microphone audio to a paid cloud STT backend, we built a **100% client-side offline Speech-to-Text Web Worker** in [`web-game/v2/local-stt.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-stt.js) and [`web-game/v2/local-stt-worker.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-stt-worker.js):
+
+- **Model & Runtime:** Google **LiteRT.js (`@litertjs/core@2.6.0` WASM XNNPACK)** executing `litert-community/SenseVoiceSmall` (`sensevoice_small_10s_i8.tflite`, `231 MB` INT8 static-shape TFLite model cached once in OPFS with Cache API fallback).
+- **Zero-Dependency Audio DSP Frontend in JS:** A pure-JS **512-point Radix-2 Cooley-Tukey FFT + Kaldi 80-Mel filterbank + CMVN (`am.mvn`) + LFR (`m=7, n=6`)** feature pipeline running directly inside the classic Web Worker—supporting native **Cantonese (`yue = 7`)**, **Mandarin (`zh = 3`)**, and **English (`en = 4`)** with all **28 Cloud Arts** Cantonese SenseVoiceSmall homophones verified (`86/86` test phrases).
+- **Selectable Across Every OS (`Settings → Speech Recognition Engine`):** `Auto` keeps fast zero-download Browser Web Speech on Desktop Chrome/Safari/Edge and automatically activates On-Device LiteRT.js on iOS Chrome (`CriOS`) or Firefox; Windows 11, macOS, and Linux users can also explicitly pin **On-Device LiteRT.js** for fully offline voice casting.
+- **Latest-Wins Voice Cast vs. FIFO Voice Practice:** Continuous Voice Cast uses **main-thread single-flight latest-wins coalescing** so speaking rapidly mid-battle never backs up a stale WASM queue (always transcribing the latest utterance), while graded Voice Practice preserves strict FIFO ordering so multi-sentence answers never lose a single word.
 
 ---
 
@@ -427,6 +391,17 @@ for (let i = start; i < event.results.length; i++) {
 
 Once slot `i` triggers on an interim event, `firedInterimSlots.add(i)` blocks every subsequent refinement AND the final revision of that sentence, while allowing the next distinct battle cry on slot `i + 1` to fire immediately.
 
+### Bugs 7–10: Cross-Platform iOS/iPadOS WebKit, AudioWorklet Memory & Hardware Keyboard Focus (`v20261230-157` → `172`)
+
+Taking Voice Cast onto a real **iPad with an external hardware keyboard** uncovered four deeper WebKit bugs that desktop testing never showed:
+
+7. **iOS `InvalidStateError` & Single-Cast Mic Stall (`audioSession` + TTS):** Switching `navigator.audioSession.type = "play-and-record"`, suppressing attack `speechSynthesis` whenever Voice Cast is active (`__awsWarriorVoiceCastActive`), retaining audio nodes, and auto-resuming suspended `AudioContext` kept continuous casting alive indefinitely across spells.
+8. **iOS WebKit Memory Leak & Sensitivity Drift After Minutes of Play:** Default 128-sample `AudioWorklet` messages fire `375 msgs/s`, exhausting iOS WebKit MessagePort & TypedArray GC over multi-minute sessions. Batching **4,096 samples** (`≈85 ms`, `≈11.7 msgs/s`) inside `AwsWarriorPcmProcessor` with zero-copy `ArrayBuffer` transfers (`port.postMessage(out, [out.buffer])`), reusing worker FFT/Mel buffers, adding a `250 ms` pre-roll + `360 ms` VAD endpoint + `600 ms` repeat cast, and main-thread **latest-wins coalescing** eliminated both drift and memory buildup.
+9. **iPadOS Hardware Keyboard Movement Drop During Voice Cast & Settings Switches:** Clicking `#voice-cast-btn` or changing `<select>` controls inside `#settings-dialog` stole WebKit's First Responder away from `<canvas>` (and HTML `<dialog>` fires its `"close"` event asynchronously `≈315 ms` after click—outside the user gesture!). Our live **Debug HUD** caught `active:CANVAS#threejs` with `move:0` after mode switches; fixing it required capture-phase `window` key listeners (`event.code` + Arrow `keyCode` + Cangjie/Zhuyin IME fallback), button-scoped `_preventFocusSteal()` (keeping native Windows/macOS scrollbar dragging intact), deferring live mic restarts until `closeSettings()` / `closeManual()` synchronously inside the click gesture, updating LiteRT `setLang()` in place without tearing down `getUserMedia()`, and an iOS-only 1-tick offscreen `inputmode="none"` → `<canvas>` First Responder re-anchor.
+10. **In-Game Debug HUD & Browser Guidance:** Rather than guessing on mobile devices without DevTools, we promoted the diagnostic pill into **Settings → Graphics → Show debug HUD** (or `?debug=1` / `?kbdDebug=1` / `window.__awsWarriorDebug()`), reporting live `PERF` (FPS/frameMs/drawCalls/triangles/heapMB), `KBD`, `HERO`, `VOX` (engine/pref/lang/STT latency/audioSession/mic/last heard & cmd), and `SYS` (Gemma AI/Co-op/Infinitive Magic/target lock/error count) with selection-safe refresh pausing and iOS/desktop **1-click Copy** JSON (`execCommand` + Clipboard API), paired with a localized dismissible **Google Chrome recommendation banner** (`browser-reminder.js`) on non-Chrome browsers.
+
+> **[INSERT IMAGE: `docs/images/part12_screen_02_settings_stt_debug_hud.jpg` — Live Cloudhaven Village HUD showing the 2025 AWS vector logo, `Ready (28)`, `Voice Cast (EN)`, and the interactive bottom-left Debug HUD (`PERF` / `KBD` / `HERO` / `VOX` / `SYS` + `Copy` JSON) toggleable in Settings.]**
+
 ---
 
 ## Step 4: Reusing the Same Gemma 4 Engine for Live In-Character NPC Chat
@@ -530,40 +505,40 @@ Four small engineering guardrails keep on-device NPC chat reliable inside a 60 F
 Because both `local-ai.js` and `voice-cast.js` use constructor dependency injection (`loadEngine`, `SpeechRecognitionCtor`, `now`, `shouldSuppress`), the entire Voice Cast + Local WebAI pipeline runs deterministically in `node --test` in under **0.6 seconds** with zero browser or GPU required:
 
 ```bash
-node --test web-game/tests/local-ai.test.mjs web-game/tests/voice-cast.test.mjs
+node --test web-game/tests/local-ai.test.mjs web-game/tests/local-stt.test.mjs web-game/tests/voice-cast.test.mjs web-game/tests/browser-reminder.test.mjs
 ```
 
-Our regression suite (`537/537` total V2 unit tests) verifies:
+Our regression suite (**`560/560`** total V2 unit tests) verifies:
 
-- Safe WebGPU absence degradation and OPFS/engine lifecycle cleanup.
+- Off-thread classic Web Worker lifecycle (`local-ai-worker.js` `locateFile`, exact `k`/`p`/`seed` sampler parameters, iOS/mobile `<4 GB` RAM OOM guard, and safe WebGPU absence degradation).
+- On-device LiteRT.js `SenseVoiceSmall` STT (`local-stt.test.mjs`: `Auto` / `Browser` / `On-Device LiteRT.js` engine routing, `CriOS` detection, `zh-HK` WebKit normalization, `yue`/`zh`/`en` language IDs, downsampling, latest-wins Voice Cast coalescing vs. Voice Practice FIFO, and `86/86` Cantonese Cloud Arts homophones).
 - Strict JSON tool allowlists rejecting hallucinated spells (`{"tool":"cast_cloud_art","spells":["nuke"]}` → `null`) and invalid `artId` values.
 - Single-language Gemma 4 system prompts (`en-US` contains zero CJK characters; `yue-Hant-HK` uses Cantonese; `zh-CN` uses Mandarin) and forwarding of all 5 ASR phonetic candidates.
-- Zero false positives on ordinary English and Chinese conversation.
-- Automatic recovery on transient `network` errors without halting, clean `pause("voice-practice")` / `resume("voice-practice")` microphone release, and guaranteed single-fire per spoken sentence across slow interim + final updates.
+- Automatic recovery on transient `network` errors without halting, clean `pause("voice-practice")` / `resume("voice-practice")` microphone release, guaranteed single-fire per spoken sentence, iPadOS keyboard/dialog focus preservation, Chrome reminder detection, and Debug HUD copy/toggle state.
 
 ---
 
 ## Monthly Cost Breakdown (Assuming ZERO AWS Free Tier, `us-east-1`)
 
-One of the biggest advantages of pairing **Static CloudFront + S3 delivery** with **On-Device WebGPU WebAI** is that scaling Voice Cast from 1 student to 150 concurrent classroom players adds **zero LLM inference spend**:
+One of the biggest advantages of pairing **Static CloudFront + S3 delivery** with **On-Device WebGPU WebAI & LiteRT.js Offline STT** is that scaling Voice Cast from 1 student to 150 concurrent classroom players adds **zero LLM or STT inference spend**:
 
 | Cost Category | Service / Component | Idle (0 Players) | 100-Student Classroom Pilot (≈50,000 spoken utterances / mo) |
 | - | - | - | - |
-| Voice ASR | Browser `Web Speech API` | `$0.00` | `$0.00` |
-| Intent Routing LLM | On-Device `Gemma 4 E2B` (`@litert-lm/core` WebGPU + OPFS) | `$0.00` | `$0.00` |
-| Static JS Modules | Amazon S3 + Amazon CloudFront (`voice-cast.js` + `local-ai.js`, ≈45 KB gzipped, SW cached) | `≈$0.00` | `≈$0.01` |
+| Voice ASR (Desktop & iOS/Offline) | Browser `Web Speech API` / On-Device LiteRT.js `SenseVoiceSmall` (`@litertjs/core` + OPFS) | `$0.00` | `$0.00` |
+| Intent Routing & NPC LLM | Off-Thread `Gemma 4 E2B` Web Worker (`@litert-lm/core` WebGPU + OPFS) | `$0.00` | `$0.00` |
+| Static JS Modules | Amazon S3 + Amazon CloudFront (`voice-cast.js`, `local-ai*.js`, `local-stt*.js`, `browser-reminder.js`, SW cached) | `≈$0.00` | `≈$0.01` |
 | Server MP Authorization | API Gateway + Lambda + DynamoDB (`POST /voice/casts`, ≈8,000 actual spell casts) | `$0.00` | `≈$0.04` |
 | **Total Voice Cast Incremental Cost** | **Zero-Free-Tier Estimate** | **`$0.00/mo`** | **`≈$0.05/mo`** |
 
-Compare that against routing 50,000 noisy real-time voice transcripts per month through a hosted cloud LLM API (plus higher combat latency and privacy overhead): on-device WebAI shifts both compute and privacy to the edge while AWS stays focused on what the cloud does best—authoritative MP accounting, grading, and global static asset delivery.
+Compare that against routing 50,000 noisy real-time voice transcripts per month through a hosted cloud LLM or cloud STT API (plus higher combat latency and privacy overhead): on-device WebAI shifts both compute and privacy to the edge while AWS stays focused on what the cloud does best—authoritative MP accounting, grading, and global static asset delivery.
 
 ---
 
 ## Try It Yourself
 
-1. Open [The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) in a WebGPU-capable Chromium browser (Chrome / Edge).
-2. Open **Settings** to watch **Gemma 4 WebAI** download once into OPFS (`≈1.9 GB`) and flip to **Ready** (on repeat visits it loads straight from OPFS in seconds).
+1. Open [The Legend of AWS Warrior V2](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior) in **Google Chrome** (Desktop WebGPU for Gemma 4, or iOS/iPadOS Chrome `CriOS` for automatic On-Device LiteRT.js STT).
+2. Open **Settings** to watch **Gemma 4 WebAI** download once into OPFS (`≈1.9 GB`, boots in `2–4s` on repeat visits), choose **Speech Recognition Engine** (`Auto`, `Browser Web Speech`, or **`On-Device LiteRT.js`** `≈231 MB` offline), and optionally toggle **Show debug HUD** to inspect live `PERF` / `KBD` / `VOX` telemetry.
 3. Click **`🎤 Voice Cast (EN)`** (or switch the top-bar language to **`繁中`** / **`简中`** for **`🎤 語音施法 (粵)`** / **`🎤 语音施法 (普)`**).
 4. Open **Combat Guide → Voice Cast** and try shouting *"Cast Lambda lightning!"*, *"Drop Bedrock titan meteor!"*, or *「誓約勝利，發動極光聖劍！」* mid-battle.
 
-All source code—including [`local-ai.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-ai.js), [`voice-cast.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/voice-cast.js), and the full Node unit test suite—is open source on GitHub: [wongcyrus/The-Legend-of-AWS-Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).
+All source code—including [`local-ai.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-ai.js), [`local-ai-worker.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-ai-worker.js), [`local-stt.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-stt.js), [`local-stt-worker.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/local-stt-worker.js), [`voice-cast.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/voice-cast.js), [`browser-reminder.js`](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior/blob/main/web-game/v2/browser-reminder.js), and the full **`560`-test** Node unit suite—is open source on GitHub: [wongcyrus/The-Legend-of-AWS-Warrior](https://github.com/wongcyrus/The-Legend-of-AWS-Warrior).

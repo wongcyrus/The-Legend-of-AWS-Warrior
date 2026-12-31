@@ -111,8 +111,8 @@ You begin with a **Round Shield** equipped (`Shield_Round`, `Shield_Round_2`, `S
 Earn **MP** (up to 100 MP) by passing **AWS Missions** (`+20 MP` once per mission) or graded **Voice Practice** activities (`5–30 MP` on AWS service discovery signs).
 
 To make combat effortless without memorizing 25 key combinations, the left HUD provides an **MP-driven Cloud Arts picker** (`Ready` · `Base` · `Combos` · `Ult`) plus **`I` / `[` `]` quick-cycling** (`RMB / K` to cast):
-- **`Ready` Tab *(Default)***: Automatically shows only the **Base Arts (`12–25 MP`), Awakening Combos (`27–72 MP`), and Ultimate (`87 MP`)** your current MP wallet can actually afford right now—mapping each multi-art combo to its cheapest valid recipe automatically. Press **`Z`** (or **`[` / `]`**) to cycle through available arts mid-fight; click any card once to arm it, and click it again or press **`X`** to cast.
-- **Manual Rune Toggles (`Base` Tab or keys `3`–`7`)**: Switch to **`Base`** (or press **`3`–`7`** directly) anytime to inspect cooldowns or manually toggle combinations, then press **`X`** to cast.
+- **`Ready` Tab *(Default)***: Automatically shows only the **Base Arts (`12–25 MP`), Awakening Combos (`27–75 MP`), and Ultimate (`87 MP`)** your current MP wallet can actually afford right now—mapping each multi-art combo to its cheapest valid recipe automatically. Press **`I`** (or **`[` / `]`**) to cycle through available arts mid-fight; click any card once to arm it, and click it again or press **`RMB` / `K`** to cast.
+- **Manual Rune Toggles (`Base` Tab or keys `3`–`7`)**: Switch to **`Base`** (or press **`3`–`7`** directly) anytime to inspect cooldowns or manually toggle combinations, then press **`RMB` / `K`** to cast.
 
 | Key | Rank | Cloud Art | AWS Theme | Cost / CD | Coverage & Power (@Power 50) |
 |---:|:---:|---|---|---|---|
@@ -129,7 +129,7 @@ Every Cloud Art now follows a **strict monotonic Rank → Power → Destruction 
 
 | Destruction Level | Who Uses It | What Breaks in the 3D World *(Auto-recovers after `20s`, `15s` for AWS signs)* |
 |---|---|---|
-| **`Lv.0` — Melee** (`power: 0`) | Standard melee swings (`Space` / `LMB`) | Foliage, crates, fences, stalls, carts, lanterns, signs, small rocks (`r ≤ 1.5`), **3D raised platforms & walkable ramps** |
+| **`Lv.0` — Melee** (`power: 0`) | Standard melee swings (`LMB` / `J`) | Foliage, crates, fences, stalls, carts, lanterns, signs, small rocks (`r ≤ 1.5`), **3D raised platforms & walkable ramps** |
 | **`Lv.1` — Arcane** (`power: 1`) | **Rank `B` Base Arts** (`lightning`, `fireball`, `storm`, `shockwave`) & tactical **Rank `A`** wards/domains (`shield-rho-aegis`, `cloudtrail-audit-matrix`, `glacier-deep-archive`, `omniscience`) | Everything in `Lv.0` **+ Trees, Palms, Large Rocks, Crystals, Stone Pillars, Containers & Computers** *(village buildings & walls survive)* |
 | **`Lv.2` — Siege** (`power: 2`) | **`frost` Domain finale**, offensive **Rank `A`** (`blade-barrage`, `almighty-push`, `edge-flash`, `kinesis-stream-slash`, `sqs-unlimited-queue`, `kms-golden-chains`), & **ALL Rank `S`** (3-Art Grand Combos) | Everything in `Lv.1` **+ Ruin Walls, Plaza Fountains, Stone Arches, Pylons, Holos & Obstacles** *(major houses, fortress towers & ships survive)* |
 | **`Lv.3` — Cataclysmic** (`power: 3`) | **ALL Rank `SS`** (4-Art Mythic Finishers) & **Rank `EX`** (5-Art Ultimates) | **EVERYTHING** — levels **Village Buildings, Fortress Towers, and Pirate Ships** |
@@ -165,8 +165,8 @@ Every Cloud Art now follows a **strict monotonic Rank → Power → Destruction 
 |---|---|---|---|---|
 | **`3 + 4 + 5 + 6`** | `62 MP` / `45s` | **誓約勝利・極光聖劍** (`Aurora Excalibur` · Amazon Aurora) | `112u × ±12u` corridor · **`22.0×` (`1100`)** · **`Lv.3`** | 92u sky light pillar → colossal holy sword cleave → emerald-gold spiral beam |
 | **`3 + 4 + 6 + 7`** | `67 MP` / `60s` | **虛式「茈」・毫秒爆裂** (`Dynamo Singularity` · DynamoDB) | `118u × ±14u` corridor · **`24.0×` (`1200`)** + push/slow · **`Lv.3`** | Exclusive *Lapse Blue + Reversal Red → Hollow Purple* volumetric convergence cannon |
-| **`3 + 4 + 5 + 7`** *(or `3+5+6+7`)* | `72 MP` / `60s` | **伏魔御廚子・無伺服器斬界** (`Malevolent Shrine` · Step Functions) | `48u` circle · **`25.6×` (`1280`)** + slow · **`Lv.3`** | Full-Reality Blood Abyss Domain Expansion + rising Torii Shrine + 8 slash waves |
-| **`4 + 5 + 6 + 7`** | `75 MP` / `60s` | **無量空處・全知星圖** (`SageMaker Infinite Void` · SageMaker) | `52u` circle · **`28.0×` (`1400`)** + heavy slow · **`Lv.3`** | Full-Reality Gravitational Black Hole Cosmic Domain Expansion + mirror water floor |
+| **`3 + 4 + 5 + 7`** *(or `3+5+6+7`)* | `72 MP` / `60s` | **伏魔御廚子・無伺服器斬界** (`Malevolent Shrine` · Step Functions) | `72u` circle · **`25.6×` (`1280`)** + slow · **`Lv.3`** | Full-Reality Blood Abyss Domain Expansion + rising Torii Shrine + 8 sure-hit slash waves |
+| **`4 + 5 + 6 + 7`** | `75 MP` / `60s` | **無量空處・全知星圖** (`SageMaker Infinite Void` · SageMaker) | `78u` circle · **`28.0×` (`1400`)** + heavy slow · **`Lv.3`** | Full-Reality Gravitational Black Hole Cosmic Domain Expansion + mirror water floor |
 
 #### Rank `EX` — 5-Art Cataclysmic Ultimate (`87 MP` / `60s`, Alternating · **`Lv.3 Cataclysmic`**)
 Select **all 5 Cloud Arts (`3`–`7`)** to alternate between **全域部署 / `Global Deployment`** (four `6×` Cloud Avatars) and **地鳴・超大規模踏境 / `Hyperscale Rumbling`** (Founding Titan ribcage + **16 marching `7.5×` Colossal Titans** in 2 staggered wall ranks) across a **`128u` Cracked Magma Tectonic Fissure floor**, leveling structures at **`Lv.3 Cataclysmic`** and defeating ordinary monsters and bosses on contact across 3 execution waves.
@@ -176,12 +176,16 @@ Select **all 5 Cloud Arts (`3`–`7`)** to alternate between **全域部署 / `G
 - **Cinematic Magic Camera & Full-Screen HUD Hide (`v20261224-90`)**: Casting any of the 28 Cloud Arts automatically pulls the camera into a tailored cinematic angle and smoothly fades out static HUD panels (top bar, left stats/skills drawer, quest card, minimap, and lower controls bar) while keeping the anime technique banner and mission banners visible so you get an unobstructed full-screen view of every vivid effect.
 - **Spoken Technique Callouts (TTS)**: Every cast announces its Cantonese technique name via browser Web Speech synthesis (automatically falling back to other Chinese voices if no Cantonese voice pack is installed; on Linux desktops, launch Chrome with `--enable-speech-dispatcher` to enable system speech voices).
 
-### Hands-Free Streaming Voice Cast (`🎤 Voice Cast`)
-Click **`🎤 Voice Cast`** on the right edge of the HUD to continuously listen for **English**, **Cantonese (`粵語`)**, or **Mandarin (`中文`)** combat commands—with zero extra clicks per cast:
-- **Base Spells**: `"lambda"` / `"雷切"` / `"電佢"` · `"ec2"` / `"auto scaling"` / `"影分身"` · `"s3"` / `"storage"` / `"儲存"` · `"vpc"` / `"barrier"` / `"結界"` · `"heal"` / `"recovery"` / `"補血"`
-- **Combos & Ultimates**: `"global deployment"` / `"全域部署"` / `"地鳴"` · `"aurora"` / `"excalibur"` · `"fargate"` · `"dynamo"` · `"bedrock"` · `"cloudfront"` · `"cloudwatch"` · `"alb"`
-- **Weapons & Defense**: `"sword"` / `"刀"` / `"劍"` · `"axe"` / `"斧"` · `"unarmed"` / `"拳"` · `"block"` / `"parry"` / `"格擋"` · `"dodge"` / `"roll"` / `"閃避"`
-- A live pill below the button displays the latest heard command (`Heard: "lambda"`).
+### Hands-Free Streaming Voice Cast (`🎤 Voice Cast` — Browser & On-Device LiteRT.js)
+Click **`🎤 Voice Cast`** on the right edge of the HUD to continuously listen for **English**, **Cantonese (`粵語`)**, or **Mandarin (`中文`)** combat commands—automatically following your active UI language with zero extra clicks per cast:
+- **Short Battle-Cry Phrases Work Best**: Speak a short 2–5 word English phrase or 4–8 character Chinese battle cry (open **Combat Guide → Voice Cast** for all 28 recommended battle cries), for example:
+  - **Base Spells**: `"Cast Lambda lightning!"` / `「出招，閃電雷切！」` · `"Summon Auto Scaling army!"` / `「召喚影分身火球！」` · `"Freeze with S3 storage!"` / `「領域展開，冰封凍住佢！」` · `"Open VPC barrier!"` / `「展開私有雲結界！」` · `"Heal cross-region recovery!"` / `「快啲幫我補血治療！」`
+  - **Combos & Ultimates**: `"Drop Bedrock titan meteor!"` / `「天礙震星，召喚基岩隕石！」` · `"Unleash Aurora Excalibur!"` / `「誓約勝利，發動極光聖劍！」` · `"Unleash global deployment rumbling ultimate!"` / `「發動終極奧義，全域部署地鳴大招！」`
+  - **Weapons & Defense**: `"Switch to sword!"` / `「幫我拔刀換長劍！」` · `"Switch to axe!"` / `「換重型戰斧！」` · `"Raise shield and block!"` / `「舉起盾牌格擋！」` · `"Dodge roll now!"` / `「立即閃避翻滾！」`
+- **Dual Speech Recognition Engines (`Settings → Speech Recognition Engine`)**:
+  - **`Auto` *(Default)***: Uses fast native **Browser Web Speech** on Desktop Chrome/Safari/Edge (`0 MB` download), and automatically activates **On-Device LiteRT.js (`SenseVoiceSmall` INT8, `~231 MB` cached once in browser OPFS)** on **iOS/iPadOS Chrome (`CriOS`)** and browsers without Web Speech.
+  - **`Browser Web Speech`** or **`On-Device LiteRT.js (Offline)`**: You can explicitly pin either engine in **Settings** on Windows 11, macOS, Linux, or iPadOS (for 100% offline Cantonese/Mandarin/English recognition with zero cloud ASR dependency).
+- **Zero Mic Contention & Auto-Pause**: Opening a graded **Voice Practice** task (protected by **Voice Task Stealth**) or clicking the **NPC Chat Mic** automatically pauses Voice Cast (`⏸ Voice Cast`) and resumes when you return to combat. A live pill below the button displays the latest heard command (`Heard: "..."`).
 
 ---
 
@@ -219,7 +223,8 @@ Across all seven realms, you will battle **35 animated creature species** from t
    - **Read Aloud (`5 / 10 / 15 MP`)**: Available across all 302 AWS service discoveries in **English (`en-US`)**, **Cantonese (`zh-HK`)**, and **Mandarin (`zh-CN`)**.
    - **Answer a Question (`10 / 20 / 30 MP`)**: Available on services with approved Q&A questions.
 3. Speak using your computer's microphone or click **Use phone microphone (QR)** to pair your phone. Passing with a score of `60+` awards MP directly to your server-backed wallet and marks the service discovery as **Read**.
-4. **On-Device Gemma 4 WebAI NPC Chat** *(Optional)*: Supported browsers automatically download and cache the local **Gemma 4 E2B** model in OPFS (check **Settings** for the live `Gemma 4` / `Fallback` status indicator). Once ready, press **`G`** near a guide (works for **both guests and signed-in players**) for live AI conversations with NPC persona, region, and chat-history context via typing or the **`🎤`** mic button. When Gemma 4 is unavailable, the chat input stays hidden cleanly.
+4. **On-Device Gemma 4 WebAI NPC Chat (Off-Thread WebGPU Worker)** *(Optional)*: Desktop WebGPU browsers (`4 GB+` RAM; cleanly skipped on iOS/mobile to prevent OOM) automatically download and cache **Gemma 4 E2B** once in OPFS and run inference inside a background Web Worker (`55+ FPS` with zero UI freeze — check **Settings** for the live `Gemma 4` / `Fallback` indicator). Once ready, press **`G`** near a guide (works for **both guests and signed-in players**) for live AI conversations with NPC persona, region, and chat-history context via typing or the **`🎤`** mic button. When Gemma 4 is unavailable, the chat input stays hidden cleanly.
+5. **Recommended Browser & Live Debug HUD (`Settings → Graphics → Show debug HUD`)**: **Google Chrome** is recommended for the best 3D WebGL, Voice Cast, and local WebGPU experience (other browsers show a localized, dismissible recommendation banner). For troubleshooting performance, keyboard focus, or speech recognition, enable **Settings → Graphics → Show debug HUD** (or append `?debug=1` to the URL) to view live `PERF`, `KBD`, `HERO`, `VOX`, and `SYS` telemetry with one-click **Copy** JSON diagnostics.
 
 ---
 

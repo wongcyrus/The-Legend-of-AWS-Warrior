@@ -50,9 +50,9 @@ New and returning players start on the **Choose Your Warrior** setup modal (re-o
 
 > **[INSERT IMAGE: docs/images/part5_v89_character_setup.jpg — Choose Your Warrior Modal with 6 Playable Heroes and 8 Color Presets]**
 
-### 2.2 Seven Playable Realms, 22 Roaming NPC Guides & Dynamic AZ Outages
+### 2.2 Seven Playable Realms, 22 Roaming NPC Guides & 35-Species Bestiary
 
-AWS Warrior V2 expands from the original 4 regions into a **7-realm open world** connected by **6 swirling procedural Astral Gate portals** around **Cloudlands Village**, powered by lazy-loaded Kenney CC0 biome kits, an offline-first Service Worker (`sw.js`), **22 roaming NPC guides**, **16 animated Quaternius monster species**, and regional Super Monster bosses:
+AWS Warrior V2 expands from the original 4 regions into a **7-realm open world** connected by **6 swirling procedural Astral Gate portals** around **Cloudlands Village**, powered by lazy-loaded Kenney CC0 biome kits, an offline-first Service Worker (`sw.js`), **22 roaming NPC guides**, **35 animated CC0 Quaternius & KayKit creature species across 12 combat behaviors**, and 7 regional bosses / Super Monsters:
 
 ```mermaid
 flowchart TD
@@ -74,7 +74,7 @@ flowchart TD
 | **6. Bedrock Foundry** | Southeast Gate | 3 GenAI Guides · Regional Constructs | Lazy-loaded industrial foundry focused on Amazon Bedrock & Generative AI |
 | **7. Edge Archipelago** | North Gate | 3 Edge Guides · Coastal Monsters | Lazy-loaded sunlit harbor islands focused on CloudFront & Edge Networking |
 
-Every `75 seconds`, a live **AZ Outage Alert** highlights a degraded zone on the minimap with a `45-second` countdown. Defeating **2 monsters** inside the zone restores the Availability Zone, healing `+20 HP` and granting **High Availability Surge** (`+20%` movement speed and `+20%` attack haste for `20s`).
+Periodic **AZ Outage Alert** popups were intentionally retired so live AWS grading, setup, and Cloud Art banners always stay unobstructed.
 
 ### 2.3 Climbable 3D Landmarks, Varied Monster Scales & Rare Summit Easter Eggs
 
@@ -133,9 +133,9 @@ graph TD
 
 V2 layers modern browser AI, accessibility, and optional classroom multiplayer directly on top of the core single-player RPG—while keeping every AWS lab mission 100% playable in standalone Solo Mode (`/?solo=1` or `/tasks.html`):
 
-- **On-Device Gemma 4 E2B WebAI NPC Chat (`web-game/v2/local-ai.js`)**: Supported browsers download and cache **Gemma 4 E2B** locally in OPFS via `@litert-lm/core`, displaying a live `Gemma 4` / `Fallback` status indicator inside **Settings**. Press **`G`** near any of the 22 NPC guides (for both guests and signed-in players) for contextual AI conversations grounded in the NPC's persona, current realm, and chat history via typing or the **`🎤`** mic button. When Gemma 4 is unavailable, the chat box stays cleanly hidden and quests work seamlessly.
-- **Hands-Free Streaming Voice Cast (`🎤 Voice Cast`, `web-game/v2/voice-cast.js`)**: Click **`🎤 Voice Cast`** on the right edge of the HUD for continuous streaming speech recognition (`EN`, `粵語`, `中文`)—say `"lambda"`, `"雷切"`, `"glacier"`, `"direct connect"`, `"aurora"`, `"地鳴"`, `"sword"`, `"parry"`, or `"dodge"` to act without clicking, backed by fast keyword matching and a strict Gemma 4 JSON tool-call fallback.
-- **Trilingual UI (`EN` / `zh-HK` / `zh-CN`) & 5 CC0 Per-Scene BGM Tracks**: Live language switching across HUD, dialogs, Combat Guide, and portals (`i18n.js`), paired with 5 crossfading CC0 BGM tracks (`bgm.js`) featuring iPad/Safari audio unlock and automatic Voice Practice ducking.
+- **Off-Thread Gemma 4 E2B WebAI NPC Chat (`web-game/v2/local-ai.js` + `local-ai-worker.js`)**: Desktop WebGPU browsers (`4 GB+` RAM; cleanly skipped on iOS/mobile to prevent browser OOM) download and cache **Gemma 4 E2B** locally in OPFS via `@litert-lm/core` and execute inference inside a **classic Web Worker** so the 3D scene stays fluid (`55+ FPS`), displaying a live `Gemma 4` / `Fallback` status indicator inside **Settings**. Press **`G`** near any of the 22 NPC guides (for both guests and signed-in players) for contextual AI conversations grounded in the NPC's persona, current realm, and chat history via typing or the **`🎤`** mic button. When Gemma 4 is unavailable, the chat box stays cleanly hidden and quests work seamlessly.
+- **Dual-Engine Hands-Free Streaming Voice Cast (`🎤 Voice Cast`, `web-game/v2/voice-cast.js` + `local-stt.js`)**: Click **`🎤 Voice Cast`** on the right edge of the HUD for continuous streaming speech recognition (`EN`, `粵語`, `中文`)—choose between native **Browser Web Speech** and **100% Offline On-Device LiteRT.js (`SenseVoiceSmall` INT8, `231 MB` OPFS-cached Web Worker)** in **Settings → Speech Recognition Engine** (`Auto` uses Web Speech on Desktop Chrome/Safari/Edge and automatically enables LiteRT.js on **iOS/iPadOS Chrome `CriOS`**, while Windows/macOS/Linux users can also opt into offline LiteRT.js). Speak short battle-cry phrases like *"Cast Lambda lightning!"*, *"Drop Bedrock titan meteor!"*, or *「誓約勝利，發動極光聖劍！」* mid-battle, backed by fast keyword matching and a strict Gemma 4 JSON tool-call fallback.
+- **Trilingual UI (`EN` / `zh-HK` / `zh-CN`), 5 CC0 Per-Scene BGM Tracks, Diagnostics & 2025 AWS Branding**: Live language switching across HUD, dialogs, Combat Guide, and portals (`i18n.js`), paired with 5 crossfading CC0 BGM tracks (`bgm.js`) featuring iPad/Safari audio unlock and Voice Practice ducking, the official **2025 AWS vector logo** (`aws-logo.svg`) in the header, a localized dismissible **Google Chrome recommendation banner** on non-Chrome browsers, and an optional live **Debug HUD** (`Settings → Graphics → Show debug HUD` or `?debug=1` with 1-click Copy JSON diagnostics).
 - **Optional Real-Time Co-op Multiplayer, 4-Player Teams & Destructible World (`src/MultiplayerServer/`)**: Powered by ARM64 Node.js 22 **AWS Lambda MicroVMs** (up to 150 players across rooms — see [Part 7](https://builder.aws.com/content/3NdYVeIuVRJdsz3qsRUYeNDymhO/the-legend-of-aws-warrior-part-7-co-op-multiplayer-150-player-3d-rooms-on-aws-lambda-microvms)), students see teammates' live 3D heroes, color tints, weapons, raised shields, and Cloud Arts; form **4-player Teams** via 4-character invite codes with server-sanitized private cross-map **Team Chat**; and shatter **server-synced destructible world props** together.
 - **Zero-PII Classroom Auth & AWS Account Freedom**: Replaces legacy static API keys with **Amazon Cognito Managed Login v2** (OAuth 2.0 PKCE `S256`, **1-click FIDO2 Passkeys**, and optional Zero-PII Amazon SES `EMAIL_OTP` — [Part 8](https://builder.aws.com/content/3NdZGLAs7cQ8FWoIMu4pBPatnWY/the-legend-of-aws-warrior-part-8-auth-and-admin-zero-pii-cognito-passkeys-ses-otp-and-admin-portal)), supporting both **AWS Academy Learner Lab (4h)** and **AWS Free Plan Cross-Account IAM Roles** ([Part 6](https://builder.aws.com/content/3NchGsJJ6n1ku6g7NjY7A1CLOKd/the-legend-of-aws-warrior-part-6-durable-grader-python-314-stateful-grading-and-zero-key-iam-roles)).
 
@@ -143,7 +143,7 @@ V2 layers modern browser AI, accessibility, and optional classroom multiplayer d
 
 <Youtube id="ehqubupAwFA" />
 
-> **[INSERT IMAGE: docs/images/part5_v89_settings_gemma4.jpg — Settings Modal with On-Device Gemma 4 WebAI Status, Cantonese Voice Picker, Graphics Quality and BGM Controls]**
+> **[INSERT IMAGE: docs/images/part5_v89_settings_gemma4.jpg — Settings Modal with Speech Recognition Engine Selector (Auto / Browser / On-Device LiteRT.js), Gemma 4 WebAI Status, Cantonese Voice Picker, Graphics Quality, Show debug HUD Toggle and 2025 AWS Logo]**
 
 ---
 
@@ -166,7 +166,7 @@ const dot = dist < 0.001 ? 1 : forward.dot(delta.normalize());
 const minDot = dist <= closeRangeLeeway ? -1.0 : dist < 2.2 ? -0.35 : 0.15;
 ```
 
-### 5.2 All 28 Unified Anime x AWS Cloud Arts (`v20261230-153`)
+### 5.2 All 28 Unified Anime x AWS Cloud Arts (`v20261230-173`)
 
 Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)** back-to-back with live Web Audio SFX and Cantonese Web Speech TTS callouts:
 
@@ -182,54 +182,54 @@ Watch all **28 Cloud Arts (29 casts including both alternating 5-Art Ultimates)*
 - **Vivid Anime Palettes & Zero Lingering Black Floor Shadows**: Procedural shaders use `NormalBlending` (`fog: false, toneMapped: false`) so vivid colors pop sharply against daytime terrain, flying 3D prop debris shatters cleanly without dark flat scorch discs underneath, and every cast announces its Cantonese name via Web Speech TTS (`zh-HK` / `yue` with automatic Chinese fallback).
 - **MIT Endorsement — [`00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library)**: We warmly thank and endorse [`00vchannel/00GameDevs-VFX-Library`](https://github.com/00vchannel/00GameDevs-VFX-Library) (MIT License), whose zero-texture, zero-GLB procedural Three.js VFX inspired our WebGL1 / Three.js `r118.1` port powering *Astral Gate* portals, *Prism Parry*, *Thunder Strike*, and all **10 new AWS x 動漫 Cloud Arts** (`procedural-vfx.js` and `procedural-vfx-pack2.js`).
 
-#### Base Cloud Arts (5 Arts — 1 Rune Selected)
+#### Rank B — Base Cloud Arts (5 Arts — 1 Rune Selected)
 
 | # | Key | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Combat Effect |
 | - | - | - | - | - | - |
-| 1 | `3` | `12 MP` / `12s` | **瞬式・事件雷切** (*Event-Driven λ*) | AWS Lambda | `120u` lightning bolt chaining across up to 3 targets (`100% / 50% / 25%` of `320` base dmg) |
-| 2 | `4` | `15 MP` / `20s` | **影分身・彈性軍勢** (*Auto Scaling Army*) | EC2 Auto Scaling | Five `1.85x` golden spectral clones charge `36u` in wide V-formation with light pillars & X-slash bursts (`300` dmg / clone, sweeping up to 2 targets per strike) |
-| 3 | `5` | `20 MP` / `45s` | **領域展開・無量儲存** (*Domain: Infinite Storage*) | Amazon S3 | `16u` stationary domain for `6s`: 6 slowing pulses + final burst (`600` total base dmg) |
-| 4 | `6` | `15 MP` / `25s` | **結界術・私有雲界** (*Private Cloud Barrier*) | Amazon VPC | `12u` protective subnet ward for `8s` halving incoming damage and repelling intruders |
-| 5 | `7` | `25 MP` / `60s` | **終式・跨區復甦** (*Cross-Region Recovery*) | Cross-Region DR | Restores `35% HP` instantly + drops a `12s` failover anchor that intercepts lethal / `<=25%` HP hits |
+| 1 | `3` | `12 MP` / `12s` | **瞬式・事件雷切** (*Event-Driven λ*) | AWS Lambda | `90u` lightning bolt + Black Flash chaining across up to 3 targets (`4.8x` Power total) |
+| 2 | `4` | `15 MP` / `20s` | **影分身・彈性軍勢** (*Auto Scaling Army*) | EC2 Auto Scaling | Five `1.85x` golden spectral clones charge `36u` in wide V-formation with Shadow Pools (`4.8x` Power / clone) |
+| 3 | `6` | `15 MP` / `25s` | **結界術・私有雲界** (*Private Cloud Barrier*) | Amazon VPC | `14u` protective hexagonal dome for `8s` halving incoming damage and repelling intruders (`2.8x`) |
+| 4 | `5` | `20 MP` / `45s` | **領域展開・無量儲存** (*Domain: Infinite Storage*) | Amazon S3 | `18u` full-reality S3 eclipse domain for `6s`: 6 slowing pulses + `Lv.2` final burst (`8.4x` Power) |
+| 5 | `7` | `25 MP` / `60s` | **終式・跨區復甦** (*Cross-Region Recovery*) | Cross-Region DR | Restores `35% HP` instantly + drops a `12s` astrolabe failover anchor intercepting lethal / `<=25%` HP hits |
 
-#### Tier 1 Awakening Combos (10 Unique 2-Art Pairs)
-
-| # | Keys | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Visual & Coverage |
-| - | - | - | - | - | - |
-| 6 | `3+4` | `27 MP` / `20s` | **千刃・容器萬解** (*Fargate Blade Barrage*) | AWS Fargate | 5 golden portals fire 18 blades across `75u` (`3` volleys, `2.2x` Power) |
-| 7 | `3+6` | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (*Seven Rings of Aegis*) | AWS Shield Advanced | 7 crimson-pink & cyan hexagonal barrier rings (`24u` centered dome, pushback) |
-| 8 | `4+6` | `30 MP` / `25s` | **神羅・負載天征** (*ALB Almighty Push*) | Elastic Load Balancing | Aerial 360-degree gravity repulsion dome + 16 radial spikes (`32u`, `3.0x` Power) |
-| 9 | `3+5` | `32 MP` / `45s` | **赫式・毫秒爆裂** (*Dynamo Singularity*) | Amazon DynamoDB | Blue + Red orbs fuse into `18u` Hollow Purple sphere firing `115u` (`3.4x` Power) |
-| 10 | `4+5` | `35 MP` / `45s` | **氷河絕域・千年封存** (*Glacier Deep Archive*) | Amazon S3 Glacier | Deep sapphire glacial crystal pillars erupt across a `32u` slowing ice arena |
-| 11 | `5+6` | `35 MP` / `45s` | **天照・全知之眼** (*CloudWatch Omniscience*) | Amazon CloudWatch | 24 black flame pillars + floating crimson eye & sweeping X-Ray beam (`7s`, slow) |
-| 12 | `3+7` | `37 MP` / `60s` | **炎呼吸・邊緣瞬閃** (*CloudFront Edge Flash*) | Amazon CloudFront | Twin spiraling flame-and-thunder dragon helices along a `65u` corridor (`3.2x` Power) |
-| 13 | `6+7` | `40 MP` / `60s` | **六眼審計・萬象追蹤陣** (*CloudTrail Audit Matrix*) | AWS CloudTrail | Rotating teal-cyan geometric audit matrix locking down a `38u` slowing domain |
-| 14 | `4+7` | `40 MP` / `60s` | **水呼吸・無限串流斬** (*Kinesis Stream Slash*) | Amazon Kinesis | Layered azure-turquoise tidal wave arcs carving a `36u` forward corridor (`±12u`) |
-| 15 | `5+7` | `45 MP` / `60s` | **天礙震星・基岩星隕** (*Bedrock Titan Meteor*) | Amazon Bedrock | Sky portal drops twin colossal meteors `22u` ahead (`26u` radius, `9.0x` Power AoE) |
-
-#### Tier 2 Grand Awakening Combos (10 Unique 3-Art Trios)
+#### Rank A — Awakening Combos (10 Unique 2-Art Pairs · `9.0x-13.5x` Power)
 
 | # | Keys | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Visual & Coverage |
 | - | - | - | - | - | - |
-| 16 | `3+4+6` | `42 MP` / `25s` | **無限箭製・佇列連彈** (*Unlimited Queue Volley*) | Amazon SQS | Fiery amber-gold arrow rain saturating a `34u` target zone (`3x 2.2x` Power) |
-| 17 | `3+5+6` | `47 MP` / `45s` | **伏魔御廚子・無伺服器斬界** (*Step Functions Malevolent Shrine*) | AWS Step Functions | Dark-crimson Torii shrine unleashing 8 omnidirectional sure-hit slash waves across `72u` |
-| 18 | `3+4+5` | `47 MP` / `45s` | **須佐能乎・容器魔神** (*EKS Susanoo Mecha*) | Amazon EKS | `3.8x` hero-aware cyan Susanoo colossus cleaving 4 times across `42u` (`4.2x` Power) |
-| 19 | `4+5+6` | `50 MP` / `45s` | **王之寶庫・金鑰鎖鏈** (*Gate of KMS Chains*) | Amazon KMS | 14 golden encryption chains & key halos binding enemies across `28u` (`3x 2.5x` Power + slow) |
-| 20 | `3+4+7` | `52 MP` / `60s` | **萬象一閃・千本部署陣** (*Thousand Deploy Blades*) | AWS CodePipeline | Emerald-teal precision deployment blades raining over `34u` (`3x 2.6x` Power) |
-| 21 | `3+6+7` | `52 MP` / `60s` | **月牙天衝・威脅斷罪** (*GuardDuty Threat Nova*) | Amazon GuardDuty | Crimson-black Getsuga crescent beam cleaving a `60u` corridor (`±13u`, `3x 3.2x` Power) |
-| 22 | `4+6+7` | `55 MP` / `60s` | **時空回溯・快照結界** (*EBS Snapshot Time Rewind*) | Amazon EBS Snapshots | `34u` golden clockwork astrolabe with 12 pillars & counter-rotating hands (`4` waves) |
-| 23 | `3+5+7` | `57 MP` / `60s` | **地爆天星・資料湖封印** (*Lake Formation Planetary Devastation*) | AWS Lake Formation | Gravity core rips 18 boulders skyward into a crushing planetoid (`8.5x` Power AoE) |
-| 24 | `5+6+7` | `60 MP` / `60s` | **魔貫光殺・光纖專線** (*Dedicated Fiber Beam*) | AWS Direct Connect | Spiraling violet-magenta optical laser piercing `68u` (`±10u`, `3x 3.5x` Power) |
-| 25 | `4+5+7` | `60 MP` / `60s` | **萬象天引・星樞中轉** (*Transit Singularity*) | AWS Transit Gateway | Indigo-violet gravity vortex with twin tilted orbital rings pulling across `36u` |
+| 6 | `3+6` | `27 MP` / `25s` | **熾天覆七圓環・神盾天穹** (*Seven Rings of Aegis*) | AWS Shield Advanced | 7 upright rose-gold *Rho Aias* petal shields surging forward (`28u x ±10u`, `9.0x`, `Lv.2`) |
+| 7 | `3+4` | `27 MP` / `20s` | **千刃・容器萬解** (*Fargate Blade Barrage*) | AWS Fargate | Liquid-gold *Gate of Babylon* portals firing an 18-blade volley (`58u x ±13u`, `9.6x`, `Lv.2`) |
+| 8 | `4+6` | `30 MP` / `25s` | **神羅・負載天征** (*ALB Almighty Push*) | Elastic Load Balancing | Levitating hero + Chromatic *Shinra Tensei* repulsion dome (`32u`, `10.0x`, `Lv.2`) |
+| 9 | `3+5` | `32 MP` / `45s` | **六眼審計・萬象追蹤陣** (*CloudTrail Audit Matrix*) | AWS CloudTrail | *Six Eyes* sacred-geometry cyber-rune audit domain (`34u`, `10.8x` + slow, `Lv.1`) |
+| 10 | `4+5` | `35 MP` / `45s` | **氷河絕域・千年封存** (*Glacier Deep Archive*) | Amazon S3 Glacier | 12 crystalline *Frost Prism* spires + cracked ice arena (`34u`, `11.4x` + slow, `Lv.1`) |
+| 11 | `5+6` | `35 MP` / `45s` | **天照・全知之眼** (*CloudWatch Omniscience*) | Amazon CloudWatch | 24 pitch-black *Amaterasu* flames + floating Mangekyō eye (`30u`, `12.0x` over `7s`, `Lv.1`) |
+| 12 | `3+7` | `37 MP` / `60s` | **炎呼吸・邊緣瞬閃** (*CloudFront Edge Flash*) | Amazon CloudFront | Twin flame-thunder dragon helices + *Black Flash* (`66u x ±8u`, `12.3x`, `Lv.2`) |
+| 13 | `4+7` | `40 MP` / `60s` | **水呼吸・無限串流斬** (*Kinesis Stream Slash*) | Amazon Kinesis | *Hokusai Ukiyo-e Water Breathing* sumi-e wave ribbons (`52u x ±13u`, `12.9x`, `Lv.2`) |
+| 14 | `6+7` | `40 MP` / `60s` | **無限箭製・佇列連彈** (*Unlimited Queue Volley*) | Amazon SQS | Sky-dropping golden arrow barrage + gold ripple portal (`34u`, `12.9x`, `Lv.2`) |
+| 15 | `5+7` | `45 MP` / `60s` | **王之寶庫・金鑰鎖鏈** (*Gate of KMS Chains*) | Amazon KMS | Liquid-gold portals + 14 binding encryption chains & ground seal (`36u`, `13.5x`, `Lv.2`) |
 
-#### Tier 3 Mythic Combos (4-Art Quartets) & Cataclysmic 5-Art Ultimates (`87 MP`)
+#### Rank S — Grand Awakening Combos (8 Unique 3-Art Trios · `14.4x-19.2x` Power · `Lv.2 Siege`)
 
 | # | Keys | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Visual & Coverage |
 | - | - | - | - | - | - |
-| 26 | `3+4+5+6` *(or `3+4+5+7` / `3+4+6+7`)* | `62-72 MP` / `45-60s` | **誓約勝利・極光聖劍** (*Aurora Excalibur*) | Amazon Aurora | `92u` golden sky sword cleaves down into a `110u` aurora beam (`4.8x` Power x 4 ticks) |
-| 27 | `3+5+6+7` *(or `4+5+6+7`)* | `72-75 MP` / `60s` | **無量空處・全知星圖** (*SageMaker Infinite Void*) | Amazon SageMaker | `78u` cosmic black dome with 24 orbiting stars & sure-hit event horizon (`6` bursts + `6.0x` finale) |
+| 16 | `3+4+6` | `42 MP` / `25s` | **萬象一閃・千本部署陣** (*Thousand Deploy Blades*) | AWS CodePipeline | Swirling emerald *Senbonzakura* 36-blade tornado vortex (`36u`, `14.4x`) |
+| 17 | `3+4+5` | `47 MP` / `45s` | **須佐能乎・容器魔神** (*EKS Susanoo Mecha*) | Amazon EKS | `3.8x` hero-aware cyan Susanoo colossus with cursed-flame aura (`42u`, `15.6x`) |
+| 18 | `3+5+6` | `47 MP` / `45s` | **月牙天衝・威脅斷罪** (*GuardDuty Threat Nova*) | Amazon GuardDuty | Crimson-obsidian *Getsuga Tenshō* crescents + *Black Flash* (`72u x ±14u`, `15.6x`) |
+| 19 | `4+5+6` | `50 MP` / `45s` | **時空回溯・快照結界** (*EBS Snapshot Time Rewind*) | Amazon EBS Snapshots | Dual celestial Roman-numeral clockwork astrolabes (`38u`, `16.4x` + heavy slow) |
+| 20 | `3+4+7` | `52 MP` / `60s` | **地爆天星・資料湖封印** (*Lake Formation Planetary Devastation*) | AWS Lake Formation | *Chibaku Tensei* gravity dome rips 18 boulders skyward + 3D crater (`40u`, `17.0x`) |
+| 21 | `3+6+7` *(or `3+5+7`)* | `52 MP` / `60s` | **天礙震星・基岩星隕** (*Bedrock Titan Meteor*) | Amazon Bedrock | Twin molten *Maximum Meteor* boulders + walkable 3D magma crater (`36u`, `17.5x`) |
+| 22 | `4+6+7` *(or `4+5+7`)* | `55 MP` / `60s` | **萬象天引・星樞中轉** (*Transit Singularity*) | AWS Transit Gateway | Spinning Indigo-Cyan star-hub wormhole + 6 Transit spoke beams (`84u x ±13u`, `18.3x`) |
+| 23 | `5+6+7` | `60 MP` / `60s` | **魔貫光殺・光纖專線** (*Dedicated Fiber Beam*) | AWS Direct Connect | Dual-helix violet-gold spiral plasma beam (`92u x ±8u`, `19.2x`) |
+
+#### Rank SS — Mythic Finishers (4 Unique 4-Art Quartets · `22.0x-28.0x`) & Rank EX Ultimates (`87 MP` · `Lv.3 Cataclysmic`)
+
+| # | Keys | Cost / CD | Cloud Art (動漫 Style) | AWS Service | Visual & Coverage |
+| - | - | - | - | - | - |
+| 24 | `3+4+5+6` | `62 MP` / `45s` | **誓約勝利・極光聖劍** (*Aurora Excalibur*) | Amazon Aurora | `92u` golden sky sword cleaves into a `112u` aurora beam + molten 3D trench (`22.0x`) |
+| 25 | `3+4+6+7` | `67 MP` / `60s` | **虛式「茈」・毫秒爆裂** (*Dynamo Singularity*) | Amazon DynamoDB | Exclusive *Lapse Blue + Reversal Red → Hollow Purple* volumetric cannon (`118u`, `24.0x`) |
+| 26 | `3+4+5+7` *(or `3+5+6+7`)* | `72 MP` / `60s` | **伏魔御廚子・無伺服器斬界** (*Step Functions Malevolent Shrine*) | AWS Step Functions | Full-reality blood abyss Domain Expansion + rising Torii shrine (`72u` sure-hit, `25.6x`) |
+| 27 | `4+5+6+7` | `75 MP` / `60s` | **無量空處・全知星圖** (*SageMaker Infinite Void*) | Amazon SageMaker | Full-reality gravitational black hole cosmic Domain Expansion (`78u` sure-hit, `28.0x`) |
 | 28a | `3+4+5+6+7` *(50%)* | `87 MP` / `60s` | **全域部署** (*Global Deployment*) | AWS Global Infrastructure | Four `6x` hero-aware Cloud Avatars + 24 sky pillars + three `128u` execution shockwaves |
-| 28b | `3+4+5+6+7` *(50%)* | `87 MP` / `60s` | **地鳴・超大規模踏境** (*Hyperscale Rumbling*) | AWS Hyperscale Compute | Founding Titan skeletal ribcage + expanding wall of `7.5x` steaming Colossal Titans across `128u` |
+| 28b | `3+4+5+6+7` *(50%)* | `87 MP` / `60s` | **地鳴・超大規模踏境** (*Hyperscale Rumbling*) | AWS Hyperscale Compute | Founding Titan skeletal ribcage + expanding wall of 16 `7.5x` steaming Colossal Titans across `128u` |
 
 ---
 
