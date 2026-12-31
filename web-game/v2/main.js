@@ -706,7 +706,34 @@ class BasicCharacterController extends player_entity.BasicCharacterController {
 }
 
 class BasicCharacterControllerInput extends player_input.BasicCharacterControllerInput {
+  _Init() {
+    super._Init();
+    this._handledKeyEvents = typeof WeakSet === "function" ? new WeakSet() : null;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      // Fallback window listeners catch iPadOS WKWebView hardware keyboard events
+      // even when DOM focus drifts off <canvas> after mic/audio session transitions.
+      window.addEventListener("keydown", e => this._onKeyDown(e), false);
+      window.addEventListener("keyup", e => this._onKeyUp(e), false);
+    }
+  }
+
+  _resolveMoveKey(event) {
+    const code = event?.code || "";
+    const key = typeof event?.key === "string" ? event.key.toLowerCase() : "";
+    const kc = Number(event?.keyCode) || 0;
+    if (code === "KeyW" || code === "ArrowUp" || key === "w" || kc === 87) return "forward";
+    if (code === "KeyS" || code === "ArrowDown" || key === "s" || kc === 83) return "backward";
+    if (code === "KeyA" || code === "ArrowLeft" || key === "a" || kc === 65) return "left";
+    if (code === "KeyD" || code === "ArrowRight" || key === "d" || kc === 68) return "right";
+    if (code === "ShiftLeft" || code === "ShiftRight" || key === "shift" || kc === 16) return "shift";
+    return null;
+  }
+
   _onKeyDown(event) {
+    if (this._handledKeyEvents && event && typeof event === "object") {
+      if (this._handledKeyEvents.has(event)) return;
+      this._handledKeyEvents.add(event);
+    }
     if (event.target?.closest?.("input, textarea, select, dialog[open]")) return;
     const game = this._params.game;
     if (game?.player && !game.player.GetComponent("HealthComponent")?.IsAlive?.()) {
@@ -814,13 +841,19 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
       if (!event.repeat) this._params.game.tryJump?.({ fromInput: true });
       return;
     }
-    if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) {
-      event.preventDefault();
-      if (onInteractiveControl) {
-        try { event.target?.blur?.(); } catch {}
-        this._params.game?.renderer?.domElement?.focus?.({ preventScroll: true });
+    const moveKey = this._resolveMoveKey(event);
+    if (moveKey) {
+      if (moveKey !== "shift") {
+        event.preventDefault();
+        if (onInteractiveControl) {
+          try { event.target?.blur?.(); } catch {}
+          this._params.game?.renderer?.domElement?.focus?.({ preventScroll: true });
+        }
       }
-    } else if (onInteractiveControl && !["ShiftLeft", "ShiftRight"].includes(event.code)) {
+      // Set movement flags directly by event.code/key so iPadOS Chinese IME (keyCode === 229)
+      // never drops WASD/Arrow/Shift movement.
+      this._keys[moveKey] = true;
+    } else if (onInteractiveControl) {
       return;
     }
     super._onKeyDown(event);
@@ -831,12 +864,20 @@ class BasicCharacterControllerInput extends player_input.BasicCharacterControlle
   }
 
   _onKeyUp(event) {
+    if (this._handledKeyEvents && event && typeof event === "object") {
+      if (this._handledKeyEvents.has(event)) return;
+      this._handledKeyEvents.add(event);
+    }
     if (event.code === "KeyL" || event.key?.toLowerCase() === "l") this._params.game.guard.release();
     if (event.code === "KeyJ") this._keys.space = false;
     if (event.code === "Space") {
       this._keys.jump = false;
       this._params.game?.physics?.setJumpHeld?.(false);
       return;
+    }
+    const moveKey = this._resolveMoveKey(event);
+    if (moveKey) {
+      this._keys[moveKey] = false;
     }
     super._onKeyUp(event);
   }
@@ -6127,6 +6168,14 @@ class Game {
       if (this.player) Object.keys(this.player.GetComponent("BasicCharacterControllerInput")._keys)
         .forEach(key => { this.player.GetComponent("BasicCharacterControllerInput")._keys[key] = false; });
     });
+    window.addEventListener("focus", () => {
+      this._ensureCanvasKeyboardFocus?.();
+    });
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) this._ensureCanvasKeyboardFocus?.();
+      });
+    }
     window.addEventListener("storage", event => {
       if (event.key === MARKS_RESET_KEY) {
         this.syncProgress();
@@ -9872,6 +9921,7 @@ class Game {
       if (this._magicCinematicActive !== cinematic) {
         this._magicCinematicActive = cinematic;
         document.body.classList.toggle("magic-cinematic", cinematic);
+        if (!cinematic) this._ensureCanvasKeyboardFocus?.();
       }
     }
     const comboFraming = pose.active && !fullRelease ? pose.framing : 0;
@@ -10745,6 +10795,17 @@ class Game {
     return speechLang;
   }
 
+  _ensureCanvasKeyboardFocus() {
+    if (typeof document === "undefined") return;
+    if (document.querySelector?.("dialog[open]")) return;
+    const active = document.activeElement;
+    if (active && active.closest?.("input, textarea, select, [contenteditable='true']")) return;
+    if (active && active !== this.renderer?.domElement && active.closest?.("button, a, summary")) {
+      try { active.blur?.(); } catch {}
+    }
+    try { this.renderer?.domElement?.focus?.({ preventScroll: true }); } catch {}
+  }
+
   updateSttStatusIndicator(sttOverride = null) {
     if (typeof document === "undefined") return;
     const mode = readSttEnginePreference();
@@ -10976,13 +11037,22 @@ class Game {
             : "🎙️ Hearing voice…";
         pill.classList.remove("is-final", "is-error");
       },
-      onStatus: info => renderBtn(info),
+      onStatus: info => {
+        renderBtn(info);
+        if (info?.status === "listening") {
+          this._ensureCanvasKeyboardFocus?.();
+        }
+      },
       onCommand: (cmd, meta) => {
         if (!cmd || !this.ready) return;
         if (pill && meta?.transcript) {
           pill.hidden = false;
           pill.textContent = `⚡ "${String(meta.transcript).slice(0, 32)}"`;
           pill.classList.add("is-final");
+        }
+        if (this._voiceBlockTimer) {
+          clearTimeout(this._voiceBlockTimer);
+          this._voiceBlockTimer = null;
         }
         if (cmd.tool === "cast_cloud_art" && Array.isArray(cmd.spells) && cmd.spells.length) {
           this.selectedSpells = [...cmd.spells];
@@ -11000,9 +11070,14 @@ class Game {
           this.selectWeapon?.(cmd.weapon);
         } else if (cmd.tool === "block") {
           this.startBlock?.();
+          this._voiceBlockTimer = setTimeout(() => {
+            this._voiceBlockTimer = null;
+            this.guard?.release?.();
+          }, 1600);
         } else if (cmd.tool === "dodge") {
           this.tryDodge?.();
         }
+        this._ensureCanvasKeyboardFocus?.();
       },
     });
     if (btn) {
@@ -11016,14 +11091,15 @@ class Game {
           if (this.voiceCast.isActive?.() && this.voiceCast.isUsingFallback?.() && sttInfo.status === "loading") {
             renderBtn(lastStatusInfo);
             btn.blur?.();
-            this.renderer?.domElement?.focus?.({ preventScroll: true });
+            this._ensureCanvasKeyboardFocus?.();
             return;
           }
           const curLang = typeof getLanguage === "function" ? getLanguage() : "en";
           this.voiceCast.setLang(curLang === "zh-HK" ? "yue-Hant-HK" : curLang === "zh-CN" ? "zh-CN" : "en-US");
           this.voiceCast.toggle();
           btn.blur?.();
-          this.renderer?.domElement?.focus?.({ preventScroll: true });
+          this._ensureCanvasKeyboardFocus?.();
+          setTimeout(() => this._ensureCanvasKeyboardFocus?.(), 150);
         });
       }
     }

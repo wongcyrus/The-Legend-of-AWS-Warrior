@@ -708,15 +708,21 @@ test('matchVoiceCommand handles empirical Cantonese SenseVoiceSmall Simplified h
   }
 });
 
-test('Voice Cast button click blurs itself / focuses canvas and focused HUD buttons never block WASD movement', () => {
+test('Voice Cast button click blurs itself / focuses canvas, handles iPadOS keyCode 229 via event.code, and restores focus after voice/cinematics', () => {
   const mainSrc = readFileSync(new URL('../v2/main.js', import.meta.url), 'utf8');
-  // #voice-cast-btn click must blur itself and return focus to renderer canvas
-  assert.match(mainSrc, /this\.voiceCast\.toggle\(\);\s*btn\.blur\?\.\(\);\s*this\.renderer\?\.domElement\?\.focus\?\.\(\{ preventScroll: true \}\);/);
-  // WASD movement must never be blocked when a HUD <button> still has focus
-  const keyDownSection = mainSrc.slice(mainSrc.indexOf('const onInteractiveControl'), mainSrc.indexOf('super._onKeyDown(event);') + 25);
-  assert.match(keyDownSection, /if \(event\.code === "Space"\) \{\s*if \(onInteractiveControl\) return;/);
-  assert.match(keyDownSection, /\["KeyW", "KeyA", "KeyS", "KeyD"\]\.includes\(event\.code\)/);
-  assert.match(keyDownSection, /event\.target\?\.blur\?\.\(\)/);
+  // #voice-cast-btn click must blur itself and call _ensureCanvasKeyboardFocus
+  assert.match(mainSrc, /this\.voiceCast\.toggle\(\);\s*btn\.blur\?\.\(\);\s*this\._ensureCanvasKeyboardFocus\?\.\(\);/);
+  // Must map WASD/Arrow/Shift by event.code/key directly so iPadOS IME keyCode=229 never drops movement
+  assert.match(mainSrc, /_resolveMoveKey\(event\)/);
+  assert.match(mainSrc, /code === "KeyW" \|\| code === "ArrowUp"/);
+  assert.match(mainSrc, /this\._keys\[moveKey\] = true;/);
+  assert.match(mainSrc, /this\._keys\[moveKey\] = false;/);
+  // Must listen on window too (deduped via WeakSet) and restore focus after Voice Cast & magic cinematics
+  assert.match(mainSrc, /window\.addEventListener\("keydown", e => this\._onKeyDown\(e\), false\)/);
+  assert.match(mainSrc, /if \(info\?\.status === "listening"\)\s*\{\s*this\._ensureCanvasKeyboardFocus\?\.\(\);/);
+  assert.match(mainSrc, /if \(!cinematic\) this\._ensureCanvasKeyboardFocus\?\.\(\);/);
+  // Voice-triggered block must auto-release so guard.active cannot stick
+  assert.match(mainSrc, /this\._voiceBlockTimer = setTimeout/);
 });
 
 test('Settings Speech Recognition preference lets Windows 11 switch between Browser Web Speech and On-Device LiteRT.js live', async () => {

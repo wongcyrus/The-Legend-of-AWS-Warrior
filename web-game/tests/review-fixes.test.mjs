@@ -181,8 +181,9 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
   const audioTtsGuardTag = '20261230-160';
   const localSttWorkerTag = '20261230-163';
   const voiceCastHomophoneTag = '20261230-163';
+  const keyboardFocusTag = '20261230-164';
   const filesAndExpected = [
-    ['../game-v2.html', [`v2/style.css?v=${audioSessionFixTag}`, `v2/main.js?v=${voiceCastHomophoneTag}`]],
+    ['../game-v2.html', [`v2/style.css?v=${audioSessionFixTag}`, `v2/main.js?v=${keyboardFocusTag}`]],
     ['../voice-practice.html', [`v2/voice-mobile.js?v=${localSttWorkerTag}`]],
     ['../marks.html', [`v2/style.css?v=${mpTag}`, `v2/marks-page.js?v=${cognitoTag}`]],
     ['../tasks.html', [`v2/style.css?v=${mpTag}`, `v2/tasks-page.js?v=${cognitoTag}`]],
@@ -209,7 +210,7 @@ test('#153-2: cache-busting ?v= query strings and SW version stay aligned across
     }
   }
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /aws-warrior-assets-v20261230-163/);
+  assert.match(sw, /aws-warrior-assets-v20261230-164/);
   assert.match(sw, /cache:\s*"reload"/);
 });
 
